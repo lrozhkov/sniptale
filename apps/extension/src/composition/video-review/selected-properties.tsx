@@ -1,4 +1,4 @@
-import { videoItemOwner } from '../../features/video/review/montage/links';
+import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { graphicName } from './graphic-kind';
 import { TransitionScopeField } from '../../ui/presentation-join-fields';
 import {
@@ -99,7 +99,6 @@ import {
   Search,
   ScanEye,
   Link2,
-  StickyNote,
   Mic,
   Music,
   Snowflake,
@@ -132,8 +131,6 @@ import { resolveReviewFocusSampleTime } from './keyframe-markers';
 import { resolveEditableFocusTarget } from './focus-keyframe-panel';
 import { useZoomPreviewSource } from './use-zoom-preview-source';
 import { useSequenceFocusPreview } from './sequence-focus-preview';
-import { ReviewCanvasCommentsSection } from './comment-editor';
-import type { useCanvasComments } from './use-canvas-comments';
 import { ReviewWebcamInspector } from './webcam-inspector';
 import type { useReviewWebcamEditor } from './webcam-editor';
 
@@ -229,7 +226,6 @@ type SelectedPropertiesProps = {
     | 'patchOriginal'
     | 'removeOriginal'
   >;
-  canvasComments: ReturnType<typeof useCanvasComments>;
 };
 
 /** Selected-object properties share the selection owner, separately from session actions. */
@@ -411,15 +407,6 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
         advanced.ui.mode === 'advanced' &&
         props.webcam ? (
           <ReviewWebcamInspector editor={props.webcam} range={props.webcamRange} />
-        ) : selection.kind === 'canvas-comment' && advanced.ui.mode === 'advanced' ? (
-          <ReviewCanvasCommentsSection
-            view="selected"
-            {...props.canvasComments}
-            comments={resource.session.getSnapshot().document.canvasComments}
-            annotations={resource.session.getSnapshot().document.annotations}
-            duration={resource.source.duration}
-            busy={busy}
-          />
         ) : selection.kind === 'telemetry' ? (
           <ReviewActionProperties
             interactionEditor={props.interactionEditor}
@@ -614,9 +601,19 @@ function SelectedFocusPreview({
   const background = sampleQuickEditWindow(appearance.background, sampleTime);
   const canvas = frame?.canvas ?? advanced.canvas;
   const timeline = frame?.run?.segments ?? segments;
+  const pendingOwners = useContext(PendingFocusOwners);
   const regions = useMemo(
-    () => selectedReviewCameraRegions(props, facts, previewing, miniSource, timeline, region.id),
-    [props, facts, previewing, miniSource, timeline, region.id]
+    () =>
+      selectedReviewCameraRegions(
+        props,
+        facts,
+        previewing,
+        miniSource,
+        timeline,
+        region.id,
+        pendingOwners
+      ),
+    [props, facts, previewing, miniSource, timeline, region.id, pendingOwners]
   );
   let playback = props.playback;
   if (playback && (montage || live)) {
@@ -725,13 +722,16 @@ function selectedReviewCameraRegions(
   previewing: boolean,
   source: LoadedReview['source'],
   focusTimeline: readonly ReviewTimeSegment[],
-  selectedId: string
+  selectedId: string,
+  pendingOwners?: ReadonlyMap<string, string>
 ) {
   const { advanced, zoom } = props;
   const sequence = props.resource.session.getSnapshot().document.sequence;
-  const trackId = sequence && videoItemOwner(sequence, 'focus', selectedId);
+  const trackId = sequence && videoItemOwner(sequence, 'focus', selectedId, pendingOwners);
   const items = sequence
-    ? advanced.zoom.regions.filter((item) => videoItemOwner(sequence, 'focus', item.id) === trackId)
+    ? advanced.zoom.regions.filter(
+        (item) => videoItemOwner(sequence, 'focus', item.id, pendingOwners) === trackId
+      )
     : advanced.zoom.regions;
   const regions = previewing ? items.map((region) => zoom.previewRegion(region)) : items;
   return resolveQuickEditEffectiveState(
@@ -1194,8 +1194,6 @@ export function reviewSelectionIcon(
     }
     case 'zoom-link':
       return Link2;
-    case 'canvas-comment':
-      return StickyNote;
     case 'original-audio':
       return Volume2;
     case 'audio':
@@ -1266,7 +1264,6 @@ export function reviewSelectionLabel(
     );
   }
   if (selection.kind === 'zoom-link') return translate('gallery.videoReview.zoomLinkSettings');
-  if (selection.kind === 'canvas-comment') return translate('gallery.videoReview.overlayComments');
   if (selection.kind === 'original-audio')
     return translate('gallery.videoReview.originalAudioRange');
   if (selection.kind === 'audio')

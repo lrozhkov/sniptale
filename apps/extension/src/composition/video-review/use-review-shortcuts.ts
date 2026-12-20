@@ -7,6 +7,7 @@ import {
   hasOpenReviewDrawer,
   isReviewActionButtonEnabled,
   isReviewDeleteShortcut,
+  reviewDocumentCommand,
   reviewKeyboardTarget,
   reviewOwnsKeys,
   reviewOwnsNavigation,
@@ -99,28 +100,22 @@ function useReviewKeys({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.key === 'Process') return;
-      const target = reviewKeyboardTarget(event);
-      if (!target || reviewOwnsKeys(target)) return;
+      const command = reviewDocumentCommand(event);
+      const target = reviewKeyboardTarget(event, !!command);
+      if (!target || reviewOwnsKeys(target, !!command)) return;
+      if (command) {
+        event.preventDefault();
+        if (!event.repeat) ({ save, undo, redo })[command]();
+        return;
+      }
       const key = event.code.startsWith('Key')
         ? event.code.slice(3).toLowerCase()
         : event.key.toLowerCase();
+      const primaryModifier =
+        !event.altKey && !(event.ctrlKey && event.metaKey) && (event.ctrlKey || event.metaKey);
       if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
         if (!event.repeat) cancelDrawing();
-        return;
-      }
-      const primaryModifier =
-        !event.altKey && !(event.ctrlKey && event.metaKey) && (event.ctrlKey || event.metaKey);
-      if (primaryModifier && !event.shiftKey && key === 's') {
-        event.preventDefault();
-        if (!event.repeat) save();
-        return;
-      }
-      if (primaryModifier && ['z', 'y'].includes(key)) {
-        event.preventDefault();
-        if (event.repeat) return;
-        if (key === 'y' || event.shiftKey) redo();
-        else undo();
         return;
       }
       if (primaryModifier && !event.shiftKey && (key === 'd' || key === 'i')) {

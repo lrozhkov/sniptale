@@ -17,7 +17,7 @@ import { translate } from '../../platform/i18n';
 import { ReviewButton, reviewIconButtonClassName } from './controls';
 import { reviewErrorMessage, ReviewFeedback } from './feedback';
 import { prepareReviewCheckpointExit } from './inspector-binding';
-import { reviewKeyboardTarget, reviewOwnsKeys } from './keyboard-context';
+import { reviewDocumentCommand, reviewKeyboardTarget, reviewOwnsKeys } from './keyboard-context';
 import { ReviewSequenceInsertButton } from './sequence-controls';
 import { ReviewSequenceCursor } from './use-sequence';
 import { ReviewHistoryControls } from './timeline-chrome';
@@ -286,6 +286,25 @@ function EmptyProject({
       const canLeave = await prepareReviewCheckpointExit(session, isCurrent);
       if (canLeave()) done();
     });
+  // History can leave focus on the dialog itself after the last clip disappears.
+  useEffect(() => {
+    const editor = panel.current?.closest('[data-ui="gallery.videoReview.dialog"]');
+    if (!editor || exit) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const command = reviewDocumentCommand(event);
+      if (!command) return;
+      const target = reviewKeyboardTarget(event, true);
+      if (!target || !editor.contains(target) || reviewOwnsKeys(target, true)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (command === 'save') {
+        if (dirty) void run(session.saveBuffered);
+      } else void move(command);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
   const title = workspace.project?.name ?? resource.filename;
   return (
     <section
@@ -294,21 +313,6 @@ function EmptyProject({
       aria-label={title}
       tabIndex={-1}
       className="flex h-full min-h-0 flex-col select-none outline-none"
-      onKeyDown={(event) => {
-        if (exit || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return;
-        const target = reviewKeyboardTarget(event.nativeEvent);
-        if (!target || reviewOwnsKeys(target) || event.ctrlKey === event.metaKey) return;
-        const key = event.code.startsWith('Key')
-          ? event.code.slice(3).toLowerCase()
-          : event.key.toLowerCase();
-        if (key !== 'z' && key !== 'y' && !(key === 's' && !event.shiftKey)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.repeat) return;
-        if (key === 's') {
-          if (dirty) void run(session.saveBuffered);
-        } else void move(key === 'y' || event.shiftKey ? 'redo' : 'undo');
-      }}
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-[var(--sniptale-color-border-soft)] p-3">
         {onBack !== onClose && (

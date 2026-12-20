@@ -47,6 +47,8 @@ type Session = LoadedReview['session'];
 type Track = Parameters<Session['setTrackControl']>[0];
 const tracks = {
   source: true,
+  style: true,
+  composition: true,
   actions: true,
   keyboard: true,
   mouse: true,

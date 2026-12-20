@@ -246,6 +246,14 @@ export function placeClip(
   ids: SequenceIds
 ) {
   const moved = copy ? duplicateClip(clip, time, ids) : { ...clip, start: time };
+  if (!copy && ripple) {
+    // When the drop starts in a gap, reserve only the missing space at its right edge.
+    const next = track.clips.find((item) => clipEnd(item) > time && !endsAt(item, time));
+    if (next && next.start > time && next.start < clipEnd(moved) && !endsAt(moved, next.start)) {
+      const shifted = openSpace(track, next.start, clipEnd(moved) - next.start, ids);
+      return insert(shifted, moved, false, ids);
+    }
+  }
   return insert(track, moved, ripple, ids);
 }
 

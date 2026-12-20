@@ -82,6 +82,7 @@ type TimelineClip = TrackRange & {
   id: string;
   enabled: boolean;
   order: number;
+  attachment?: ReviewAnnotationEffect['attachment'];
   graphic?: 'live' | 'text' | 'shape';
   snapshotId?: string;
   text?: string;
@@ -255,6 +256,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
       ),
       ...[...(incoming.textClips ?? []), ...(incoming.shapeClips ?? [])].flatMap<TimelineClip>(
         (clip) => {
+          const attachment = 'text' in clip ? (clip.attachment ?? 'viewport') : 'viewport';
           if (clip.visualAnchor) {
             const overviewKeys =
               'keys' in clip && clip.keys
@@ -265,6 +267,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                 id: clip.id,
                 enabled: clip.enabled,
                 order: clip.order,
+                attachment,
                 text:
                   'text' in clip
                     ? clip.text
@@ -294,6 +297,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
               id: clip.id,
               enabled: clip.enabled,
               order: clip.order,
+              attachment,
               text:
                 'text' in clip
                   ? clip.text
@@ -1288,7 +1292,12 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           point={point}
           rows={props.instances
             .filter((c) => c.start <= point.time && point.time < c.end)
-            .sort((a, b) => Number(b.enabled) - Number(a.enabled) || b.order - a.order)
+            .sort(
+              (a, b) =>
+                Number(b.enabled) - Number(a.enabled) ||
+                Number(a.attachment === 'content') - Number(b.attachment === 'content') ||
+                b.order - a.order
+            )
             .map((c) => ({
               id: c.id,
               start: c.start,
@@ -1383,6 +1392,7 @@ function PropertyKeyRow(
     domain: display ? 'display' : 'source',
   });
   const drag = useRef<KeyDrag | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const suppress = useRef<string | null>(null);
   const [preview, setPreview] = useState<{
     id: string;
@@ -1391,10 +1401,12 @@ function PropertyKeyRow(
     draft?: ReviewKeyDragDraft | undefined;
   } | null>(null);
   useReviewDragEscape(drag, () => {
+    setDraggingId(null);
     magnet.highlight(null);
     setPreview(null);
   });
   function cancel() {
+    setDraggingId(null);
     const d = drag.current;
     drag.current = null;
     d?.admission?.cancel();
@@ -1569,7 +1581,10 @@ function PropertyKeyRow(
           if (!d.dragIntent.armed) d.x = d.dragIntent.anchorX;
           return;
         }
-        d.admission ??= deferReviewGesture(props.beforeAction, () => {});
+        if (!d.admission) {
+          d.admission = deferReviewGesture(props.beforeAction, () => {});
+          setDraggingId(d.point.id);
+        }
         suppress.current = d.point.id;
         applyKeyMove(d, event.clientX, event.altKey);
       }}
@@ -1578,6 +1593,7 @@ function PropertyKeyRow(
         if (!d || d.ended || event.pointerId !== d.pointerId) return;
         event.stopPropagation();
         d.ended = true;
+        setDraggingId(null);
         magnet.highlight(null);
         const next = d.admission ? project(d, event.clientX, event.altKey).update : null;
         if (!next || !d.admission) {
@@ -1618,6 +1634,7 @@ function PropertyKeyRow(
         verticalBand="top"
         disabled={props.busy}
         suppressClickIdRef={suppress}
+        draggingId={draggingId ?? undefined}
         markers={markers}
         onSelect={(id) => {
           const point = curve.points.find((p) => p.id === id);

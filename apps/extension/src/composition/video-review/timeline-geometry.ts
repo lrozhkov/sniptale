@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -48,9 +49,75 @@ export function useReviewTimelineGeometry() {
   return { viewport, gutter: 0, width };
 }
 
+export function timelineDragScroll(node: HTMLElement, clientX: number) {
+  const workspace = node.closest<HTMLElement>('[data-review-workspace]');
+  const viewport = workspace?.parentElement;
+  if (!workspace || !viewport) return;
+  const start = viewport.scrollLeft;
+  return {
+    workspace,
+    viewport,
+    start,
+    clientX,
+    released: false,
+    offset: () => viewport.scrollLeft - start,
+  };
+}
+
+/** Scroll the viewport without stretching the time plane used to measure a captured drag. */
+export function useTimelineDragScroll(
+  scroll: ReturnType<typeof timelineDragScroll>,
+  update: () => void
+) {
+  const refresh = useEffectEvent(update);
+  useLayoutEffect(() => {
+    if (!scroll) return;
+    const { workspace, viewport, start } = scroll;
+    const limit = Math.max(0, workspace.offsetWidth - viewport.clientWidth);
+    let frame = 0;
+    let previous = performance.now();
+    let fraction = 0;
+    let extra = 0;
+    const step = (now: number) => {
+      if (scroll.released || !workspace.isConnected) return;
+      const elapsed = Math.max(0, Math.min(50, now - previous));
+      previous = now;
+      const width = viewport.clientWidth;
+      const edge = Math.min(64, width / 5);
+      if (edge > 0) {
+        const x = scroll.clientX - viewport.getBoundingClientRect().left;
+        const distance = x < edge ? x - edge : Math.max(0, x - width + edge);
+        const pressure = Math.max(-1, Math.min(1, distance / edge));
+        // Quadratic acceleration gives fine control at the inner edge and a steady maximum.
+        fraction += (pressure * Math.abs(pressure) * Math.min(800, width * 0.8) * elapsed) / 1000;
+        const pixels = Math.trunc(fraction);
+        fraction -= pixels;
+        if (pixels) {
+          const left = viewport.scrollLeft;
+          const next = Math.max(0, left + pixels);
+          if (next > limit + extra) {
+            extra = Math.ceil(next - limit + width / 4);
+            workspace.style.setProperty('--review-extension', extra + 'px');
+          }
+          viewport.scrollLeft = next;
+          if (viewport.scrollLeft !== left) refresh();
+        }
+      }
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(frame);
+      workspace.style.removeProperty('--review-extension');
+      if (!scroll.released) viewport.scrollLeft = start;
+    };
+  }, [scroll]);
+}
+
 /** Commits admitted zoom requests after the ruler has adopted its new scale. */
 export function useReviewTimelineNavigation(
   props: {
+    extended?: boolean;
     duration: number;
     time: number;
     playing: boolean;
@@ -64,7 +131,12 @@ export function useReviewTimelineNavigation(
   },
   { viewport, gutter, width }: ReturnType<typeof useReviewTimelineGeometry>
 ) {
-  const [zoom, setZoom] = useState(1);
+  const [scale, setScale] = useState({ value: 1, duration: props.duration });
+  // Fit tracks the whole edit. Manual zoom keeps seconds per pixel as the edit grows.
+  const zoom =
+    props.extended && scale.value > 1 && scale.duration > 0
+      ? Math.max(1, Math.min(16, (scale.value * props.duration) / scale.duration))
+      : scale.value;
   const wheelTarget = useRef<HTMLElement>(null);
   const zoomTarget = useRef<number | null>(null);
   const lastNavigationRevision = useRef(props.navigationRevision);
@@ -79,11 +151,11 @@ export function useReviewTimelineNavigation(
     lastNavigationRevision.current = props.navigationRevision;
     const target = zoomTarget.current;
     zoomTarget.current = null;
+    if (props.extended && zoom === 1) return;
     if (target !== null && viewport.current && props.duration > 0) {
-      viewport.current.scrollLeft = Math.max(
-        0,
-        Math.min(width * (zoom - 1), (target / props.duration) * width * zoom - width / 2)
-      );
+      const visible = props.extended ? viewport.current.clientWidth || width : width;
+      const left = (target / props.duration) * width * zoom - visible / 2;
+      viewport.current.scrollLeft = Math.max(0, Math.min(width * (zoom - 1), left));
       return;
     }
     if (
@@ -102,6 +174,7 @@ export function useReviewTimelineNavigation(
     width,
     viewport,
     follow.suspended,
+    props.extended,
   ]);
   const navigate = (target: number) => {
     (props.beforeAction ?? ((action) => action()))(() => {
@@ -115,12 +188,14 @@ export function useReviewTimelineNavigation(
   const onZoom = useCallback(
     (value: number) =>
       (beforeAction ?? ((action) => action()))(() => {
-        if (value === zoom) return;
+        if (value === zoom && !(props.extended && value === 1)) return;
+        const fit = props.extended && value === 1;
+        if (fit && viewport.current) viewport.current.scrollLeft = 0;
         suspend();
-        zoomTarget.current = zoomAnchor ?? clock?.read() ?? time;
-        setZoom(value);
+        zoomTarget.current = fit ? null : (zoomAnchor ?? clock?.read() ?? time);
+        setScale({ value, duration: props.duration });
       }),
-    [beforeAction, zoomAnchor, clock, time, zoom, suspend]
+    [beforeAction, zoomAnchor, clock, time, zoom, suspend, props.duration, props.extended, viewport]
   );
   useEffect(() => {
     const node = wheelTarget.current;
@@ -142,6 +217,7 @@ export function useReviewTimelineNavigation(
 /** Existing playback updates move the viewport; user navigation owns it until the next Play. */
 function useReviewPlaybackFollow(
   props: {
+    extended?: boolean;
     playing: boolean;
     time: number;
     duration: number;
@@ -186,12 +262,13 @@ function useReviewPlaybackFollow(
       )
         return;
       const x = (time / props.duration) * width * zoom;
-      if (x >= position.current.left && x < position.current.left + width * 0.95) return;
-      const target = x - width * 0.1;
+      const visible = props.extended ? node.clientWidth || width : width;
+      if (x >= position.current.left && x < position.current.left + visible * 0.95) return;
+      const target = x - visible * 0.1;
       node.scrollLeft = Math.max(0, Math.min(width * (zoom - 1), target));
       position.current.left = node.scrollLeft;
     },
-    [props.playing, props.playbackRange, props.duration, viewport, zoom, width]
+    [props.playing, props.playbackRange, props.duration, props.extended, viewport, zoom, width]
   );
   useLayoutEffect(() => {
     const start =

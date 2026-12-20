@@ -2,7 +2,7 @@ import { reviewTrackTitleKeys } from './track-items';
 import type { RefObject } from 'react';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReviewBeforeAction } from './note-transitions';
 import type { ReviewSelection } from '../../features/video/review/types';
 
@@ -253,7 +253,9 @@ export function createReviewInspectorTrackView(
   beforeAction: ReviewBeforeAction = (action) => action(),
   project = false
 ) {
-  const initial: TrackViewSnapshot = { tab: 'list' };
+  const initial: TrackViewSnapshot = project
+    ? { tab: 'settings', section: 'preview' }
+    : { tab: 'list' };
   const lanes = new Map<QuickEditTrack, TrackViewSnapshot>();
   const listeners = new Set<() => void>();
   const read = (track: QuickEditTrack) => lanes.get(track) ?? initial;
@@ -286,7 +288,10 @@ export function createReviewInspectorTrackView(
       else beforeAction(apply);
     },
     sourceSettings: {
-      read: () => read('source').tab === 'settings' && read('source').section !== 'track-timing',
+      read: () => {
+        const { tab, section } = read('source');
+        return tab === 'settings' && section !== 'track-timing' && section !== 'preview';
+      },
       subscribe,
     },
   };
@@ -339,7 +344,6 @@ export function reviewTimelineInspectorCommands(args: {
 /** Tracks the lane root used by Back; editor commands retain mutation and admission authority. */
 export function useReviewInspectorTrackNavigation(props: {
   styleLane?: boolean;
-  closeStyleLane?(): void;
   navigation: Pick<ReviewInspectorNavigation, 'shown' | 'setSection'>;
   selection: ReviewSelection;
   beforeAction: ReviewBeforeAction;
@@ -350,23 +354,23 @@ export function useReviewInspectorTrackNavigation(props: {
   setAudioRange(value: boolean): void;
   select(value: ReviewSelection): void;
 }) {
-  const [inspectorTrack, changeTrack] = useState<QuickEditTrack>('source');
-  const [projectOpen, setProjectOpen] = useState(false);
-  const setTrack = (track: QuickEditTrack) => {
-    changeTrack(track);
-    setProjectOpen(false);
-  };
+  const [inspectorTrack, setTrack] = useState<QuickEditTrack>('source');
   const admission = useRef(props.beforeAction);
   admission.current = props.beforeAction;
   const createView = () => createReviewInspectorTrackView((action) => admission.current(action));
   const [tracks] = useState(createView);
   const [styles] = useState(createView);
-  const [project] = useState(() =>
-    createReviewInspectorTrackView((action) => admission.current(action), true)
+  const navigation = props.navigation;
+  const settingsOpen = navigation.shown === 'preview';
+  const project = useMemo(
+    () =>
+      settingsOpen
+        ? createReviewInspectorTrackView((action) => admission.current(action), true)
+        : null,
+    [settingsOpen]
   );
   const styleLane = inspectorTrack === 'source' && props.styleLane;
-  const view = projectOpen ? project : styleLane ? styles : tracks;
-  const navigation = props.navigation;
+  const view = styleLane ? styles : tracks;
   const resetSelection = () => {
     props.cancelAnnotation.current?.();
     props.setDrawing(false);
@@ -375,15 +379,6 @@ export function useReviewInspectorTrackNavigation(props: {
     props.setAudioRange(false);
     if (props.selection.kind !== 'none') props.select({ kind: 'none' });
   };
-  const openProject = () =>
-    props.beforeAction(() => {
-      resetSelection();
-      changeTrack('source');
-      if (props.styleLane) props.closeStyleLane?.();
-      setProjectOpen(true);
-      project.show('source', 'settings');
-      navigation.setSection('track');
-    });
   const trackSection =
     inspectorTrack === 'originalAudio'
       ? 'speech'
@@ -405,8 +400,9 @@ export function useReviewInspectorTrackNavigation(props: {
   const backToTrack = () =>
     props.beforeAction(() => {
       resetSelection();
-      setProjectOpen(false);
-      (projectOpen ? tracks : view).show(inspectorTrack, 'list');
+      const previous = view.read(inspectorTrack);
+      if (inspectorTrack !== 'annotationEffects' || previous.section !== 'layers')
+        view.show(inspectorTrack, 'list');
       navigation.setSection(trackSection);
     });
   const openTrack = (track: QuickEditTrack, section?: string) =>
@@ -423,6 +419,6 @@ export function useReviewInspectorTrackNavigation(props: {
     openTrack,
     back: backToTrack,
     backLabel,
-    openProject,
+    project,
   };
 }

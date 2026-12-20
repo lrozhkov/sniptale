@@ -1,3 +1,4 @@
+import { timelineDragScroll, useTimelineDragScroll } from './timeline-geometry';
 import { reviewTimelineHint } from './timeline-hints';
 import {
   useReviewTimelineMagnet,
@@ -104,6 +105,15 @@ function resolveAudioClipDisplayBounds(args: {
   duration: number;
 }): AudioClipDisplayBounds {
   const shownRange = reviewVoiceoverRange(args.clip);
+  if (
+    args.clip.binding === 'timeline' &&
+    !args.clip.sourceAnchor &&
+    !args.clip.freezePlacement &&
+    shownRange.end > args.duration &&
+    args.duration > 0
+  ) {
+    return { start: shownRange.start / args.duration, end: shownRange.end / args.duration };
+  }
   const display = args.resultProjection?.display;
   const audioTimeline = args.resultProjection?.audioTimeline;
   const independent =
@@ -229,6 +239,7 @@ function dragHasFiles(event: DragEvent<HTMLElement>) {
 }
 
 interface AudioDragState {
+  scroll: ReturnType<typeof timelineDragScroll>;
   original: QuickEditAudioClip;
   admission: ReturnType<typeof deferReviewGesture>;
   lane: ReviewAudioLane;
@@ -380,6 +391,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
           props.lane === 'music' &&
           props.projection &&
           !props.projection.audioTimeline &&
+          !(previewing && shown.binding === 'timeline') &&
           shown.timeDomain !== 'result' &&
           !shown.sourceAnchor
             ? props.projection.slices(shown.timelineStart, shown.timelineStart + shown.duration)
@@ -460,6 +472,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
       return;
     }
     if (!shown) return;
+    if (current.scroll) current.scroll.released = true;
     const assetId = props.clips.find((clip) => clip.id === current.original.id)?.assetId ?? '';
     const assetDuration =
       props.assets?.get(assetId)?.duration ?? props.waveforms?.get(assetId)?.duration;
@@ -628,6 +641,12 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
       displayMagnet,
     });
   };
+  useTimelineDragScroll(props.dragging ? props.drag.current?.scroll : undefined, () => {
+    const current = props.drag.current;
+    if (!current?.scroll || current.original.id !== clip.id) return;
+    if (props.busy) return props.onCancel();
+    applyMove(current, current.scroll.clientX, current.bypass);
+  });
   useReviewTimelineMagnetModifier(displayMagnet, (bypass) => {
     const current = props.drag.current;
     if (!current || !current.moved || current.original.id !== clip.id) return;
@@ -870,7 +889,9 @@ function applyAudioClipMove(args: {
     return;
   }
   const range = reviewVoiceoverRange(original);
-  const base = { ...original, timelineStart: range.start, duration: range.end - range.start };
+  const base = current.scroll
+    ? original
+    : { ...original, timelineStart: range.start, duration: range.end - range.start };
   const isAnchored = Boolean(original.sourceAnchor && props.voiceoverSegments);
   const holdPolicy = audioLaneHoldPolicy(props.lane);
   const siblingBounds = (retimed: QuickEditAudioClip) =>
@@ -967,8 +988,9 @@ function applyAudioClipMove(args: {
   const reference =
     current.original.timelineStart +
     (current.edge === 'end' ? current.original.duration / (current.original.tempo ?? 1) : 0);
-  const delta =
-    current.original.timeDomain === 'result' && display
+  const delta = current.scroll
+    ? ((clientX - current.x + current.scroll.offset()) * props.duration) / current.width
+    : current.original.timeDomain === 'result' && display
       ? display.displayToResult(
           Math.max(
             0,
@@ -1035,6 +1057,7 @@ function applyAudioClipMove(args: {
     edge: current.edge,
     start: requestedStart,
     end: requestedEnd,
+    extendFrom: current.scroll ? resultDuration : undefined,
     candidates,
     threshold: (SNAP_THRESHOLD_PX * props.duration) / current.width,
     bypass,
@@ -1066,7 +1089,7 @@ function applyAudioClipMove(args: {
                 ? mapped.source(mapped.output(match.time) - playbackDuration)
                 : match.time - span
               : match.time,
-            resultDuration,
+            current.scroll ? Math.max(resultDuration, match.time + span) : resultDuration,
             props.voiceoverSegments
           );
   const nextRange = reviewVoiceoverRange(next);
@@ -1109,6 +1132,13 @@ function reviewAudioClipGesture(
       const mode = edge === 'start' || edge === 'end' ? edge : 'move';
       props.drag.current = {
         original: props.shown,
+        scroll:
+          mode === 'move' &&
+          clip.binding === 'timeline' &&
+          !clip.sourceAnchor &&
+          !clip.freezePlacement
+            ? timelineDragScroll(event.currentTarget, event.clientX)
+            : undefined,
         admission,
         lane: props.lane,
         edge: mode,
@@ -1148,13 +1178,18 @@ function reviewAudioClipGesture(
         }
         return;
       }
+      if (current.scroll) current.scroll.clientX = event.clientX;
       applyMove(current, event.clientX, event.altKey);
     },
     onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => {
       const current = props.drag.current;
       if (!current || current.pointerId !== event.pointerId) return;
       if (current.moved) {
-        if (event.clientX !== current.latestX || event.altKey !== current.bypass) {
+        if (
+          current.scroll ||
+          event.clientX !== current.latestX ||
+          event.altKey !== current.bypass
+        ) {
           applyMove(current, event.clientX, event.altKey, false);
         }
       }

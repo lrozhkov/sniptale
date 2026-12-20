@@ -3,6 +3,7 @@ import { drawShapeCompositionLayer } from './shape';
 
 function createContext() {
   return {
+    arc: vi.fn(),
     beginPath: vi.fn(),
     closePath: vi.fn(),
     drawImage: vi.fn(),
@@ -28,18 +29,19 @@ it('renders ellipse and rectangle shape overlays through dedicated branches', ()
   expect(context.stroke).toHaveBeenCalledTimes(2);
 });
 
-it('renders line and arrow shape overlays as connector strokes', () => {
+it('strokes the line and composites the translucent arrow in one fill', () => {
   const context = createContext();
 
   drawShapeCompositionLayer(context, createShape('LINE', 3) as never, 10, 20, 80, 4);
-  drawShapeCompositionLayer(context, createShape('ARROW', 4, '#f60') as never, 10, 20, 80, 4);
+  drawShapeCompositionLayer(context, createShape('ARROW', 4, '#ff660080') as never, 10, 20, 80, 4);
 
   expect(context.moveTo).toHaveBeenNthCalledWith(1, 10, 22);
   expect(context.lineTo).toHaveBeenNthCalledWith(1, 90, 22);
-  expect(context.lineTo).toHaveBeenCalledWith(90, 22);
-  expect(context.closePath).toHaveBeenCalledTimes(1);
+  expect(context.arc).toHaveBeenCalledTimes(2);
+  expect(context.fillStyle).toBe('#ff660080');
+  expect(context.closePath).toHaveBeenCalledTimes(2);
   expect(context.fill).toHaveBeenCalledTimes(1);
-  expect(context.stroke).toHaveBeenCalledTimes(2);
+  expect(context.stroke).toHaveBeenCalledTimes(1);
 });
 
 it('renders embedded shape assets from the loaded image bank', () => {

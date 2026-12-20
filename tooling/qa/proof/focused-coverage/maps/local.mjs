@@ -1,5 +1,17 @@
 export const LOCAL_OWNER_MAPPINGS = [
   {
+    owner: 'video-review-timeline-geometry',
+    productionFile: 'apps/extension/src/composition/video-review/timeline-geometry.ts',
+    reason: 'Timeline tests exercise the geometry of the ruler, scrolling and duration.',
+    testFiles: ['apps/extension/src/composition/video-review/timeline.test.tsx'],
+  },
+  {
+    owner: 'video-review-preview-monitor-controls',
+    productionFile: 'apps/extension/src/composition/video-review/preview-monitor-controls.tsx',
+    reason: 'The mounted monitor covers portal dismissal and isolated preview selection.',
+    testFiles: ['apps/extension/src/composition/video-review/preview-monitor.test.tsx'],
+  },
+  {
     owner: 'audio-library-audition-consumers',
     productionFile: 'apps/extension/src/composition/audio-library/audition.ts',
     allowCrossOwner: true,
@@ -714,7 +726,7 @@ history, speech, note and camera inspector consumers.',
       'apps/extension/src/composition/video-review/zoom-inspector.test.tsx',
       'apps/extension/src/composition/video-review/click-animation-fields.test.tsx',
       'apps/extension/src/composition/video-review/key-animation-fields.test.tsx',
-      'apps/extension/src/composition/video-review/comment-editor.test.tsx',
+      'apps/extension/src/composition/video-review/overlay-toggle.test.tsx',
       'apps/extension/src/composition/video-review/original-audio-track.test.tsx',
       'apps/extension/src/composition/video-review/audio-editor.test.tsx',
       'apps/extension/src/composition/video-review/webcam-ui.test.tsx',

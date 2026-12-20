@@ -148,6 +148,55 @@ it('shows formatted shortcut hints on hover and keyboard focus without altering 
   }
 });
 
+it('shows a track name only when clipped or hidden by the compact list', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <dialog open>
+          <section data-ui="gallery.videoReview.timeline">
+            <ReviewTimelineHints />
+            <button data-review-track-select data-review-hint="Video">
+              <span className="review-track-label-slot" style={{ overflowX: 'hidden' }}>
+                <span data-track-label>Video</span>
+              </span>
+            </button>
+          </section>
+        </dialog>
+      )
+    );
+    const button = host.querySelector('button')!;
+    const slot = button.querySelector('span')!;
+    Object.defineProperty(slot, 'scrollWidth', { value: 60 });
+    let width = 60;
+    Object.defineProperty(slot, 'clientWidth', { get: () => width });
+    const hover = () => {
+      act(() => button.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+      act(() => vi.advanceTimersByTime(500));
+      const text = host.querySelector('[role="tooltip"]')?.textContent;
+      act(() => button.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
+      act(() => vi.advanceTimersByTime(150));
+      return text;
+    };
+    expect(hover()).toBeUndefined();
+    width = 25;
+    expect(hover()).toBe('Video');
+    width = 60;
+    button.parentElement!.dataset['reviewTrackListCompact'] = 'true';
+    expect(hover()).toBe('Video');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('suppresses non-text lane item hints while keeping headers, toolbar, and text hints', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('PointerEvent', MouseEvent);

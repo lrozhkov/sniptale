@@ -379,11 +379,6 @@ function inspectorFixture(
       setTrackVisibility: vi.fn(),
       features: {},
     },
-    canvasComments: {
-      flushTexts: async () => {
-        order.push('canvas');
-      },
-    },
     audio: { assets: new Map() },
     navigation: { setSection: vi.fn() },
   } as unknown as ComponentProps<typeof ReviewInspectorBinding>;
@@ -474,7 +469,7 @@ it('joins every editor buffer for either recognition source and guards related-t
     await act(async () => root.render(<ReviewInspectorBinding {...props} />));
     await click('Flush source buffers');
     await click('Flush clip buffers');
-    expect(order).toEqual(['notes', 'advanced', 'canvas', 'notes', 'advanced', 'canvas']);
+    expect(order).toEqual(['notes', 'advanced', 'notes', 'advanced']);
     const { workspace } =
       await import('../persistence/review-workspaces/backup-restore.test-support');
     const expectedReview = { workspace, draft: null };
@@ -520,16 +515,14 @@ it('joins every editor buffer for either recognition source and guards related-t
     backupExport.mockImplementationOnce(async () => {
       order.push('export');
     });
-    const pendingBackup = backupProps.state.run(() =>
-      backupReview(backupProps.state, backupProps.canvasComments)
-    );
+    const pendingBackup = backupProps.state.run(() => backupReview(backupProps.state));
     await act(async () => {
       await preparing;
       expect(backupExport).not.toHaveBeenCalled();
       finishPreparation(true);
       await pendingBackup;
     });
-    expect(order.slice(-6)).toEqual(['notes', 'advanced', 'canvas', 'save', 'batch', 'export']);
+    expect(order.slice(-5)).toEqual(['notes', 'advanced', 'save', 'batch', 'export']);
     expect(prepareLibraryBackup).toHaveBeenCalledOnce();
     expect(backupExport).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -543,17 +536,13 @@ it('joins every editor buffer for either recognition source and guards related-t
       { expectedReview, requireSelected: true, requirePreparedNative: true }
     );
     save.mockRejectedValueOnce(new Error('Save refused'));
-    await act(async () =>
-      backupProps.state.run(() => backupReview(backupProps.state, backupProps.canvasComments))
-    );
+    await act(async () => backupProps.state.run(() => backupReview(backupProps.state)));
     expect(failure).toHaveBeenCalledOnce();
     expect(backupExport).toHaveBeenCalledOnce();
-    await act(async () =>
-      backupProps.state.run(() => backupReview(backupProps.state, backupProps.canvasComments))
-    );
+    await act(async () => backupProps.state.run(() => backupReview(backupProps.state)));
     expect(backupExport).toHaveBeenCalledTimes(2);
     const download = vi.fn().mockRejectedValueOnce(Error('closed'));
-    await act(async () => backupReview(backupProps.state, backupProps.canvasComments, download));
+    await act(async () => backupReview(backupProps.state, download));
     expect(backupProps.state.setMessage).toHaveBeenCalledWith(expect.any(String));
     expect(download).toHaveBeenCalledWith(
       expect.objectContaining({ scope: 'selected' }),
@@ -1306,7 +1295,6 @@ it.each([
           'transport-pause',
           'notes',
           'advanced',
-          'canvas',
           'session',
           'end-edit',
           'done',

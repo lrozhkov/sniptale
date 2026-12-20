@@ -9,7 +9,6 @@ import {
   createCanvasComment,
   isCanvasCommentVisibleAt,
   overlayPulsePhase,
-  showOnVideoWindow,
   switchCanvasCommentAttachment,
   updateCanvasComment,
 } from './comments';
@@ -64,13 +63,6 @@ it('resolves linked text from the annotation and keeps standalone text', () => {
   expect(canvasCommentText(linked, [])).toBe('');
   const standalone = createCanvasComment({ id: 'c2', at: 1 });
   expect(canvasCommentText(updateCanvasComment(standalone, { text: 'Own' }), [])).toBe('Own');
-});
-
-it('maps annotation anchors onto overlay windows', () => {
-  const point = showOnVideoWindow({ kind: 'point', time: 3 });
-  expect(point).toEqual({ start: 3, end: undefined });
-  const range = showOnVideoWindow({ kind: 'range', start: 1, end: 5 });
-  expect(range).toEqual({ start: 1, end: 5 });
 });
 
 it('derives a deterministic pulse phase from media time and the window start', () => {

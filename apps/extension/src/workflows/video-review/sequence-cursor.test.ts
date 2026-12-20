@@ -1,3 +1,4 @@
+import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
 import { expect, it, vi } from 'vitest';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { editSequence } from '../../features/video/review/montage/commands';
@@ -24,7 +25,11 @@ const click = {
   focusPoint: { x: 0.1, y: 0.5 },
 };
 const state = createQuickEditAdvancedState();
-const ui = { ...state.ui, mode: 'advanced' as const, tracks: { ...state.ui.tracks, mouse: true } };
+const ui = {
+  ...state.ui,
+  mode: 'advanced' as const,
+  tracks: { ...state.ui.tracks, mouse: true, keyboard: true },
+};
 const content = {
   ...state,
   clickAnimations: patchReviewClicks([], [id], { effect: 'ripple', after: 1 }),
@@ -189,7 +194,7 @@ it.each([true, false])(
     };
     const ref = { kind: 'action' as const, id: press.id };
     const interactionTimeline = {
-      presses: [press],
+      presses: [press, { ...press, id: 'key', family: 'keyboard' as const, label: 'K' }],
       overrides: [{ ref, start: 2, end: 2.2, enabled, timeDomain: 'result' as const }],
     };
     let next = 0;
@@ -200,6 +205,7 @@ it.each([true, false])(
     );
     sequence.tracks.find((track) => track.id === 'screen')!.bindings = [
       { id: 'bound', kind: 'press', itemId: press.id, position: 'layer', time: 'project' },
+      { id: 'bound-key', kind: 'press', itemId: 'key', position: 'layer', time: 'project' },
     ];
     const media = {
       read: async (key: string) => ({
@@ -219,17 +225,71 @@ it.each([true, false])(
       {
         ...content,
         interactionTimeline,
+        keyAnimations: [{ ...REVIEW_KEY_DEFAULT, id: 'key', enabled: true, after: 0.6 }],
         clickAnimations: patchReviewClicks([], [press.id], { effect: 'ripple', after: 0.6 }),
       },
       [],
       ui
     );
     const events = createSequenceEvents();
+    const held = prepareSequenceExecution(
+      {
+        ...sequence,
+        composition: {
+          initial: {
+            items: [
+              {
+                id: 'screen',
+                fragment: { sourceId: source.id, start: 0, end: 1, mode: 'hold' },
+              },
+            ],
+          },
+          points: [],
+        },
+      },
+      source,
+      media,
+      layerContext!.content,
+      [],
+      ui
+    );
     for (const time of [1.1, 2.1, 2.3, 2.7]) {
       const { layers } = projection.frameAt(time);
       expect(layers).toHaveLength(2);
       for (const layer of layers) {
-        const { clicks } = await sequenceCursorOverlays(layer, time, layerContext!, signal, events);
+        const { clicks, keys } = await sequenceCursorOverlays(
+          layer,
+          time,
+          layerContext!,
+          signal,
+          events
+        );
+        expect(keys.map((cue) => cue.label)).toEqual(
+          layer.source.id === 'A' && time === 1.1 ? ['K'] : []
+        );
+        if (layer.trackId === 'screen') {
+          const fragment = held.projection
+            .frameAt(time)
+            .layers.find((l) => l.trackId === 'screen')!;
+          const result = await sequenceCursorOverlays(
+            fragment,
+            time,
+            held.layerContext!,
+            signal,
+            events
+          );
+          expect(result.keys).toEqual(keys);
+          expect(result.clicks).toEqual(clicks);
+        }
+        const muted = await sequenceCursorOverlays(
+          { ...layer, hiddenLanes: ['keyboard', 'mouse'] },
+          time,
+          layerContext!,
+          signal,
+          events
+        );
+        expect(muted.keys).toEqual([]);
+        expect(muted.clicks).toEqual([]);
         expect(clicks.map((c) => c.anchor)).toEqual(
           enabled && layer.source.id === 'A' && time >= 2 && time < 2.6 ? [2] : []
         );

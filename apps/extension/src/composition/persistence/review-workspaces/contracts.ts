@@ -29,6 +29,7 @@ export type VideoWorkspaceDiagnostic = {
     | 'workspace-identity'
     | 'draft';
   reason: 'invalid' | 'duplicate-operation' | ReviewHistoryError['reason'];
+  differences?: string[];
   operationIndex?: number | undefined;
   target?: ReviewOperation['target'] | undefined;
   cursor?: number | undefined;

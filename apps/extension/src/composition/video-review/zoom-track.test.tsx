@@ -1032,8 +1032,12 @@ it('ignores secondary pointers during a Focus keyframe drag and discards on owne
   const k1 = block.querySelector<HTMLElement>('[data-focus-key="k1"]')!;
   const k2 = block.querySelector<HTMLElement>('[data-focus-key="k2"]')!;
 
+  expect(k1.style.cursor).toBe('grab');
+  expect(k2.style.cursor).toBe('pointer');
   await dispatchPointer(k1, 'pointerdown', 200, 1);
+  expect(k1.style.cursor).toBe('grab');
   await dispatchPointer(block, 'pointermove', 300, 1);
+  expect(k1.style.cursor).toBe('grabbing');
   expect(Number.parseFloat(k1.style.left)).toBeCloseTo(30);
 
   await dispatchPointer(k2, 'pointerdown', 800, 2);
@@ -1051,6 +1055,7 @@ it('ignores secondary pointers during a Focus keyframe drag and discards on owne
   await dispatchPointer(k1, 'pointerdown', 200, 3);
   await dispatchPointer(block, 'pointermove', 350, 3);
   await dispatchPointer(block, 'pointercancel', 350, 3);
+  expect(k1.style.cursor).toBe('grab');
   await dispatchPointer(block, 'pointerup', 350, 3);
   expect(onMoveKey).toHaveBeenCalledTimes(1);
   expect(Number.parseFloat(k1.style.left)).toBeCloseTo(20);

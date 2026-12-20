@@ -1,4 +1,4 @@
-import { VideoOwnerContext, useVideoHeaderDrag } from './sequence-rows';
+import { VideoOutputBlockedContext, VideoOwnerContext, useVideoHeaderDrag } from './sequence-rows';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import { createPortal } from 'react-dom';
 import { useReviewTrackHeader } from './timeline-panes';
@@ -15,12 +15,17 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import type { QuickEditTrack, QuickEditUiState } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditTrack,
+  QuickEditUiState,
+  ReviewTimelineTrack,
+} from '../../features/video/review/advanced/types';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import {
   ChevronsDownUp,
   ChevronsUpDown,
   GripVertical,
+  EyeOff,
   ListMinus,
   ListPlus,
   LockKeyhole,
@@ -53,7 +58,7 @@ type ReviewTrackControlsState = {
   focusItemTrack?(track: QuickEditTrack): void;
   busy: boolean;
   unavailable: Partial<Record<QuickEditTrack, boolean>>;
-  setLocked?(track: QuickEditTrack, locked: boolean): void;
+  setLocked?(track: ReviewTimelineTrack, locked: boolean): void;
   setEnabled(track: Exclude<QuickEditTrack, 'source'>, enabled: boolean): void;
   order?: ReturnType<typeof useReviewTrackOrder>;
 };
@@ -79,11 +84,12 @@ type LaneControls = Pick<
 /** A mounted timeline publishes lane flags separately from its latest command receivers. */
 function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
   let current = initial;
-  const snapshots = new Map<QuickEditTrack, LaneControls | null>();
-  const listeners = new Map<QuickEditTrack, Set<() => void>>();
+  const snapshots = new Map<ReviewTimelineTrack, LaneControls | null>();
+  const listeners = new Map<ReviewTimelineTrack, Set<() => void>>();
   const selectTrack = (track: QuickEditTrack) => current?.selectTrack?.(track);
   const focusItemTrack = (track: QuickEditTrack) => current?.focusItemTrack?.(track);
-  const setLocked = (track: QuickEditTrack, locked: boolean) => current?.setLocked?.(track, locked);
+  const setLocked = (track: ReviewTimelineTrack, locked: boolean) =>
+    current?.setLocked?.(track, locked);
   const setEnabled: ReviewTrackControlsState['setEnabled'] = (track, enabled) =>
     current?.setEnabled(track, enabled);
   const order: NonNullable<LaneControls['order']> = {
@@ -95,10 +101,11 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
       onKeyDown: (event) => current?.order?.interaction(track).onKeyDown(event),
     }),
   };
-  const describe = (track: QuickEditTrack): LaneControls | null =>
-    current
+  const describe = (key: ReviewTimelineTrack): LaneControls | null => {
+    const track = key === 'style' || key === 'composition' ? 'source' : key;
+    return current
       ? {
-          locked: track !== 'actions' && current.ui.lockedTracks?.[track] === true,
+          locked: track !== 'actions' && current.ui.lockedTracks?.[key] === true,
           ...(current.setLocked ? { setLocked } : {}),
           enabled: reviewTrackEnabled(current.ui, track),
           unavailable: !!current.unavailable[track],
@@ -108,22 +115,23 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
           busy: current.busy,
           splitMusic: track === 'music' && !!current.order?.splitMusic,
           compactWidth: track === 'music' && !!current.order?.compactWidth,
-          hidden: current.order?.isHidden(track) ?? false,
-          pinned: current.order?.pinned.has(track) ?? false,
+          hidden: current.order?.isHidden(key) ?? false,
+          pinned: current.order?.pinned.has(key) ?? false,
           setEnabled,
           ...(current.selectTrack ? { selectTrack } : {}),
           ...(current.focusItemTrack ? { focusItemTrack } : {}),
           ...(current.order ? { order } : {}),
         }
       : null;
+  };
   return {
-    read(track: QuickEditTrack) {
+    read(track: ReviewTimelineTrack) {
       if (snapshots.has(track)) return snapshots.get(track) ?? null;
       const snapshot = describe(track);
       snapshots.set(track, snapshot);
       return snapshot;
     },
-    subscribe(track: QuickEditTrack, listener: () => void) {
+    subscribe(track: ReviewTimelineTrack, listener: () => void) {
       let lane = listeners.get(track);
       if (!lane) {
         lane = new Set();
@@ -136,7 +144,7 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
     },
     update(value: ReviewTrackControlsState | null) {
       current = value;
-      const changed: QuickEditTrack[] = [];
+      const changed: ReviewTimelineTrack[] = [];
       const fields = [
         'locked',
         'setLocked',
@@ -188,7 +196,7 @@ export function ReviewTrackControlsProvider({
   return <TrackControlsContext.Provider value={store}>{children}</TrackControlsContext.Provider>;
 }
 
-function useTrackControls(track: QuickEditTrack | undefined) {
+function useTrackControls(track: ReviewTimelineTrack | undefined) {
   const store = useContext(TrackControlsContext);
   const subscribe = useCallback(
     (listener: () => void) => (store && track ? store.subscribe(track, listener) : () => {}),
@@ -216,16 +224,26 @@ type TrackVisibilityProps = {
 export function ReviewTrackVisibilityButton({ track, onToggle, ...props }: TrackVisibilityProps) {
   const controls = useTrackControls(track);
   const unavailable = controls && (!controls.enabled || controls.unavailable);
-  const receiver = useRef(onToggle);
+  const output = useContext(VideoOwnerContext)?.output;
+  const blocked = useContext(VideoOutputBlockedContext);
+  const action = props.enabled && output ? output.toggle : onToggle;
+  const receiver = useRef(action);
   useLayoutEffect(() => {
-    receiver.current = onToggle;
-  }, [onToggle]);
+    receiver.current = action;
+  }, [action]);
   const toggle = useCallback(() => receiver.current(), []);
   return (
     <ReviewTrackVisibilityPresentation
       {...props}
       track={track}
-      disabled={props.disabled || !!unavailable}
+      enabled={props.enabled && !output?.hidden}
+      icon={output?.hidden ? EyeOff : props.icon}
+      disabled={
+        props.disabled ||
+        !!unavailable ||
+        !!output?.disabled ||
+        !!(output && (blocked || controls?.locked))
+      }
       onToggle={toggle}
     />
   );
@@ -280,6 +298,7 @@ type TrackRowProps = {
   leading?: ReactNode;
   label: string;
   videoTrack?: { selected: boolean; select(): void } | undefined;
+  styleToggle?: { enabled: boolean; disabled: boolean; toggle(): void } | undefined;
   track?: QuickEditTrack | 'composition';
   placeholder?: boolean;
   ruler?: boolean;
@@ -294,19 +313,17 @@ type TrackRowProps = {
 
 /** Shared row geometry keeps track controls outside the time-coordinate surface. */
 export function ReviewTrackRow(props: TrackRowProps) {
-  // Composition opens the source inspector but scrolls after all video groups.
   const composition = props.track === 'composition';
   const track = props.track === 'composition' ? 'source' : props.track;
   const scope = useContext(VideoOwnerContext);
-  const shared = useTrackControls(track);
+  const key = scope?.detail === 'style' ? 'style' : props.track;
+  const shared = useTrackControls(key);
   const controls = useMemo(
     () =>
       shared && props.videoTrack
         ? {
             ...shared,
-            pinned: !composition && shared.pinned,
-            configuring: scope || composition ? false : shared.configuring,
-            locked: !composition && shared.locked,
+            configuring: key !== 'source' && shared.configuring,
             selectedTrack: props.videoTrack.selected ? shared.selectedTrack : null,
             selectTrack: props.videoTrack.select,
           }
@@ -324,12 +341,12 @@ export function ReviewTrackRow(props: TrackRowProps) {
               },
             }
           : shared,
-    [shared, props.videoTrack, scope, composition]
+    [shared, props.videoTrack, scope, key]
   );
   const unavailable = !!(track && controls?.unavailable);
   const enabled = !!(track && controls?.enabled) && !unavailable && !props.placeholder;
   const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
-  const muted = !!props.muted || !!(track && controls && !enabled);
+  const muted = !!props.muted || !!scope?.output?.hidden || !!(track && controls && !enabled);
   const visible =
     !(props.placeholder && !controls?.configuring) &&
     !(track && controls && !controls.configuring && (unavailable || !controls.enabled));
@@ -340,6 +357,7 @@ export function ReviewTrackRow(props: TrackRowProps) {
       row={{
         track: props.track,
         leading: props.leading,
+        styleToggle: props.styleToggle,
         label: props.label,
         icon: props.icon,
         controls: props.controls,
@@ -359,7 +377,9 @@ export function ReviewTrackRow(props: TrackRowProps) {
       data-review-detail={scope?.detail}
       data-review-track={props.track}
       data-review-track-pinned={
-        controls?.pinned && (!scope || (scope.single && !scope.detail)) ? '' : undefined
+        controls?.pinned && (!scope || scope.detail === 'style' || (scope.single && !scope.detail))
+          ? ''
+          : undefined
       }
       data-review-track-selected={!!track && controls?.selectedTrack === track ? 'true' : 'false'}
       data-review-track-muted={muted ? 'true' : 'false'}
@@ -367,7 +387,7 @@ export function ReviewTrackRow(props: TrackRowProps) {
         placement.header
           ? 'grid grid-cols-1'
           : 'grid grid-cols-[var(--review-track-gutter,192px)_minmax(0,1fr)]',
-        track && track !== 'source' ? 'mt-1' : '',
+        track ? 'mt-1' : '',
       ].join(' ')}
     >
       {placement.header ? createPortal(header, placement.header) : header}
@@ -423,6 +443,7 @@ function ReviewTrackHeader({
 }: {
   row: {
     leading?: ReactNode;
+    styleToggle: TrackRowProps['styleToggle'];
     track: TrackRowProps['track'];
     muted: TrackRowProps['muted'];
     label: TrackRowProps['label'];
@@ -439,9 +460,10 @@ function ReviewTrackHeader({
   const owner = useContext(VideoOwnerContext);
   return (
     <div
+      data-review-header-ruler={props.ruler ? '' : undefined}
       data-review-header-owner={owner?.id}
       data-review-header-detail={owner?.detail}
-      data-review-header-track={props.track}
+      data-review-header-track={owner?.detail === 'style' ? 'style' : props.track}
       data-review-header-hidden={controls?.hidden ? '' : undefined}
       data-review-header-selected={!!track && controls?.selectedTrack === track ? 'true' : 'false'}
       data-review-header-muted={props.muted ? 'true' : 'false'}
@@ -457,6 +479,8 @@ function ReviewTrackHeader({
           {props.leading}
           <ReviewTrackHeaderIdentity
             track={track}
+            styleToggle={props.styleToggle}
+            controlTrack={owner?.detail === 'style' ? 'style' : props.track}
             label={props.label}
             icon={props.icon}
             muted={props.muted}
@@ -503,6 +527,8 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
   ...props
 }: {
   track: QuickEditTrack | undefined;
+  controlTrack: ReviewTimelineTrack | undefined;
+  styleToggle: TrackRowProps['styleToggle'];
   label: TrackRowProps['label'];
   icon: TrackRowProps['icon'];
   muted: TrackRowProps['muted'];
@@ -512,7 +538,10 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
 }) {
   useAppLocale();
   const track = props.track;
+  const controlTrack = props.controlTrack ?? track;
   const sort = useVideoHeaderDrag();
+  const style = props.styleToggle;
+  const checked = style?.enabled ?? enabled;
   const Icon = props.icon;
   const icon = Icon ? <Icon className="shrink-0" size={14} aria-hidden="true" /> : null;
   const VisibilityIcon = controls?.hidden ? ListPlus : ListMinus;
@@ -520,34 +549,46 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
   const PinIcon = controls?.pinned ? Pin : PinOff;
   return (
     <>
-      {track && controls?.configuring && controls.order ? (
+      {controlTrack && controls?.configuring && controls.order ? (
         <ReviewButton
           label={`${translate('gallery.videoReview.trackReorder')}: ${props.label}`}
           disabled={controls.busy}
           className={`${reviewCompactTrackButtonClassName} review-track-reorder !h-6 !min-h-6 !w-5 !px-0`}
-          {...controls.order.interaction(track)}
+          {...controls.order.interaction(controlTrack)}
         >
           <GripVertical size={12} aria-hidden />
         </ReviewButton>
       ) : null}
-      {track === 'source' && controls?.configuring ? (
+      {track === 'source' && !style && controls?.configuring ? (
         <span aria-hidden className="w-7 shrink-0" />
       ) : null}
-      {track && track !== 'source' && controls?.configuring ? (
+      {track && (track !== 'source' || style) && controls?.configuring ? (
         <ProductGlassSwitch
           className="sniptale-compact-switch review-track-switch shrink-0"
           role="switch"
-          aria-checked={enabled}
-          on={enabled}
-          disabled={unavailable || controls.busy}
+          aria-checked={checked}
+          on={checked}
+          disabled={unavailable || controls.busy || !!style?.disabled}
           aria-label={`${translate('gallery.videoReview.trackEnabled')}: ${props.label}`}
-          data-review-hint={trackStatusHint(track, unavailable, enabled)}
-          onClick={() => {
-            controls.setEnabled(track, !enabled);
-          }}
+          data-review-hint={
+            style
+              ? translate(
+                  checked
+                    ? 'gallery.videoReview.sequenceStyleHide'
+                    : 'gallery.videoReview.sequenceStyleShow'
+                )
+              : trackStatusHint(track, unavailable, enabled)
+          }
+          onClick={
+            style
+              ? style.toggle
+              : track !== 'source'
+                ? () => controls.setEnabled(track, !enabled)
+                : undefined
+          }
         />
       ) : null}
-      {track && controls?.configuring && controls.order ? (
+      {controlTrack && controls?.configuring && controls.order ? (
         <ReviewButton
           label={
             translate(
@@ -562,13 +603,13 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           data-review-row-visibility=""
           aria-pressed={controls.hidden}
           className={reviewCompactTrackButtonClassName + ' !h-6 !min-h-6 !w-6 !px-1'}
-          onClick={() => controls.order?.setVisible(track, controls.hidden)}
+          onClick={() => controls.order?.setVisible(controlTrack, controls.hidden)}
         >
           <VisibilityIcon size={16} aria-hidden />
         </ReviewButton>
       ) : null}
-      {track &&
-      track !== 'actions' &&
+      {controlTrack &&
+      controlTrack !== 'actions' &&
       controls?.setLocked &&
       (controls.configuring || controls.locked) ? (
         <ReviewButton
@@ -583,12 +624,12 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           aria-pressed={controls.locked}
           data-review-track-locked={controls.locked}
           className={reviewCompactTrackButtonClassName}
-          onClick={() => controls.setLocked?.(track, !controls.locked)}
+          onClick={() => controls.setLocked?.(controlTrack, !controls.locked)}
         >
           <LockIcon size={13} aria-hidden />
         </ReviewButton>
       ) : null}
-      {track && controls?.configuring && controls.order ? (
+      {controlTrack && controls?.configuring && controls.order ? (
         <ReviewButton
           label={`${translate('gallery.videoReview.trackPinned')}: ${props.label}`}
           title={undefined}
@@ -598,7 +639,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           aria-pressed={controls.pinned}
           disabled={controls.busy}
           className={`${reviewCompactTrackButtonClassName} review-track-pin !h-6 !min-h-6 !w-6 !px-1`}
-          onClick={() => controls.order?.togglePin(track)}
+          onClick={() => controls.order?.togglePin(controlTrack)}
         >
           <PinIcon size={12} aria-hidden />
         </ReviewButton>
@@ -611,7 +652,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           aria-pressed={controls.selectedTrack === track}
           disabled={(!enabled && !controls.selectable) || controls.busy}
           className="review-track-select flex min-w-0 flex-1 items-center gap-1 text-left"
-          title={props.label}
+          data-review-hint={props.label}
           onClick={() => controls.selectTrack?.(track)}
         >
           {icon}
@@ -622,12 +663,13 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           </span>
         </button>
       ) : Icon ? (
-        <Icon size={14} className="shrink-0" aria-hidden="true">
-          <title>{props.label}</title>
-        </Icon>
+        <Icon size={14} className="shrink-0" aria-hidden="true" />
       ) : null}
       {!controls?.selectTrack ? (
-        <span className="review-track-label-slot min-w-0 flex-1 text-[11px]" title={props.label}>
+        <span
+          className="review-track-label-slot min-w-0 flex-1 overflow-hidden text-[11px]"
+          data-review-hint={props.label}
+        >
           <span data-track-label className="inline-block whitespace-nowrap">
             {props.label}
           </span>

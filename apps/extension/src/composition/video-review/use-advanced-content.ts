@@ -13,7 +13,7 @@ import { replayReviewHistory, reviewDocumentBaseline } from '../../features/vide
 import type { VideoWorkspace } from '../persistence/review-workspaces/contracts';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
 import type { ReviewTextTypingTarget } from '../../features/video/review/text-types';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   QuickEditAdvancedContent,
   QuickEditAdvancedState,
@@ -284,6 +284,27 @@ type PendingContent = {
   action?: TypingAction;
   captures: Array<{ revision: number; capture: MutableContentCapture }>;
 };
+
+// Each group captures its destination at creation. Subsequent groups carry
+// the whole document, including edits that still belong to an earlier group.
+function pendingFocusOwners(saved: QuickEditAdvancedContent, groups: readonly PendingContent[]) {
+  const latest = groups.at(-1)?.value.zoom;
+  if (!latest || latest === saved.zoom) return;
+  const accepted = new Set(saved.zoom.regions.map((region) => region.id));
+  const created = new Set(
+    latest.regions.filter((region) => !accepted.has(region.id)).map((region) => region.id)
+  );
+  if (!created.size) return;
+  const owners = new Map<string, string>();
+  for (const group of groups) {
+    for (const region of group.value.zoom.regions) {
+      if (created.delete(region.id) && group.videoTrackId)
+        owners.set(region.id, group.videoTrackId);
+    }
+    if (!created.size) break;
+  }
+  return owners.size ? owners : undefined;
+}
 
 /** Rebases newer mutations of this group without consuming a later closed-group capture. */
 function pendingAfterAcknowledgement(
@@ -613,7 +634,13 @@ export function useReviewAdvancedContent(
     () => optimistic.current?.value ?? session.getSnapshot().document.advancedContent,
     [session]
   );
+  const groups = pending.current;
+  const focusOwners = useMemo(
+    () => pendingFocusOwners(documentContent, groups),
+    [documentContent, groups]
+  );
   return {
+    pendingFocusOwners: focusOwners,
     content: optimistic.current?.value ?? documentContent,
     readCurrent,
     saveFailed,

@@ -5,7 +5,6 @@ import {
   createCanvasComment,
   switchCanvasCommentAttachment,
   clampCanvasCommentTimes,
-  showOnVideoWindow,
   resolveOverlayComments,
 } from './comments';
 import {
@@ -210,10 +209,6 @@ it('projects live overlay tasks across cuts without changing their text or expor
       slices: [],
     });
   }
-  expect(showOnVideoWindow(document.annotations[0]!.anchor)).toEqual({});
-  expect(showOnVideoWindow({ kind: 'element', type: 'edit', id: 'cut' })).toEqual({});
-  expect(showOnVideoWindow({ kind: 'range', start: 0, end: 1 })).toEqual({ start: 0, end: 1 });
-  expect(showOnVideoWindow({ kind: 'point', time: 0 })).toEqual({ start: 0 });
   expect(resolveOverlayComments(document)[0]).toMatchObject({
     resolvedText: 'Shown',
     renderToVideo: true,

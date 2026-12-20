@@ -219,6 +219,32 @@ export function moveAnnotationLayer(
   return orderedLane(lane, orders);
 }
 
+/** Reuse only the visible owner's slots. A stale drag must never reorder a newer stack. */
+export function reorderGraphicLayers(
+  lane: ReviewAnnotationEffects,
+  before: readonly string[],
+  after: readonly string[]
+): ReviewAnnotationEffects {
+  const members = new Set(before);
+  if (
+    before.length !== after.length ||
+    members.size !== before.length ||
+    new Set(after).size !== before.length ||
+    after.some((id) => !members.has(id)) ||
+    after.every((id, index) => id === before[index])
+  )
+    return lane;
+  const stack = graphics(lane)
+    .filter((clip) => members.has(clip.id))
+    .sort((a, b) => b.order - a.order);
+  if (stack.length !== before.length || stack.some((item, index) => item.id !== before[index]))
+    return lane;
+  const plane = (item: (typeof stack)[number]) =>
+    'kind' in item ? 'viewport' : (item.attachment ?? 'viewport');
+  if (stack.some((item) => plane(item) !== plane(stack[0]!))) return lane;
+  return orderedLane(lane, new Map(after.map((id, index) => [id, stack[index]!.order])));
+}
+
 function orderedLane(
   lane: ReviewAnnotationEffects,
   orders: ReadonlyMap<string, number>

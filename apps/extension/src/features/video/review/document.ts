@@ -32,7 +32,7 @@ import {
 } from './webcam-anchors';
 import { sameReviewValue } from './history-value';
 import { applySequenceChange } from './montage/history';
-import { linkSequenceContent } from './montage/links';
+import { replaySequenceContent } from './montage/links';
 import { sequenceBindingsFit } from './montage/anchors';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import {
@@ -403,15 +403,23 @@ export const CANONICAL_REVIEW_EDIT_FLAGS = {
 export function applyReviewOperation(
   document: ReviewDocument,
   operation: ReviewOperation,
-  source: ReviewSource
+  source: ReviewSource,
+  legacyGaps?: 'none' | 'empty' | 'focus'
 ): ReviewDocument {
   let next = applyOperation(document, operation, source);
-  if (next.sequence && next.advancedContent !== document.advancedContent) {
+  // A targeted content edit already carries its accepted bindings in the sequence delta.
+  const targeted =
+    legacyGaps === undefined &&
+    operation.target === 'sequence' &&
+    operation.action === 'target' &&
+    operation.content;
+  if (!targeted && next.sequence && next.advancedContent !== document.advancedContent) {
     try {
-      const sequence = linkSequenceContent(
+      const sequence = replaySequenceContent(
         next.sequence,
         document.advancedContent,
-        next.advancedContent
+        next.advancedContent,
+        legacyGaps
       );
       if (sequence !== next.sequence) next = { ...next, sequence };
     } catch (error) {

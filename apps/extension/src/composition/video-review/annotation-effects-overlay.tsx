@@ -718,7 +718,9 @@ export function ReviewAnnotationOverlay({
             });
           }
         }
-        items.sort((a, b) => a.order - b.order);
+        const onScreen = (item: (typeof items)[number]) =>
+          item.kind === 'shape' || item.entry.attachment === 'viewport';
+        items.sort((a, b) => Number(onScreen(a)) - Number(onScreen(b)) || a.order - b.order);
         return items.map((item) => {
           if (item.kind === 'shape') {
             const { clip: shapeClip, at, frame } = item;

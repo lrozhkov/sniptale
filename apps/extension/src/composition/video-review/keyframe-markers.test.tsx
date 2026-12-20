@@ -119,10 +119,10 @@ describe('ReviewKeyframeMarkers', () => {
     expect(endBtn.dataset['focusBoundaryMark']).toBe('end');
     expect(secondaryBtn.dataset['keyframeSecondary']).toBe('true');
 
-    expect(startBtn.className.split(/\s+/)).toContain('cursor-pointer');
-    expect(secondaryBtn.className.split(/\s+/)).toContain('cursor-pointer');
-    expect(interiorBtn.className.split(/\s+/)).toContain('cursor-ew-resize');
-    expect(endBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(startBtn.style.cursor).toBe('pointer');
+    expect(secondaryBtn.style.cursor).toBe('pointer');
+    expect(interiorBtn.style.cursor).toBe('pointer');
+    expect(endBtn.style.cursor).toBe('pointer');
 
     // Only the end-edge marker splits to the symmetric bottom-[4px] rail on ultra-narrow pills.
     expect(endBtn.className.split(/\s+/)).toContain('@max-[12px]/keyframes:top-auto');
@@ -287,7 +287,7 @@ describe('ReviewKeyframeMarkers', () => {
     expect(buckets[2]!.target).toBeCloseTo(6, 5);
   });
 
-  it('respects explicit draggable admission separately from boundary and interior geometry', () => {
+  it('keeps both endpoints and locked interior keys selectable without starting a drag', () => {
     const onSelect = vi.fn();
     const parentPointerDown = vi.fn();
     const container = mount(
@@ -334,11 +334,11 @@ describe('ReviewKeyframeMarkers', () => {
 
     // Implicitly non-draggable boundary and explicitly non-draggable interior stop pointerdown.
     expect(boundaryDefaultBtn.dataset['focusBoundaryMark']).toBe('start');
-    expect(boundaryDefaultBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(boundaryDefaultBtn.style.cursor).toBe('pointer');
     expect(boundaryDefaultBtn.className.split(/\s+/)).toContain('z-30');
 
     expect(interiorLockedBtn.dataset['focusBoundaryMark']).toBeUndefined();
-    expect(interiorLockedBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(interiorLockedBtn.style.cursor).toBe('pointer');
     expect(interiorLockedBtn.className.split(/\s+/)).toContain('z-20');
 
     act(() => {
@@ -347,14 +347,16 @@ describe('ReviewKeyframeMarkers', () => {
     });
     expect(parentPointerDown).not.toHaveBeenCalled();
 
-    // Explicit draggable: true bubbles pointerdown and uses resize cursor while keeping boundary geometry.
+    // The endpoint remains fixed even when a caller supplies a move handler.
     expect(boundaryDraggableBtn.dataset['focusBoundaryMark']).toBe('end');
-    expect(boundaryDraggableBtn.className.split(/\s+/)).toContain('cursor-ew-resize');
+    expect(boundaryDraggableBtn.style.cursor).toBe('pointer');
     expect(boundaryDraggableBtn.className.split(/\s+/)).toContain('z-30');
 
     act(() => {
       boundaryDraggableBtn.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     });
-    expect(parentPointerDown).toHaveBeenCalledOnce();
+    expect(parentPointerDown).not.toHaveBeenCalled();
+    act(() => boundaryDraggableBtn.click());
+    expect(onSelect).toHaveBeenCalledWith('boundary-draggable');
   });
 });

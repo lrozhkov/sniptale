@@ -38,6 +38,7 @@ import type { ReviewSelectionSeekIntent } from './use-review-selection';
 export type ReviewAudioLane = 'voiceover' | 'music';
 
 type ReviewAudioArgs = {
+  extendTimeline?: boolean;
   sequenceAudio?: SequenceAudioControls | undefined;
   audio: QuickEditAudioState;
   audioTimeline?: readonly ReviewTimeSegment[] | undefined;
@@ -90,6 +91,7 @@ export function useReviewAudio(args: ReviewAudioArgs) {
     .flatMap((lane) => args.audio[lane].map((clip) => ({ lane, clip })))
     .find((item) => item.clip.id === selectedId);
   const { addClip, ...clipActions } = createReviewAudioClipActions({
+    extendTimeline: !!args.extendTimeline,
     audio: args.audio,
     audioTimeline: args.audioTimeline,
     setAudio: args.setAudio,
@@ -169,7 +171,13 @@ export function useReviewAudio(args: ReviewAudioArgs) {
 function createReviewAudioClipActions(
   args: Pick<
     ReviewAudioArgs,
-    'audio' | 'audioTimeline' | 'setAudio' | 'timelineDuration' | 'sourceDuration' | 'edits'
+    | 'audio'
+    | 'audioTimeline'
+    | 'setAudio'
+    | 'timelineDuration'
+    | 'sourceDuration'
+    | 'edits'
+    | 'extendTimeline'
   > & { assets: ReadonlyMap<string, ReviewAudioAsset>; onRemoved(id: string): void }
 ) {
   const patchLane = (
@@ -203,13 +211,26 @@ function createReviewAudioClipActions(
         return appendReviewAudioClip(audio, clip, lane, args);
       }),
     moveClip: (lane: ReviewAudioLane, id: string, timelineStart: number) =>
-      updateClip(lane, id, (clip) =>
-        moveQuickEditAudioClip(
-          clip,
-          timelineStart,
-          clipDuration(clip),
-          args.audioTimeline ?? args.audio.voiceoverSegments
-        )
+      patchLane(lane, (clips) =>
+        clips.map((clip) => {
+          if (clip.id !== id) return clip;
+          if (
+            args.extendTimeline &&
+            clip.binding === 'timeline' &&
+            !clip.sourceAnchor &&
+            !clip.freezePlacement &&
+            Number.isFinite(timelineStart)
+          )
+            return { ...clip, timelineStart: Math.max(0, timelineStart) };
+          const limit = clipDuration(clip);
+          const moved = moveQuickEditAudioClip(
+            clip,
+            timelineStart,
+            limit,
+            args.audioTimeline ?? args.audio.voiceoverSegments
+          );
+          return clampQuickEditAudioClip(moved, limit);
+        })
       ),
     trimClip: (
       lane: ReviewAudioLane,

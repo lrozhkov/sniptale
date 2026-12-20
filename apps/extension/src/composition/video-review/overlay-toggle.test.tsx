@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
+import { createCanvasComment } from '../../features/video/review/comments';
 import { VideoReview } from './index';
 import {
   createEditorFixture,
@@ -95,12 +96,28 @@ it.each([false, true])(
       anchor: { kind: 'point' as const, time: 1 },
     };
     const fixture = createEditorFixture(integration, {
-      history: [{ id: 'note-op', at: 1, target: 'annotation', before: null, after: annotation }],
+      history: [
+        { id: 'note-op', at: 1, target: 'annotation', before: null, after: annotation },
+        {
+          id: 'legacy-op',
+          at: 2,
+          target: 'canvasComment',
+          before: null,
+          after: {
+            ...createCanvasComment({ id: 'legacy', at: 0 }),
+            text: 'Old bubble',
+            renderToVideo: true,
+          },
+        },
+      ],
     });
     try {
       await act(async () =>
         fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
       );
+      expect(
+        fixture.host.querySelector('[data-ui="gallery.videoReview.commentOverlay"]')
+      ).toBeNull();
       if (advanced) {
         await fixture.click('advancedEditing');
         await fixture.click('comments');

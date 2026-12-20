@@ -58,6 +58,7 @@ type PresentationProps = {
     | { settings?: PreviewInput['scene']['watermark']; pending?: boolean | undefined }
     | undefined;
   webcam?: PreviewInput['webcam'];
+  sourceTime?: number;
   comments?: {
     items: readonly CanvasComment[];
     annotations: readonly ReviewAnnotation[];
@@ -253,7 +254,8 @@ export function useStagePresentation(
     ),
     focusAreaGesture,
     visible: true,
-    pausedSourceTime: props.comments?.time ?? props.video.current?.currentTime ?? 0,
+    pausedSourceTime:
+      props.sourceTime ?? props.comments?.time ?? props.video.current?.currentTime ?? 0,
     pausedResultTime: props.scene?.focus?.time ?? 0,
     sourceToResult: props.preview?.sourceToResult ?? ((time) => time),
     readPosition: props.preview?.readPosition,

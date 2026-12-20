@@ -47,6 +47,7 @@ import { editClipGroup, type RemoveClip, type MoveClip } from './clip-group';
 import type {
   ReviewSequence,
   SequenceBinding,
+  VideoOutputLane,
   SequenceClip,
   SequenceGain,
   SequenceHold,
@@ -107,7 +108,7 @@ type TrackCommand =
   | { kind: 'gain'; gain: SequenceGain }
   | { kind: 'remove-gain'; gainId: string }
   | { kind: 'track-audio'; audio: SequenceAudioSettings }
-  | { kind: 'visibility'; visible: boolean }
+  | { kind: 'visibility'; visible: boolean; lane?: VideoOutputLane }
   | { kind: 'style-visibility'; visible: boolean }
   | { kind: 'lock'; locked: boolean };
 
@@ -356,8 +357,14 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
       const { styleHidden: _hidden, ...shown } = track;
       return shown;
     }
-    case 'visibility':
-      return { ...track, visible: command.visible };
+    case 'visibility': {
+      if (!command.lane) return { ...track, visible: command.visible };
+      const { hiddenLanes, ...rest } = track;
+      const hidden = new Set(hiddenLanes);
+      if (command.visible) hidden.delete(command.lane);
+      else hidden.add(command.lane);
+      return hidden.size ? { ...rest, hiddenLanes: [...hidden] } : rest;
+    }
   }
 }
 

@@ -27,6 +27,8 @@ type ControlInputs = {
   soundRow?: ReactNode;
   selectedLane?: string | undefined;
   configuring?: boolean;
+  styleLocked?: boolean;
+  compositionLocked?: boolean;
   waveform?: { trackId: string; wave: SequenceWaveform | undefined } | undefined;
   display?: import('./track-projection').ReviewTrackProjection['display'];
   focus?: ReturnType<typeof useSequenceSelection> | undefined;

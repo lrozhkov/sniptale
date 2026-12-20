@@ -150,15 +150,6 @@ export function overlayPulsePhase(time: number, start: number | undefined): numb
   return (((elapsed % period) + period) % period) / period;
 }
 
-/** Maps an annotation anchor onto the overlay time window it should cover. */
-export function showOnVideoWindow(anchor: ReviewAnnotation['anchor']): {
-  start?: number;
-  end?: number;
-} {
-  if (anchor.kind === 'point') return { start: anchor.time };
-  return anchor.kind === 'range' ? { start: anchor.start, end: anchor.end } : {};
-}
-
 /**
  * Bounds and orders a resolved overlay time window against the original video:
  * each bound is clamped into [0, duration]. When both bounds arrive ordered

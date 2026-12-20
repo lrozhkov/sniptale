@@ -5,6 +5,7 @@ import { act, memo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
+import { ReviewCommentMarkers } from './timeline-comment-markers';
 import { ReviewSourceLane } from './timeline-selection';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
@@ -358,20 +359,9 @@ it('keeps compact range notes above source content without changing authored anc
   };
   const onComment = vi.fn();
   await act(async () =>
-    root.render(
-      <ReviewSourceLane
-        duration={10}
-        time={0}
-        selection={{ kind: 'point', time: 0 }}
-        annotations={[note]}
-        onSeek={vi.fn()}
-        onSelect={vi.fn()}
-        onComment={onComment}
-      />
-    )
+    root.render(<ReviewCommentMarkers duration={10} annotations={[note]} onComment={onComment} />)
   );
-  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
-  const marker = lane.querySelector<HTMLButtonElement>('button')!;
+  const marker = host.querySelector<HTMLButtonElement>('button')!;
   expect(Number.parseFloat(marker.style.top) + 16).toBeLessThanOrEqual(0);
   expect(marker.className).toContain('review-task-marker');
   expect(marker.dataset['markerKind']).toBe('range');

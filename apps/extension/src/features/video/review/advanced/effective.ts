@@ -67,7 +67,7 @@ interface QuickEditEffectiveFeatures {
   musicTrackVisible: boolean;
   webcamTrackVisible: boolean;
   annotationEffectsTrackVisible: boolean;
-  /** In-frame comments follow the advanced-mode overlay visibility control. */
+  /** Visibility of editing handles in advanced mode. */
   overlaysVisible: boolean;
   /** Advanced effects are suppressed while the editor is in basic mode. */
   actionsApplied: boolean;
@@ -988,11 +988,6 @@ export function resolveQuickEditExportPlan(args: {
   if (effective.annotationEffects) visual.push('annotation-effects');
   if (effective.zoomRegions.length > 0) visual.push('zoom');
   if (features.backgroundApplied) visual.push('background');
-  if (
-    features.overlaysVisible &&
-    args.document.canvasComments.some((comment) => comment.visible && comment.renderToVideo)
-  )
-    visual.push('comments');
   if (
     output &&
     (output.mix || (!output.native && (visual.length || audio.length))) &&

@@ -127,7 +127,6 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
   const onHover = vi.fn();
   const onDelete = vi.fn();
   const onToggleHeight = vi.fn();
-  const showOnVideo = vi.fn();
   const annotation = { id: 'a', text: 'Comment', anchor: { kind: 'point' as const, time: 2 } };
   try {
     act(() =>
@@ -135,7 +134,6 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
         <ReviewInspector
           filename="clip.webm"
           annotations={[annotation]}
-          onShowOnVideo={showOnVideo}
           selectedId={null}
           busy={false}
 
@@ -181,7 +179,6 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
         <ReviewInspector
           filename="clip.webm"
           annotations={[annotation]}
-          onShowOnVideo={showOnVideo}
           selectedId={annotation.id}
           fullHeight
           onToggleHeight={onToggleHeight}
@@ -199,11 +196,7 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
         </ReviewInspector>
       )
     );
-    const show = host.querySelector<HTMLButtonElement>(
-      '[aria-label="gallery.videoReview.showOnVideo"]'
-    )!;
-    act(() => show.click());
-    expect(showOnVideo).toHaveBeenCalledExactlyOnceWith(annotation);
+    expect(host.querySelector('[aria-label="gallery.videoReview.showOnVideo"]')).toBeNull();
     expect(onEdit).toHaveBeenCalledOnce();
     const headerActions = host.querySelectorAll<HTMLButtonElement>('header button');
     const height = host.querySelector<HTMLButtonElement>(
@@ -596,7 +589,8 @@ it.each(['scene', 'selected', 'history', 'export'] as const)(
       const close = host.querySelector<HTMLButtonElement>(
         'header [aria-label="common.actions.close"]'
       )!;
-      expect(host.querySelector('header .lucide-arrow-left')).not.toBeNull();
+      expect(host.querySelector('header .lucide-arrow-left')).toBeNull();
+      expect(host.querySelector('header .lucide-settings')).not.toBeNull();
       expect(close).toBeNull();
       expect(leave).not.toHaveBeenCalled();
     } finally {

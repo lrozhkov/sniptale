@@ -1,4 +1,5 @@
 import type { SequenceAudioControls } from './use-sequence-audio';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
 import { timelineAudioFits } from '../../features/video/review/voiceover-edits';
 import {
   resolveQuickEditEffectiveFeatures,
@@ -34,7 +35,6 @@ import type { ReviewPlaybackRange } from './playback-range';
 import type { useReviewComposer } from './use-session';
 import type { LoadedReview } from './use-session';
 import type { useReviewAdvanced } from './use-advanced';
-import { useCanvasComments } from './use-canvas-comments';
 import { prepareReviewExporter } from './use-export';
 import type { useReviewExport } from './use-export';
 import { useReviewAudio } from './use-review-audio';
@@ -148,19 +148,9 @@ export function useReviewEditorWiring(args: {
     busy: args.busy,
     exporterPhase: args.exporter.phase,
   });
-  const canvasComments = useCanvasComments({
-    commands: args.commands,
-    session: args.session,
-    time: args.time,
-    busy: args.busy,
-    exporterPhase: args.exporter.phase,
-    canStart: args.canStart,
-    run: args.run,
-    selectedId: args.activeSelection.kind === 'canvas-comment' ? args.activeSelection.id : null,
-    onSelectionChange: (id, context) =>
-      args.setActiveSelection(id ? { kind: 'canvas-comment', id } : { kind: 'none' }, context),
-  });
+  const montage = args.advanced.ui.mode === 'advanced' ? args.document.sequence : undefined;
   const audio = useReviewAudio({
+    extendTimeline: !!montage,
     sequenceAudio: args.sequenceAudio,
     audio: args.advanced.audio,
     audioTimeline: args.advanced.audioTimeline,
@@ -168,8 +158,8 @@ export function useReviewEditorWiring(args: {
       try {
         args.advancedState.setAudio((audio) => {
           const next = update(audio);
-          if (!timelineAudioFits(next, args.timelineDuration))
-            throw Error('audio-outside-timeline');
+          const duration = montage ? () => sequenceDuration(montage, next) : args.timelineDuration;
+          if (!timelineAudioFits(next, duration)) throw Error('audio-outside-timeline');
           return next;
         }, discrete);
       } catch (error) {
@@ -254,10 +244,6 @@ export function useReviewEditorWiring(args: {
     advanced: args.advanced,
     commit: (operation) => args.session.commit(operation),
     run: args.run,
-    deleteCanvas: (id) => {
-      const comment = args.document.canvasComments.find((item) => item.id === id);
-      if (comment) void canvasComments.onDelete(comment);
-    },
     deleteTelemetry: (marker) => {
       if (
         marker.ref.kind !== 'action' ||
@@ -308,7 +294,6 @@ export function useReviewEditorWiring(args: {
   });
   const flushStaged = async () => {
     await args.advancedState.flush();
-    await canvasComments.flushTexts();
   };
   const manualSave = () =>
     args.run(async () => {
@@ -324,11 +309,9 @@ export function useReviewEditorWiring(args: {
       await (args.advancedState.drainLocal
         ? args.advancedState.drainLocal()
         : args.advancedState.flush());
-      await canvasComments.flushTexts();
     },
     flushStaged,
-    reset: (sourceId) =>
-      resetReviewEditor(args, audio, canvasComments, cancelAnnotationTool, sourceId),
+    reset: (sourceId) => resetReviewEditor(args, audio, cancelAnnotationTool, sourceId),
   });
   useWiredReviewShortcuts(
     args,
@@ -344,7 +327,6 @@ export function useReviewEditorWiring(args: {
     annotationToolCancellation,
     text,
     audio,
-    canvasComments,
     comments,
     telemetry: args.telemetry ? args.actionsVisible : false,
     projected,
@@ -459,13 +441,11 @@ function useOriginalAudioToolLifecycle(
 async function resetReviewEditor(
   args: Parameters<typeof useReviewEditorWiring>[0],
   audio: ReturnType<typeof useReviewAudio>,
-  canvasComments: ReturnType<typeof useCanvasComments>,
   cancelAnnotationTool: () => void,
   sourceId?: string
 ) {
   (args.pause ?? (() => args.video.current?.pause()))();
   await args.advancedState.flush();
-  await canvasComments.flushTexts();
   if (sourceId === undefined) await args.session.reset();
   else await args.session.reset(sourceId);
   args.advancedState.reset();

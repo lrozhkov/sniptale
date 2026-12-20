@@ -96,7 +96,9 @@ export function ReviewRuler({
 const ReviewRulerTicks = memo(function ReviewRulerTicks({
   duration,
   width,
+  tail,
 }: {
+  tail?: number;
   duration: number;
   width: number;
 }) {
@@ -106,17 +108,20 @@ const ReviewRulerTicks = memo(function ReviewRulerTicks({
     [1, 2, 5, 10].map((value) => value * magnitude).find((value) => value >= required) ??
     magnitude * 10;
   const minor = major / 5;
-  const count = Math.min(2000, Math.floor(duration / minor));
+  const first = tail === undefined ? 0 : Math.ceil(duration / minor);
+  const end = tail === undefined ? duration : duration * (1 + tail / width);
+  const count = Math.min(2000, Math.floor(end / minor) - first);
   return (
     <>
-      {Array.from({ length: count + 1 }, (_, index) => {
+      {Array.from({ length: count + 1 }, (_, offset) => {
+        const index = first + offset;
         const time = index * minor;
         const labelled = index % 5 === 0;
         return (
           <div
             key={index}
             className="absolute bottom-0 border-l border-[var(--sniptale-color-border-soft)]"
-            style={{ left: `${(time / duration) * 100}%`, height: labelled ? 9 : 4 }}
+            style={{ left: `${(time / end) * 100}%`, height: labelled ? 9 : 4 }}
           >
             {labelled ? (
               <span
@@ -133,8 +138,39 @@ const ReviewRulerTicks = memo(function ReviewRulerTicks({
   );
 });
 
+// Continue the same tick grid into the non-playable area without changing the seek surface.
+function ReviewRulerTail({ duration, width }: { duration: number; width: number }) {
+  const node = useRef<HTMLDivElement>(null);
+  const [tail, setTail] = useState(0);
+  useLayoutEffect(() => {
+    const element = node.current;
+    if (!element) return;
+    const measure = () => setTail(element.getBoundingClientRect().width);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={node}
+      aria-hidden
+      className="pointer-events-none absolute left-full top-0 h-7 overflow-hidden opacity-60"
+      style={{ width: 'var(--review-tail)' }}
+    >
+      <div className="absolute inset-y-0 right-0" style={{ width: width + tail }}>
+        <ReviewRulerTicks width={width} duration={duration} tail={tail} />
+      </div>
+    </div>
+  );
+}
+
 /** Sticky ruler chrome shares the track coordinate system and keeps its marker above scrolled lanes. */
 export function ReviewRulerRow(props: {
+  extended?: boolean;
+  tasks?: ReactNode;
+  tasksBusy?: boolean;
+  taskRange?: ReviewPlaybackRange | null | undefined;
   time: number;
   duration: number;
   gutter: number;
@@ -155,6 +191,19 @@ export function ReviewRulerRow(props: {
           interaction={props.interaction}
           range={props.range}
         />
+        {props.extended && <ReviewRulerTail duration={props.duration} width={props.width} />}
+        {props.tasks ? (
+          <div data-review-task-rail="" inert={props.tasksBusy} className="relative isolate h-6">
+            <div className="absolute inset-x-0 top-full isolate">{props.tasks}</div>
+            <ReviewPlaybackRangeOverlay
+              taskRail
+              range={props.range ?? props.taskRange ?? null}
+              duration={props.duration}
+              gutter={0}
+              width={props.width}
+            />
+          </div>
+        ) : null}
       </ReviewTrackRow>
       <ReviewPlayhead
         ruler
@@ -501,6 +550,7 @@ export function ReviewToolbar(props: {
             !interval &&
             (join || point) &&
             sequence &&
+            (join || !sequence.compositionLocked) &&
             track &&
             !track.locked &&
             sequence.active &&
@@ -593,6 +643,7 @@ export function ReviewToolbar(props: {
           data-ui="gallery.videoReview.noteHistoryTools"
           className="flex shrink-0 items-center gap-0.5"
         >
+          {props.historyControls && <ReviewToolbarSeparator />}
           {props.historyControls}
         </div>
         <div data-toolbar-viewport className="flex min-w-0 items-center gap-0.5">

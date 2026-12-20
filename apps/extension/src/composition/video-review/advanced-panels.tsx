@@ -1,4 +1,4 @@
-import { videoItemOwner } from '../../features/video/review/montage/links';
+import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import {
@@ -78,17 +78,18 @@ function removeZoomRegion(args: ReviewAdvancedPanelsProps, regionId: string): vo
 export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
   const zoom = useReviewZoomPreview(input.zoom, 'inspector');
   const args = { ...input, zoom };
+  const pendingOwners = useContext(PendingFocusOwners);
   const sequence = useContext(SequenceControlsContext)?.sequence;
   if (args.advanced.ui.mode !== 'advanced') return null;
   const zoomRegion = args.zoom.selected(args.advanced.zoom);
   const trackId =
-    sequence && zoomRegion?.effect === '3d'
-      ? videoItemOwner(sequence, 'focus', zoomRegion.id)
+    sequence && zoomRegion
+      ? videoItemOwner(sequence, 'focus', zoomRegion.id, pendingOwners)
       : undefined;
   const regions =
     sequence && trackId
       ? args.advanced.zoom.regions.filter(
-          (item) => item.effect !== '3d' || videoItemOwner(sequence, 'focus', item.id) === trackId
+          (item) => videoItemOwner(sequence, 'focus', item.id, pendingOwners) === trackId
         )
       : args.advanced.zoom.regions;
   const layout =

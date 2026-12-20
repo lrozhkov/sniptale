@@ -5,7 +5,9 @@ import { applyReviewOperation, replayReviewHistory } from '../document';
 import type { ReviewDocument, ReviewOperation } from '../types';
 import { parseReviewDocumentBaseline, parseReviewOperation } from '../validation';
 import type { SequenceCommand } from './commands';
-import { planSequenceEdit } from './history';
+import { differenceOfSequence, planSequenceEdit } from './history';
+import { linkSequenceContent } from './links';
+import { createQuickEditZoomRegion } from '../advanced/zoom';
 import { createSequenceProjection } from './projection';
 import { collectSequenceReferences, remapSequenceReferences } from './references';
 import { sequenceFixture } from './test-support';
@@ -105,6 +107,44 @@ it('admits content only as a complete change against the resulting clock of an a
   expect(() =>
     applyReviewOperation(baseline, parse({ before, after: contentAt(17) })!, source)
   ).toThrow('Text placement');
+});
+
+it('replays legacy focus moves and explicit gap placements with their own anchors', () => {
+  const track = initial.tracks[0]!;
+  const sequence = {
+    ...initial,
+    tracks: [{ ...track, clips: [{ ...track.clips[0]!, start: 2 }] }],
+  };
+  const focusAt = (at: number) => ({
+    ...baseline.advancedContent,
+    zoom: {
+      enabled: true,
+      regions: [createQuickEditZoomRegion({ id: 'eye', at, duration: 3 })],
+    },
+  });
+  const before = focusAt(4);
+  const after = focusAt(1);
+  const bound = linkSequenceContent(sequence, baseline.advancedContent, before, trackId);
+  const saved = { ...baseline, sequence: bound, advancedContent: before };
+  const legacy = { id: 'move', at: 1, target: 'advancedContent' as const, before, after };
+  const restored = replayReviewHistory([legacy], 1, source, saved);
+  expect(restored.sequence?.tracks[0]?.clips[0]?.bindings?.[0]?.time).toBe('material');
+
+  const placed = linkSequenceContent(bound, before, after, trackId);
+  const move = parseReviewOperation(
+    serialized({
+      id: 'move',
+      at: 1,
+      target: 'sequence',
+      action: 'target',
+      change: differenceOfSequence(bound, placed),
+      content: { before, after },
+    }),
+    source.duration
+  )!;
+  expect(placed.tracks[0]?.bindings?.[0]?.time).toBe('project');
+  expect(replayReviewHistory([move], 1, source, saved).sequence).toEqual(placed);
+  expect(replayReviewHistory([move], 0, source, saved)).toEqual(saved);
 });
 
 it('replays a local graphic binding on the right half and refuses missing targets on either side', () => {

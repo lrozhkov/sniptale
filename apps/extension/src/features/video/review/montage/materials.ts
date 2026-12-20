@@ -211,6 +211,7 @@ export function requiresLayerComposition(sequence: ReviewSequence) {
     sequence.sources.length > 1 ||
     !track.visible ||
     track.hidden.length ||
+    track.hiddenLanes?.length ||
     track.joins.length ||
     track.styles.length ||
     track.positions.length ||

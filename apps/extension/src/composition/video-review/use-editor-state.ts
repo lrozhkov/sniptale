@@ -2,7 +2,7 @@ import {
   pendingVisualSequence,
   projectSequenceVisuals,
 } from '../../features/video/review/montage/materials';
-import { canvasClicks, canvasCursorMotions } from '../../features/video/review/montage/events';
+import { canvasEvents, canvasCursorMotions } from '../../features/video/review/montage/events';
 import { useSequenceExecution } from './use-sequence';
 import { useSequenceEvents } from './use-sequence-events';
 import { useReviewRemovalSource } from './review-removal';
@@ -230,7 +230,7 @@ export function useReviewEditorState(
   const clickCues = useMemo(
     () =>
       scheduleReviewClicks(
-        canvasClicks(core.eventSequence, wiring.projected.markers),
+        canvasEvents(core.eventSequence, wiring.projected.markers),
         mouseApplied ? (advanced.clickAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
@@ -245,11 +245,17 @@ export function useReviewEditorState(
   const keyCues = useMemo(
     () =>
       scheduleReviewKeys(
-        wiring.projected.markers,
+        canvasEvents(core.eventSequence, wiring.projected.markers),
         keyboardApplied ? (advanced.keyAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
-    [wiring.projected.markers, keyboardApplied, advanced.keyAnimations, core.timeline.timeMap]
+    [
+      core.eventSequence,
+      wiring.projected.markers,
+      keyboardApplied,
+      advanced.keyAnimations,
+      core.timeline.timeMap,
+    ]
   );
   const state = assembleReviewEditorState(core, wiring);
   const effectiveEdits = useMemo(
@@ -280,6 +286,8 @@ export function useReviewEditorState(
     projection: cursorProjection,
   });
   const cursorMotion = useReviewCursorMotions({
+    sequence: state.snapshot.document.sequence,
+    videoTrackId: core.sequenceSelection.trackId,
     commands: core.commands,
     advanced: { ...state.advanced, ...(cursorMotions ? { cursorMotions } : {}) },
     time: cursorInsertion.time,
@@ -1435,7 +1443,7 @@ function assembleReviewEditorState(
     time,
     cuts,
   } = core;
-  const { audio, text, canvasComments, comments, telemetry, projected } = wiring;
+  const { audio, text, comments, telemetry, projected } = wiring;
   const heldAudio = reviewHeldAudioSelectionPlacement(core.activeSelection, core.advanced);
   const audible = reviewIndependentAudioSelectionRange(core.activeSelection, core.advanced);
   return {
@@ -1460,7 +1468,6 @@ function assembleReviewEditorState(
     annotationToolCancellation: wiring.annotationToolCancellation,
     audio,
     text,
-    canvasComments,
     telemetry,
     ...reviewAdvancedControls(
       advancedState,

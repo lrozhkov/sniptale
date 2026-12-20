@@ -10,7 +10,7 @@ import {
 } from '../../features/video/review/advanced/track-controls';
 import type {
   QuickEditAdvancedState,
-  QuickEditTrack,
+  ReviewTimelineTrack,
 } from '../../features/video/review/advanced/types';
 import { reviewSessionPersistence } from './session-durable-access';
 import { createReviewAutosaveCaptures } from './session-autosave-captures';
@@ -73,7 +73,10 @@ import {
 } from './local-session';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import { clipDuplicate } from '../../features/video/review/montage/occurrences';
-import { linkSequenceContent } from '../../features/video/review/montage/links';
+import {
+  linkSequenceContent,
+  replaySequenceContent,
+} from '../../features/video/review/montage/links';
 import {
   differenceOfSequence,
   planSequenceEdit,
@@ -533,14 +536,14 @@ class VideoReviewSession {
     videoTrackId?: string
   ): ReviewOperation | null {
     const { sequence, advancedContent: before } = this.state.document;
-    if (sequence && videoTrackId) {
+    if (sequence) {
       // Capture the ownership change with the content. Replay needs no editor focus.
       const linked = linkSequenceContent(sequence, before, content, videoTrackId);
       // A normal content operation already reconstructs the default anchor.
       // Only a different binding needs a combined operation in history.
       if (
         linked !== sequence &&
-        !sameReviewWorkspaceValue(linked, linkSequenceContent(sequence, before, content))
+        !sameReviewWorkspaceValue(linked, replaySequenceContent(sequence, before, content))
       )
         return {
           id: crypto.randomUUID(),
@@ -1346,6 +1349,30 @@ class VideoReviewSession {
     const after =
       getAdmittedVideoWorkspaceDocument(candidate.workspace) ?? projectReviewWorkspace(candidate);
     const before = this.state.document;
+    if (ui.lockedTracks.style) {
+      const styles = (doc: typeof before) =>
+        doc.sequence?.tracks
+          .filter((track) => track.styles.length || track.styleHidden)
+          .map(({ id, styles, styleHidden }) => ({ id, styles, styleHidden }))
+          .sort((a, b) => a.id.localeCompare(b.id));
+      if (
+        !sameReviewWorkspaceValue(styles(before), styles(after)) ||
+        !sameReviewWorkspaceValue(
+          before.advancedContent.sourceStyles,
+          after.advancedContent.sourceStyles
+        )
+      )
+        throw new ReviewTrackLocked('style');
+    }
+    if (ui.lockedTracks.composition) {
+      const placement = (doc: typeof before) =>
+        doc.sequence?.tracks.map(({ id, position, positions }) => ({ id, position, positions }));
+      if (
+        !sameReviewWorkspaceValue(before.sequence?.composition, after.sequence?.composition) ||
+        !sameReviewWorkspaceValue(placement(before), placement(after))
+      )
+        throw new ReviewTrackLocked('composition');
+    }
     if (
       ui.lockedTracks.source &&
       (!sameReviewWorkspaceValue(before.edits, after.edits) ||
@@ -1786,7 +1813,7 @@ class VideoReviewSession {
 
   /** Callers drain accepted field captures before enqueueing a lane control transition. */
   private setTrackControl(
-    track: QuickEditTrack | 'audio',
+    track: ReviewTimelineTrack | 'audio',
     control: { enabled: boolean } | { locked: boolean } | { outputVisible: boolean }
   ) {
     return this.setTrackControls([[track, 'enabled' in control ? control.enabled : control]]);
@@ -1794,7 +1821,7 @@ class VideoReviewSession {
 
   private setTrackControls(
     changes: readonly (readonly [
-      QuickEditTrack | 'audio',
+      ReviewTimelineTrack | 'audio',
       boolean | { locked: boolean } | { outputVisible: boolean },
     ])[],
     available?: () => boolean
@@ -1815,11 +1842,13 @@ class VideoReviewSession {
       const initialAdvanced = advanced;
       for (const [track, control] of changes) {
         if (typeof control === 'boolean') {
+          if (track === 'style' || track === 'composition') throw Error('invalid-track');
           if (track !== 'source') advanced = withReviewTrackEnabled(advanced, track, control);
           continue;
         }
         if ('outputVisible' in control) {
-          if (track === 'audio') throw Error('invalid-track');
+          if (track === 'audio' || track === 'style' || track === 'composition')
+            throw Error('invalid-track');
           advanced = withReviewTrackOutputVisible(advanced, track, control.outputVisible);
           continue;
         }

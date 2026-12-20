@@ -105,6 +105,7 @@ export function duplicatePositionAction(
   if (
     !track ||
     controls.blocked ||
+    controls.compositionLocked ||
     controls.positionLanding ||
     controls.sequence.tracks.some((entry) => entry.locked)
   )
@@ -144,7 +145,8 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
     key?: { id: string; time: number },
     positionTimes?: ReadonlyMap<string, number>
   ) {
-    if (controls.blocked || track.locked || controls.positionLanding) return false;
+    if (controls.blocked || controls.compositionLocked || track.locked || controls.positionLanding)
+      return false;
     try {
       validateComposition({ ...controls.sequence, composition: next }, controls.sequence);
     } catch {
@@ -266,7 +268,7 @@ export function ReviewSequencePositionLane({
         );
         controls.select({ trackId: track.id, positionId: pointAt(track, time)?.id ?? null }, time);
       }}
-      className="relative mt-1 flex cursor-pointer items-center rounded bg-[var(--sniptale-color-surface-hover)]"
+      className="relative flex cursor-pointer items-center rounded bg-[var(--sniptale-color-surface-hover)]"
       style={{ height: reviewTrackMetrics(compact).step }}
     >
       <div
@@ -279,6 +281,7 @@ export function ReviewSequencePositionLane({
             key={key.id}
             camera={camera}
             trackId={track.id}
+            locked={!!controls.compositionLocked || track.locked}
             cameraDuration={duration}
             display={display}
             selected={key.id === selected}
@@ -337,7 +340,13 @@ function AddPosition({ controls, track, blocked }: Target & { blocked: boolean }
       label={label}
       toolbarLabel={label}
       className={reviewIconButtonClassName}
-      disabled={blocked || track.locked || controls.blocked || controls.time >= controls.duration}
+      disabled={
+        blocked ||
+        track.locked ||
+        controls.blocked ||
+        controls.compositionLocked ||
+        controls.time >= controls.duration
+      }
       onClick={commands.add}
     >
       <DiamondPlus size={16} aria-hidden />

@@ -52,7 +52,8 @@ export function useSequenceValue<T>(value: T): T {
 /** Show a committed visual edit on its new interval while the history writer is pending. */
 export function useSequenceVisualPreview(
   pending: QuickEditAdvancedContent['zoom'] | undefined,
-  graphics?: QuickEditAdvancedContent['annotationEffects']
+  graphics?: QuickEditAdvancedContent['annotationEffects'],
+  focusOwners?: ReadonlyMap<string, string>
 ) {
   const execution = useSequenceExecution();
   const zoom = useSequenceValue(pending);
@@ -64,9 +65,43 @@ export function useSequenceVisualPreview(
       zoom: zoom ?? layer.content.zoom,
       ...(graphics ? { annotationEffects: graphics } : {}),
     });
-    const updated = zoom && !sameReviewValue(zoom, moved.zoom) ? { ...moved, zoom } : moved;
+    let updated = moved;
+    if (zoom && !sameReviewValue(zoom, moved.zoom)) {
+      // Until history commits the deletion, saved clip and track bindings still need
+      // their owners. Dormant regions resolve those bindings without drawing a frame.
+      const pendingIds = new Set(zoom.regions.map((region) => region.id));
+      const removed = moved.zoom.regions.filter((region) => !pendingIds.has(region.id));
+      updated = {
+        ...moved,
+        zoom: removed.length
+          ? {
+              ...zoom,
+              regions: [
+                ...zoom.regions,
+                ...removed.map((region) => ({ ...region, dormant: true })),
+              ],
+            }
+          : zoom,
+      };
+    }
     if (updated === layer.content) return execution;
-    const sequence = linkSequenceContent(execution.sequence, layer.content, moved);
+    let sequence = linkSequenceContent(execution.sequence, layer.content, moved);
+    if (zoom && focusOwners) {
+      // Only bind additions to their captured video. Keep the saved links of
+      // dormant deletions until their history operation has been accepted.
+      let content = moved;
+      for (const track of sequence.tracks) {
+        if (track.locked) continue;
+        const added = zoom.regions.filter((region) => focusOwners.get(region.id) === track.id);
+        if (!added.length) continue;
+        const next = {
+          ...content,
+          zoom: { ...zoom, regions: [...content.zoom.regions, ...added] },
+        };
+        sequence = linkSequenceContent(sequence, content, next, track.id);
+        content = next;
+      }
+    }
     return {
       ...prepareSequenceExecution(
         sequence,
@@ -78,7 +113,7 @@ export function useSequenceVisualPreview(
       ),
       live: true,
     };
-  }, [execution, zoom, graphics]);
+  }, [execution, zoom, graphics, focusOwners]);
 }
 
 /** Keep material leases out of React render. Abandoned renders never acquire media. */

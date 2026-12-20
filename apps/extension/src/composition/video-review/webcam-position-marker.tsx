@@ -1,3 +1,4 @@
+import { keyframeCursor } from './keyframe-markers';
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
@@ -39,6 +40,7 @@ export function ReviewWebcamPositionMarker(props: {
     'positions' | 'timeDomain'
   >;
   trackId?: string;
+  locked?: boolean;
   cameraDuration: number;
   selected: boolean;
   commands: {
@@ -168,7 +170,8 @@ export function ReviewWebcamPositionMarker(props: {
       type="button"
       data-ui="gallery.videoReview.webcamPosition"
       data-review-action-key={props.trackId ? undefined : `webcam-position:${position.id}`}
-      data-review-draggable="true"
+      data-review-draggable={props.locked ? undefined : 'true'}
+      data-keyframe-dragging={preview !== null ? '' : undefined}
       data-review-dragging={preview !== null ? 'true' : undefined}
       data-review-snap-start={displayTime}
       data-review-snap-end={displayTime}
@@ -177,7 +180,8 @@ export function ReviewWebcamPositionMarker(props: {
       data-review-hint={reviewTimelineHint(title, shownTime)}
       aria-pressed={selected}
       className={
-        'absolute inset-y-0 z-20 flex w-7 -translate-x-1/2 items-center justify-center rounded-sm border ' +
+        'review-keyframe-marker absolute inset-y-0 z-20 flex w-7 -translate-x-1/2 items-center justify-center ' +
+        'rounded-sm border ' +
         'outline-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-accent)] ' +
         'hover:bg-[var(--sniptale-color-surface-hover)] ' +
         (selected
@@ -185,6 +189,7 @@ export function ReviewWebcamPositionMarker(props: {
           : 'border-transparent text-[var(--sniptale-color-text-secondary)]')
       }
       style={{
+        cursor: keyframeCursor(selected, !props.locked, preview !== null),
         left: `${(shownTime / duration) * 100}%`,
         touchAction: 'none',
       }}
@@ -193,6 +198,10 @@ export function ReviewWebcamPositionMarker(props: {
         if (event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.focus({ preventScroll: true });
+        if (props.locked) {
+          admit(() => commands.select({ kind: 'webcam-position', id: position.id }));
+          return;
+        }
         const x = event.clientX;
         const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
         const secondsPerPixel = duration / Math.max(1, width);
@@ -295,6 +304,7 @@ export function ReviewWebcamPositionMarker(props: {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
         event.stopPropagation();
+        if (props.locked) return;
         const step = event.shiftKey ? 1 : 0.1;
         admit(() =>
           commands.movePosition(

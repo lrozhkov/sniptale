@@ -7,7 +7,8 @@ const SECTIONS = '[data-ui="gallery.videoReview.inspectorSections"]';
 const EXPORT = '[data-ui="gallery.videoReview.exportSection"]';
 const EXPORT_SETTINGS = '[data-ui="gallery.videoReview.exportSettings"]';
 const SCROLL = '.review-inspector-scroll';
-const TRACK = '[data-ui="gallery.videoReview.trackWorkspace"]';
+const TRACK =
+  ':is([data-ui="gallery.videoReview.trackWorkspace"], [data-ui="gallery.videoReview.projectWorkspace"])';
 
 function hasMultipleVisibleColumns(columns: Element) {
   return [...columns.children].filter((child) => !child.hasAttribute('hidden')).length > 1;
@@ -50,7 +51,8 @@ export function reviewInspectorFormWidthTargets(inspector: HTMLElement): Set<Ele
     targets.add(child);
   for (const scroll of inspector.querySelectorAll(SCROLL)) {
     for (const child of scroll.children) {
-      if (child.matches(SECTIONS) || child.querySelector(SECTIONS)) continue;
+      if (child.matches(SECTIONS) || child.querySelector(SECTIONS) || child.querySelector(TRACK))
+        continue;
       if (
         child.matches(EXPORT) &&
         [...child.querySelectorAll(`${EXPORT_SETTINGS} > ${COLUMNS}`)].some(
@@ -77,6 +79,7 @@ const STRUCTURAL_UI = [
   'gallery.videoReview.exportSection',
   'gallery.videoReview.exportSettings',
   'gallery.videoReview.trackWorkspace',
+  'gallery.videoReview.projectWorkspace',
 ];
 
 function changesWidthTargets(record: MutationRecord) {

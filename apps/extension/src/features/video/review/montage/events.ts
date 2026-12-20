@@ -23,7 +23,7 @@ function localItems(sequence: ReviewSequence) {
   return ids;
 }
 
-export function canvasClicks(
+export function canvasEvents(
   sequence: ReviewSequence | undefined,
   markers: ReviewTelemetryMarker[]
 ) {

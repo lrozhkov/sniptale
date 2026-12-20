@@ -498,7 +498,7 @@ it('blocks visual changes without a video encoder and never stages bytes', async
   expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
 });
 
-it('routes stored in-frame comments into rendered exports', async () => {
+it('keeps legacy frame comments in history and out of rendered exports', async () => {
   const { args, deps, writer } = fixture();
   const advanced = args.snapshot.workspace.advanced;
   advanced.ui.mode = 'advanced';
@@ -537,14 +537,7 @@ it('routes stored in-frame comments into rendered exports', async () => {
   expect(deps.writeReviewFrames).toHaveBeenCalledWith(
     expect.objectContaining({
       fragmentOffset: 0,
-      comments: [
-        expect.objectContaining({
-          id: 'c',
-          annotationId: 'a1',
-          resolvedText: 'Look at this',
-          renderToVideo: true,
-        }),
-      ],
+      comments: [],
     })
   );
   expect(deps.writeReviewPackets).not.toHaveBeenCalled();

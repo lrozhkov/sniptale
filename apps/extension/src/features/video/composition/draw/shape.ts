@@ -91,27 +91,31 @@ function drawConnectorShapeCompositionLayer(
 ): void {
   const strokeWidth = Math.max(1, clip.style.strokeWidth);
   const centerY = y + height / 2;
-  const arrowSize = arrowHeadSize(strokeWidth);
-  const lineEndX =
-    clip.shapeType === 'ARROW' ? Math.max(x, x + width - arrowSize * 0.65) : x + width;
-
   context.beginPath();
-  context.lineCap = 'round';
-  context.lineWidth = strokeWidth;
-  context.strokeStyle = clip.style.strokeColor;
-  context.moveTo(x, centerY);
-  context.lineTo(lineEndX, centerY);
-  context.stroke();
-
   if (clip.shapeType !== 'ARROW') {
+    context.lineCap = 'round';
+    context.lineWidth = strokeWidth;
+    context.strokeStyle = clip.style.strokeColor;
+    context.moveTo(x, centerY);
+    context.lineTo(x + width, centerY);
+    context.stroke();
     return;
   }
 
-  context.beginPath();
+  // Both subpaths wind clockwise. A single nonzero fill applies alpha once, even
+  // where the round cap overlaps the head or the shaft shrinks to a dot.
+  const size = arrowHeadSize(strokeWidth);
+  const tip = x + width;
+  const end = Math.max(x, tip - size * 0.65);
+  const radius = strokeWidth / 2;
   context.fillStyle = clip.style.strokeColor;
-  context.moveTo(x + width, centerY);
-  context.lineTo(x + width - arrowSize, centerY - arrowSize / 2);
-  context.lineTo(x + width - arrowSize, centerY + arrowSize / 2);
+  context.moveTo(x, centerY - radius);
+  context.arc(end, centerY, radius, -Math.PI / 2, Math.PI / 2);
+  context.arc(x, centerY, radius, Math.PI / 2, 1.5 * Math.PI);
+  context.closePath();
+  context.moveTo(tip, centerY);
+  context.lineTo(tip - size, centerY + size / 2);
+  context.lineTo(tip - size, centerY - size / 2);
   context.closePath();
   context.fill();
 }

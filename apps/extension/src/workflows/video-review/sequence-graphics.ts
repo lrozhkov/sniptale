@@ -19,6 +19,7 @@ import {
 import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
 import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
 import type { SequenceClip } from '../../features/video/review/montage/model';
+import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewAnnotationRenderer } from './annotation-renderer';
@@ -122,7 +123,8 @@ export function sequenceFocus(
   time: number,
   context: SequenceLayerContext
 ) {
-  const shift = time - sample.time;
+  const lane = sample.laneSample ?? sample;
+  const shift = time - lane.time;
   const regions = sample.bindings
     .filter((item) => item.binding.kind === 'focus')
     .map((item) => {
@@ -134,12 +136,12 @@ export function sequenceFocus(
       return region;
     });
   const links = linked.get(context) ?? focusLinks(context);
-  for (const { before, after } of links.get(sample.clip.id) ?? []) {
+  for (const { before, after } of links.get(lane.clip.id) ?? []) {
     if (
       before.occurrenceId &&
       after.occurrenceId &&
-      sample.clip.occurrenceId !== before.occurrenceId &&
-      sample.clip.occurrenceId !== after.occurrenceId
+      lane.clip.occurrenceId !== before.occurrenceId &&
+      lane.clip.occurrenceId !== after.occurrenceId
     )
       continue;
     const source = focusRegion(before, shift, context.focusPreview);
@@ -148,7 +150,9 @@ export function sequenceFocus(
     if (!regions.some((r) => r.id === source.id)) regions.push(source);
     if (!regions.some((r) => r.id === target.id)) regions.push(target);
   }
-  return regions;
+  return sample.hiddenLanes
+    ? regions.filter((region) => !sample.hiddenLanes?.includes(reviewFocusTrack(region)))
+    : regions;
 }
 
 /** Lay active graphic slices around zero. Even the retained end of a seam stays half-open. */
@@ -156,7 +160,8 @@ export function sequenceGraphics(sample: SequenceLayerSample, viewport: Size = s
   const textClips: ReviewAnnotationTextClip[] = [];
   const shapeClips: ReviewShapeClip[] = [];
   const instances: ReviewAnnotationEffect[] = [];
-  for (const { binding, owner, duration, elapsed } of sample.bindings) {
+  const bindings = sample.hiddenLanes?.includes('annotationEffects') ? [] : sample.bindings;
+  for (const { binding, owner, duration, elapsed } of bindings) {
     if (binding.kind !== 'label' && binding.kind !== 'shape' && binding.kind !== 'effect') continue;
     const { visualAnchor: _visual, ...original } = owner;
     const phase = elapsed < duration ? elapsed : previousInstant(duration);

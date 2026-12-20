@@ -251,6 +251,44 @@ it('uses physical shortcut keys across layouts and leaves text editing alone', (
         new KeyboardEvent('keydown', { bubbles: true, key: 'я', code: 'KeyZ', ctrlKey: true })
       );
     expect(undo).toHaveBeenCalledTimes(1);
+    const historyKey = (target: HTMLElement, shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'я',
+        code: 'KeyZ',
+        ctrlKey: true,
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const tabs = document.createElement('div');
+    tabs.setAttribute('role', 'tablist');
+    const tab = document.createElement('button');
+    tabs.append(tab);
+    host.append(tabs);
+    for (const control of [
+      tab,
+      host.querySelector<HTMLElement>('[data-custom-slider]')!,
+      host.querySelector<HTMLInputElement>('input[type="range"]')!,
+    ]) {
+      control.focus();
+      expect(historyKey(control)).toBe(true);
+      expect(historyKey(control, true)).toBe(true);
+    }
+    expect(undo).toHaveBeenCalledTimes(4);
+    expect(redo).toHaveBeenCalledTimes(4);
+    expect(triggerSave(tab, { ctrlKey: true })).toBe(true);
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(historyKey(host.querySelector('textarea')!)).toBe(false);
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    host.append(menu);
+    expect(historyKey(tab)).toBe(false);
+    menu.remove();
+    tabs.remove();
+    host.focus();
     play.mockClear();
     const preview = document.createElement('section');
     preview.dataset['ui'] = 'gallery.videoReview.previewInspector';

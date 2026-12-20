@@ -122,7 +122,7 @@ function hasElementOverflow(node: HTMLElement): boolean {
   return false;
 }
 
-function inspectToolbarButtonLabel(button: HTMLElement): {
+function inspectButtonLabel(button: HTMLElement): {
   hasVisibleLabel: boolean;
   text: string;
   clipped: boolean;
@@ -207,7 +207,7 @@ function getToolbarForButton(target: HTMLElement): Element | null {
 
 function shouldSuppressToolbarButtonHint(target: HTMLElement, rawHint: string | null): boolean {
   if (!getToolbarForButton(target)) return false;
-  const label = inspectToolbarButtonLabel(target);
+  const label = inspectButtonLabel(target);
   if (!label.hasVisibleLabel || label.clipped) return false;
   const normalizedHint = normalizeHintText(rawHint ?? '');
   const normalizedLabel = normalizeHintText(label.text);
@@ -356,6 +356,13 @@ export function ReviewTimelineHints() {
     const getSuppressedScope = (
       target: HTMLElement
     ): { scope: Element; toolbar: boolean } | null => {
+      if (
+        target.matches('[data-review-track-select], .review-track-label-slot') &&
+        !target.closest('[data-review-track-list-compact="true"]')
+      ) {
+        const label = inspectButtonLabel(target);
+        if (label.hasVisibleLabel && !label.clipped) return { scope: target, toolbar: false };
+      }
       const suppressedTrackContent = getSuppressedTrackContent(target);
       if (suppressedTrackContent) return { scope: suppressedTrackContent, toolbar: false };
       const toolbar = getToolbarForButton(target);

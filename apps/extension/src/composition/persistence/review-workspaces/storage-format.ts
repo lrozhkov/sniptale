@@ -9,6 +9,7 @@ import {
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
+  applyReviewOperation,
   createReviewAdvancedContentOperation,
   replayReviewHistory,
 } from '../../../features/video/review/document';
@@ -509,6 +510,111 @@ export type VideoWorkspaceHistoryRow =
     }
   | { aggregateId: string; ordinal: number; operation: VideoWorkspace['history'][number] };
 
+// Earlier editors allocated temporary links while a visual crossed empty time.
+// A different generated ID is safe only if the old replay proves the exact row
+// and renaming that one material link yields the full canonical document.
+function legacyBindingEvidence(workspace: VideoWorkspace, current: ReviewDocument, raw: unknown) {
+  const baseline = workspace.baseline;
+  if (!baseline?.sequence || !current.sequence || workspace.cursor !== workspace.history.length)
+    return null;
+  for (const mode of ['empty', 'focus', 'none'] as const) {
+    let prior = baseline;
+    try {
+      for (const op of workspace.history)
+        prior = applyReviewOperation(prior, op, workspace.source, mode);
+    } catch {
+      continue;
+    }
+    const evidence = reviewDocumentAtStoredSchema(raw, prior);
+    if (!prior.sequence || !sameReviewWorkspaceValue(raw, evidence)) continue;
+    for (const [t, track] of prior.sequence.tracks.entries()) {
+      for (const [c, clip] of track.clips.entries()) {
+        for (const [b, link] of (clip.bindings ?? []).entries()) {
+          const canonical = current.sequence.tracks[t]?.clips[c]?.bindings?.[b];
+          if (!canonical || link.id === canonical.id) continue;
+          if (
+            !link.anchor ||
+            !/^visual-[1-9]\d*$/.test(link.id) ||
+            !/^visual-[1-9]\d*$/.test(canonical.id)
+          )
+            return null;
+          const normalized = structuredClone(prior);
+          normalized.sequence!.tracks[t]!.clips[c]!.bindings![b]!.id = canonical.id;
+          return sameReviewWorkspaceValue(normalized, current) ? evidence : null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Report only known schema fields and array indices, never document values or dynamic keys.
+function documentDifferences(stored: unknown, replayed: unknown) {
+  const fields = new Set([
+    'sequence',
+    'tracks',
+    'clips',
+    'bindings',
+    'anchor',
+    'position',
+    'positionTrackId',
+    'unplaced',
+    'id',
+    'itemId',
+    'kind',
+    'time',
+    'start',
+    'end',
+    'sourceStart',
+    'sourceEnd',
+    'composition',
+    'points',
+    'appearance',
+    'gaps',
+    'visible',
+    'hiddenLanes',
+    'sources',
+    'advancedContent',
+    'schemaVersion',
+    'zoom',
+    'regions',
+    'annotationEffects',
+    'shapeClips',
+    'textClips',
+    'instances',
+    'audio',
+    'cursorMotions',
+    'interactionTimeline',
+    'presses',
+    'annotations',
+    'canvasComments',
+    'edits',
+    'binding',
+    'visualAnchor',
+    'sourceAnchor',
+  ]);
+  const paths: string[] = [];
+  function visit(a: unknown, b: unknown, path: string, depth: number) {
+    if (paths.length >= 5 || sameReviewWorkspaceValue(a, b)) return;
+    if (depth < 10 && Array.isArray(a) && Array.isArray(b)) {
+      if (a.length !== b.length) paths.push(path + '.length');
+      for (let i = 0; i < Math.min(a.length, b.length) && paths.length < 5; i++)
+        visit(a[i], b[i], path + '[' + i + ']', depth + 1);
+    } else if (depth < 10 && isRecord(a) && isRecord(b) && !Array.isArray(a) && !Array.isArray(b)) {
+      for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (paths.length >= 5) break;
+        visit(a[key], b[key], path + '.' + (fields.has(key) ? key : '?'), depth + 1);
+      }
+    } else {
+      paths.push(
+        path + (a === undefined ? ':replayed-only' : b === undefined ? ':stored-only' : ':changed')
+      );
+    }
+  }
+  visit(stored, replayed, 'document', 0);
+  return paths;
+}
+
 /** Materializes storage and reuses the single Format 6/7/8 inspection without double admission. */
 export function materializeAndInspectWorkspaceStorage(
   head: unknown,
@@ -718,12 +824,32 @@ export function materializeAndInspectWorkspaceStorage(
       return { logical: head, inspected: null };
     }
     const inspected = inspectVideoWorkspace(assembled, operationLifetime, alignWith);
-    const storedDocument =
-      inspected.document &&
-      reviewDocumentAtStoredSchema(currentRow['document'], inspected.document);
+    // Inspecting the storage header alone would obscure the failing history entry.
+    if (!inspected.workspace || !inspected.document) return { logical: head, inspected };
+    const raw = currentRow['document'];
+    const replayed = reviewDocumentAtStoredSchema(raw, inspected.document);
+    const storedDocument = sameReviewWorkspaceValue(raw, replayed)
+      ? replayed
+      : version === 8 && headCurrentDigest === computeReviewDocumentDigest(raw)
+        ? legacyBindingEvidence(inspected.workspace, inspected.document, raw)
+        : null;
+    if (!storedDocument) {
+      return {
+        logical: head,
+        inspected: {
+          workspace: null,
+          document: null,
+          failure: {
+            check: 'history-replay',
+            reason: 'invalid',
+            cursor: headCursor,
+            historyLength: count,
+            differences: documentDifferences(raw, replayed),
+          },
+        },
+      };
+    }
     if (
-      !inspected.workspace ||
-      !inspected.document ||
       (version === 8
         ? !inspected.document.sequence ||
           !sameReviewWorkspaceValue(
@@ -733,7 +859,6 @@ export function materializeAndInspectWorkspaceStorage(
         : 'sequenceSummary' in head) ||
       (separateEffects &&
         hasEffectSnapshotsRow !== (inspected.workspace.effectSnapshots !== undefined)) ||
-      !sameReviewWorkspaceValue(currentRow['document'], storedDocument) ||
       headCurrentDigest !== computeReviewDocumentDigest(currentRow['document']) ||
       headCurrentDigest !== computeReviewDocumentDigest(storedDocument) ||
       head['historyBytes'] !== computeWorkspaceHistoryBytes(inspected.workspace.history) ||

@@ -374,7 +374,6 @@ it('keeps inspector titles specific to the selected lane and focus type', () => 
     [{ kind: 'zoom', id: 'zoom' }, 'zoomRegionLabel'],
     [{ kind: 'zoom', id: 'missing' }, 'zoomRegionLabel'],
     [{ kind: 'zoom-link' }, 'zoomLinkSettings'],
-    [{ kind: 'canvas-comment' }, 'overlayComments'],
     [{ kind: 'original-audio' }, 'originalAudioRange'],
     [{ kind: 'audio', lane: 'voiceover' }, 'audioVoiceover'],
     [{ kind: 'audio', lane: 'music' }, 'audioMusic'],
@@ -1496,7 +1495,6 @@ it('wires selected Source Style tabs, identity, lock, busy refusal, and mutation
       markers: [],
       zoom: {},
       audio: {},
-      canvasComments: {},
       toSourceTime: (time: number) => time,
       onFocus: vi.fn(),
     } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
@@ -1685,7 +1683,6 @@ it('routes selected Style modes and transitions to the style commands', async ()
     markers: [],
     zoom: {},
     audio: {},
-    canvasComments: {},
     toSourceTime: (time: number) => time,
     onFocus: vi.fn(),
   } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
@@ -1817,7 +1814,6 @@ it('keeps Source Style inspector controls available over Cut without a cut overl
       markers: [],
       zoom: {},
       audio: {},
-      canvasComments: {},
       toSourceTime: (time: number) => time,
       onFocus: vi.fn(),
     } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
@@ -1900,7 +1896,6 @@ it('keeps Speed and Original Audio inspector controls available over Cut without
     busy: false,
     markers: [],
     zoom: {},
-    canvasComments: {},
     toSourceTime: (time: number) => time,
     onFocus: vi.fn(),
   };
@@ -2711,7 +2706,6 @@ it('hides advanced edit controls in Simple mode', async () => {
       markers: [],
       zoom: {},
       audio: {},
-      canvasComments: {},
       toSourceTime: (time: number) => time,
       onFocus: vi.fn(),
     } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
@@ -2935,7 +2929,6 @@ it('routes inspector preview to Freeze result time across all focus families', a
       busy: false,
       markers: [],
       audio: { selected: null },
-      canvasComments: {},
       toSourceTime,
       onFocus: vi.fn(),
       onPreviewFrame,

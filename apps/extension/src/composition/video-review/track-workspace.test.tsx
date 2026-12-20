@@ -189,12 +189,16 @@ it('restores each lane view and applies Back and Open Project intents without mo
     if (admitted) action();
   });
   const section = vi.fn();
-  const closeStyleLane = vi.fn();
-  function Fixture({ styleLane = false }: { styleLane?: boolean }) {
+  function Fixture({
+    styleLane = false,
+    settings = false,
+  }: {
+    styleLane?: boolean;
+    settings?: boolean;
+  }) {
     owner = useReviewInspectorTrackNavigation({
       styleLane,
-      closeStyleLane,
-      navigation: { shown: 'track', setSection: section },
+      navigation: { shown: settings ? 'preview' : 'track', setSection: section },
       selection: { kind: 'none' },
       beforeAction: guard,
       cancelAnnotation: { current: null },
@@ -209,10 +213,15 @@ it('restores each lane view and applies Back and Open Project intents without mo
         key={owner.track}
         id="lane"
         track={owner.track}
-        view={owner.view}
+        view={owner.project ?? owner.view}
         list={<input aria-label="filter" defaultValue="retained" />}
         sections={[
-          { id: 'first', label: 'First', icon: Info, content: <input aria-label="first-field" /> },
+          {
+            id: settings ? 'preview' : 'first',
+            label: 'First',
+            icon: Info,
+            content: <input aria-label="first-field" />,
+          },
           {
             id: owner.track === 'voiceover' ? 'audio' : 'second',
             label: 'Second',
@@ -242,26 +251,26 @@ it('restores each lane view and applies Back and Open Project intents without mo
     await act(async () => root.render(<Fixture styleLane />));
     expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
     await act(async () => tabs()[1]!.click());
-    await act(async () => owner.openProject());
-    expect(closeStyleLane).toHaveBeenCalledOnce();
-    await act(async () => root.render(<Fixture />));
-    expect(owner.view.project).toBe(true);
+    await act(async () => root.render(<Fixture styleLane settings />));
+    expect(owner.project?.project).toBe(true);
     expect(tabs()).toHaveLength(2);
     expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
     await act(async () => tabs()[1]!.click());
-    await act(async () => owner.back());
-    expect(owner.view.project).toBe(false);
+    await act(async () => root.render(<Fixture styleLane />));
+    expect(owner.project).toBeNull();
+    expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true');
+    await act(async () => root.render(<Fixture settings />));
     expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(section).toHaveBeenLastCalledWith('track');
-    await act(async () => owner.openProject());
-    expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true');
     admitted = false;
-    await act(async () => owner.openTrack('source'));
-    expect(owner.view.project).toBe(true);
-    expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true');
+    section.mockClear();
+    await act(async () => owner.openTrack('music'));
+    expect(section).not.toHaveBeenCalled();
+    expect(owner.track).toBe('source');
     admitted = true;
     await act(async () => owner.openTrack('voiceover', 'audio'));
-    expect(owner.view.project).toBe(false);
+    expect(section).toHaveBeenLastCalledWith('track');
+    await act(async () => root.render(<Fixture />));
+    expect(owner.project).toBeNull();
     expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
     expect(host.querySelector('[aria-label="second-field"]')).toBeTruthy();
   } finally {

@@ -67,7 +67,7 @@ it('roundtrips lane masters and locks without adding defaults to legacy UI', () 
   expect(loadQuickEditAdvancedState(state)?.ui.lockedTracks).toBeUndefined();
   const ui = {
     ...state.ui,
-    lockedTracks: { source: true, text: false },
+    lockedTracks: { source: true, text: false, style: true, composition: true },
     tracks: {
       ...state.ui.tracks,
       text: false,

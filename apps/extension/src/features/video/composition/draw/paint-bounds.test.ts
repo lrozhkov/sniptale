@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
+import { drawShapeBody } from './shape';
 import { resolveCompositionPaintBounds } from './paint-bounds';
 import { drawCompositionVisualLayer } from './visual';
 import {
@@ -296,6 +297,23 @@ it('refuses nonfinite source geometry without changing the source layers', () =>
     resolveCompositionPaintBounds({ ...args, layers: [{ ...layer, x: Infinity }] })
   ).toThrow('source bounds');
   expect(layer).toEqual(before);
+});
+
+it('paints a fading arrow with the same alpha on the shaft, overlap and head', () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 120;
+  canvas.height = 48;
+  const context = canvas.getContext('2d')!;
+  const clip = createShapeClip();
+  clip.shapeType = 'ARROW';
+  clip.style = { ...clip.style, strokeWidth: 8, strokeColor: '#ff660080' };
+  context.globalAlpha = 0.5;
+  drawShapeBody(context, clip, 10, 4, 100, 40, false);
+  // Head spans x=86..110. Sample interior pixels away from antialiased edges.
+  for (const x of [40, 90, 101]) {
+    const alpha = context.getImageData(x, 24, 1, 1).data[3]!;
+    expect(Math.abs(alpha - 64)).toBeLessThanOrEqual(1);
+  }
 });
 
 it.each(['ARROW', 'LINE', 'RECTANGLE', 'ELLIPSE'] as const)(

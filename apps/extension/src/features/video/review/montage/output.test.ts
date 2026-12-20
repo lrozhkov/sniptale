@@ -10,6 +10,23 @@ import { sequenceFixture } from './test-support';
 
 let serial = 0;
 const id = () => String(++serial);
+
+it('ends export at the last clip after moving it beyond the edit and back', () => {
+  const move = (time: number) =>
+    ({
+      kind: 'move',
+      trackId: 'screen',
+      toTrackId: 'screen',
+      clipId: 'a1',
+      ripple: false,
+      time,
+    }) as const;
+  const moved = editSequence(sequenceFixture(), move(3), id);
+  expect(sequenceOutput(moved).duration).toBe(15);
+  const restored = editSequence(moved, move(0), id);
+  expect(sequenceOutput(restored).duration).toBe(12);
+});
+
 it('preserves packets across a neutral split and translates only independent cuts to the muxer', () => {
   const split = editSequence(
     sequenceFixture(),

@@ -1,6 +1,6 @@
 import { layerContent } from '../../features/video/review/montage/layer-content';
 import {
-  canvasClicks,
+  canvasEvents,
   needsSequenceEventProjection,
 } from '../../features/video/review/montage/events';
 import { requiresLayerComposition } from '../../features/video/review/montage/materials';
@@ -86,7 +86,6 @@ import {
 } from '../../features/video/review/advanced/audio-plan';
 import type { ReviewExportClipPlan, ReviewSequenceAudio } from './audio-render';
 import { createSequenceAudioPlan } from '../../features/video/review/montage/audio';
-import { resolveOverlayComments } from '../../features/video/review/comments';
 import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveState,
@@ -1107,16 +1106,8 @@ async function renderPreparedReviewExport(
 ) {
   const { signal } = args;
   const { index } = prepared;
-  const {
-    original,
-    document,
-    advanced,
-    includeBookends,
-    edits,
-    renderSettings,
-    plan,
-    fragmentOffset,
-  } = prepared;
+  const { original, advanced, includeBookends, edits, renderSettings, plan, fragmentOffset } =
+    prepared;
   const { writer, timing, provenance, exportAudio } = output;
   const context = prepared.montage?.layerContext;
   const telemetry = context
@@ -1150,9 +1141,7 @@ async function renderPreparedReviewExport(
           prepared.effectiveEdits,
           context?.sequence
         ),
-        comments: resolveQuickEditEffectiveFeatures(advanced).overlaysVisible
-          ? resolveOverlayComments(document)
-          : [],
+        comments: [],
         fragmentOffset,
         writer,
         signal,
@@ -1195,9 +1184,13 @@ export function reviewExportPresentations(
     : [];
   const segments = buildReviewTimeMap(duration, edits);
   return {
-    keyCues: scheduleReviewKeys(markers, advanced.keyAnimations ?? [], segments),
+    keyCues: scheduleReviewKeys(
+      canvasEvents(eventSequence, markers),
+      advanced.keyAnimations ?? [],
+      segments
+    ),
     clickCues: scheduleReviewClicks(
-      canvasClicks(eventSequence, markers),
+      canvasEvents(eventSequence, markers),
       advanced.clickAnimations ?? [],
       segments
     ),

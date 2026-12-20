@@ -217,7 +217,6 @@ function hookFixture() {
           },
         ],
         annotations: [],
-        canvasComments: [],
       },
       snapshot: { workspace: {} },
     },

@@ -224,6 +224,18 @@
 [data-ui='gallery.videoReview.trackHeader'][data-review-header-selected='true'] {
   background-color: var(--sniptale-color-surface-hover);
 }
+[data-review-header-selected='true']::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 2px;
+  transform: translateY(-50%);
+  width: 2px;
+  height: min(16px, 60%);
+  border-radius: 999px;
+  background: var(--sniptale-color-accent);
+  pointer-events: none;
+}
 [data-review-header-selected='true'] .review-track-select {
   color: var(--sniptale-color-text-primary);
 }
@@ -279,8 +291,13 @@
   cursor: default;
 }
 
+/* Pointer capture can move from a key to its parent or across a trim handle. */
 .review-track-reordering,
 .review-track-reordering * {
+  cursor: grabbing !important;
+}
+[data-ui='gallery.videoReview.timePlane']:has([data-keyframe-dragging]),
+[data-ui='gallery.videoReview.timePlane']:has([data-keyframe-dragging]) * {
   cursor: grabbing !important;
 }
 
@@ -397,6 +414,11 @@
   box-shadow: none !important;
 }
 
+/* The diamond and its hit area share the same cursor. */
+.review-keyframe-marker * {
+  cursor: inherit;
+}
+
 /* Consistent grab/grabbing affordance for movable timeline plates and keys across all lanes. */
 [data-review-draggable='true']:not(:disabled):not([aria-disabled='true']) {
   cursor: grab;
@@ -428,14 +450,19 @@
 [data-review-dragging='true'] {
   z-index: 30;
 }
+[data-review-track]:has([data-review-clip-target][data-review-dragging='true']) {
+  z-index: 16;
+}
+[data-review-clip-target][data-review-drop-conflict='true'] {
+  --review-drag-color: var(--sniptale-color-danger);
+}
 [data-review-dragging='true']:not(:has(.review-timeline-item)),
 [data-review-dragging='true'] .review-timeline-item {
-  border-color: var(--sniptale-color-accent) !important;
+  --review-drag-accent: var(--review-drag-color, var(--sniptale-color-accent));
+  --review-drag-fill: color-mix(in srgb, var(--review-drag-accent) 18%, transparent);
+  border-color: var(--review-drag-accent) !important;
   box-shadow: none !important;
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--sniptale-color-accent) 18%, transparent),
-    color-mix(in srgb, var(--sniptale-color-accent) 18%, transparent)
-  );
+  background-image: linear-gradient(var(--review-drag-fill), var(--review-drag-fill));
   --review-item-foreground: var(--sniptale-color-text-primary);
   --review-label-weight: 600;
   color: var(--sniptale-color-text-primary);
@@ -495,6 +522,7 @@
 }
 
 [data-review-track-pinned] {
+  order: -1;
   position: sticky;
   top: var(--review-pinned-track-top, auto);
   z-index: 15;
@@ -645,7 +673,7 @@
   color: var(--sniptale-color-text-secondary);
 }
 
-/* Task markers sit on a dedicated rail above the source lane, distinct from editable effect clips. */
+/* Separate the action strip once, independently of video grouping and pinning. */
 @layer utilities {
   [data-ui='gallery.videoReview.trackHeader'][data-review-header-detail] {
     padding-inline-start: 34px !important;
@@ -664,11 +692,8 @@
   [data-review-header-owner]:not([data-review-header-detail]) [data-track-label] {
     font-weight: 600;
   }
-  [data-review-owner]:not([data-review-detail]) [data-review-track-content] {
-    border-block-start: 1px solid var(--sniptale-color-border-soft);
-  }
-  [data-review-header-owner]:not([data-review-header-detail]) {
-    border-block-start: 1px solid var(--sniptale-color-border-soft);
+  [data-review-header-ruler] {
+    box-shadow: inset 0 -1px var(--sniptale-color-border-soft);
   }
 }
 
@@ -685,6 +710,7 @@
   border-color: var(--sniptale-color-border-strong);
 }
 
+/* Timed tasks share the sticky ruler above all tracks. */
 .review-task-marker {
   --review-task-marker-bg: color-mix(
     in srgb,
@@ -878,4 +904,16 @@
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
+}
+
+/* The end line marks the last authored frame. The area beyond it accepts clip previews. */
+[data-review-workspace] [data-ui='gallery.videoReview.timePlane']::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  width: var(--review-tail);
+  border-inline-start: 1px dashed var(--sniptale-color-border-strong);
+  background: color-mix(in srgb, var(--sniptale-color-field) 45%, transparent);
+  pointer-events: none;
 }

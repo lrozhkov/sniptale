@@ -77,6 +77,8 @@ export type ReviewTrackItem = {
   timelineKey?: string;
   removable: boolean;
   inactive?: boolean;
+  layerOrder?: number;
+  layerPlane?: 'content' | 'viewport';
 };
 
 export function reviewFocusLabel(type: ReturnType<typeof quickEditFocusType>) {
@@ -272,6 +274,8 @@ export function reviewTrackItems(args: {
           detail: '',
           selection: { kind: 'annotation-effect' as const, id: item.id },
           timelineKey: `annotation:${item.id}`,
+          layerOrder: item.order,
+          layerPlane: item.attachment,
           removable: true,
           inactive: !item.enabled,
         };
@@ -298,6 +302,8 @@ export function reviewTrackItems(args: {
           detail: '',
           selection: { kind: 'annotation-effect' as const, id: clip.id },
           timelineKey: `annotation:${clip.id}`,
+          layerOrder: clip.order,
+          layerPlane: 'text' in clip ? (clip.attachment ?? 'viewport') : ('viewport' as const),
           removable: true,
           inactive: !clip.enabled || (!clip.visualAnchor && clip.start >= axis.resultDuration),
         };

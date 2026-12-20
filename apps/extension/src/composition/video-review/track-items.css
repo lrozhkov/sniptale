@@ -61,3 +61,40 @@
   min-height: 41px;
   box-sizing: border-box;
 }
+
+.review-graphic-layer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border-radius: var(--sniptale-radius-sm);
+  color: var(--sniptale-color-text-secondary);
+}
+
+.review-graphic-layer > button:first-of-type {
+  color: var(--sniptale-color-text-primary);
+}
+
+.review-graphic-layer [draggable='true'] {
+  cursor: grab;
+}
+
+.review-graphic-layer [draggable='true']:active {
+  cursor: grabbing;
+}
+
+.review-graphic-layer:is(:hover, :focus-within) {
+  background: var(--sniptale-color-surface-hover);
+}
+
+.review-graphic-layer[data-selected] {
+  background: var(--sniptale-color-surface-active);
+}
+
+.review-graphic-layer[data-insert='before'] {
+  box-shadow: inset 0 2px var(--sniptale-color-accent);
+}
+
+.review-graphic-layer[data-insert='after'] {
+  box-shadow: inset 0 -2px var(--sniptale-color-accent);
+}

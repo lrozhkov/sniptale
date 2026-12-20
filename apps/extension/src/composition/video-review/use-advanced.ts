@@ -30,6 +30,7 @@ import type {
   QuickEditAdvancedState,
   QuickEditAdvancedContent,
   QuickEditTrack,
+  ReviewTimelineTrack,
 } from '../../features/video/review/advanced/types';
 import { useReviewAdvancedContent } from './use-advanced-content';
 import { useReviewEditorSnapshot } from './use-session';
@@ -311,6 +312,7 @@ export function useReviewAdvanced(
       contentState.content.annotationEffects !== snapshot.document.advancedContent.annotationEffects
         ? contentState.content.annotationEffects
         : undefined,
+    pendingFocusOwners: contentState.pendingFocusOwners,
     pendingZoom:
       contentState.pending && contentState.content.zoom !== snapshot.document.advancedContent.zoom
         ? contentState.content.zoom
@@ -334,7 +336,8 @@ export function useReviewAdvanced(
       if (current.error === 'storage' && current.dirty) await session.saveBuffered();
     },
     ...reviewAdvancedUiCommands(stage, () => currentRef.current, contentState.commands),
-    setTrackLocked: (track: QuickEditTrack, locked: boolean) => controls.change(track, { locked }),
+    setTrackLocked: (track: ReviewTimelineTrack, locked: boolean) =>
+      controls.change(track, { locked }),
     setTrackVisibility: (track: Exclude<QuickEditTrack, 'source'> | 'audio', enabled: boolean) =>
       controls.change(track, { enabled }),
     setTrackOutputVisibility: (track: QuickEditTrack, visible: boolean) =>
@@ -364,7 +367,13 @@ function projectTrackControlRequests(
   for (const {
     request: [track, control],
   } of queued) {
-    if (!('outputVisible' in control) || track === 'audio') continue;
+    if (
+      !('outputVisible' in control) ||
+      track === 'audio' ||
+      track === 'composition' ||
+      track === 'style'
+    )
+      continue;
     const candidate = withReviewTrackOutputVisible(next, track, control.outputVisible);
     if (candidate !== next && lockedReviewChange(next.ui, next, candidate, candidate.ui)) continue;
     next = candidate;

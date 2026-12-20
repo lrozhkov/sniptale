@@ -468,7 +468,7 @@ export function createEditorFixture(
     if (key === 'scene') {
       await act(async () =>
         host
-          .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.projectSettings"]')!
+          .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.previewSettings"]')!
           .click()
       );
       await section('canvas');

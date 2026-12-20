@@ -1,4 +1,5 @@
 import { InboxMenu, InboxName, ReviewInbox, useReviewInbox } from './review-inbox';
+import { ReviewTrackHeaderSectionSlotContext } from './track-workspace';
 import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewInspectorActionMenu } from './inspector-action-menu';
 import {
@@ -29,13 +30,13 @@ import { observeReviewInspectorFormWidths } from './inspector-form-width';
 import './field-surfaces.css';
 import {
   ArrowLeft,
+  Settings,
   List,
   PanelLeft,
   type LucideIcon,
   ChevronsDownUp,
   ChevronsUpDown,
   Pencil,
-  MessageSquareText,
   Trash2,
   Copy,
   Plus,
@@ -120,7 +121,6 @@ export function ReviewInspector(props: {
   onPickNote?: (value: ReviewAnnotation) => void;
   onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
-  onShowOnVideo?: ((value: ReviewAnnotation) => void) | undefined;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
   onReport(action: 'copy' | 'download'): void;
@@ -153,8 +153,7 @@ export function ReviewInspector(props: {
   }, []);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const [actionTrayHost, setActionTrayHost] = useState<HTMLDivElement | null>(null);
-  const [selectedHeaderSectionHost, setSelectedHeaderSectionHost] =
-    useState<HTMLSpanElement | null>(null);
+  const [headerSectionHost, setHeaderSectionHost] = useState<HTMLSpanElement | null>(null);
   const selectionScope = props.selectionPreferenceScope ?? props.selectionLabel ?? '';
   const effectiveSelectionScopeKey =
     props.selectionScopeKey ?? props.presetDrawerScope ?? selectionScope;
@@ -460,7 +459,7 @@ export function ReviewInspector(props: {
                     />
                   }
                   hintOwner={hintOwner}
-                  onSelectedSectionSlot={setSelectedHeaderSectionHost}
+                  onSectionSlot={setHeaderSectionHost}
                   section={recordingShown ? 'recording' : shown}
                   hasMultipleSections={
                     sectionCount.scope === selectionScope && sectionCount.count > 1
@@ -557,16 +556,19 @@ export function ReviewInspector(props: {
                       section={shown}
                       selectionScope={props.selectionPreferenceScope}
                       onSectionCountChange={shown === 'selected' ? onSectionCountChange : undefined}
-                      headerSectionSlot={selectedVisible ? selectedHeaderSectionHost : null}
+                      headerSectionSlot={selectedVisible ? headerSectionHost : null}
                     >
                       {shown === 'preview' ? (
                         <div
                           ref={previewHost}
                           tabIndex={-1}
-                          aria-label={translate('gallery.videoReview.previewSection')}
+                          className="flex h-full min-h-0 flex-col"
+                          aria-label={translate('gallery.videoReview.projectSettings')}
                           data-ui="gallery.videoReview.previewInspector"
                         >
-                          {props.preview}
+                          <ReviewTrackHeaderSectionSlotContext value={headerSectionHost}>
+                            {props.preview}
+                          </ReviewTrackHeaderSectionSlotContext>
                         </div>
                       ) : shown === 'project' ? (
                         props.project
@@ -823,7 +825,6 @@ function ReviewAnnotationList(props: {
   onSelect(value: ReviewAnnotation): void;
   onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
-  onShowOnVideo?: ((value: ReviewAnnotation) => void) | undefined;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
 }) {
@@ -876,16 +877,6 @@ function ReviewAnnotationList(props: {
                   )}
                 </div>
                 <div className="review-inspector-row-actions flex shrink-0 items-center justify-end gap-1">
-                  {props.selectedId === annotation.id && props.onShowOnVideo && !props.composer ? (
-                    <ReviewButton
-                      label={translate('gallery.videoReview.showOnVideo')}
-                      disabled={props.busy}
-                      className={reviewIconButtonClassName}
-                      onClick={() => props.onShowOnVideo?.(annotation)}
-                    >
-                      <MessageSquareText size={16} aria-hidden />
-                    </ReviewButton>
-                  ) : null}
                   <ReviewButton
                     label={translate('gallery.videoReview.editComment')}
                     disabled={props.busy}
@@ -983,7 +974,6 @@ function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
         onSelect={props.onSelect}
         onSeek={props.onSeek}
         onHover={props.onHover}
-        onShowOnVideo={props.onShowOnVideo}
         onEdit={props.onEdit}
         onDelete={props.onDelete}
       />
@@ -1005,7 +995,7 @@ const inspectorSectionLabels = {
   export: 'gallery.videoReview.exportSection',
   history: 'gallery.videoReview.telemetry',
   editHistory: 'gallery.videoReview.editHistoryTitle',
-  preview: 'gallery.videoReview.previewSection',
+  preview: 'gallery.videoReview.settingsHeading',
   speech: 'gallery.videoReview.audioOriginal',
   text: 'gallery.videoReview.textTrack',
   recording: 'gallery.videoReview.recordVoiceover',
@@ -1015,7 +1005,7 @@ const inspectorSectionLabels = {
 function ReviewInspectorHeader(
   props: Parameters<typeof ReviewInspector>[0] & {
     hintOwner: ReviewIntervalHintOwner;
-    onSelectedSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
+    onSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
     section: InspectorSection;
     actionMenu: ReactNode;
     hasMultipleSections: boolean;
@@ -1028,7 +1018,9 @@ function ReviewInspectorHeader(
   const showTrackHeader =
     ['track', 'speech', 'text', 'history', 'project'].includes(props.section) &&
     Boolean(props.trackHeader);
-  const showBack = !showTrackHeader && props.section !== 'project';
+  const settings = props.section === 'preview';
+  const sectionHeading = settings || props.section === 'selected';
+  const showBack = !showTrackHeader && !settings && props.section !== 'project';
   const headingText =
     ['track', 'speech', 'text', 'history'].includes(props.section) && props.trackTitle
       ? props.trackTitle
@@ -1067,23 +1059,32 @@ function ReviewInspectorHeader(
             <h2
               ref={props.hintOwner.title}
               className={
-                props.section === 'selected'
+                sectionHeading
                   ? 'review-track-heading flex min-w-0 items-center gap-2 text-sm font-semibold'
                   : 'flex min-w-0 items-center gap-2 text-sm font-semibold'
               }
             >
+              {settings && (
+                <Settings
+                  size={16}
+                  className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
+                  aria-hidden="true"
+                />
+              )}
               <TextWithOverflowHint
-                className={
-                  props.section === 'selected' ? 'review-track-heading-title truncate' : 'truncate'
-                }
+                className={sectionHeading ? 'review-track-heading-title truncate' : 'truncate'}
                 text={headingText ?? ''}
               />
               {props.section === 'comments' && <InboxName />}
-              {props.section === 'selected' && props.onSelectedSectionSlot ? (
+              {sectionHeading && props.onSectionSlot ? (
                 <span
-                  ref={props.onSelectedSectionSlot}
+                  ref={props.onSectionSlot}
                   className="review-track-heading-slot"
-                  data-ui="gallery.videoReview.selectedHeadingSectionSlot"
+                  data-ui={
+                    settings
+                      ? 'gallery.videoReview.settingsHeadingSectionSlot'
+                      : 'gallery.videoReview.selectedHeadingSectionSlot'
+                  }
                 />
               ) : null}
             </h2>

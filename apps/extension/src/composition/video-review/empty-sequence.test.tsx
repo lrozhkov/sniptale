@@ -293,36 +293,43 @@ it('keeps standalone microphone audio and chooses the newly inserted video for t
   expect(session.getSnapshot().document.sequence?.sounds[0]?.sourceId).toBe('mic');
 });
 
-it('restores a saved empty workspace on keyboard Undo and returns to it on Redo', async () => {
-  const { resource, session, resolve, save } = project();
-  await render(resource);
-  expect(host.querySelector('h1')?.textContent).toBe('Project');
-  expect(resolve).not.toHaveBeenCalled();
-  expect(save).not.toHaveBeenCalled();
-  const undo = new KeyboardEvent('keydown', {
-    bubbles: true,
-    ctrlKey: true,
-    key: 'я',
-    code: 'KeyZ',
-  });
-  await act(async () => {
-    document.activeElement?.dispatchEvent(undo);
-  });
-  expect(editor).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      session,
-      source: facts,
-      sequenceSource: source,
-      url: 'blob:A',
-    })
-  );
-  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(0);
-  await act(async () => {
-    await session.history('redo');
-  });
-  expect(host.querySelector('h1')?.textContent).toBe('Project');
-  expect(resolve.mock.calls[0]![1].aborted).toBe(true);
-});
+it.each(['panel', 'dialog'])(
+  'restores an empty workspace on Undo with focus on the %s',
+  async (focus) => {
+    const { resource, session, resolve, save } = project();
+    await render(resource);
+    expect(host.querySelector('h1')?.textContent).toBe('Project');
+    expect(resolve).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    const undo = new KeyboardEvent('keydown', {
+      bubbles: true,
+      ctrlKey: true,
+      key: 'я',
+      code: 'KeyZ',
+    });
+    await act(async () => {
+      if (focus === 'dialog') {
+        host.tabIndex = -1;
+        host.focus();
+      }
+      document.activeElement?.dispatchEvent(undo);
+    });
+    expect(editor).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        session,
+        source: facts,
+        sequenceSource: source,
+        url: 'blob:A',
+      })
+    );
+    expect(session.getSnapshot().snapshot.workspace.cursor).toBe(0);
+    await act(async () => {
+      await session.history('redo');
+    });
+    expect(host.querySelector('h1')?.textContent).toBe('Project');
+    expect(resolve.mock.calls[0]![1].aborted).toBe(true);
+  }
+);
 
 it('keeps the same loaded resource across deleting the final track and restoring it', async () => {
   const { loaded, session, resolve } = project(false);

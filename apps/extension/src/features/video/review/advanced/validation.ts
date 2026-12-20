@@ -240,7 +240,7 @@ function parseLockedTracks(value: unknown): QuickEditUiState['lockedTracks'] | n
   if (value === undefined) return {};
   if (!isRecord(value) || Array.isArray(value)) return null;
   const locks: NonNullable<QuickEditUiState['lockedTracks']> = {};
-  for (const track of [...reviewLockableTracks, 'actions'] as const) {
+  for (const track of [...reviewLockableTracks, 'actions', 'style', 'composition'] as const) {
     const locked = value[track];
     if (locked === undefined) continue;
     if (typeof locked !== 'boolean') return null;

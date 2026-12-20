@@ -1,5 +1,6 @@
 import { SequenceWindowPlane } from './sequence-window';
 import { ReviewSequenceOverlay, selectedSequenceGeometry } from './sequence-overlay';
+import { PreviewMonitorContext } from './preview-monitor';
 import { useSequenceExecution } from './use-sequence';
 import { ReviewCursorMotionOverlay } from './cursor-motion-overlay';
 import type {
@@ -224,6 +225,7 @@ type ReviewStageProps = {
   /** Selected focus controls; disabled during playback and export by the binding. */
   zoom?: ReviewStageFocus;
   focusPicker?: ReviewStageFocusPicker | undefined;
+  sourceTime?: number;
   comments?: ReviewStageCommentBinding;
   onRegion(value: ReviewRegion): void;
   onReady(): void;
@@ -823,7 +825,9 @@ function ReviewStageGeometryLayers({
   afterAnnotation: ReactNode;
 }) {
   const execution = useSequenceExecution();
-  const showSequencePlane = execution && manual && !props.drawing && !props.preview?.playing;
+  const monitor = useContext(PreviewMonitorContext);
+  const showSequencePlane =
+    !monitor?.view && execution && manual && !props.drawing && !props.preview?.playing;
   const visibleGeometry = !!(
     showSequencePlane ||
     props.drawing ||
@@ -874,6 +878,7 @@ function ReviewStageGeometryLayers({
   const splitSourceTime =
     receipt?.sourceTime ??
     props.webcam?.editor.sourceTime ??
+    representedProps.sourceTime ??
     representedProps.comments?.time ??
     splitResultTime;
   const splitHasCamera = Boolean(

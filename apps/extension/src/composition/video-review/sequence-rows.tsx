@@ -1,4 +1,4 @@
-import { videoItemOwner } from '../../features/video/review/montage/links';
+import { videoItemOwner as savedOwner } from '../../features/video/review/montage/links';
 import {
   createContext,
   useContext,
@@ -7,10 +7,21 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditTrack,
+  ReviewTimelineTrack,
+} from '../../features/video/review/advanced/types';
 import type { ReviewSequence, SequenceBinding } from '../../features/video/review/montage/model';
 
-export { videoItemOwner };
+export function videoItemOwner(
+  sequence: ReviewSequence,
+  kind: SequenceBinding['kind'],
+  id: string,
+  pending?: ReadonlyMap<string, string>
+) {
+  const owner = kind === 'focus' ? pending?.get(id) : undefined;
+  return owner ?? savedOwner(sequence, kind, id);
+}
 
 export const videoDetails = [
   'zoom',
@@ -22,18 +33,22 @@ export const videoDetails = [
 ] as const;
 export type VideoDetail = (typeof videoDetails)[number];
 
-export function videoDetail(track: QuickEditTrack): track is VideoDetail {
+export function videoDetail(track: ReviewTimelineTrack): track is VideoDetail {
   return videoDetails.some((item) => item === track);
 }
 
 export const VideoRowsContext = createContext<{
-  order: readonly QuickEditTrack[];
+  order: readonly ReviewTimelineTrack[];
+  slot?: 'source' | 'style';
+  stylePinned?: boolean;
   rows: Partial<Record<QuickEditTrack, ReactNode>>;
 } | null>(null);
 
 // Nested content reads document edits independently from selection and header commands.
+export const PendingFocusOwners = createContext<ReadonlyMap<string, string> | undefined>(undefined);
 export const VideoDocumentContext = createContext<ReviewSequence | undefined>(undefined);
 
+export const VideoOutputBlockedContext = createContext(false);
 export const VideoOwnerContext = createContext<{
   id: string;
   current: boolean;
@@ -41,6 +56,7 @@ export const VideoOwnerContext = createContext<{
   activate(): void;
   reorder?(index: number): void;
   readSequence(): ReviewSequence;
+  output?: { hidden: boolean; disabled: boolean; toggle(): void };
   detail?: VideoDetail | 'style' | 'position';
 } | null>(null);
 
@@ -49,12 +65,13 @@ type Family = SequenceBinding['kind'];
 export function useVideoItems<T extends { id: string }>(items: readonly T[], kind: Family) {
   const owner = useContext(VideoOwnerContext);
   const sequence = useContext(VideoDocumentContext);
+  const pending = useContext(PendingFocusOwners);
   const id = owner?.id;
   return useMemo(() => {
     if (!sequence) return items;
-    const visible = items.filter((item) => videoItemOwner(sequence, kind, item.id) === id);
+    const visible = items.filter((item) => videoItemOwner(sequence, kind, item.id, pending) === id);
     return visible.length === items.length ? items : visible;
-  }, [items, sequence, id, kind]);
+  }, [items, sequence, id, kind, pending]);
 }
 
 /** Reorder the whole branch. Only commit on release, so cancelling never edits the document. */

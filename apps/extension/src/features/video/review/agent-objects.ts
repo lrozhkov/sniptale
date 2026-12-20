@@ -179,7 +179,6 @@ function objects(document: ReviewDocument, source?: CanvasSource) {
     ...document.advancedContent,
     edits: document.edits,
     annotations: document.annotations,
-    canvasComments: document.canvasComments,
   }))
     visit(value, [name], false);
   if (!document.advancedContent.presentation)
@@ -1357,10 +1356,10 @@ export function planObjectEdit(
   if (duplicate) next['id'] = copyId;
   const id = duplicate ? address([...parent, '@' + copyId]) : edit.id;
   const root = path[0];
-  if (root === 'edits' || root === 'annotations' || root === 'canvasComments') {
+  if (root === 'canvasComments') throw new Error('invalid-item');
+  if (root === 'edits' || root === 'annotations') {
     if (path.length !== 2) throw new Error('invalid-item');
-    const target =
-      root === 'edits' ? 'edit' : root === 'annotations' ? 'annotation' : 'canvasComment';
+    const target = root === 'edits' ? 'edit' : 'annotation';
     const after = remove ? null : next;
     if (target === 'edit') normalizeEditScope(after);
     const operation = parseReviewOperation(

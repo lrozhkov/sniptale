@@ -209,7 +209,6 @@ export async function inspectTracks(
     : {
         ...document.advancedContent,
         annotations: document.annotations,
-        canvasComments: document.canvasComments,
         edits: sequenceEdits(document),
         ...(document.sequence && { clips: sequenceClipTargets(document.sequence) }),
       };

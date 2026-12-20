@@ -13,6 +13,7 @@ import {
   computeCompositionLayout,
   evaluateQuickEditCameraAtTime,
 } from '../../features/video/review/advanced/scene';
+import { drawReviewKeys } from './render-key-animation';
 import { drawReviewSceneOverlays } from './render-scene-overlays';
 import { drawReviewSceneFrame } from './scene-frame';
 import { hasSequenceCursorOverlays, sequenceCursorOverlays } from './sequence-cursor';
@@ -107,21 +108,22 @@ export function createSequenceLayers(
         ? (region.cursorComposition?.mode ?? 'off') !== 'off'
         : (region.followCursor ?? content?.cursorFocusPath?.mode === 'follow')
     );
-    if (follow && ui && content) {
-      const at = sample.address.sourceTime;
+    const laneSample = sample.laneSample ?? sample;
+    if (follow && ui && content && sample.laneSample !== null) {
+      const at = laneSample.address.sourceTime;
       const facts = await events.read(
         context,
-        source.id,
+        laneSample.source.id,
         at,
         {
           start: Math.max(0, at - 1),
-          end: Math.min(source.duration, at + 1),
+          end: Math.min(laneSample.source.duration, at + 1),
         },
         true,
         signal
       );
-      const run = sequenceEventClock(context.sequence).byClip.get(sample.clip.id);
-      const shift = time - sample.time;
+      const run = sequenceEventClock(context.sequence).byClip.get(laneSample.clip.id);
+      const shift = time - laneSample.time;
       const focusTimeline = shift
         ? run?.segments.map((part) => ({
             ...part,
@@ -145,7 +147,7 @@ export function createSequenceLayers(
             ...(path
               ? {
                   cursorFocusPath:
-                    sample.clip.occurrenceId === 'initial-occurrence'
+                    laneSample.clip.occurrenceId === 'initial-occurrence'
                       ? path
                       : { ...path, segments: [] },
                 }
@@ -153,7 +155,7 @@ export function createSequenceLayers(
             ...(cursor?.cursorMotions?.length ? { cursorMotions: cursor.cursorMotions } : {}),
             ...(geometry.windowHeader ? { windowHeader: geometry.windowHeader } : {}),
           },
-          { source, facts: facts ?? null }
+          { source: laneSample.source, facts: facts ?? null }
         ).zoomRegions,
       ];
     }
@@ -216,7 +218,7 @@ export function createSequenceLayers(
             planeOnly: !background.enabled,
             headerImage: decoration?.headerImage,
             backgroundPainter: decoration?.backgroundPainter,
-            sourceTime: sample.address.sourceTime,
+            sourceTime: laneSample.address.sourceTime,
             currentTime: time,
             cameraScale: camera.scale,
             ...(cursor?.cursorMotions ? { cursorMotions: cursor.cursorMotions } : {}),
@@ -278,6 +280,7 @@ export function createSequenceLayers(
                 },
               }),
           });
+          if (cursor?.keys.length) drawReviewKeys(target, cursor.keys, time, size);
         });
         signal.throwIfAborted();
         paint(

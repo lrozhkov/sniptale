@@ -1,4 +1,5 @@
-import { videoItemOwner } from '../../features/video/review/montage/links';
+import { useContext } from 'react';
+import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { reviewFocusTypeTrack } from '../../features/video/review/advanced/focus-layout';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
@@ -49,6 +50,7 @@ type FocusPlacementInput = {
 
 /** Direct insertion keeps source anchors and the existing focus mutation owner. */
 export function useFocusPlacement(props: FocusPlacementInput, projection: ReviewTrackProjection) {
+  const pending = useContext(PendingFocusOwners);
   const selectedRange =
     props.playbackRange ??
     (!props.selectedObject && props.selection.kind === 'range' ? props.selection : null);
@@ -68,8 +70,7 @@ export function useFocusPlacement(props: FocusPlacementInput, projection: Review
     const result = projectReviewFocus(
       sequence
         ? authored.filter(
-            (region) =>
-              region.effect !== '3d' || videoItemOwner(sequence, 'focus', region.id) === trackId
+            (region) => videoItemOwner(sequence, 'focus', region.id, pending) === trackId
           )
         : authored,
       buildReviewTimeMap(

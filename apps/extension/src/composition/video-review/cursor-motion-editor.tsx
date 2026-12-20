@@ -1,5 +1,7 @@
-import { useVideoItems } from './sequence-rows';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import { useVideoItems, videoItemOwner } from './sequence-rows';
 import {
+  anchorReviewVisual,
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
 } from '../../features/video/review/visual-anchor';
@@ -218,7 +220,18 @@ export function deleteReviewCursorMotionPoint(args: {
   });
 }
 
+function cursorLane(
+  motions: readonly QuickEditCursorMotion[],
+  sequence: ReviewSequence | undefined,
+  trackId = sequence?.tracks[0]?.id
+) {
+  if (!sequence || sequence.tracks.length < 2) return motions;
+  return motions.filter((motion) => videoItemOwner(sequence, 'cursor', motion.id) === trackId);
+}
+
 export function useReviewCursorMotions(args: {
+  sequence?: ReviewSequence | undefined;
+  videoTrackId?: string | undefined;
   commands: ReviewCommandPort;
   advanced: QuickEditAdvancedState;
   time: number;
@@ -249,10 +262,30 @@ export function useReviewCursorMotions(args: {
     historyCapability.canRenderRecordedOverlay
   );
   const motions = args.advanced.cursorMotions ?? EMPTY_CURSOR_MOTIONS;
-  const visibleMotions = useMemo(
-    () => projectReviewCursorMotions(motions, args.segments) ?? EMPTY_CURSOR_MOTIONS,
-    [motions, args.segments]
+  const { sequence, videoTrackId, segments } = args;
+  const lane = useMemo(
+    () => cursorLane(motions, sequence, videoTrackId),
+    [motions, sequence, videoTrackId]
   );
+  const visibleMotions = useMemo(
+    () => projectReviewCursorMotions(lane, segments) ?? EMPTY_CURSOR_MOTIONS,
+    [lane, segments]
+  );
+  const peers = (id: string) => {
+    if (!sequence) return lane;
+    const owner = videoItemOwner(sequence, 'cursor', id);
+    return owner === videoTrackId ? lane : cursorLane(motions, sequence, owner);
+  };
+  const occupiedByPeers = (id: string) =>
+    projectReviewCursorMotions(
+      peers(id).filter((motion) => motion.id !== id),
+      segments
+    ) ?? [];
+  // Overlapping project intervals on independent video tracks need explicit phase clocks.
+  const placed = (motion: QuickEditCursorMotion, clock = segments) =>
+    sequence && sequence.tracks.length > 1 && clock && !motion.phaseClock
+      ? anchorReviewVisual(motion, clock)
+      : motion;
   const selection = args.selection;
   const selected =
     selection.kind === 'cursor-motion' ? motions.find((m) => m.id === selection.id) : undefined;
@@ -336,7 +369,10 @@ export function useReviewCursorMotions(args: {
         ...insertion,
         seconds: 3,
         occupied: [
-          ...(projectReviewCursorMotions(currentMotions, segments) ?? []),
+          ...(projectReviewCursorMotions(
+            cursorLane(currentMotions, accepted.document.sequence, videoTrackId),
+            segments
+          ) ?? []),
           ...(args.blockedRanges ?? []),
         ],
         minimum: 0.1,
@@ -380,7 +416,7 @@ export function useReviewCursorMotions(args: {
           },
         ],
       };
-      args.onChange([...currentMotions, m]);
+      args.onChange([...currentMotions, placed(m, segments)]);
       args.select({ kind: 'cursor-motion', id }, accepted, { kind: 'preserve' });
     });
   };
@@ -390,7 +426,7 @@ export function useReviewCursorMotions(args: {
       const range = anchorReviewVisualDisplay({ start, end }, display);
       if (
         end - start >= 0.1 &&
-        !motions.some(
+        !peers(id).some(
           (motion) =>
             motion.id !== id &&
             displayReviewVisualAnchor(motion, display) < end &&
@@ -404,10 +440,13 @@ export function useReviewCursorMotions(args: {
       start < 0 ||
       end > args.duration ||
       end - start < 0.1 ||
-      visibleMotions.some((m) => m.start < end && m.end > start && m.id !== id)
+      occupiedByPeers(id).some((m) => m.start < end && m.end > start)
     )
       return;
-    update(id, { start, end });
+    const original = motions.find((motion) => motion.id === id);
+    if (!original) return;
+    const { visualAnchor: _anchor, ...fields } = original;
+    update(id, placed({ ...fields, start, end }));
   };
   const remove = (id: string) => {
     args.onChange(motions.filter((m) => m.id !== id));
@@ -423,7 +462,8 @@ export function useReviewCursorMotions(args: {
     let start = display
       ? display.displayToResult(displayReviewVisualAnchor(original, display, length))
       : original.end;
-    for (const m of [...visibleMotions].sort((a, b) => a.start - b.start))
+    const projected = projectReviewCursorMotions(peers(id), segments) ?? [];
+    for (const m of projected.slice().sort((a, b) => a.start - b.start))
       if (m.start < start + length && m.end > start) start = m.end;
     if (start + length > args.duration) {
       args.setMessage(translate('gallery.videoReview.cursorMotionNoSpace'));
@@ -432,13 +472,13 @@ export function useReviewCursorMotions(args: {
     const idCopy = crypto.randomUUID();
     args.onChange([
       ...motions,
-      {
+      placed({
         ...structuredClone(fields),
         id: idCopy,
         start,
         end: start + length,
         points: original.points.map((p) => ({ ...p, id: crypto.randomUUID() })),
-      },
+      }),
     ]);
     args.select({ kind: 'cursor-motion', id: idCopy }, undefined, { kind: 'preserve' });
   };
@@ -1373,6 +1413,7 @@ function CursorMotionPill({
       <ReviewKeyframeMarkers
         pillSelected={selected}
         dataAttr="motion-point"
+        draggingId={pointGesture?.point}
         markers={pointMarkers}
         verticalBand="top"
         disabled={busy}

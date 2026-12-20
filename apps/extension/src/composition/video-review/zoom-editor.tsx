@@ -434,6 +434,7 @@ type ZoomEditorArgs = {
   setEnabled?(enabled: boolean): void;
   setZoom(update: (zoom: ZoomState) => ZoomState): void;
   readZoom?(): ZoomState;
+  localZoom?(zoom: ZoomState): ZoomState;
   isTrackLocked?(track: 'zoom' | 'annotationEffects'): boolean;
   canStart?(): boolean;
   seekResult?(time: number): void;
@@ -978,7 +979,10 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
         ? buildReviewTimeMap(context.scope.sourceDuration, context.document.edits)
         : args.timeMap;
       const regions = context
-        ? projectReviewFocus(context.advanced.zoom.regions, timeMap)
+        ? projectReviewFocus(
+            (args.localZoom?.(context.advanced.zoom) ?? context.advanced.zoom).regions,
+            timeMap
+          )
         : args.zoom.regions;
       const duration = context ? (timeMap?.at(-1)?.resultEnd ?? 0) : args.timelineDuration;
       const region = withReviewFocusType(candidate, type);

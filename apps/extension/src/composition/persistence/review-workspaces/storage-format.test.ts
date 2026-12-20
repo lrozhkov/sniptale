@@ -7,7 +7,9 @@ import { readReviewAnnotationEffectDocument } from '../../../features/video/revi
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import { compositionOf } from '../../../features/video/review/montage/composition';
 import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import { createQuickEditZoomRegion } from '../../../features/video/review/advanced/zoom';
 import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 import type { VideoWorkspace } from './contracts';
 import type { ReviewOperation } from '../../../features/video/review/types';
@@ -202,17 +204,15 @@ function sequenceWorkspace() {
     },
     allocate
   )!;
+  const scene = compositionOf(insert.after);
   const style = planSequenceEdit(
     insert.after,
     {
-      kind: 'style',
-      trackId: 'screen',
-      replace: false,
-      style: {
-        id: 'poster',
-        start: 11,
-        end: 14,
-        appearance: {
+      kind: 'composition',
+      value: {
+        ...scene,
+        initial: {
+          ...scene.initial,
           background: {
             enabled: true,
             type: 'image',
@@ -233,7 +233,7 @@ function sequenceWorkspace() {
     baseline: { ...original.baseline!, sequence },
     history: [
       { id: 'insert-B', at: 1, target: 'sequence', action: 'insert', change: insert.change },
-      { id: 's1', at: 2, target: 'sequence', action: 'style', change: style.change },
+      { id: 's1', at: 2, target: 'sequence', action: 'composition', change: style.change },
     ],
   };
   return { input, insert, style };
@@ -268,6 +268,45 @@ it('roundtrips format 8 with a sequence cursor, effect registry, retained redo a
     ).sequence
   ).toEqual(style.after);
   expect({ head, rows }).toEqual(evidence);
+});
+
+it('admits only a reproducible legacy binding ID after moving across an empty interval', () => {
+  const { input } = sequenceWorkspace();
+  const baseline = input.baseline!;
+  const sequence = baseline.sequence!;
+  const track = sequence.tracks[0]!;
+  const clip = { ...track.clips[0]!, start: 4 };
+  const history: ReviewOperation[] = [];
+  let before = baseline.advancedContent;
+  for (const start of [5, 6, 0, 7]) {
+    const region = createQuickEditZoomRegion({ id: 'eye', at: start, duration: 2 });
+    const after = { ...before, zoom: { enabled: true, regions: [region] } };
+    history.push({
+      id: 'move-' + start,
+      at: history.length + 1,
+      target: 'advancedContent',
+      before,
+      after,
+    });
+    before = after;
+  }
+  const seed = { ...baseline, sequence: { ...sequence, tracks: [{ ...track, clips: [clip] }] } };
+  const workspace = { ...input, baseline: seed, history, cursor: history.length };
+  const current = replayReviewHistory(history, history.length, input.source, seed);
+  const local = current.sequence!.tracks[0]!.clips[0]!;
+  expect(local.bindings?.[0]?.id).toBe('visual-1');
+  function open(id: string) {
+    const saved = structuredClone(current);
+    saved.sequence!.tracks[0]!.clips[0]!.bindings![0]!.id = id;
+    const head = workspaceStorageHead(workspace, [], 0, saved);
+    const rows = workspaceStorageRows(workspace, 0, saved);
+    const evidence = structuredClone({ head, rows });
+    const result = materializeAndInspectWorkspaceStorage(head, rows);
+    expect({ head, rows }).toEqual(evidence);
+    return result.inspected?.document;
+  }
+  expect(open('visual-2')).toEqual(current);
+  expect(open('visual-99')).toBeNull();
 });
 
 it('rejects missing, mixed and stale sequence rows without falling back to an inline logical 5', () => {

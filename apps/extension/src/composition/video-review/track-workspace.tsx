@@ -11,8 +11,6 @@ import type { ReviewInspectorTrackView } from './inspector-navigation';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import { ReviewInspectorActionTray, type ReviewInspectorSection } from './inspector-sections';
 import {
-  Settings,
-  ArrowLeft,
   Palette,
   Film,
   Volume2,
@@ -102,11 +100,7 @@ export function ReviewTrackWorkspaceHeading({
   track,
   onSectionSlot,
   styleLane,
-  project,
-  onSwitch,
 }: {
-  project?: boolean;
-  onSwitch?: (() => void) | undefined;
   styleLane?: boolean;
   id: string;
   track: QuickEditTrack;
@@ -117,44 +111,30 @@ export function ReviewTrackWorkspaceHeading({
     video?.track && (video.track.name || video.sequence.tracks.length > 1) && track === 'source'
       ? trackName(video, video.track.id)
       : translate(reviewTrackTitleKeys[track]);
-  const title = project
-    ? translate('gallery.videoReview.projectSettings')
-    : styleLane
-      ? translate('gallery.videoReview.overlayStyle') + ' · ' + videoTitle
-      : videoTitle;
+  const title = styleLane
+    ? translate('gallery.videoReview.overlayStyle') + ' · ' + videoTitle
+    : videoTitle;
   const titleOverflow = useOverflowTitle<HTMLSpanElement>(title);
-  const Icon = project
-    ? Settings
-    : {
-        source: styleLane ? Palette : Film,
-        originalAudio: Volume2,
-        keyboard: Keyboard,
-        mouse: Mouse,
-        cursorMotion: MousePointer2,
-        zoom: Focus,
-        annotationEffects: Shapes,
-        text: Captions,
-        voiceover: Mic,
-        music: Music,
-        webcam: Webcam,
-        actions: History,
-      }[track];
+  const Icon = {
+    source: styleLane ? Palette : Film,
+    originalAudio: Volume2,
+    keyboard: Keyboard,
+    mouse: Mouse,
+    cursorMotion: MousePointer2,
+    zoom: Focus,
+    annotationEffects: Shapes,
+    text: Captions,
+    voiceover: Mic,
+    music: Music,
+    webcam: Webcam,
+    actions: History,
+  }[track];
   return (
     <h2
       id={`${id}-title`}
       data-ui="gallery.videoReview.trackHeading"
       className="review-track-heading flex min-w-0 items-center gap-1.5 text-sm font-semibold"
     >
-      {onSwitch && (
-        <ReviewButton
-          className={reviewCompactTrackButtonClassName}
-          data-ui="gallery.videoReview.projectSettings"
-          label={project ? videoTitle : translate('gallery.videoReview.projectSettings')}
-          onClick={onSwitch}
-        >
-          {project ? <ArrowLeft size={16} aria-hidden /> : <Settings size={16} aria-hidden />}
-        </ReviewButton>
-      )}
       <Icon
         size={16}
         className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
@@ -245,7 +225,9 @@ export function ReviewTrackWorkspace({
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"
-      data-ui="gallery.videoReview.trackWorkspace"
+      data-ui={
+        view.project ? 'gallery.videoReview.projectWorkspace' : 'gallery.videoReview.trackWorkspace'
+      }
     >
       {headerBreadcrumb}
       <ReviewInspectorSectionNavigation

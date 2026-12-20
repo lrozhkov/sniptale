@@ -333,12 +333,20 @@ const SECONDARY_MARKER_TONE_CLASS = [
   'opacity-70 hover:opacity-100',
 ].join(' ');
 
+// A held pointer becomes a drag only after the timeline gesture threshold.
+export function keyframeCursor(selected: boolean, movable: boolean, dragging: boolean) {
+  if (!movable) return 'pointer';
+  if (dragging) return 'grabbing';
+  return selected ? 'grab' : 'pointer';
+}
+
 /**
  * Shared keyframe markers for Focus, CursorMotion and individual property curves.
  * Revealed on pill selection, hover, or focus-within (`group/pill` on parent pill).
  */
 export function ReviewKeyframeMarkers({
   pillSelected,
+  draggingId,
   dataAttr,
   markers,
   onSelect,
@@ -347,6 +355,7 @@ export function ReviewKeyframeMarkers({
   disabled = false,
 }: {
   pillSelected: boolean;
+  draggingId?: string | undefined;
   dataAttr: 'focus-key' | 'motion-point' | 'property-key';
   markers: readonly ReviewKeyframeMarkerItem[];
   onSelect(id: string): void;
@@ -361,7 +370,8 @@ export function ReviewKeyframeMarkers({
       {markers.map((marker) => {
         const positionPercent = clampPercent(marker.positionPercent);
         const isBoundary = marker.boundary !== undefined;
-        const isDraggable = marker.draggable ?? !isBoundary;
+        const isDraggable =
+          !isBoundary && !marker.secondary && !marker.unreachable && marker.draggable !== false;
         const isEndEdge = positionPercent >= END_EDGE_POSITION_PERCENT;
         const visibility = marker.unreachable
           ? pillSelected
@@ -377,10 +387,8 @@ export function ReviewKeyframeMarkers({
             : 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-panel)]';
         const cursor =
           disabled || marker.unreachable
-            ? 'cursor-default'
-            : isDraggable
-              ? 'cursor-ew-resize'
-              : 'cursor-pointer';
+            ? 'default'
+            : keyframeCursor(marker.selected, isDraggable, draggingId === marker.id);
         const dataProps = property
           ? { 'data-property-key': marker.id }
           : dataAttr === 'focus-key'
@@ -415,6 +423,7 @@ export function ReviewKeyframeMarkers({
             disabled={disabled}
             {...dataProps}
             data-local-space-activation="true"
+            data-keyframe-dragging={cursor === 'grabbing' ? '' : undefined}
             data-focus-boundary-mark={marker.boundary}
             data-focus-boundary-selected={isBoundary && marker.selected ? 'true' : undefined}
             data-keyframe-secondary={marker.secondary ? 'true' : undefined}
@@ -423,14 +432,14 @@ export function ReviewKeyframeMarkers({
             aria-label={marker.label}
             aria-pressed={marker.selected}
             className={[
-              'absolute',
+              'review-keyframe-marker absolute',
               buttonGeometry,
               'transition-opacity focus-visible:outline-none focus-visible:ring-1',
               'focus-visible:ring-[var(--sniptale-color-accent)]',
               visibility,
-              cursor,
             ].join(' ')}
             style={{
+              cursor,
               left: `${positionPercent}%`,
             }}
             onPointerDown={(event) => {

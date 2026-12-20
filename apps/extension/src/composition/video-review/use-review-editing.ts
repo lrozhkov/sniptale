@@ -1,3 +1,5 @@
+import { quickEditFocusConflicts } from '../../features/video/review/advanced/focus-layout';
+import { videoItemOwner } from '../../features/video/review/montage/links';
 import { createReviewFreeze } from '../../features/video/review/editing-commands';
 import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame';
 import { useEffect, useRef, useState } from 'react';
@@ -15,18 +17,63 @@ import { useSequenceEditing } from './use-sequence-editing';
 import type { ReviewEditingInput } from './review-editing-input';
 export type { ReviewEditingInput } from './review-editing-input';
 
+type Zoom = ReviewEditingInput['zoom'];
+
+function videoFocus(args: ReviewEditingInput) {
+  const { sequence, sequenceSelection } = args;
+  const track = sequenceSelection?.trackId ?? sequence?.tracks[0]?.id;
+  function localZoom(zoom: Zoom): Zoom {
+    if (!sequence || sequence.tracks.length < 2) return zoom;
+    const regions = zoom.regions.filter(
+      (item) =>
+        (args.advancedState.pendingFocusOwners?.get(item.id) ??
+          videoItemOwner(sequence, 'focus', item.id)) === track
+    );
+    return regions.length === zoom.regions.length ? zoom : { ...zoom, regions };
+  }
+  function setZoom(update: (zoom: Zoom) => Zoom) {
+    args.advancedState.setZoom((all) => {
+      const current = localZoom(all);
+      const next = update(current);
+      if (current === all) return next;
+      if (current === next) return all;
+      const own = new Set(current.regions);
+      const other = all.regions.filter((item) => !own.has(item));
+      if (other.length + next.regions.length > 512) return all;
+      const changed = next.regions.map((item) => {
+        // The serialized zoom list predates video tracks. The renderer resolves
+        // overlap policy after partitioning by video, just as it does for copies.
+        if (own.has(item) || !quickEditFocusConflicts(other, item)) return item;
+        return { ...item, overlapPolicy: 'suppress' as const };
+      });
+      const replacements = new Map(changed.map((region) => [region.id, region]));
+      const regions = all.regions.flatMap((region) => {
+        if (!own.has(region)) return [region];
+        const replacement = replacements.get(region.id);
+        replacements.delete(region.id);
+        return replacement ? [replacement] : [];
+      });
+      regions.push(...replacements.values());
+      return { ...next, regions };
+    });
+  }
+  return { localZoom, setZoom };
+}
+
 /** Owns edit and zoom tool selection while persistence remains in their domain hooks. */
 export function useReviewEditingTools(args: ReviewEditingInput) {
   const mode = args.advancedState.advanced.ui.mode;
   const effectiveEdits = resolveQuickEditEffectiveEdits(args.edits, mode);
+  const { localZoom, setZoom } = videoFocus(args);
   const zoom = useReviewZoomEditor({
     commands: args.commands,
-    setZoom: args.advancedState.setZoom,
-    readZoom: () => args.advancedState.readCurrentContent().zoom,
+    setZoom,
+    localZoom,
+    readZoom: () => localZoom(args.advancedState.readCurrentContent().zoom),
     isTrackLocked: (track) => Boolean(args.advancedState.readCurrent().ui.lockedTracks?.[track]),
     canStart: args.canStart,
     seekResult: args.seekResult,
-    zoom: args.zoom,
+    zoom: localZoom(args.zoom),
     timelineDuration: args.timelineDuration,
     timeMap: buildReviewTimeMap(args.sourceDuration, effectiveEdits),
     selection: args.activeSelection.kind === 'zoom' ? args.activeSelection.id : null,

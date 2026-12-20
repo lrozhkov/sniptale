@@ -1,3 +1,5 @@
+import { activeReviewKeys } from './render-key-animation';
+import { scheduleReviewKeys, type ReviewKeyCue } from '../../features/video/review/key-animation';
 import { reviewEffectiveActionVisibility } from '../../features/video/review/advanced/track-controls';
 import {
   scheduleReviewClicks,
@@ -10,27 +12,38 @@ import type { SequenceLayerContext, SequenceLayerSample } from './sequence-frame
 
 export { createSequenceEvents } from './sequence-events';
 
-function settings(context: SequenceLayerContext) {
+function settings(context: SequenceLayerContext, sample: SequenceLayerSample) {
   const { content, ui } = context;
   if (!content || !ui || ui.mode !== 'advanced') return;
-  const cursor = content.cursorMotionEnabled !== false && ui.tracks.cursorMotion !== false;
+  const hidden = sample.hiddenLanes;
+  const cursor =
+    !hidden?.includes('cursorMotion') &&
+    content.cursorMotionEnabled !== false &&
+    ui.tracks.cursorMotion !== false;
   const appearance = cursor ? content.cursorAppearance : undefined;
-  const styles = reviewEffectiveActionVisibility({ ...content, ui }).mouse
-    ? content.clickAnimations?.filter((style) => style.effect !== 'off')
-    : undefined;
-  return { cursor, appearance, styles };
+  const visibility = reviewEffectiveActionVisibility({ ...content, ui });
+  const styles =
+    visibility.mouse && !hidden?.includes('mouse')
+      ? content.clickAnimations?.filter((style) => style.effect !== 'off')
+      : undefined;
+  const keys =
+    visibility.keyboard && !hidden?.includes('keyboard')
+      ? content.keyAnimations?.filter((item) => item.enabled)
+      : undefined;
+  return { cursor, appearance, styles, keys };
 }
 
 export function hasSequenceCursorOverlays(
   sample: SequenceLayerSample,
   context: SequenceLayerContext
 ) {
-  const active = settings(context);
+  const active = settings(context, sample);
   return (
     !!active &&
     !!(
       (active.appearance && active.appearance.mode !== 'inherit') ||
       active.styles?.length ||
+      active.keys?.length ||
       (active.cursor && sample.bindings.some(({ binding }) => binding.kind === 'cursor'))
     )
   );
@@ -70,9 +83,10 @@ export async function sequenceCursorOverlays(
   signal: AbortSignal,
   events: SequenceEvents
 ) {
-  const active = settings(context);
+  const active = settings(context, sample);
   const { content } = context;
-  const { source, address } = sample;
+  const lane = sample.laneSample ?? sample;
+  const { source, address } = lane;
   const cursorMotions = active?.cursor
     ? sample.bindings.flatMap(({ binding, elapsed, duration }) => {
         if (binding.kind !== 'cursor') return [];
@@ -88,18 +102,22 @@ export async function sequenceCursorOverlays(
     (cursorAppearance && cursorAppearance.mode !== 'inherit') ||
     cursorMotions?.some((motion) => motion.inherit?.path || motion.inherit?.appearance)
   );
-  const run = styles.length
-    ? sequenceEventClock(context.sequence).byClip.get(sample.clip.id)
-    : undefined;
+  const keyStyles = active?.keys ?? [];
+  const run =
+    styles.length || keyStyles.length
+      ? sequenceEventClock(context.sequence).byClip.get(lane.clip.id)
+      : undefined;
   const reach =
     1 +
     Math.max(
       0,
-      ...styles.map((style) => Math.max(style.before, style.after) + Math.abs(style.offset))
+      ...[...styles, ...keyStyles].map(
+        (style) => Math.max(style.before, style.after) + Math.abs(style.offset)
+      )
     ) *
       Math.max(1, ...(run?.segments.map((part) => part.rate) ?? []));
   const recordedCursor =
-    cursor || run
+    (cursor || run) && sample.laneSample !== null
       ? await events.read(
           context,
           source.id,
@@ -113,6 +131,7 @@ export async function sequenceCursorOverlays(
         )
       : undefined;
   const clicks: ReviewClickCue[] = [];
+  const keys: ReviewKeyCue[] = [];
   if (run) {
     const markers = capturedEvents(recordedCursor ?? null, source.duration).flatMap((marker) => {
       const owned = eventInRun(run, marker);
@@ -129,13 +148,12 @@ export async function sequenceCursorOverlays(
         )
         .map((binding) => binding.itemId)
     );
-    const projectPresses =
-      timeline?.presses.filter((press) => press.family === 'mouse' && local.has(press.id)) ?? [];
+    const projectPresses = timeline?.presses.filter((press) => local.has(press.id)) ?? [];
     const materialPresses = sample.bindings.flatMap(({ binding, elapsed, duration }) => {
       if (binding.kind !== 'press' || local.has(binding.itemId)) return [];
       const press = timeline?.presses.find((item) => item.id === binding.itemId);
-      if (!press || press.family !== 'mouse') return [];
-      const start = sample.time - elapsed;
+      if (!press) return [];
+      const start = lane.time - elapsed;
       const { visualAnchor: _anchor, ...raw } = press;
       return [{ ...raw, start, end: start + duration, timeDomain: 'result' as const }];
     });
@@ -148,9 +166,14 @@ export async function sequenceCursorOverlays(
       presses,
       overrides: timeline?.overrides.filter((change) => ids.has(change.ref.id)) ?? [],
     });
+    const scheduledKeys = scheduleReviewKeys(presented, keyStyles, run.segments);
+    for (const cue of activeReviewKeys(scheduledKeys, lane.time)) {
+      const shift = time - lane.time;
+      keys.push({ ...cue, start: cue.start + shift, end: cue.end + shift });
+    }
     for (const cue of scheduleReviewClicks(presented, styles, run.segments)) {
-      if (cue.start <= sample.time && sample.time < cue.end)
-        clicks.push(atEndpoint(cue, time - sample.time));
+      if (cue.start <= lane.time && lane.time < cue.end)
+        clicks.push(atEndpoint(cue, time - lane.time));
     }
   }
   return {
@@ -158,5 +181,6 @@ export async function sequenceCursorOverlays(
     cursorAppearance,
     recordedCursor: cursor ? recordedCursor : undefined,
     clicks,
+    keys,
   };
 }

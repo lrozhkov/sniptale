@@ -6,6 +6,34 @@ import { sequenceFixture } from '../../features/video/review/montage/test-suppor
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { useSequenceSelection } from './use-sequence-selection';
 
+it('keeps the style lane active when a timeline seek clears the selected item', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const sequence = sequenceFixture();
+  let current!: ReturnType<typeof useSequenceSelection>;
+  function Probe() {
+    current = useSequenceSelection(sequence);
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Probe />));
+    act(() => current.select('screen', 'a1'));
+    act(() => {
+      current.selectStyleLane('screen');
+      current.clear('item');
+    });
+    expect(current).toMatchObject({ trackId: 'screen', styleLane: true, clipId: undefined });
+    act(() => current.select('screen'));
+    expect(current.styleLane).toBe(false);
+    act(() => current.selectStyleLane('screen'));
+    act(() => current.clear());
+    expect(current.styleLane).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('restores only the same clip through undo and redo', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRoot(document.createElement('div'));

@@ -323,6 +323,7 @@ export function ReviewPlaybackRangeOverlay(props: {
   gutter: number;
   width: number;
   ruler?: boolean;
+  taskRail?: boolean;
   edgeInteraction?: ReturnType<typeof useReviewRulerRange>['edgeInteraction'] | undefined;
 }) {
   const range = props.range;
@@ -334,10 +335,14 @@ export function ReviewPlaybackRangeOverlay(props: {
       data-ui={
         props.ruler
           ? 'gallery.videoReview.rulerRangeOverlay'
-          : 'gallery.videoReview.playbackRangeOverlay'
+          : props.taskRail
+            ? 'gallery.videoReview.taskRangeOverlay'
+            : 'gallery.videoReview.playbackRangeOverlay'
       }
       aria-hidden={props.edgeInteraction ? undefined : true}
-      className={`pointer-events-none absolute ${props.ruler ? 'top-0 bottom-0' : 'top-0 bottom-2 z-[18]'} border-x
+      className={`pointer-events-none absolute ${
+        props.ruler || props.taskRail ? 'inset-y-0 z-10' : 'top-0 bottom-2 z-[18]'
+      } border-x
         border-[var(--sniptale-color-accent-emphasis)] bg-[var(--sniptale-color-accent)]/5`}
       style={{ left, width }}
     >

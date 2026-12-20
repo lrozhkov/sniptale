@@ -11,7 +11,12 @@ import { ReviewTimelineHoverGuide } from './timeline-hover';
 import { ReviewTimeline } from './timeline';
 import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
 import * as i18n from '../../platform/i18n';
-import { useReviewTimelineNavigation, useReviewTimelineGeometry } from './timeline-geometry';
+import {
+  timelineDragScroll,
+  useTimelineDragScroll,
+  useReviewTimelineNavigation,
+  useReviewTimelineGeometry,
+} from './timeline-geometry';
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
   translate: (key: string) => key,
@@ -40,6 +45,67 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => environment.root!.unmount());
   vi.unstubAllGlobals();
+});
+
+it('keeps manual seconds per pixel across edits and resets scrolling on fit', () => {
+  let navigation!: ReturnType<typeof useReviewTimelineNavigation>;
+  function Harness({ duration }: { duration: number }) {
+    const viewport = useRef<HTMLDivElement>(null);
+    navigation = useReviewTimelineNavigation(
+      { extended: true, duration, time: 5, playing: false, onSeek: vi.fn() },
+      { viewport, gutter: 0, width: 704 }
+    );
+    return <div ref={viewport} />;
+  }
+  act(() => environment.root!.render(<Harness duration={10} />));
+  const viewport = environment.host!.firstElementChild!;
+  act(() => navigation.onZoom(2));
+  expect(viewport.scrollLeft).toBe(304);
+  act(() => environment.root!.render(<Harness duration={15} />));
+  expect(navigation.zoom).toBe(3);
+  expect(viewport.scrollLeft).toBe(304);
+  act(() => navigation.onZoom(1));
+  expect(viewport.scrollLeft).toBe(0);
+  act(() => environment.root!.render(<Harness duration={20} />));
+  expect(navigation.zoom).toBe(1);
+});
+
+it('extends the workspace at a stationary edge and restores it on cancellation', () => {
+  const viewport = document.createElement('div');
+  const workspace = document.createElement('div');
+  workspace.setAttribute('data-review-workspace', '');
+  Object.defineProperty(workspace, 'offsetWidth', { value: 800 });
+  viewport.append(workspace);
+  document.body.append(viewport);
+  const scroll = timelineDragScroll(workspace, 800)!;
+  let step!: FrameRequestCallback;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    step = callback;
+    return 1;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const refresh = vi.fn();
+  function Harness() {
+    useTimelineDragScroll(scroll, refresh);
+    return null;
+  }
+  try {
+    act(() => environment.root!.render(<Harness />));
+    const now = performance.now();
+    act(() => step(now + 50));
+    act(() => step(now + 100));
+    expect(scroll.offset()).toBe(64);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(workspace.style.getPropertyValue('--review-extension')).toBe('232px');
+    scroll.clientX = 400;
+    act(() => step(now + 150));
+    expect(scroll.offset()).toBe(64);
+    act(() => environment.root!.render(null));
+    expect(viewport.scrollLeft).toBe(0);
+    expect(workspace.style.getPropertyValue('--review-extension')).toBe('');
+  } finally {
+    viewport.remove();
+  }
 });
 
 function renderTimeline(overrides: Partial<Parameters<typeof ReviewTimeline>[0]> = {}) {
@@ -2622,11 +2688,23 @@ it(
       annotations,
       edits,
       selectedAnnotationId: 'r1',
+      playbackRange: { start: 1, end: 3 },
       hoveredAnnotation,
     });
 
     const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
-    expect(lane.className).toContain('mt-6');
+    expect(lane.querySelector('[data-review-markers]')).toBeNull();
+    const rail = host.querySelector('[data-review-task-rail]')!;
+    expect(rail.closest('[data-ui="gallery.videoReview.rulerRow"]')).toBeTruthy();
+    const interval = rail.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.taskRangeOverlay"]'
+    )!;
+    const plane = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.playbackRangeOverlay"]'
+    )!;
+    expect(interval.style.width).toBe(plane.style.width);
+    expect(interval.classList.contains('pointer-events-none')).toBe(true);
+    expect(interval.querySelector('[data-playback-range-edge]')).toBeNull();
 
     const markers = [...host.querySelectorAll<HTMLButtonElement>('[data-review-markers]')];
     expect(markers).toHaveLength(2);
@@ -2684,9 +2762,7 @@ it('omits the task marker rail when annotations only contain project or element 
       },
     ],
   });
-  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
-  expect(lane.className).toContain('mt-1');
-  expect(lane.className).not.toContain('mt-6');
+  expect(host.querySelector('[data-review-task-rail]')).toBeNull();
   expect(host.querySelectorAll('[data-review-markers]')).toHaveLength(0);
 });
 

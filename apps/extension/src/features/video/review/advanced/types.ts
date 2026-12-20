@@ -64,6 +64,8 @@ export type QuickEditTrack =
   | 'voiceover'
   | 'music';
 
+export type ReviewTimelineTrack = QuickEditTrack | 'style' | 'composition';
+
 export const reviewLockableTracks = [
   'source',
   'zoom',
@@ -112,7 +114,7 @@ export interface QuickEditUiState {
   /** Absent in projects where View also controlled live fragments, borders and highlights. */
   independentGraphics?: true;
   /** Project edit protection. A lock does not disable rendering or selection. */
-  lockedTracks?: Partial<Record<QuickEditTrack, boolean>>;
+  lockedTracks?: Partial<Record<ReviewTimelineTrack, boolean>>;
   /** Output visibility for lanes without a dedicated content output flag; absent means visible. */
   outputVisibility?: Partial<Record<ReviewUiOutputVisibilityTrack, boolean>>;
   /** Editor-only overlay display; the data and the export flag are untouched. */

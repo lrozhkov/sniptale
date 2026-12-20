@@ -6,6 +6,7 @@ import {
   type QuickEditAdvancedContent,
   type QuickEditAdvancedState,
   type QuickEditTrack,
+  type ReviewTimelineTrack,
   type QuickEditUiState,
   type ReviewUiOutputVisibilityTrack,
 } from './types';
@@ -207,7 +208,7 @@ export function withReviewTrackEnabled(
 }
 
 export class ReviewTrackLocked extends Error {
-  constructor(track: QuickEditTrack) {
+  constructor(track: ReviewTimelineTrack) {
     super('track-locked:' + track.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase()));
   }
 }

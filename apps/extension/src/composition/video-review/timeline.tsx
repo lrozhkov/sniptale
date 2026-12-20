@@ -1,4 +1,4 @@
-import { SequenceControlsContext } from './sequence-controls';
+import { ReviewCompositionRow, SequenceControlsContext } from './sequence-controls';
 import {
   videoDetail,
   videoItemOwner,
@@ -42,8 +42,11 @@ import {
   useRef,
   useSyncExternalStore,
 } from 'react';
-import { REVIEW_TRACK_ORDER } from './track-order';
-import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import { REVIEW_SEQUENCE_ORDER, REVIEW_TRACK_ORDER } from './track-order';
+import type {
+  QuickEditTrack,
+  ReviewTimelineTrack,
+} from '../../features/video/review/advanced/types';
 import { reviewTrackStatusButtonClassName } from './controls';
 import type { ReviewClickAnimation } from '../../features/video/review/advanced/click-animation';
 import { ReviewPlaybackRangeOverlay, useReviewRulerRange } from './ruler-range';
@@ -53,6 +56,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { ReviewTrackRow, ReviewTrackCuts, reviewTrackMetrics } from './track-row';
 import { createTrackProjection } from './track-projection';
 import { ReviewPlayhead, ReviewRulerRow, ReviewToolbar } from './timeline-chrome';
+import { ReviewCommentMarkers } from './timeline-comment-markers';
 import { ReviewSourceLane, type ReviewSourceLaneContentProps } from './timeline-selection';
 import type {
   ComponentProps,
@@ -164,7 +168,8 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     zoomTrack?: ReactNode;
     webcamTrack?: ReactNode;
     audioTracks?: Partial<Record<'originalAudio' | 'voiceover' | 'music', ReactNode>>;
-    trackOrder?: readonly QuickEditTrack[];
+    trackOrder?: readonly ReviewTimelineTrack[];
+    stylePinned?: boolean;
     textTrack?: ReactNode;
     annotationEffectsTrack?: ReactNode;
     boundaries?: readonly number[];
@@ -254,9 +259,13 @@ function captureTimelinePointer(
 function ReviewTimelineSurface(
   props: Omit<TimelineProps, 'zoomAnchor'> & { zoomAnchor?: number | null | undefined }
 ) {
-  const { viewport, gutter, width } = useReviewTimelineGeometry();
+  const sequence = useContext(SequenceControlsContext);
+  const extended = !!sequence && sequence.cuts?.mode !== 'basic';
+  const reserve = extended ? 12 : 0;
+  const { viewport, gutter, width: viewportWidth } = useReviewTimelineGeometry();
+  const width = viewportWidth * (1 - reserve / 100);
   const { zoom, navigation, navigate, onZoom, wheelTarget, follow } = useReviewTimelineNavigation(
-    props,
+    { ...props, extended },
     {
       viewport,
       gutter,
@@ -278,14 +287,15 @@ function ReviewTimelineSurface(
         ((viewport.current?.scrollLeft ?? 0) / Math.max(1, width * zoom)) * duration
       )
     );
-    const end = Math.max(start, Math.min(duration, start + duration / zoom));
+    const span = (duration * viewportWidth) / Math.max(1, width * zoom);
+    const end = Math.max(start, Math.min(duration, start + span));
     if (!Number.isFinite(start) || !Number.isFinite(end)) return;
     const previous = reportedHistory.current;
     if (previous?.report === onHistoryRange && previous.start === start && previous.end === end)
       return;
     reportedHistory.current = { report: onHistoryRange, start, end };
     onHistoryRange({ start, end });
-  }, [onHistoryRange, duration, width, zoom, viewport]);
+  }, [onHistoryRange, duration, width, zoom, viewport, viewportWidth]);
   useEffect(() => reportHistoryRange(), [reportHistoryRange]);
   const ruler = useReviewRulerRange({
     ...props,
@@ -422,8 +432,7 @@ function ReviewTimelineSurface(
     props.onHoverIntent?.(false);
     return true;
   };
-  const sequence = useContext(SequenceControlsContext);
-  const order = props.trackOrder ?? REVIEW_TRACK_ORDER;
+  const order = props.trackOrder ?? (sequence ? REVIEW_SEQUENCE_ORDER : REVIEW_TRACK_ORDER);
   const rows: Partial<Record<QuickEditTrack, ReactNode>> = {
     keyboard: <ReviewTimelineEvents {...props} family="keyboard" width={width} zoom={zoom} />,
     mouse: <ReviewTimelineEvents {...props} family="mouse" width={width} zoom={zoom} />,
@@ -529,7 +538,10 @@ function ReviewTimelineSurface(
         <div
           ref={viewport}
           data-ui="gallery.videoReview.timelineViewport"
-          style={{ overflowX: zoom === 1 ? 'hidden' : 'auto', scrollbarGutter: 'stable' }}
+          style={{
+            overflowX: !extended && zoom === 1 ? 'hidden' : 'auto',
+            scrollbarGutter: 'stable',
+          }}
           onScroll={() => {
             cancelPendingResizeApproval();
             follow.onScroll();
@@ -541,201 +553,250 @@ function ReviewTimelineSurface(
           ${props.fillHeight ? 'flex-1' : ''}`}
         >
           <div
-            ref={plane.plane}
-            data-ui="gallery.videoReview.timePlane"
-            data-active-tool-lane={activeLane ?? undefined}
-            role="slider"
-            tabIndex={0}
-            aria-label={translate('gallery.videoReview.position')}
-            aria-valuemin={0}
-            aria-valuemax={props.duration}
-            aria-valuenow={props.time}
-            aria-valuetext={reviewTimeLabel(props.time)}
-            className="group/plane relative overflow-clip pb-2 outline-none focus-visible:ring-1
-            focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)]"
+            data-review-workspace={extended ? '' : undefined}
+            className={extended ? 'overflow-clip' : 'contents'}
             style={
-              {
-                // CSS follows the resized viewport before ResizeObserver can update ruler measurements.
-                width: zoom === 1 ? '100%' : `calc(${zoom * 100}% - ${gutter * (zoom - 1)}px)`,
-                '--review-track-gutter': `${gutter}px`,
-              } as CSSProperties
+              extended
+                ? {
+                    boxSizing: 'content-box',
+                    width: (100 - reserve) * zoom + '%',
+                    paddingRight: `calc(${reserve}% + var(--review-extension, 0px))`,
+                  }
+                : undefined
             }
-            onPointerDownCapture={(event) => {
-              cancelPendingResizeApproval();
-              pendingResizeRelease.current = null;
-              resizeReleasePointer.current = null;
-              if (event.target instanceof Node && event.currentTarget.contains(event.target)) {
-                if (event.button === 0) {
-                  startHoverIntent(event.pointerId);
-                  if (event.ctrlKey || event.metaKey || event.shiftKey) timelinePointer?.clear();
-                  else captureTimelinePointer(timelinePointer, event, props.duration, gutter);
-                } else {
-                  timelinePointer?.clear();
+          >
+            <div
+              ref={plane.plane}
+              data-ui="gallery.videoReview.timePlane"
+              data-active-tool-lane={activeLane ?? undefined}
+              role="slider"
+              tabIndex={0}
+              aria-label={translate('gallery.videoReview.position')}
+              aria-valuemin={0}
+              aria-valuemax={props.duration}
+              aria-valuenow={props.time}
+              aria-valuetext={reviewTimeLabel(props.time)}
+              className={`group/plane relative pb-2 outline-none focus-visible:ring-1
+            focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)]
+            ${extended ? '' : 'overflow-clip'}`}
+              style={
+                {
+                  // CSS follows the resized viewport before ResizeObserver can update ruler measurements.
+                  width:
+                    extended || zoom === 1
+                      ? '100%'
+                      : `calc(${zoom * 100}% - ${gutter * (zoom - 1)}px)`,
+                  '--review-tail': extended
+                    ? `calc(${(100 * reserve) / ((100 - reserve) * zoom)}% + var(--review-extension, 0px))`
+                    : undefined,
+                  '--review-track-gutter': `${gutter}px`,
+                } as CSSProperties
+              }
+              onPointerDownCapture={(event) => {
+                cancelPendingResizeApproval();
+                pendingResizeRelease.current = null;
+                resizeReleasePointer.current = null;
+                if (event.target instanceof Node && event.currentTarget.contains(event.target)) {
+                  if (event.button === 0) {
+                    startHoverIntent(event.pointerId);
+                    if (event.ctrlKey || event.metaKey || event.shiftKey) timelinePointer?.clear();
+                    else captureTimelinePointer(timelinePointer, event, props.duration, gutter);
+                  } else {
+                    timelinePointer?.clear();
+                  }
+                  hover.clear();
                 }
-                hover.clear();
-              }
-            }}
-            onPointerDown={plane.onPointerDown}
-            onPointerMoveCapture={(event) => {
-              cancelPendingResizeApproval();
-              pendingResizeRelease.current = null;
-              resizeReleasePointer.current = null;
-              timelinePointer?.move(event.pointerId, event.clientX);
-              if (
-                event.target instanceof Element &&
-                event.target.closest('[data-playback-range-edge]')
-              ) {
-                hover.clear();
-                return;
-              }
-              if (event.target instanceof Node && event.currentTarget.contains(event.target))
-                hover.move(event, plane.activeLane());
-              else hover.clear();
-            }}
-            onPointerMove={plane.onPointerMove}
-            onKeyDownCapture={() => {
-              timelinePointer?.clear();
-            }}
-            onClick={() => {
-              timelinePointer?.clear();
-            }}
-            onBlurCapture={(event) => {
-              // A pending commit makes its row inert after pointer release.
-              if (
-                event.relatedTarget === null &&
-                event.target.closest('[inert]') &&
-                document.activeElement === document.body
-              )
-                event.currentTarget.focus({ preventScroll: true });
-            }}
-            onPointerUpCapture={(event) => {
-              timelinePointer?.release(event.pointerId);
-              pendingResizeRelease.current = null;
-              if (
-                props.onResizePreviewRelease &&
-                resizeBoundaryActive.current &&
-                event.button === 0 &&
-                event.buttons === 0 &&
-                (!event.pointerType ||
-                  event.pointerType === 'mouse' ||
-                  event.pointerType === 'pen') &&
-                !(
+              }}
+              onPointerDown={plane.onPointerDown}
+              onPointerMoveCapture={(event) => {
+                cancelPendingResizeApproval();
+                pendingResizeRelease.current = null;
+                resizeReleasePointer.current = null;
+                timelinePointer?.move(event.pointerId, event.clientX);
+                if (
                   event.target instanceof Element &&
                   event.target.closest('[data-playback-range-edge]')
+                ) {
+                  hover.clear();
+                  return;
+                }
+                if (event.target instanceof Node && event.currentTarget.contains(event.target))
+                  hover.move(event, plane.activeLane());
+                else hover.clear();
+              }}
+              onPointerMove={plane.onPointerMove}
+              onKeyDownCapture={() => {
+                timelinePointer?.clear();
+              }}
+              onClick={() => {
+                timelinePointer?.clear();
+              }}
+              onBlurCapture={(event) => {
+                // A pending commit makes its row inert after pointer release.
+                if (
+                  event.relatedTarget === null &&
+                  event.target.closest('[inert]') &&
+                  document.activeElement === document.body
                 )
-              ) {
-                const sample = hover.sampleRelease(event);
-                if (sample) pendingResizeRelease.current = { pointerId: event.pointerId, sample };
-              }
-            }}
-            onPointerUp={(event) => {
-              pendingResizeRelease.current = null;
-              plane.onPointerUp(event);
-              releaseHoverIntent(event.pointerId);
-              if (resizeReleasePointer.current === event.pointerId) {
-                resizeReleasePointer.current = null;
-                return;
-              }
-              hover.clear();
-            }}
-            onPointerCancelCapture={(event) => {
-              cancelPendingResizeApproval();
-              pendingResizeRelease.current = null;
-              timelinePointer?.clear(event.pointerId);
-            }}
-            onPointerCancel={(event) => {
-              cancelPendingResizeApproval();
-              pendingResizeRelease.current = null;
-              resizeReleasePointer.current = null;
-              plane.onPointerCancel();
-              releaseHoverIntent(event.pointerId);
-              hover.clear();
-            }}
-            onLostPointerCapture={(event) => {
-              pendingResizeRelease.current = null;
-              if (
-                resizeReleasePointer.current === event.pointerId ||
-                pendingResizeApproval.current?.pointerId === event.pointerId ||
-                approvedResizeRelease.current?.pointerId === event.pointerId
-              ) {
-                if (resizeReleasePointer.current === event.pointerId)
-                  resizeReleasePointer.current = null;
+                  event.currentTarget.focus({ preventScroll: true });
+              }}
+              onPointerUpCapture={(event) => {
+                timelinePointer?.release(event.pointerId);
+                pendingResizeRelease.current = null;
+                if (
+                  props.onResizePreviewRelease &&
+                  resizeBoundaryActive.current &&
+                  event.button === 0 &&
+                  event.buttons === 0 &&
+                  (!event.pointerType ||
+                    event.pointerType === 'mouse' ||
+                    event.pointerType === 'pen') &&
+                  !(
+                    event.target instanceof Element &&
+                    event.target.closest('[data-playback-range-edge]')
+                  )
+                ) {
+                  const sample = hover.sampleRelease(event);
+                  if (sample) pendingResizeRelease.current = { pointerId: event.pointerId, sample };
+                }
+              }}
+              onPointerUp={(event) => {
+                pendingResizeRelease.current = null;
+                plane.onPointerUp(event);
                 releaseHoverIntent(event.pointerId);
-                return;
-              }
-              cancelPendingResizeApproval();
-              if (
-                event.target instanceof Node &&
-                event.currentTarget.contains(event.target) &&
-                releaseHoverIntent(event.pointerId)
-              )
+                if (resizeReleasePointer.current === event.pointerId) {
+                  resizeReleasePointer.current = null;
+                  return;
+                }
                 hover.clear();
-            }}
-            onPointerLeave={() => {
-              cancelPendingResizeApproval();
-              pendingResizeRelease.current = null;
-              resizeReleasePointer.current = null;
-              hover.clear();
-            }}
-          >
-            <ReviewPlanePlaybackRangeOverlay
-              previewSource={plane.previewSource}
-              fallbackRange={displayedRange}
-              duration={props.duration}
-              gutter={gutter}
-              width={Math.max(1, width * zoom)}
-              edgeInteraction={
-                props.playbackRange && props.onPlaybackRange ? ruler.edgeInteraction : undefined
-              }
-            />
-            <ReviewTimelineResizeGuide
-              key={props.sourceId}
-              hoverSource={hover.source}
-              viewport={viewport}
-              plane={plane.plane}
-              gutter={gutter}
-              width={Math.max(1, width * zoom)}
-              duration={props.duration}
-              onBoundaryTime={props.onResizePreviewTime ? handleResizeBoundaryTime : undefined}
-              onResizeBoundaryActive={
-                props.onResizePreviewRelease ? handleResizeBoundaryActive : undefined
-              }
-              onResizeCommit={props.onResizePreviewRelease ? handleResizeBoundaryCommit : undefined}
-              onResizeCommitPending={
-                props.onResizePreviewRelease ? handleResizeBoundaryCommitPending : undefined
-              }
-              onResizeCommitScope={props.onResizeCommitScope}
-              onKeyDropBegin={props.onKeyDropBegin}
+              }}
+              onPointerCancelCapture={(event) => {
+                cancelPendingResizeApproval();
+                pendingResizeRelease.current = null;
+                timelinePointer?.clear(event.pointerId);
+              }}
+              onPointerCancel={(event) => {
+                cancelPendingResizeApproval();
+                pendingResizeRelease.current = null;
+                resizeReleasePointer.current = null;
+                plane.onPointerCancel();
+                releaseHoverIntent(event.pointerId);
+                hover.clear();
+              }}
+              onLostPointerCapture={(event) => {
+                pendingResizeRelease.current = null;
+                if (
+                  resizeReleasePointer.current === event.pointerId ||
+                  pendingResizeApproval.current?.pointerId === event.pointerId ||
+                  approvedResizeRelease.current?.pointerId === event.pointerId
+                ) {
+                  if (resizeReleasePointer.current === event.pointerId)
+                    resizeReleasePointer.current = null;
+                  releaseHoverIntent(event.pointerId);
+                  return;
+                }
+                cancelPendingResizeApproval();
+                if (
+                  event.target instanceof Node &&
+                  event.currentTarget.contains(event.target) &&
+                  releaseHoverIntent(event.pointerId)
+                )
+                  hover.clear();
+              }}
+              onPointerLeave={() => {
+                cancelPendingResizeApproval();
+                pendingResizeRelease.current = null;
+                resizeReleasePointer.current = null;
+                hover.clear();
+              }}
             >
-              <ReviewPlaneRulerRow
+              <ReviewPlanePlaybackRangeOverlay
                 previewSource={plane.previewSource}
-                controls={props.trackControls}
-                interaction={ruler.interaction}
-                range={ruler.range}
-                time={props.time}
+                fallbackRange={displayedRange}
                 duration={props.duration}
                 gutter={gutter}
                 width={Math.max(1, width * zoom)}
+                edgeInteraction={
+                  props.playbackRange && props.onPlaybackRange ? ruler.edgeInteraction : undefined
+                }
               />
-              <ReviewPlayhead
-                time={props.time}
-                duration={props.duration}
+              <ReviewTimelineResizeGuide
+                key={props.sourceId}
+                hoverSource={hover.source}
+                viewport={viewport}
+                plane={plane.plane}
                 gutter={gutter}
                 width={Math.max(1, width * zoom)}
-              />
-              <div inert={props.busy}>
-                {order.map((track) => {
-                  if (sequence && videoDetail(track)) return null;
-                  if (sequence && track === 'source')
-                    return (
-                      <VideoRowsContext.Provider key={track} value={{ rows, order }}>
-                        {rows[track]}
-                      </VideoRowsContext.Provider>
-                    );
-                  return <Fragment key={track}>{rows[track]}</Fragment>;
-                })}
-              </div>
-            </ReviewTimelineResizeGuide>
+                duration={props.duration}
+                onBoundaryTime={props.onResizePreviewTime ? handleResizeBoundaryTime : undefined}
+                onResizeBoundaryActive={
+                  props.onResizePreviewRelease ? handleResizeBoundaryActive : undefined
+                }
+                onResizeCommit={
+                  props.onResizePreviewRelease ? handleResizeBoundaryCommit : undefined
+                }
+                onResizeCommitPending={
+                  props.onResizePreviewRelease ? handleResizeBoundaryCommitPending : undefined
+                }
+                onResizeCommitScope={props.onResizeCommitScope}
+                onKeyDropBegin={props.onKeyDropBegin}
+              >
+                <ReviewPlaneRulerRow
+                  extended={extended}
+                  tasksBusy={!!props.busy}
+                  taskRange={displayedRange}
+                  tasks={
+                    props.annotations.some(
+                      ({ anchor }) => anchor.kind === 'point' || anchor.kind === 'range'
+                    ) ? (
+                      <ReviewCommentMarkers
+                        annotations={props.annotations}
+                        duration={props.duration}
+                        edits={props.sourceLaneEdits ?? props.edits}
+                        selectedAnnotationId={props.selectedAnnotationId}
+                        hoveredAnnotation={props.hoveredAnnotation}
+                        hoveredAnnotationId={props.hoveredAnnotationId}
+                        onComment={props.onComment}
+                      />
+                    ) : null
+                  }
+                  previewSource={plane.previewSource}
+                  controls={props.trackControls}
+                  interaction={ruler.interaction}
+                  range={ruler.range}
+                  time={props.time}
+                  duration={props.duration}
+                  gutter={gutter}
+                  width={Math.max(1, width * zoom)}
+                />
+                <ReviewPlayhead
+                  time={props.time}
+                  duration={props.duration}
+                  gutter={gutter}
+                  width={Math.max(1, width * zoom)}
+                />
+                <div inert={props.busy} className="flex flex-col">
+                  {order.map((track) => {
+                    if (sequence && videoDetail(track)) return null;
+                    if (track === 'composition')
+                      return sequence ? (
+                        <ReviewCompositionRow key={track} compact={props.sourceCompact} />
+                      ) : null;
+                    if (track === 'style' && (!sequence || !props.stylePinned)) return null;
+                    if (track === 'style' || (sequence && track === 'source'))
+                      return (
+                        <VideoRowsContext.Provider
+                          key={track}
+                          value={{ rows, order, slot: track, stylePinned: !!props.stylePinned }}
+                        >
+                          {rows.source}
+                        </VideoRowsContext.Provider>
+                      );
+                    return <Fragment key={track}>{rows[track]}</Fragment>;
+                  })}
+                </div>
+              </ReviewTimelineResizeGuide>
+            </div>
           </div>
         </div>
       </ReviewTimelinePanes>

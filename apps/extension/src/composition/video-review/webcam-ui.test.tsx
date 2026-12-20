@@ -938,7 +938,9 @@ it('uses immediate 4px for webcam hidden edge resize and hold + 6px for webcam p
     pointer(posMarker, 'pointerdown', 200);
     now += REVIEW_TIMELINE_DRAG_HOLD_MS;
     pointer(posMarker, 'pointermove', 194);
+    expect(posMarker.style.cursor).toBe('grabbing');
     pointer(posMarker, 'pointerup', 194);
+    expect(posMarker.style.cursor).not.toBe('grabbing');
     expect(editor.movePosition).toHaveBeenCalledTimes(1);
   } finally {
     clock.mockRestore();

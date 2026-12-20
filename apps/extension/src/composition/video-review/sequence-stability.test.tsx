@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { sequenceFocusSample } from './sequence-focus-preview';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -178,8 +179,8 @@ it.each([true, false])(
   }
 );
 
-it.each(['3D', 'shape'])(
-  'projects a pending %s move immediately and restores the saved interval on cancellation',
+it.each(['3D', 'shape', '3D deletion'])(
+  'projects the pending edit (%s) and restores the saved interval on cancellation',
   (kind) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const { loaded, state } = model();
@@ -209,7 +210,11 @@ it.each(['3D', 'shape'])(
     let intervals: number[] = [];
     function Camera({ pending }: { pending: boolean }) {
       const preview = useSequenceVisualPreview(
-        pending && kind === '3D' ? moved : undefined,
+        pending && kind === '3D deletion'
+          ? { ...content.zoom, regions: [] }
+          : pending && kind === '3D'
+            ? moved
+            : undefined,
         pending && kind === 'shape' ? graphics : undefined
       )!;
       intervals = [3, 7].filter((t) =>
@@ -217,7 +222,7 @@ it.each(['3D', 'shape'])(
           .frameAt(t)
           .layers.some((layer) =>
             layer.bindings.some(
-              (binding) => binding.owner.id === (kind === '3D' ? camera.id : shape.id)
+              (binding) => binding.owner.id === (kind === 'shape' ? shape.id : camera.id)
             )
           )
       );
@@ -233,7 +238,7 @@ it.each(['3D', 'shape'])(
     }
     try {
       act(() => root.render(<Screen pending />));
-      expect(intervals).toEqual([7]);
+      expect(intervals).toEqual(kind === '3D deletion' ? [] : [7]);
       act(() => root.render(<Screen pending={false} />));
       expect(intervals).toEqual([3]);
     } finally {
@@ -242,3 +247,55 @@ it.each(['3D', 'shape'])(
     }
   }
 );
+
+it('previews a new 3D region only on its captured video before autosave', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { loaded, state } = model();
+  state.snapshot.workspace.advanced.ui.tracks.zoom = true;
+  const first = state.document.sequence.tracks[0]!;
+  const second = {
+    ...first,
+    id: 'B',
+    clips: [{ ...first.clips[0]!, id: 'clip-B', occurrenceId: 'second' }],
+  };
+  state.document.sequence = { ...state.document.sequence, tracks: [first, second] };
+  Object.assign(state.document, { advancedContent: createQuickEditAdvancedContent() });
+  const region = spatialFocus(createQuickEditZoomRegion({ id: 'turn', at: 2, duration: 2 }));
+  const zoom = { enabled: true, regions: [region] };
+  const owners = new Map([[region.id, second.id]]);
+  let layers: string[] = [];
+  let miniClip: string | undefined;
+  function Camera({ pending }: { pending: boolean }) {
+    const preview = useSequenceVisualPreview(
+      pending ? zoom : undefined,
+      undefined,
+      pending ? owners : undefined
+    )!;
+    miniClip = sequenceFocusSample(preview, region, 3, false)?.sample.clip.id;
+    layers = preview.projection
+      .frameAt(3)
+      .layers.filter((layer) => layer.bindings.some((entry) => entry.owner.id === region.id))
+      .map((layer) => layer.trackId);
+    return null;
+  }
+  function Screen({ pending }: { pending: boolean }) {
+    const { montage } = useSequenceResource(loaded);
+    return (
+      <ReviewSequenceContext.Provider value={montage}>
+        <Camera pending={pending} />
+      </ReviewSequenceContext.Provider>
+    );
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    act(() => root.render(<Screen pending />));
+    expect(layers).toEqual(['B']);
+    expect(miniClip).toBe('clip-B');
+    act(() => root.render(<Screen pending={false} />));
+    expect(layers).toEqual([]);
+    expect(second.clips[0]?.bindings).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

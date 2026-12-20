@@ -156,6 +156,8 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     click(translate('gallery.videoReview.shapeArrow'));
     expect(clip).toEqual({ ...original, kind: 'arrow', strokeWidth: 4 });
     render(1);
+    expect(host.querySelector('[data-shape-field="opacity"]')).not.toBeNull();
+    expect(host.querySelector('[data-shape-field="fill"] [data-alpha]')).toBeNull();
     click(translate('gallery.videoReview.shapeName'));
     expect(clip).toEqual(original);
     render(1.15);

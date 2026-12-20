@@ -20,10 +20,7 @@ import type {
 } from '../../features/video/review/types';
 import { reviewTimeLabel } from './controls';
 import { SequenceControlsContext, ReviewVideoRows, ReviewSequenceClips } from './sequence-controls';
-import {
-  ReviewCommentMarkers,
-  type ReviewHoveredAnnotationSource,
-} from './timeline-comment-markers';
+import type { ReviewHoveredAnnotationSource } from './timeline-comment-markers';
 import {
   finishReviewRangeDrag,
   reviewRangeDragHandle,
@@ -146,14 +143,8 @@ export function ReviewSourceLane(props: SelectionProps) {
       ),
     [edits, transitionDraft, styleItems]
   );
-  const hasTimedAnnotations = useMemo(
-    () =>
-      props.annotations.some(
-        (annotation) => annotation.anchor.kind === 'point' || annotation.anchor.kind === 'range'
-      ),
-    [props.annotations]
-  );
-  const separateStyles = !!useContext(SequenceControlsContext) && styleItems.length > 0;
+  const sequence = useContext(SequenceControlsContext);
+  const separateStyles = !!sequence && styleItems.length > 0;
   const styles = styleItems.map((item) => (
     <ReviewSourceStyleBlock
       key={`style:${item.style.id}`}
@@ -177,7 +168,7 @@ export function ReviewSourceLane(props: SelectionProps) {
             : undefined
       }
       selected={props.selectedSourceStyleId === item.style.id}
-      rangeEnabled={props.rangeEnabled}
+      rangeEnabled={sequence?.styleLocked ? false : props.rangeEnabled}
       beforeAction={props.beforeAction}
       {...(props.onSelectSourceStyle ? { onSelect: props.onSelectSourceStyle } : {})}
       {...(props.onChangeSourceStyle ? { onChange: props.onChangeSourceStyle } : {})}
@@ -211,8 +202,7 @@ export function ReviewSourceLane(props: SelectionProps) {
             ? { height: 32 + (packing.count - 1) * 28 }
             : undefined
         }
-        className={`relative ${height} rounded bg-[var(--sniptale-color-surface-hover)]
-          ${hasTimedAnnotations ? 'mt-6' : 'mt-1'}`}
+        className={`relative ${height} rounded bg-[var(--sniptale-color-surface-hover)]`}
       >
         <ReviewSequenceClips />
         {guide !== null ? (
@@ -277,17 +267,6 @@ export function ReviewSourceLane(props: SelectionProps) {
           />
         ) : null}
         {!separateStyles && styles}
-        {hasTimedAnnotations ? (
-          <ReviewCommentMarkers
-            annotations={props.annotations}
-            duration={props.duration}
-            edits={props.edits}
-            selectedAnnotationId={props.selectedAnnotationId}
-            hoveredAnnotation={props.hoveredAnnotation}
-            hoveredAnnotationId={props.hoveredAnnotationId}
-            onComment={props.onComment}
-          />
-        ) : null}
       </div>
     </ReviewVideoRows>
   );

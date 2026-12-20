@@ -1,4 +1,5 @@
 import { VideoTrackActions } from './sequence-clip';
+import { videoItemOwner } from './sequence-rows';
 import { SequenceControlsContext } from './sequence-controls';
 import { ReviewSequenceIntervalProperties } from './sequence-editing';
 import { ReviewSequenceClipInspector, sequenceInspectorItem } from './sequence-clip-inspector';
@@ -12,7 +13,7 @@ import type { ReviewCommandPort, ReviewCommandContext } from './command-context'
 import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import type { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
-import { Info, Layers2 } from 'lucide-react';
+import { Info, Layers2, Monitor } from 'lucide-react';
 import type { ReviewInspectorSection } from './inspector-sections';
 import {
   ReviewTrackHeaderSectionSlotContext,
@@ -84,7 +85,6 @@ import { ReviewComposer } from './composer';
 import { exportReviewReport } from './report-actions';
 
 import { ReviewSceneProperties } from './advanced-panels';
-import type { useCanvasComments } from './use-canvas-comments';
 import type { useReviewAudio } from './use-review-audio';
 import { reviewErrorMessage } from './feedback';
 import {
@@ -298,7 +298,7 @@ type ReviewInspectorBindingProps = {
   recording?: ReactNode;
   inspectorTrack?: QuickEditTrack;
   trackView?: ReviewInspectorTrackView;
-  onOpenProjectSettings?: () => void;
+  projectView?: ReviewInspectorTrackView | null;
   onProject?: (() => void) | undefined;
   backLabel?: string | undefined;
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
@@ -315,7 +315,6 @@ type ReviewInspectorBindingProps = {
   media: ReviewInspectorMedia;
   output: ReviewInspectorOutput;
   exportActions: ReactNode;
-  canvasComments: ReturnType<typeof useCanvasComments>;
   audio: ReviewInspectorAudio;
   onBack(): void;
   onClose(): void;
@@ -335,6 +334,7 @@ export function ReviewInspectorBinding({
   onRenameProject,
   onConfirmExit,
   inspectorTrack = 'source',
+  projectView,
   trackView: suppliedTrackView,
   resource,
   model,
@@ -343,7 +343,6 @@ export function ReviewInspectorBinding({
   media,
   output,
   exportActions,
-  canvasComments,
   audio,
   onBack,
   onClose,
@@ -356,7 +355,6 @@ export function ReviewInspectorBinding({
   onJoinPreview,
   recording,
   onProject,
-  onOpenProjectSettings,
   backLabel,
 }: ReviewInspectorBindingProps) {
   const state = {
@@ -446,7 +444,7 @@ export function ReviewInspectorBinding({
       camera={state.editors.webcam.camera}
       cameraPending={state.editors.webcam.pending}
       cameraAttempt={state.editors.webcam.resourceAttempt}
-      active={inspectorTrack === 'source' && ['track', 'project'].includes(navigation.shown)}
+      active={!!projectView || (inspectorTrack === 'source' && navigation.shown === 'project')}
     />
   );
 
@@ -454,7 +452,6 @@ export function ReviewInspectorBinding({
   const batch = (multiSelection?.keys.length ?? 0) > 1;
   const sequenceControls = useContext(SequenceControlsContext);
   const styleLane =
-    !trackView.project &&
     inspectorTrack === 'source' &&
     model.advanced.ui.mode === 'advanced' &&
     !!sequenceControls?.track &&
@@ -500,12 +497,13 @@ export function ReviewInspectorBinding({
     active.current && live.current.session === state.session && live.current.resource === resource;
   const leave = (done: () => void) => {
     state.media.pause();
-    leaveReviewInspector(inspectorExit(state), canvasComments, done, isCurrent, onConfirmExit);
+    leaveReviewInspector(inspectorExit(state), done, isCurrent, onConfirmExit);
   };
-  const renderTrackItems = (key: string) => (
+  const renderTrackItems = (key: string, layers = false) => (
     <ReviewTrackItemsInspector
       key={styleLane ? 'style:' + sequenceControls?.track?.id : key}
       styleLane={styleLane}
+      reorderLayers={layers ? state.editors.annotationEffects.reorderLayers : undefined}
       track={inspectorTrack}
       document={state.model.document}
       advanced={state.model.advanced}
@@ -549,7 +547,7 @@ export function ReviewInspectorBinding({
   };
   const trackList =
     inspectorTrack === 'text' ? (
-      reviewInspectorTextDocument(state, canvasComments)
+      reviewInspectorTextDocument(state)
     ) : inspectorTrack === 'keyboard' ||
       inspectorTrack === 'mouse' ||
       inspectorTrack === 'actions' ? (
@@ -571,27 +569,23 @@ export function ReviewInspectorBinding({
       trackActions={
         inspectorTrack === 'source' &&
         !styleLane &&
-        !trackView.project &&
         model.advanced.ui.mode === 'advanced' &&
         sequenceControls ? (
           <VideoTrackActions controls={sequenceControls} />
         ) : null
       }
       sections={
-        styleLane
-          ? sections.filter((section) => section.id === 'style')
-          : trackView.project
-            ? [
-                ...sections.filter((section) =>
-                  ['canvas', 'presentation', 'watermark'].includes(section.id)
-                ),
-                {
-                  id: 'information',
-                  label: translate('gallery.videoReview.aboutProject'),
-                  icon: Info,
-                  content: projectInfo,
-                },
-              ]
+        inspectorTrack === 'annotationEffects' && model.advanced.ui.mode === 'advanced'
+          ? [
+              {
+                id: 'layers',
+                label: translate('gallery.videoReview.graphicsLayers'),
+                icon: Layers2,
+                content: renderTrackItems('layers', true),
+              },
+            ]
+          : styleLane
+            ? sections.filter((section) => section.id === 'style')
             : inspectorTrack === 'source'
               ? sections.filter(
                   (section) =>
@@ -600,6 +594,49 @@ export function ReviewInspectorBinding({
                 )
               : sections
       }
+    />
+  );
+  const projectWorkspace = (sections: readonly ReviewInspectorSection[]) =>
+    projectView ? (
+      <ReviewTrackWorkspace
+        id={workspaceId + '-project'}
+        track="source"
+        view={projectView}
+        list={null}
+        sections={[
+          {
+            id: 'preview',
+            label: translate('gallery.videoReview.previewSection'),
+            icon: Monitor,
+            content: preview,
+          },
+          ...sections.filter((section) =>
+            ['canvas', 'presentation', 'watermark'].includes(section.id)
+          ),
+          {
+            id: 'information',
+            label: translate('gallery.videoReview.aboutProject'),
+            icon: Info,
+            content: projectInfo,
+          },
+        ]}
+      />
+    ) : (
+      preview
+    );
+  const renderScene = (
+    track: QuickEditTrack,
+    renderSections: (sections: readonly ReviewInspectorSection[]) => ReactNode
+  ) => (
+    <ReviewScenePropertiesBinding
+      track={track}
+      file={resource.file}
+      telemetry={resource.telemetry}
+      state={state}
+      source={resource.source}
+      audio={audio}
+      onJoinPreview={onJoinPreview}
+      renderSections={renderSections}
     />
   );
   const renderSpeech = (
@@ -625,7 +662,7 @@ export function ReviewInspectorBinding({
       }
       media={state.media}
       onOriginalChange={audio.setOriginal}
-      flush={() => flushReviewTextVoiceBuffers(inspectorBuffers(state), canvasComments)}
+      flush={() => flushReviewTextVoiceBuffers(inspectorBuffers(state))}
       renderInspectorSections={renderSections}
     />
   );
@@ -652,8 +689,6 @@ export function ReviewInspectorBinding({
               id={workspaceId}
               track={inspectorTrack}
               styleLane={styleLane}
-              project={trackView.project}
-              onSwitch={trackView.project ? onProject : onOpenProjectSettings}
               onSectionSlot={setTrackHeaderSectionHost}
             />
           }
@@ -670,16 +705,7 @@ export function ReviewInspectorBinding({
                   workspace([])
                 )
               ) : state.model.advanced.ui.mode === 'advanced' ? (
-                <ReviewScenePropertiesBinding
-                  track={inspectorTrack}
-                  file={resource.file}
-                  telemetry={resource.telemetry}
-                  state={state}
-                  source={resource.source}
-                  audio={audio}
-                  onJoinPreview={onJoinPreview}
-                  renderSections={workspace}
-                />
+                renderScene(inspectorTrack, workspace)
               ) : (
                 workspace([])
               )}
@@ -704,9 +730,13 @@ export function ReviewInspectorBinding({
           }}
           backLabel={backLabel}
           project={projectInfo}
-          textDocument={reviewInspectorTextDocument(state, canvasComments)}
+          textDocument={reviewInspectorTextDocument(state)}
           speech={renderSpeech()}
-          preview={preview}
+          preview={
+            projectView && model.advanced.ui.mode === 'advanced'
+              ? renderScene('source', projectWorkspace)
+              : projectWorkspace([])
+          }
           editHistory={editHistory}
           beforeAction={state.commands.beforeAction}
           fullHeight={fullHeight}
@@ -818,11 +848,6 @@ export function ReviewInspectorBinding({
           onSelect={(annotation) =>
             state.commands.selectComment(annotation, { intent: { kind: 'inspector-list' } })
           }
-          onShowOnVideo={
-            model.document.sequence && model.advanced.ui.mode === 'advanced'
-              ? canvasComments.onShowOnVideo
-              : undefined
-          }
           onPickNote={(annotation) =>
             state.commands.selectComment(annotation, { intent: { kind: 'preserve' } })
           }
@@ -890,7 +915,6 @@ export function ReviewInspectorBinding({
                   state={state}
                   resource={resource}
                   audio={audio}
-                  canvasComments={canvasComments}
                 />
               </ReviewTimelineCloneScope>
             )}
@@ -920,10 +944,7 @@ export function ReviewDeferredSelection({
 }
 
 /** Joins the text document to the existing voice buffers and canonical final-video clock. */
-function reviewInspectorTextDocument(
-  state: ReviewInspectorAccess,
-  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>
-) {
+function reviewInspectorTextDocument(state: ReviewInspectorAccess) {
   return (
     <ReviewTextDocumentPanel
       editor={state.editors.text}
@@ -947,7 +968,7 @@ function reviewInspectorTextDocument(
         })
       }
       busy={state.model.busy || state.output.phase !== 'idle'}
-      voice={reviewTextVoiceAccess(state, canvasComments)}
+      voice={reviewTextVoiceAccess(state)}
       subtitleMainOffset={reviewSubtitleMainOffset(
         state.output.presentationDuration,
         state.output.hasBookends
@@ -1039,12 +1060,21 @@ function ReviewRecordedHistory({
     };
   }, []);
   const projectedMarkers = state.model.projected.markers;
+  const sequence = state.model.document.sequence;
+  const video = useContext(SequenceControlsContext)?.track?.id;
   const markers = useMemo(
     () =>
       family
-        ? projectedMarkers.filter((m) => reviewInteractionFamily(m) === family)
+        ? projectedMarkers.filter(
+            (marker) =>
+              reviewInteractionFamily(marker) === family &&
+              (!sequence ||
+                !video ||
+                (marker.sequenceEvent?.trackId ??
+                  videoItemOwner(sequence, 'press', marker.ref.id)) === video)
+          )
         : projectedMarkers,
-    [family, projectedMarkers]
+    [family, projectedMarkers, sequence, video]
   );
   return (
     <ReviewActionHistory
@@ -1067,10 +1097,9 @@ function ReviewRecordedHistory({
 /** Backup joins accepted edits and recovery before reading the exact saved snapshot. */
 export async function backupReview(
   state: ReviewInspectorBuffers & { session: Session; setMessage(value: string | null): void },
-  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>,
   download?: DownloadReviewBackup | null
 ) {
-  await flushReviewTextVoiceBuffers(state, canvasComments);
+  await flushReviewTextVoiceBuffers(state);
   const expectedReview = await state.session.saveBuffered();
   try {
     const options = createMediaHubBackupExportOptions({
@@ -1316,13 +1345,11 @@ function ReviewSelectionBinding({
   state,
   resource,
   audio,
-  canvasComments,
 }: {
   selectedMarkers: readonly ReviewTelemetryMarker[];
   state: ReviewInspectorAccess;
   resource: LoadedReview;
   audio: ReviewInspectorAudio;
-  canvasComments: ReturnType<typeof useCanvasComments>;
 }) {
   const cutTransitionPreview = useSyncExternalStore(
     state.editors.editing.cutTransitionPreview?.subscribe ?? subscribeEmptyCutTransitionPreview,
@@ -1435,7 +1462,7 @@ function ReviewSelectionBinding({
         editor={state.editors.text}
         id={state.model.activeSelection.id}
         busy={state.model.busy || state.output.phase !== 'idle'}
-        voice={reviewTextVoiceAccess(state, canvasComments)}
+        voice={reviewTextVoiceAccess(state)}
       />
     );
   const playbackBaseAppearance = {
@@ -1462,7 +1489,7 @@ function ReviewSelectionBinding({
       playing={state.model.playing || state.output.phase !== 'idle'}
       registerSpeechFlush={state.commands.registerSpeechFlush}
       beforeSpeechAction={state.commands.beforeAction}
-      flushAdvanced={() => flushReviewTextVoiceBuffers(inspectorBuffers(state), canvasComments)}
+      flushAdvanced={() => flushReviewTextVoiceBuffers(inspectorBuffers(state))}
       onSelectText={(id) => {
         const fragment = state.editors.text.document.fragments.find((entry) => entry.id === id);
         const context = state.commands.activation.capture();
@@ -1540,7 +1567,6 @@ function ReviewSelectionBinding({
       toSourceTime={state.toSourceTime}
       resource={resource}
       audio={audio}
-      canvasComments={canvasComments}
     />
   );
 }
@@ -1574,7 +1600,6 @@ function inspectorExit(state: ReviewInspectorAccess): ReviewInspectorExit {
 /** Leaving waits for the existing independent edit buffers before dismissing the inspector. */
 export function leaveReviewInspector(
   state: ReviewInspectorExit,
-  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>,
   done: () => void,
   isCurrent: () => boolean,
   onConfirmExit?: (save: () => void) => void
@@ -1583,7 +1608,7 @@ export function leaveReviewInspector(
   const leave = (save: boolean) =>
     void state.run(
       async () => {
-        await flushReviewTextVoiceBuffers(state, canvasComments);
+        await flushReviewTextVoiceBuffers(state);
         if (!isCurrent()) return;
         if (save) await state.session.saveBuffered();
         await state.session.flush();
@@ -1639,18 +1664,15 @@ export async function prepareReviewCheckpointExit(
   };
 }
 
-/** Notes, advanced content and canvas text join the same ordered buffer before explicit API Save. */
-function reviewTextVoiceAccess(
-  state: ReviewInspectorAccess,
-  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>
-) {
+/** Notes and advanced content join the same ordered buffer before explicit API Save. */
+function reviewTextVoiceAccess(state: ReviewInspectorAccess) {
   return {
     session: state.session,
     sourceAudioAvailable: () =>
       state.model.document.sequence
         ? !!sequenceAudioTrack(state.model.document.sequence)
         : !!state.output.index?.audioCodec,
-    beforeRequest: () => flushReviewTextVoiceBuffers(inspectorBuffers(state), canvasComments),
+    beforeRequest: () => flushReviewTextVoiceBuffers(inspectorBuffers(state)),
     context: {
       transport: { seek: state.media.seekResult, play: state.media.play, pause: state.media.pause },
       video: {
@@ -1666,13 +1688,9 @@ function reviewTextVoiceAccess(
 }
 
 /** All-buffer joins are shared by explicit voice actions and leaving the inspector. */
-export async function flushReviewTextVoiceBuffers(
-  state: ReviewInspectorBuffers,
-  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>
-) {
+export async function flushReviewTextVoiceBuffers(state: ReviewInspectorBuffers) {
   await state.composer.flush();
   await state.flushAdvanced();
-  await canvasComments.flushTexts();
 }
 
 /** Only consecutive canonical phrases on one clock can name an existing temporal Cut. */

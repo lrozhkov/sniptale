@@ -1557,6 +1557,7 @@ it('publishes accepted display time and draft on shape key drag and clears on in
   expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).toBeNull();
 
   pointer(mid, 'pointermove', 680);
+  expect(mid.style.cursor).toBe('grabbing');
   expect(onBoundaryTime.mock.calls).toEqual([[5, draftFor(3.5)], [null]]);
 
   pointer(mid, 'pointermove', 500);
@@ -1566,6 +1567,7 @@ it('publishes accepted display time and draft on shape key drag and clears on in
   const releasedLeft = mid.style.left;
   pointer(mid, 'pointerup', 500);
   expect(mid.style.left).toBe(releasedLeft);
+  expect(mid.style.cursor).not.toBe('grabbing');
   expect(onBoundaryTime.mock.calls).toEqual([
     [5, draftFor(3.5)],
     [null],
@@ -1974,7 +1976,7 @@ it('reveals grouped hover-only overview markers on unselected keyed shapes with 
     expect(marker.className).toContain('group-hover/pill:pointer-events-auto');
     expect(marker.className).toContain('group-focus-within/pill:opacity-100');
     expect(marker.className).toContain('group-focus-within/pill:pointer-events-auto');
-    expect(marker.className).toContain('cursor-pointer');
+    expect(marker.style.cursor).toBe('pointer');
   }
 
   // Hovering the unselected plate has no selection, seek, or drag side effects.
@@ -2243,20 +2245,20 @@ it(
 
     // Authored duration is 4s while displayed width is 2s: at=3s must stay an interior draggable key.
     expect(startBtn.dataset['focusBoundaryMark']).toBe('start');
-    expect(startBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(startBtn.style.cursor).toBe('pointer');
     expect(startBtn.className.split(/\s+/)).toContain('z-30');
 
     expect(lockedBtn.dataset['focusBoundaryMark']).toBeUndefined();
-    expect(lockedBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(lockedBtn.style.cursor).toBe('pointer');
     expect(lockedBtn.className.split(/\s+/)).toContain('z-20');
 
     expect(interiorBtn.dataset['focusBoundaryMark']).toBeUndefined();
-    expect(interiorBtn.className.split(/\s+/)).toContain('cursor-ew-resize');
+    expect(interiorBtn.style.cursor).toBe('grab');
     expect(interiorBtn.className.split(/\s+/)).toContain('z-20');
     expect(Number.parseFloat(interiorBtn.style.left)).toBeCloseTo(75, 4);
 
     expect(endBtn.dataset['focusBoundaryMark']).toBe('end');
-    expect(endBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(endBtn.style.cursor).toBe('pointer');
     expect(endBtn.className.split(/\s+/)).toContain('z-30');
 
     const attachCapture = (button: HTMLButtonElement) => {
@@ -2295,9 +2297,11 @@ it(
     pointer(interiorBtn, 'pointerdown', 350);
     expect(interiorCapture).toHaveBeenCalledOnce();
     pointer(interiorBtn, 'pointermove', 300, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(interiorBtn.style.cursor).toBe('grabbing');
     expect(interiorBtn.getAttribute('aria-label')).toBe('Opacity · 2.0');
     expect(commitKey).not.toHaveBeenCalled();
     pointer(interiorBtn, 'pointerup', 300);
+    expect(interiorBtn.style.cursor).toBe('grab');
     expect(commitKey).toHaveBeenCalledTimes(1);
     expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4, 6);
 

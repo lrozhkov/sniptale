@@ -175,7 +175,6 @@ export function reviewSelectionTarget(
     case 'edit':
     case 'zoom':
     case 'text':
-    case 'canvas-comment':
       return { kind: 'element', type: selection.kind, id: selection.id };
     case 'annotation':
     case 'cursor-focus':
@@ -611,12 +610,6 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
     attempt();
   }
   function action({ job, note }: Row, change: ReviewAction) {
-    if (
-      change.kind === 'remove' &&
-      doc.canvasComments.some((item) => item.annotationId === note.id) &&
-      !window.confirm(label('linked'))
-    )
-      return;
     let applied = false;
     run(
       async () => {

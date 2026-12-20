@@ -24,9 +24,24 @@ function isMacPlatform(): boolean {
 
 /** Resolve only this editor's focused surface; nested and same-modal portaled layers retain their own commands. */
 export function reviewKeyboardTarget(
-  event: Pick<KeyboardEvent, 'target'> & { composedPath?: () => EventTarget[] }
+  event: Pick<KeyboardEvent, 'target'> & { composedPath?: () => EventTarget[] },
+  documentCommand = false
 ): HTMLElement | null {
-  const target = getComposedEventTargetElement(event) ?? document.activeElement;
+  let target = getComposedEventTargetElement(event) ?? document.activeElement;
+  // Removing the focused control can leave the next key on body without a focusout.
+  // Only document commands can fall back to the sole open Review modal.
+  if (documentCommand && target === document.body && document.activeElement === target) {
+    const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
+    const modal = dialogs[0];
+    if (
+      dialogs.length !== 1 ||
+      !modal?.matches(editorSelector) ||
+      !isVisibleElement(modal) ||
+      hasOpenReviewDrawer(modal)
+    )
+      return null;
+    target = modal;
+  }
   if (!(target instanceof HTMLElement) || target.closest(hidden)) return null;
   const editor = target.closest(editorSelector);
   if (!editor) return null;
@@ -41,21 +56,50 @@ export function reviewKeyboardTarget(
   return target;
 }
 
-/** Native editing, composite widgets, open popup triggers and drawers own their keys before editor commands. */
-export function reviewOwnsKeys(target: HTMLElement): boolean {
-  return !!target.closest(
-    [
-      'input,textarea,select,[contenteditable]:not([contenteditable="false"])',
-      '[role="textbox"],[role="combobox"],[role="spinbutton"],[role="separator"]',
-      '[role="slider"]:not([data-ui="gallery.videoReview.timePlane"])',
-      '[role="listbox"],[role="option"],[role="tablist"],[role="menu"],[role="menuitem"]',
-      '[role="radiogroup"],[role="tree"]',
-      '[aria-haspopup][aria-expanded="true"]',
-      keyboardChordSelector,
-      presetDrawerSelector,
-      pointDrawerSelector,
-    ].join(',')
-  );
+const localKeyOwners = [
+  'textarea,[contenteditable]:not([contenteditable="false"])',
+  '[role="textbox"],[role="spinbutton"]',
+  '[role="listbox"],[role="option"],[role="menu"],[role="menuitem"]',
+  '[aria-haspopup][aria-expanded="true"]',
+  keyboardChordSelector,
+  presetDrawerSelector,
+  pointDrawerSelector,
+].join(',');
+
+// Sliders, tabs and toggles own navigation, but have no local undo or save command.
+const documentKeyOwners = [
+  localKeyOwners,
+  'input:not([type="range"],[type="checkbox"],[type="radio"],[type="button"])',
+  '[role="combobox"]:not([aria-expanded="false"])',
+].join(',');
+
+const widgetKeyOwners = [
+  localKeyOwners,
+  'input,select,[role="combobox"],[role="separator"]',
+  '[role="slider"]:not([data-ui="gallery.videoReview.timePlane"])',
+  '[role="tablist"],[role="radiogroup"],[role="tree"]',
+].join(',');
+
+export function reviewOwnsKeys(target: HTMLElement, documentCommand = false): boolean {
+  return !!target.closest(documentCommand ? documentKeyOwners : widgetKeyOwners);
+}
+
+/** Physical keys keep history and save available across keyboard layouts. */
+export function reviewDocumentCommand(event: KeyboardEvent): 'undo' | 'redo' | 'save' | null {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.key === 'Process' ||
+    event.altKey ||
+    event.ctrlKey === event.metaKey
+  )
+    return null;
+  const key = event.code.startsWith('Key')
+    ? event.code.slice(3).toLowerCase()
+    : event.key.toLowerCase();
+  if (key === 's' && !event.shiftKey) return 'save';
+  if (key === 'z' || key === 'y') return key === 'y' || event.shiftKey ? 'redo' : 'undo';
+  return null;
 }
 
 /** Track tool digits apply only while focus is inside the timeline component. */

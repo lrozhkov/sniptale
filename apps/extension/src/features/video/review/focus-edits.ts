@@ -57,10 +57,8 @@ export function hasReviewBindingConflict(
   });
   const groups = new Map<string, typeof visible>();
   for (const shot of visible) {
-    const key =
-      shot.effect === '3d'
-        ? '3d:' + (sequence ? videoItemOwner(sequence, 'focus', shot.id) : '')
-        : 'zoom';
+    const family = shot.effect === '3d' ? '3d' : 'zoom';
+    const key = family + ':' + (sequence ? videoItemOwner(sequence, 'focus', shot.id) : '');
     const group = groups.get(key) ?? [];
     group.push(shot);
     groups.set(key, group);

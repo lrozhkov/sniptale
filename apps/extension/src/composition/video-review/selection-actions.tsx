@@ -90,7 +90,6 @@ function reviewTimelineSelectionKey(selection: ReviewSelection): string | null {
     case 'webcam-hidden':
       return `webcam-hidden:${selection.id}`;
     case 'annotation':
-    case 'canvas-comment':
     case 'none':
     case 'webcam':
       return null;

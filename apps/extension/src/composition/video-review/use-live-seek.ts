@@ -14,7 +14,6 @@ import {
 } from '../../features/video/review/advanced/effective';
 import { buildReviewTimeMap, createReviewTimeMap } from '../../features/video/review/timeline';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
-import { resolveOverlayComments } from '../../features/video/review/comments';
 import {
   resolvePresentationSettings,
   createNeutralPresentationSettings,
@@ -386,7 +385,7 @@ type LiveSeekState = {
   resultTime: number | null;
   transport?: LiveSeekTransportIdentity | undefined;
   snapshot: {
-    document: Pick<EditorState['snapshot']['document'], 'edits' | 'annotations' | 'canvasComments'>;
+    document: Pick<EditorState['snapshot']['document'], 'edits' | 'annotations'>;
     snapshot: {
       workspace: Pick<EditorState['snapshot']['snapshot']['workspace'], 'effectSnapshots'>;
     };
@@ -599,7 +598,7 @@ export function useReviewLiveSeek(
         edits,
         effective,
         effectSnapshots: snapshot.snapshot.workspace.effectSnapshots ?? [],
-        comments: effective.overlaysVisible ? resolveOverlayComments(snapshot.document) : [],
+        comments: [],
         keyCues,
         clickCues,
         fragmentOffset: 0,
@@ -624,7 +623,6 @@ export function useReviewLiveSeek(
     map,
     raster,
     preferences.renderer,
-    snapshot.document,
     snapshot.snapshot.workspace.effectSnapshots,
     keyCues,
     clickCues,

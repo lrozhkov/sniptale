@@ -8,7 +8,6 @@ import {
   createQuickEditAdvancedContent,
   createQuickEditAdvancedState,
 } from '../../features/video/review/advanced/defaults';
-import { createCanvasComment } from '../../features/video/review/comments';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import type { ReviewDocument, ReviewSelection } from '../../features/video/review/types';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -17,7 +16,6 @@ import { useReviewEditorWiring } from './use-review-wiring';
 
 const mocks = vi.hoisted(() => ({
   comments: vi.fn(),
-  canvas: vi.fn(),
   audio: vi.fn(),
   lifecycle: vi.fn(),
   shortcuts: vi.fn(),
@@ -30,7 +28,6 @@ vi.mock('../../features/video/review/telemetry', async (original) => ({
   projectReviewTelemetry: mocks.project,
 }));
 vi.mock('./use-review-comments', () => ({ useReviewCommentActions: mocks.comments }));
-vi.mock('./use-canvas-comments', () => ({ useCanvasComments: mocks.canvas }));
 vi.mock('./use-review-audio', () => ({ useReviewAudio: mocks.audio }));
 vi.mock('./use-review-selection', () => ({ useReviewSelectionLifecycle: mocks.lifecycle }));
 vi.mock('./use-review-shortcuts', () => ({ useReviewEditorShortcuts: mocks.shortcuts }));
@@ -47,7 +44,6 @@ type ShortcutBinding = {
   toggleCut(): void;
 };
 type LifecycleBinding = {
-  deleteCanvas(id: string): void;
   deleteAnnotationEffect(id: string): void;
   deleteCursorMotionPoint(motionId: string, pointId: string): void;
 };
@@ -55,7 +51,6 @@ type LifecycleBinding = {
 it('wires selection, flush, history, and shortcut boundaries through one owner', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const comments = { add: vi.fn(), select: vi.fn() };
-  const canvas = { flushTexts: vi.fn(), onDelete: vi.fn() };
   const audio = {
     removeClip: vi.fn(),
     removeOriginal: vi.fn(),
@@ -64,7 +59,6 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
   };
   const removeSelection = vi.fn();
   mocks.comments.mockReturnValue(comments);
-  mocks.canvas.mockReturnValue(canvas);
   mocks.audio.mockReturnValue(audio);
   mocks.lifecycle.mockReturnValue(removeSelection);
   mocks.prepare.mockReturnValue({ prepared: true });
@@ -75,7 +69,6 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     canvasComments: [],
     advancedContent: createQuickEditAdvancedContent(),
   };
-  reviewDocument.canvasComments.push(createCanvasComment({ id: 'canvas-a', at: 1 }));
   const annotationEffects = { remove: vi.fn() };
   const session = { flush: vi.fn(), flushAutosave: vi.fn(), history: vi.fn(), commit: vi.fn() };
   const advancedState = { flush: vi.fn(), setAudio: vi.fn() };
@@ -96,7 +89,7 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     annotationEffects,
     exporter: { phase: 'idle', index: { boundaries: [0, 1] } },
     zoom: { remove: vi.fn(), setDrawing, change: vi.fn() },
-    activeSelection: { kind: 'canvas-comment', id: 'canvas-a' } satisfies ReviewSelection,
+    activeSelection: { kind: 'none' } satisfies ReviewSelection,
     setActiveSelection,
     clearAnnotation: vi.fn(),
     time: 1,
@@ -161,15 +154,12 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(result.projected.captureCapabilities).toEqual(capabilities);
     expect(result.exporter).toEqual({ prepared: true });
 
-    const canvasSelection = mocks.canvas.mock.lastCall?.[0].onSelectionChange as SelectionSetter;
     const audioSelection = mocks.audio.mock.lastCall?.[0].onSelectionChange as (
       value: { lane: 'music'; id: string } | null
     ) => void;
-    canvasSelection('canvas-a');
-    canvasSelection(null);
     audioSelection({ lane: 'music', id: 'audio-a' });
     audioSelection(null);
-    expect(setActiveSelection).toHaveBeenCalledTimes(4);
+    expect(setActiveSelection).toHaveBeenCalledTimes(2);
     const originalSelection = mocks.audio.mock.lastCall?.[0].onOriginalSelection as SelectionSetter;
     originalSelection(null);
     originalSelection('gain-a');
@@ -237,14 +227,11 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(setCursorMotions.mock.lastCall![0][1]).toBe(siblingMotion);
     lifecycle.deleteAnnotationEffect('visual-a');
     expect(annotationEffects.remove).toHaveBeenCalledWith('visual-a');
-    lifecycle.deleteCanvas('missing');
-    lifecycle.deleteCanvas('canvas-a');
     const selectionActions = mocks.lifecycle.mock.lastCall![0];
     selectionActions.clearAnnotation();
     selectionActions.deleteZoomLink('zoom-link');
     expect(args.clearAnnotation).toHaveBeenCalledWith(null);
     expect(args.zoom.change).toHaveBeenCalledWith('zoom-link', { linkTo: null });
-    expect(canvas.onDelete).toHaveBeenCalledWith(reviewDocument.canvasComments[0]);
 
     const shortcuts = mocks.shortcuts.mock.lastCall?.[0] as ShortcutBinding;
     const cancelAnnotationTool = vi.fn(() => false).mockReturnValueOnce(true);
@@ -264,7 +251,6 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     shortcuts.toggleCut();
     expect(cancelAnnotationTool).toHaveBeenCalledTimes(4);
     expect(advancedState.flush).toHaveBeenCalledTimes(2);
-    expect(canvas.flushTexts).toHaveBeenCalledTimes(2);
     expect(session.flushAutosave).toHaveBeenCalledTimes(2);
     expect(session.history.mock.calls.map(([direction]) => direction)).toEqual(['undo', 'redo']);
     expect(setTimelineSelection).toHaveBeenCalledWith({ kind: 'point', time: 1 });
@@ -350,9 +336,7 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
 
 it('drains locally for edit removal and undo while keeping flush', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const canvas = { flushTexts: vi.fn(async () => undefined), onDelete: vi.fn() };
   mocks.comments.mockReturnValue({ add: vi.fn(), select: vi.fn() });
-  mocks.canvas.mockReturnValue(canvas);
   mocks.audio.mockReturnValue({
     removeClip: vi.fn(),
     removeOriginal: vi.fn(),

@@ -5,6 +5,7 @@ import {
 } from '../../features/video/review/action-audio';
 import { resolveReviewInteractions } from '../../features/video/review/interaction-timeline';
 import type { ReviewInteractionTimeline } from '../../features/video/review/interaction-types';
+import { videoItemOwner } from '../../features/video/review/montage/links';
 import { eventInRun } from '../../features/video/review/montage/events';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import {
@@ -29,7 +30,12 @@ export function createSequenceActionAudioSource(args: {
   if (!args.applied || !settings.length) return null;
   const reach =
     1 + SAMPLE_TAIL_SECONDS + Math.max(...settings.map((item) => Math.abs(item.offset)));
-  const presses = interactionTimeline?.presses ?? [];
+  const hidden = new Map(context.sequence.tracks.map((track) => [track.id, track.hiddenLanes]));
+  const presses =
+    interactionTimeline?.presses.filter((press) => {
+      const owner = videoItemOwner(context.sequence, 'press', press.id);
+      return !owner || !hidden.get(owner)?.includes(press.family);
+    }) ?? [];
   const manualIds = new Set(presses.map((press) => press.id));
   const overrides =
     interactionTimeline?.overrides.filter(
@@ -70,7 +76,11 @@ export function createSequenceActionAudioSource(args: {
               overrides:
                 interactionTimeline?.overrides.filter((o) => ids.has(JSON.stringify(o.ref))) ?? [],
             },
-            interactionEnabled
+            {
+              ...interactionEnabled,
+              ...(hidden.get(run.trackId)?.includes('mouse') ? { mouse: false } : {}),
+              ...(hidden.get(run.trackId)?.includes('keyboard') ? { keyboard: false } : {}),
+            }
           );
           const plan = buildReviewActionAudioPlan({
             markers,

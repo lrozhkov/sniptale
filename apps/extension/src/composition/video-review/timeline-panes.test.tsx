@@ -102,9 +102,9 @@ it('keeps annotation clearance above the source header instead of inside its sel
         return new DOMRect(200, 50, 700, 200);
       if (this.dataset['ui'] === 'gallery.videoReview.sourceLane')
         return new DOMRect(200, 120, 700, 48);
-      if (this.dataset['reviewTrack'] === 'source') return new DOMRect(200, 96, 700, 72);
+      if (this.dataset['reviewTrack'] === 'source') return new DOMRect(200, 120, 700, 48);
       if (this.querySelector('[data-ui="gallery.videoReview.ruler"]'))
-        return new DOMRect(200, 50, 700, 28);
+        return new DOMRect(200, 50, 700, 52);
       return new DOMRect(0, 0, 800, 0);
     });
   try {
@@ -118,9 +118,9 @@ it('keeps annotation clearance above the source header instead of inside its sel
     const labels = host.querySelector<HTMLElement>(
       '[data-ui="gallery.videoReview.trackListViewport"]'
     )!;
-    expect(labels.style.scrollPaddingBlockStart).toBe('28px');
+    expect(labels.style.scrollPaddingBlockStart).toBe('52px');
     expect(time.style.scrollPaddingBlockStart).toBe(labels.style.scrollPaddingBlockStart);
-    expect(header.parentElement!.style.top).toBe('42px');
+    expect(header.parentElement!.style.top).toBe('18px');
     expect(header.parentElement!.style.height).toBe('48px');
     expect(host.querySelector('[data-ui="gallery.videoReview.sourceLane"]')).not.toBeNull();
     expect(host.querySelector('[data-review-track="source"]')).not.toBeNull();

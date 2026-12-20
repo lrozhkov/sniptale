@@ -1,7 +1,9 @@
+import { createPortal } from 'react-dom';
 import { SequencePoster } from './sequence-posters';
 import type { useSourceNames } from './project-sources';
 import { ReviewAudioWaveform } from './audio-waveform';
 import type { SequenceWaveform } from './sequence-waveform';
+import { timelineDragScroll, useTimelineDragScroll } from './timeline-geometry';
 import { reviewTimelineHint } from './timeline-hints';
 import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
 import {
@@ -9,9 +11,12 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent,
+  type ReactNode,
+  type RefObject,
 } from 'react';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -477,6 +482,8 @@ type Drag = {
   edge: Edge | 'move';
   width: number;
   basis: Controls['sequence'];
+  scroll: ReturnType<typeof timelineDragScroll>;
+  bypass?: boolean;
   delta?: number;
   row?: DropRow | undefined;
   shift?: boolean;
@@ -507,6 +514,62 @@ function dropRow(target: Target, node: HTMLElement, y: number): DropRow | undefi
     const track = target.controls.sequence.tracks.find((item) => item.id === id);
     if (track) return { track, offsetY: rect.top - from.top };
   }
+}
+
+// Prefer a free joint on the destination row over unrelated guides on other rows.
+function adjoiningEdge(track: SequenceTrack, clip: SequenceClip, start: number, threshold: number) {
+  const length = spanDuration(clip);
+  let nearest: number | undefined;
+  let previous: SequenceClip | undefined;
+  for (const next of track.clips) {
+    if (next.id === clip.id || next.cut?.mode === 'ripple') continue;
+    const left = previous ? clipEnd(previous) : 0;
+    const right = next.start - length;
+    if (right >= left || endsAt({ ...clip, start: left }, next.start)) {
+      for (const edge of [left, right]) {
+        if (edge < 0 || Math.abs(edge - start) > threshold) continue;
+        if (nearest === undefined || Math.abs(edge - start) < Math.abs(nearest - start))
+          nearest = edge;
+      }
+    }
+    previous = next;
+  }
+  const last = previous ? clipEnd(previous) : 0;
+  if (
+    Math.abs(last - start) <= threshold &&
+    (nearest === undefined || Math.abs(last - start) < Math.abs(nearest - start))
+  )
+    return last;
+  return nearest;
+}
+
+function moveDraft(track: SequenceTrack, draft: Draft, shift: boolean) {
+  if (!draft.conflict) return;
+  const time = draft.clip.start;
+  draft.insideCut = insideSavedCut(track, time);
+  if (!shift || draft.insideCut) return;
+  // Shift inserts at a seam. A free leading edge may also consume an existing gap.
+  const crossing = track.clips.find(
+    (item) =>
+      item.id !== draft.clip.id && item.start < time && time < clipEnd(item) && !endsAt(item, time)
+  );
+  if (crossing) {
+    const end = clipEnd(crossing);
+    const start = time - crossing.start <= end - time ? crossing.start : end;
+    draft.clip = { ...draft.clip, start };
+    if (insideSavedCut(track, start)) {
+      draft.insideCut = true;
+      return;
+    }
+  }
+  draft.insert = track.clips.some(
+    (item) =>
+      item.id !== draft.clip.id &&
+      item.start >= draft.clip.start &&
+      item.start < clipEnd(draft.clip) &&
+      !endsAt(draft.clip, item.start)
+  );
+  draft.conflict = false;
 }
 
 function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = false): Draft {
@@ -544,6 +607,53 @@ function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = f
         !endsAt(item, changed.start)
     );
   return { clip: changed, conflict };
+}
+
+// The sticky task rail sits above the isolated video rows. Only the hint
+// belongs on the time plane so the clip stays beneath the range and playhead.
+function ClipDragHint({
+  anchor,
+  plane,
+  atEnd,
+  children,
+}: {
+  anchor: RefObject<HTMLDivElement | null>;
+  plane: HTMLElement | null;
+  atEnd: boolean;
+  children: ReactNode;
+}) {
+  const hint = useRef<HTMLOutputElement>(null);
+  useLayoutEffect(() => {
+    const node = anchor.current;
+    const label = hint.current;
+    if (!node || !plane || !label) return;
+    const viewport = plane.closest('[data-ui="gallery.videoReview.timelineViewport"]');
+    const position = () => {
+      const area = plane.getBoundingClientRect();
+      const bounds = viewport?.getBoundingClientRect() ?? area;
+      const rect = node.getBoundingClientRect();
+      const width = label.offsetWidth;
+      const edge = atEnd ? rect.right : rect.left;
+      const left = edge + width <= bounds.right ? edge : edge - width;
+      label.style.left =
+        Math.max(bounds.left, Math.min(left, bounds.right - width)) - area.left + 'px';
+      label.style.top = Math.max(bounds.top, rect.top - label.offsetHeight - 3) - area.top + 'px';
+    };
+    position();
+    viewport?.addEventListener('scroll', position);
+    return () => viewport?.removeEventListener('scroll', position);
+  });
+  const output = (
+    <output
+      ref={hint}
+      className="pointer-events-none absolute z-50 whitespace-nowrap rounded border
+        border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)] px-2 py-0.5 text-xs"
+      style={plane ? undefined : { bottom: '100%', left: atEnd ? '100%' : 0 }}
+    >
+      {children}
+    </output>
+  );
+  return plane ? createPortal(output, plane) : output;
 }
 
 const ClipWave = memo(function ClipWave({
@@ -586,7 +696,9 @@ export function ReviewSequenceClip(
   const { controls, clip } = target;
   const pointer = useContext(ReviewTimelinePointerCaptureContext);
   const drag = useRef<Drag | null>(null);
-  const [preview, setPreview] = useState<(Draft & { edge: Drag['edge'] }) | null>(null);
+  const [preview, setPreview] = useState<
+    (Draft & { edge: Drag['edge']; plane: HTMLElement | null }) | null
+  >(null);
   const [box, setBox] = useState<ReturnType<typeof clipBox>>();
   const skipClick = useRef(false);
   const anchor = useRef<HTMLDivElement>(null);
@@ -606,7 +718,6 @@ export function ReviewSequenceClip(
     (actions.group && controls.offset ? { ...clip, start: clip.start + controls.offset } : clip);
   const end = clipEnd(display);
   const hintAtEnd = preview?.edge === 'end';
-  const hintOnLeft = (hintAtEnd ? end : display.start) > controls.duration / 2;
   const number = target.track.clips.indexOf(clip) + 1;
   const source = controls.sequence.sources.find((source) => source.id === clip.sourceId);
   const fallback = translate('gallery.videoReview.sequenceClip').replace(
@@ -635,12 +746,41 @@ export function ReviewSequenceClip(
     const { edge } = current;
     const start = actions.group?.start ?? clip.start;
     const end = actions.group?.end ?? clipEnd(clip);
+    const destination = current.row?.track ?? target.track;
+    const threshold = (SNAP_THRESHOLD_PX * controls.duration) / current.width;
+    const joint =
+      edge === 'move' && !actions.group && !destination.locked
+        ? adjoiningEdge(destination, clip, start + delta, threshold)
+        : undefined;
+    if (joint !== undefined && !(current.row && delta === 0 && joint !== start)) {
+      const jointEnd = joint + spanDuration(clip);
+      const local = magnet.range({
+        edge: 'move',
+        start: start + delta,
+        end: end + delta,
+        extendFrom: controls.duration,
+        threshold,
+        bypass,
+        candidates: [joint, jointEnd],
+        startBounds: { start: joint, end: joint },
+        endBounds: { start: jointEnd, end: jointEnd },
+      });
+      if (local.candidate !== null) {
+        magnet.highlight(local.target);
+        return {
+          clip: { ...clip, start: joint },
+          conflict: false,
+          ...(current.row ? { row: current.row } : {}),
+        };
+      }
+    }
     const match = magnet.range({
       edge,
       start: start + delta,
       end: end + delta,
-      bypass: bypass || (!!current.row && delta === 0),
-      threshold: (SNAP_THRESHOLD_PX * controls.duration) / current.width,
+      extendFrom: controls.duration,
+      bypass,
+      threshold: current.row && delta === 0 ? 0 : threshold,
     });
     const draftAt = (offset: number, snapped = false): Draft => {
       if (current.shift && edge !== 'move') {
@@ -649,11 +789,8 @@ export function ReviewSequenceClip(
       }
       const row = current.row;
       const draft = proposed(row ? { ...target, track: row.track } : target, edge, offset, snapped);
-      if (edge === 'move' && !actions.group) {
-        draft.insert = !!current.shift;
-        draft.insideCut = insideSavedCut(row?.track ?? target.track, draft.clip.start);
-        if (draft.insert) draft.conflict = draft.insideCut;
-      }
+      if (edge === 'move' && !actions.group && !destination.locked)
+        moveDraft(destination, draft, !!current.shift);
       if (row) {
         draft.row = row;
         draft.conflict ||= row.track.locked;
@@ -682,14 +819,42 @@ export function ReviewSequenceClip(
   }
   function showDraft(draft: Draft) {
     if (!drag.current) return;
-    setPreview({ ...draft, edge: drag.current.edge });
+    setPreview({
+      ...draft,
+      edge: drag.current.edge,
+      plane: drag.current.node.closest<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]'),
+    });
     if (actions.group) controls.setOffset(draft.clip.start - clip.start);
   }
   useReviewTimelineMagnetModifier(magnet, (bypass) => {
     const current = drag.current;
-    if (current?.delta !== undefined) showDraft(dragDraft(current, current.delta, bypass));
+    if (current?.delta !== undefined) {
+      current.bypass = bypass;
+      showDraft(dragDraft(current, current.delta, bypass));
+    }
   });
   const dragging = preview !== null;
+  // Keep the extension while the session paints the released clip on the old time plane.
+  const released = useRef<{ clip: SequenceClip; scroll: Drag['scroll'] } | null>(null);
+  const pendingScroll =
+    pending && released.current?.clip === pending.clip ? released.current.scroll : undefined;
+  function dragDelta(current: Drag, clientX: number) {
+    const pixels = clientX - current.intent.anchorX + (current.scroll?.offset() ?? 0);
+    return current.row && Math.abs(pixels) < 4 ? 0 : (pixels * controls.duration) / current.width;
+  }
+  useTimelineDragScroll(dragging ? drag.current?.scroll : pendingScroll, () => {
+    const current = drag.current;
+    if (!current?.scroll) return;
+    if (
+      controls.sequence !== current.basis ||
+      controls.blocked ||
+      actions.blocked ||
+      controls.editing
+    )
+      return cancel();
+    current.delta = dragDelta(current, current.scroll.clientX);
+    showDraft(dragDraft(current, current.delta, !!current.bypass));
+  });
   const modifier = useEffectEvent((event: KeyboardEvent) => {
     const current = drag.current;
     if (event.key !== 'Shift' || event.repeat || current?.delta === undefined) return;
@@ -728,6 +893,7 @@ export function ReviewSequenceClip(
       edge,
       width,
       basis: controls.sequence,
+      scroll: !box && edge === 'move' ? timelineDragScroll(node, event.clientX) : undefined,
       ...(box ? { box: { clientX: event.clientX, clientY: event.clientY } } : {}),
       intent: createReviewTimelineDragIntent(event.clientX, edge === 'move' ? 'move' : 'resize'),
     };
@@ -789,15 +955,19 @@ export function ReviewSequenceClip(
     if (!moving && !current.row) return;
     event.stopPropagation();
     skipClick.current = true;
-    const pixels = event.clientX - current.intent.anchorX;
-    const delta =
-      current.row && Math.abs(pixels) < 4 ? 0 : (pixels * controls.duration) / current.width;
+    if (current.scroll) current.scroll.clientX = event.clientX;
+    current.bypass = event.altKey;
+    const delta = dragDelta(current, event.clientX);
     current.delta = delta;
     current.shift = event.shiftKey;
     const draft = dragDraft(current, delta, event.altKey);
     if (!done) return showDraft(draft);
     magnet.highlight(null);
     if (draft.conflict) return;
+    if (current.scroll) {
+      current.scroll.released = true;
+      released.current = { clip: draft.clip, scroll: current.scroll };
+    }
     if (draft.stretch) {
       applyStretch(current.edge, draft.clip);
     } else if (current.edge === 'move')
@@ -834,6 +1004,7 @@ export function ReviewSequenceClip(
       ].join(' ')}
       data-review-clip-target=""
       data-review-inserting={preview?.insert && !preview.conflict ? 'true' : undefined}
+      data-review-drop-conflict={preview?.conflict ? 'true' : undefined}
       data-review-dragging={preview ? 'true' : undefined}
       data-review-clip-group={actions.group ? '' : undefined}
       data-review-snap-domain="display"
@@ -1000,16 +1171,7 @@ export function ReviewSequenceClip(
         />
       )}
       {preview && (
-        <output
-          className={
-            'pointer-events-none absolute bottom-full z-30 whitespace-nowrap rounded ' +
-            'bg-[var(--sniptale-color-surface-panel)] px-2 text-xs'
-          }
-          style={{
-            left: hintAtEnd ? '100%' : 0,
-            transform: hintOnLeft ? 'translateX(-100%)' : undefined,
-          }}
-        >
+        <ClipDragHint anchor={anchor} plane={preview.plane} atEnd={hintAtEnd}>
           {preview.row?.track.locked
             ? translate('gallery.videoReview.trackEditBlocked')
             : preview.conflict
@@ -1030,7 +1192,7 @@ export function ReviewSequenceClip(
                     ' · ' +
                     reviewTimeLabel(display.start)
                   : label + ' · ' + reviewTimeLabel(spanDuration(display))}
-        </output>
+        </ClipDragHint>
       )}
     </div>
   );

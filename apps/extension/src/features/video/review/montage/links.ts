@@ -2,7 +2,7 @@ import type { QuickEditAdvancedContent } from '../advanced/types';
 import { sameReviewValue } from '../history-value';
 import type { ReviewVisualPlacement } from '../visual-anchor';
 import { anchorSequenceVisual, bindingKey, validateBindingOwners } from './anchors';
-import { clipEnd } from './clock';
+import { clipEnd, endsAt } from './clock';
 import type { ReviewSequence, SequenceBinding, SequenceClip, SequenceTrack } from './model';
 
 type Family = SequenceBinding['kind'];
@@ -102,6 +102,19 @@ export function parkRemovedTargets(previous: ReviewSequence, next: ReviewSequenc
   return unplaced.length ? { ...next, unplaced } : next;
 }
 
+// A material anchor cannot represent empty time. Keep a focus gesture spanning
+// a gap on this track's project clock so its edges and key phases stay intact.
+function crossesGap(track: SequenceTrack, item: VisualItem) {
+  let covered = item.start;
+  for (const clip of track.clips) {
+    if (clip.cut || clipEnd(clip) <= covered) continue;
+    if (clip.start > covered) return true;
+    covered = clipEnd(clip);
+    if (covered >= item.end || endsAt(clip, item.end)) return false;
+  }
+  return true;
+}
+
 function trackFor(sequence: ReviewSequence, at: number) {
   return sequence.tracks.find(
     (track) =>
@@ -110,11 +123,31 @@ function trackFor(sequence: ReviewSequence, at: number) {
   );
 }
 
-/** Owner edits and attachment changes are replayed together. Allocation is deterministic per document. */
+// Content-only operations have no stored binding delta. Their original placement
+// rules must remain stable because later history entries refer to those exact anchors.
+export function replaySequenceContent(
+  sequence: ReviewSequence,
+  previous: QuickEditAdvancedContent,
+  content: QuickEditAdvancedContent,
+  gaps: 'none' | 'empty' | 'focus' = 'none'
+) {
+  return bindContent(sequence, previous, content, gaps);
+}
+
 export function linkSequenceContent(
   sequence: ReviewSequence,
   previous: QuickEditAdvancedContent,
   content: QuickEditAdvancedContent,
+  videoTrackId?: string
+) {
+  return bindContent(sequence, previous, content, 'focus', videoTrackId);
+}
+
+function bindContent(
+  sequence: ReviewSequence,
+  previous: QuickEditAdvancedContent,
+  content: QuickEditAdvancedContent,
+  gaps: 'none' | 'empty' | 'focus',
   videoTrackId?: string
 ) {
   if (
@@ -162,9 +195,16 @@ export function linkSequenceContent(
         : undefined;
     if (!old && videoTrackId !== undefined && (!preferred || preferred.locked))
       throw new RangeError('track-unavailable');
-    const targetId = prior?.positionTrackId ?? owners.get(key)?.id ?? preferred?.id;
+    const owner = owners.get(key) ?? preferred;
+    const targetId = prior?.positionTrackId ?? owner?.id;
     if (
       item.binding === 'timeline' ||
+      (gaps === 'focus' &&
+        kind === 'focus' &&
+        owner &&
+        !prior?.positionTrackId &&
+        (preferred || prior?.position === 'layer') &&
+        crossesGap(owner, item)) ||
       ((kind === 'press' || kind === 'cursor') &&
         item.timeDomain === 'result' &&
         item.binding !== 'recording')
@@ -177,7 +217,7 @@ export function linkSequenceContent(
       continue;
     }
     const at = item.visualAnchor?.[0]?.start ?? item.start;
-    const track = owners.get(key) ?? preferred ?? trackFor(sequence, at);
+    const track = owner ?? trackFor(sequence, at);
     if (!track) continue;
     let placed = false;
     for (const clip of track.clips) {
@@ -198,10 +238,10 @@ export function linkSequenceContent(
       placed = true;
     }
     // A project-time item over an empty stretch still belongs to the chosen layer.
-    if (!placed && preferred) {
-      const links = shared.get(preferred.id) ?? [];
+    if (gaps !== 'none' && !placed && targetId && (preferred || prior?.position === 'layer')) {
+      const links = shared.get(targetId) ?? [];
       links.push({ id: allocate(), kind, itemId: item.id, time: 'project', position: 'layer' });
-      shared.set(preferred.id, links);
+      shared.set(targetId, links);
     }
   }
   if (!changed.size) return sequence;

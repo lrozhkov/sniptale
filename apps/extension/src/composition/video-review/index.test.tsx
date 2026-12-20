@@ -88,6 +88,7 @@ vi.mock('./review-dialog', async (original) => ({
 vi.mock('./preview-binding', () => ({
   ReviewPreviewBinding: ({
     onPreviewRaster,
+    onOpenPreviewSettings,
     previewOverlay,
     scene,
   }: ComponentProps<typeof import('./preview-binding').ReviewPreviewBinding>) => {
@@ -96,7 +97,15 @@ vi.mock('./preview-binding', () => ({
     useEffect(() => {
       onPreviewRaster?.({ width: 640, height: 360 });
     }, [onPreviewRaster]);
-    return previewOverlay ?? null;
+    return (
+      <>
+        {previewOverlay}
+        <button
+          data-ui="gallery.videoReview.previewSettings"
+          onClick={(event) => onOpenPreviewSettings?.(event.currentTarget)}
+        />
+      </>
+    );
   },
 }));
 vi.mock('./inspector-binding', async (original) => {
@@ -332,6 +341,16 @@ it('distinguishes the original from a published project in the host route', asyn
   expect(route.clear).toHaveBeenLastCalledWith('recording:r');
 });
 
+async function dismissSettings(host: HTMLElement) {
+  await act(async () => {
+    host
+      .querySelector('[data-ui="gallery.videoReview.previewInspector"]')!
+      .dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+  });
+}
+
 it('selects a newly created video lane and returns to it from project settings', async () => {
   setup(false, sequenceFixture(4));
   observed.actualInspector = true;
@@ -347,9 +366,11 @@ it('selects a newly created video lane and returns to it from project settings',
   expect(sequence.tracks).toHaveLength(2);
   const second = sequence.tracks[1]!;
   expect(state().sequenceSelection.trackId).toBe(second.id);
-  await click('projectSettings');
-  expect(host.querySelector('[data-ui="gallery.videoReview.sequenceAddTrack"]')).toBeNull();
-  await click('projectSettings');
+  expect(host.querySelector('[data-ui="gallery.videoReview.projectSettings"]')).toBeNull();
+  await click('previewSettings');
+  expect(host.querySelector('[data-ui="gallery.videoReview.projectWorkspace"]')).not.toBeNull();
+  await dismissSettings(host);
+  expect(state().sequenceSelection.trackId).toBe(second.id);
   await click('sequenceRemoveTrack');
   await act(async () =>
     document
@@ -394,33 +415,33 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   setup();
   observed.actualInspector = true;
   await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  const workspace = () =>
+    host.querySelector('[data-ui="gallery.videoReview.projectWorkspace"]') ??
+    host.querySelector('[data-ui="gallery.videoReview.trackWorkspace"]')!;
   const tab = (id: string) =>
-    host.querySelector<HTMLButtonElement>(
-      `[data-ui="gallery.videoReview.trackWorkspace"] [role="tab"][aria-controls$="-${id}"]`
-    )!;
+    workspace().querySelector<HTMLButtonElement>(`[role="tab"][aria-controls$="-${id}"]`)!;
   expect(tab('list').getAttribute('aria-selected')).toBe('true');
-  const switchWorkspace = () =>
+  const click = (key: string) =>
     act(async () =>
-      host
-        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.projectSettings"]')!
-        .click()
+      host.querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`)!.click()
     );
   expect(tab('canvas')).toBeNull();
-  await switchWorkspace();
+  await click('previewSettings');
+  expect(workspace().querySelector('[role="tab"]')).toBe(tab('preview'));
+  expect(tab('preview').getAttribute('aria-selected')).toBe('true');
   expect(tab('style')).toBeNull();
   const projectRenders = { ...observed.renders };
   await act(async () => tab('watermark').click());
   await act(async () => tab('canvas').click());
   expect(tab('canvas').getAttribute('aria-selected')).toBe('true');
   expect(
-    host
-      .querySelector(
-        '[data-ui="gallery.videoReview.trackWorkspace"] [role="tabpanel"]:not([hidden])'
-      )
-      ?.getAttribute('tabindex')
+    workspace().querySelector('[role="tabpanel"]:not([hidden])')?.getAttribute('tabindex')
   ).toBeNull();
   expect(observed.renders).toEqual(projectRenders);
-  await switchWorkspace();
+  await dismissSettings(host);
+  await click('previewSettings');
+  expect(tab('preview').getAttribute('aria-selected')).toBe('true');
+  await dismissSettings(host);
   const before = { ...observed.renders };
   await act(async () => tab('style').click());
   expect(tab('style').getAttribute('aria-selected')).toBe('true');

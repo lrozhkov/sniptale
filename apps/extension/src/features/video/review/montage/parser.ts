@@ -26,6 +26,7 @@ import { validateSequence, type SequenceCommand } from './commands';
 import type { SequenceChange } from './history';
 import {
   sequenceActions,
+  videoOutputLanes,
   type ReviewSequence,
   type SequenceMediaSpan,
   type SequenceRange,
@@ -378,6 +379,12 @@ const properties = {
   gaps: live.hidden.min(1).exactOptional(),
   visible: z.boolean(),
   styleHidden: z.literal(true).exactOptional(),
+  hiddenLanes: z
+    .array(z.enum(videoOutputLanes))
+    .min(1)
+    .max(videoOutputLanes.length)
+    .refine((lanes) => new Set(lanes).size === lanes.length)
+    .exactOptional(),
   appearance,
   audio,
   bindings,

@@ -50,6 +50,8 @@ type ReviewTimelineRangeSnapRequest = {
   startBounds?: { start: number; end: number } | undefined;
   endBounds?: { start: number; end: number } | undefined;
   skipEnd?: boolean | undefined;
+  /** Result time where a movable clip enters the empty workspace at normal speed. */
+  extendFrom?: number | undefined;
   /** Temporary modifier (Alt) that inverts the shared magnet toggle for this evaluation. */
   bypass?: boolean | undefined;
 };
@@ -233,7 +235,8 @@ function mapTargetToConsumerTime(
 function evaluatePointSnap(
   owner: OwnerState | null,
   request: ReviewTimelinePointSnapRequest,
-  options: ReviewTimelineMagnetOptions
+  options: ReviewTimelineMagnetOptions,
+  extendFrom?: number
 ): ReviewTimelineSnapMatch {
   const { time, edge, candidates = [], threshold, bounds, bypass } = request;
   const empty: ReviewTimelineSnapMatch = {
@@ -266,7 +269,11 @@ function evaluatePointSnap(
 
   const display = owner?.display;
   const { domain } = options;
-  const queryDisplay = toDisplayTime(time, domain, display, edge);
+  // Playback clamps to the last frame. A drag must keep accumulating distance past it.
+  const queryDisplay =
+    display && domain === 'result' && extendFrom !== undefined && time > extendFrom
+      ? display.duration + (time - extendFrom)
+      : toDisplayTime(time, domain, display, edge);
   const usePx = snapshot.pxPerDisplaySec !== null && queryDisplay !== undefined;
   const activeThreshold = usePx
     ? threshold !== undefined && threshold <= 0
@@ -551,7 +558,8 @@ export function useReviewTimelineMagnet(
             bounds: request.startBounds,
             bypass: request.bypass,
           },
-          latest.current
+          latest.current,
+          request.extendFrom
         );
         if (request.skipEnd) return { edge: 'start', ...startMatch };
         const endMatch = evaluatePointSnap(
@@ -564,7 +572,8 @@ export function useReviewTimelineMagnet(
             bounds: request.endBounds,
             bypass: request.bypass,
           },
-          latest.current
+          latest.current,
+          request.extendFrom
         );
         if (
           startMatch.candidate !== null &&

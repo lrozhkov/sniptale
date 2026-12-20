@@ -5,8 +5,6 @@ import { sequenceHistory } from '../../workflows/video-review/sequence-events';
 import { useVideoExportSizeEstimate } from '../../ui/video-export/use-size-estimate';
 import { estimateReviewExportSize } from '../../workflows/video-review/estimate-size';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
-import { resolveOverlayComments } from '../../features/video/review/comments';
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
 import {
   reviewExportTimeline,
   reviewExportPresentations,
@@ -146,9 +144,7 @@ export async function withReviewProbe<T>(
       ...(state.snapshot.workspace.effectSnapshots
         ? { effectSnapshots: state.snapshot.workspace.effectSnapshots }
         : {}),
-      comments: resolveQuickEditEffectiveFeatures(estimateAdvanced).overlaysVisible
-        ? resolveOverlayComments(state.document)
-        : [],
+      comments: [],
       fragmentOffset: 0,
       renderSettings,
       signal,

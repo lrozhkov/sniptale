@@ -3278,12 +3278,6 @@ it('projects transient cut transition preview edits into preview stage inputs in
       },
       composer: { annotation: null, change: vi.fn() },
       snapshot: { document: { edits: [cutEdit], canvasComments: [], annotations: [] } },
-      canvasComments: {
-        selectedId: null,
-        setGeometry: vi.fn(),
-        onSelect: vi.fn(),
-        onPatch: vi.fn(),
-      },
       audio: { originalFeedback: null, dismissOriginalFeedback: vi.fn() },
       webcam: {
         failed: false,
@@ -3820,17 +3814,21 @@ it('keeps ReviewTimelineBinding idle across pure inspector navigation when timel
 
     await act(async () => previewSettings.click());
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.previewSection'
+      'gallery.videoReview.settingsHeading/gallery.videoReview.previewSection'
     );
     expect(
       fixture.host.querySelector('[data-ui="gallery.videoReview.previewInspector"]')
     ).not.toBeNull();
 
-    const inspectorBack = fixture.host.querySelector<HTMLButtonElement>(
-      '[data-ui="gallery.videoReview.inspectorBack"]'
-    )!;
-    expect(inspectorBack).not.toBeNull();
-    await act(async () => inspectorBack.click());
+    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).toBeNull();
+    expect(fixture.host.querySelector('aside header h2 svg')).not.toBeNull();
+    await act(async () => {
+      fixture.host
+        .querySelector('[data-ui="gallery.videoReview.previewInspector"]')!
+        .dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+    });
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
       'gallery.videoReview.textTrack'
     );
@@ -3881,7 +3879,7 @@ it('keeps timeline commands fresh after bailout and rerenders ReviewTimelineBind
     integration.timelineRender.mockClear();
     await act(async () => previewSettings.click());
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.previewSection'
+      'gallery.videoReview.settingsHeading/gallery.videoReview.previewSection'
     );
     expect(integration.timelineRender).not.toHaveBeenCalled();
 
@@ -3951,9 +3949,9 @@ it('updates preview settings and fullscreen labels on live locale change on a pa
     expect(fullscreen).not.toBeNull();
     expect(video).not.toBeNull();
 
-    const enPreviewSettings = translate('gallery.videoReview.previewSettings');
+    const enPreviewSettings = translate('gallery.videoReview.projectSettings');
     const enFullscreen = translate('videoEditor.stage.enterFullscreen');
-    expect(enPreviewSettings).not.toBe('gallery.videoReview.previewSettings');
+    expect(enPreviewSettings).not.toBe('gallery.videoReview.projectSettings');
     expect(enFullscreen).not.toBe('videoEditor.stage.enterFullscreen');
     expect(previewSettings.getAttribute('aria-label')).toBe(enPreviewSettings);
     expect(previewSettings.getAttribute('title')).toBe(enPreviewSettings);
@@ -3968,10 +3966,10 @@ it('updates preview settings and fullscreen labels on live locale change on a pa
     });
     await vi.waitFor(() => expect(document.documentElement.lang).toBe('ru'));
 
-    const ruPreviewSettings = translate('gallery.videoReview.previewSettings');
+    const ruPreviewSettings = translate('gallery.videoReview.projectSettings');
     const ruFullscreen = translate('videoEditor.stage.enterFullscreen');
     expect(ruPreviewSettings).not.toBe(enPreviewSettings);
-    expect(ruPreviewSettings).not.toBe('gallery.videoReview.previewSettings');
+    expect(ruPreviewSettings).not.toBe('gallery.videoReview.projectSettings');
     expect(ruFullscreen).not.toBe(enFullscreen);
     expect(ruFullscreen).not.toBe('videoEditor.stage.enterFullscreen');
 

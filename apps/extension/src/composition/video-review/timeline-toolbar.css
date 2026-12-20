@@ -400,6 +400,19 @@
     margin-inline: 0;
   }
 
+  .review-timeline-toolbar
+    [data-ui='gallery.videoReview.noteHistoryTools']
+    > [data-ui='gallery.videoReview.toolbar.separator']:first-child {
+    display: none;
+  }
+
+  .review-timeline-toolbar
+    .review-timeline-selection-actions:not([hidden]):has(button:not([hidden]), input, select)
+    + [data-ui='gallery.videoReview.noteHistoryTools']
+    > [data-ui='gallery.videoReview.toolbar.separator']:first-child {
+    display: block;
+  }
+
   /* Responsive viewport folding */
   .review-timeline-toolbar[data-viewport-folded='true'] [data-toolbar-viewport] {
     display: none;

@@ -24,7 +24,10 @@ import { useReviewTrackSelection } from './timeline-track-selection';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { useReviewTrackOrder } from './track-order';
 import { ReviewTrackControlsProvider, revealSelectedTrackItem } from './track-row';
-import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditTrack,
+  ReviewTimelineTrack,
+} from '../../features/video/review/advanced/types';
 import {
   ReviewZoomLane,
   ReviewAnnotationLane,
@@ -190,7 +193,7 @@ type TimelineBindingProps = {
   setSelection(value: ReviewAnchor): void;
   advanced: QuickEditAdvancedState;
   onToggleActions?: (() => void) | undefined;
-  setTrackLocked?(track: QuickEditTrack, locked: boolean): void | Promise<void>;
+  setTrackLocked?(track: ReviewTimelineTrack, locked: boolean): void | Promise<void>;
   setTrackVisibility(
     track: Exclude<QuickEditTrack, 'source'> | 'audio',
     visible: boolean
@@ -467,7 +470,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   );
   const features = resolveQuickEditEffectiveFeatures(props.advanced);
   const configurationVisible = features.mode === 'advanced' && configuring;
-  const trackOrder = useReviewTrackOrder(configurationVisible && !blocked);
+  const trackOrder = useReviewTrackOrder(configurationVisible && !blocked, !!props.sequence);
   const { compact, compactWidth, setCompact, setCompactWidth, setPinnedOnly } = trackOrder;
   const collapsed = features.mode === 'advanced' && trackOrder.pinnedOnly;
   const compactTrackList = features.mode === 'advanced' && compactWidth;
@@ -535,6 +538,8 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   });
   const sequenceControls = useReviewSequenceControls({
     selectedLane: selectedTrack,
+    styleLocked: !!props.advanced.ui.lockedTracks?.style,
+    compositionLocked: !!props.advanced.ui.lockedTracks?.composition,
     selectedStyleId: props.sourceStyles?.selectedId,
     selectStyle: props.sourceStyles?.select,
     configuring: configurationVisible,
@@ -684,6 +689,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             onHoverIntent={props.onHoverIntent}
             onHistoryRange={props.onHistoryRange}
             cursorArchiveAvailable={props.cursorArchiveAvailable}
+            stylePinned={trackOrder.pinned.has('style')}
             trackOrder={
               configurationVisible || features.mode !== 'advanced'
                 ? trackOrder.order
@@ -872,7 +878,9 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                   },
                 }}
                 props={props}
-                trackOrder={trackOrder.order}
+                trackOrder={trackOrder.order.filter(
+                  (track): track is QuickEditTrack => track !== 'style' && track !== 'composition'
+                )}
                 webcamVisible={features.webcamTrackVisible}
                 density={{ compact, onToggle: () => setCompact((value) => !value) }}
               />
@@ -970,7 +978,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             onPlay={props.onPlay}
             onPause={props.onPause}
             onClearSelection={() => {
-              sequenceControls?.clear();
+              sequenceControls?.clear('item');
               props.onClearSelection();
             }}
             onComment={(note) =>
@@ -1580,7 +1588,7 @@ function reviewTrackCommands(
       else if (track === 'webcam') props.webcam?.select({ kind: 'webcam' });
       else props.onOpenProject?.();
     },
-    setLocked: (track: QuickEditTrack, locked: boolean) => {
+    setLocked: (track: ReviewTimelineTrack, locked: boolean) => {
       cancelReviewTimelineGestures();
       (props.beforeAction ?? ((action) => action()))(() => props.setTrackLocked?.(track, locked));
     },

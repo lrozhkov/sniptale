@@ -157,6 +157,15 @@ export interface SequencePositionKey extends SequencePosition {
   transition: QuickEditWebcamPosition['transition'];
 }
 
+export const videoOutputLanes = [
+  'zoom',
+  'annotationEffects',
+  'cursorMotion',
+  'mouse',
+  'keyboard',
+] as const;
+export type VideoOutputLane = (typeof videoOutputLanes)[number];
+
 export interface SequenceTrack {
   name?: string;
   id: string;
@@ -164,6 +173,7 @@ export interface SequenceTrack {
   locked: boolean;
   visible: boolean;
   styleHidden?: true;
+  hiddenLanes?: readonly VideoOutputLane[];
   clips: readonly SequenceClip[];
   /** Vacant output time that keeps this track's background, including a trailing gap. */
   gaps?: readonly SequenceRange[];

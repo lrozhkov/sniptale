@@ -111,7 +111,7 @@ function fixture(
     document: session.getSnapshot().document,
   }));
   function Timeline() {
-    const order = useReviewTrackOrder(true);
+    const order = useReviewTrackOrder(true, true);
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const duration = sequenceDuration(current());
     const controls = useReviewSequenceControls({
@@ -170,9 +170,12 @@ function fixture(
         />
         <ReviewTrackControlsProvider
           value={{
-            ui: advanced.ui,
+            ui: state.snapshot.workspace.advanced.ui,
             order,
-            configuring: false,
+            configuring,
+            setLocked: (track, locked) => {
+              void session.setTrackControl(track, { locked });
+            },
             selectedTrack: 'source',
             selectTrack: vi.fn(),
             busy: false,
@@ -674,13 +677,24 @@ it('moves one clip between video rows at its original time, rejects overlap and 
     await point('pointerdown', 1300, 24);
     clock.mockReturnValue(200);
     await point('pointermove', 900, 108);
+    expect(node.parentElement?.dataset['reviewDropConflict']).toBe('true');
+    expect(test.host.querySelector('output')?.parentElement).toBe(test.host);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true }));
+    });
+    expect(node.parentElement?.hasAttribute('data-review-drop-conflict')).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' }));
+    });
+    expect(node.parentElement?.dataset['reviewDropConflict']).toBe('true');
     await point('pointerup', 900, 108);
     expect(test.current()).toEqual(before);
     await point('pointerdown', 1300, 24);
     clock.mockReturnValue(400);
-    await point('pointermove', 1300, 108);
+    await point('pointermove', 1294, 108);
     expect(node.parentElement?.style.transform).toBe('translateY(84px)');
-    await point('pointerup', 1300, 108);
+    expect(node.parentElement?.hasAttribute('data-review-drop-conflict')).toBe(false);
+    await point('pointerup', 1294, 108);
     expect(test.current().tracks[1]?.clips).toHaveLength(0);
     expect(test.current().tracks[0]?.clips).toEqual([...before.tracks[0]!.clips, moved]);
     const accepted = test.clips().find((item) => item.dataset['reviewVideoClip'] === moved.id)!;
@@ -704,11 +718,14 @@ it('moves one clip between video rows at its original time, rejects overlap and 
     await point('pointerdown', 1300, 24, true, restored);
     clock.mockReturnValue(600);
     await point('pointermove', 900, 108, true, restored);
-    await point('pointerup', 900, 108, true, restored);
-    expect(test.current().tracks[0]?.clips).toMatchObject([
-      { start: 0, sourceStart: 0, sourceEnd: 8 },
-      { ...moved, start: 8 },
-      { start: 12, sourceStart: 8, sourceEnd: 12 },
+    expect(restored.parentElement?.style.left).toBe('75%');
+    await point('pointermove', 400, 108, true, restored);
+    expect(restored.parentElement?.dataset['reviewInserting']).toBe('true');
+    expect(restored.parentElement?.style.left).toBe('0%');
+    await point('pointerup', 400, 108, true, restored);
+    expect(test.current().tracks[0]?.clips).toEqual([
+      { ...moved, start: 0 },
+      { ...before.tracks[0]!.clips[0]!, start: 4 },
     ]);
     expect(test.current().tracks[1]?.clips).toHaveLength(0);
     await act(async () => {
@@ -734,7 +751,7 @@ it('moves one clip between video rows at its original time, rejects overlap and 
     await point('pointerdown', 1300, 24, true, blocked);
     clock.mockReturnValue(800);
     await point('pointermove', 900, 108, true, blocked);
-    expect(blocked.parentElement!.querySelector('output')).not.toBeNull();
+    expect(test.host.querySelector('output')).not.toBeNull();
     expect(blocked.parentElement!.hasAttribute('data-review-inserting')).toBe(false);
     await point('pointerup', 900, 108, true, blocked);
     expect(test.current()).toEqual(withCut);
@@ -1089,6 +1106,53 @@ it.each(['music', 'voiceover'] as const)(
   }
 );
 
+it('configures style and composition independently from the video track', async () => {
+  const test = fixture();
+  try {
+    await test.configure();
+    const before = test.current();
+    for (const [lane, selector] of [
+      ['style', '[data-review-header-detail="style"]'],
+      ['composition', '[data-review-header-track="composition"]'],
+    ] as const) {
+      const header = test.host.querySelector<HTMLElement>(selector)!;
+      expect(header.querySelector('.review-track-reorder')).toBeTruthy();
+      expect(header.querySelector('[data-review-row-visibility]')).toBeTruthy();
+      const pin = header.querySelector<HTMLButtonElement>('.review-track-pin')!;
+      expect(pin.getAttribute('aria-pressed')).toBe('false');
+      await act(async () => pin.click());
+      expect(pin.getAttribute('aria-pressed')).toBe('true');
+      await act(async () =>
+        header.querySelector<HTMLButtonElement>('[data-review-track-locked]')!.click()
+      );
+      expect(test.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks?.[lane]).toBe(
+        true
+      );
+    }
+    expect(
+      test.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks?.source
+    ).toBeFalsy();
+    const track = before.tracks[0]!;
+    await expect(
+      test.session.commitSequence({
+        kind: 'style',
+        trackId: track.id,
+        replace: false,
+        style: { id: 's', start: 3, end: 5, appearance: {} },
+      })
+    ).rejects.toThrow('track-locked:style');
+    await expect(
+      test.session.commitSequence({
+        kind: 'composition',
+        value: { initial: { items: [], padding: 0.1 }, points: [] },
+      })
+    ).rejects.toThrow('track-locked:composition');
+    expect(test.current()).toEqual(before);
+  } finally {
+    await test.dispose();
+  }
+});
+
 it('keeps composition below the video rows when source is pinned by default', async () => {
   const test = fixture();
   try {
@@ -1148,6 +1212,17 @@ it('selects an empty style lane separately and toggles only its appearance with 
     await act(async () => {
       await test.session.history('undo');
     });
+    expect(test.current().tracks[0]).toEqual(before);
+    await test.configure();
+    const toggle = () =>
+      test.host.querySelector<HTMLButtonElement>(
+        '[data-review-header-detail="style"] [role="switch"]'
+      )!;
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    await act(async () => toggle().click());
+    expect(test.current().tracks[0]).toEqual({ ...before, styleHidden: true });
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    await act(async () => toggle().click());
     expect(test.current().tracks[0]).toEqual(before);
   } finally {
     await test.dispose();

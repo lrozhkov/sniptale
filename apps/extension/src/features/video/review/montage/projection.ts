@@ -114,12 +114,20 @@ export function createSequenceProjection(
   }
 
   function describe(input: (typeof tracks)[number], sample: TrackSample, time: number) {
-    const style = resolveAppearance(input.track, sample.clip, time);
+    // A composition fragment supplies pixels, never the identity or clock of the
+    // receiving track's edits. Ordinary join partners retain their own endpoints.
+    const fragment = !clips.has(sample.clip.id);
+    const lane = fragment ? physical(input.sample(time)) : sample;
+    const style = resolveAppearance(input.track, lane?.clip ?? sample.clip, time);
     return {
       ...sample,
+      ...(fragment
+        ? { laneSample: lane ? { ...lane, source: sources.get(lane.clip.sourceId)! } : null }
+        : {}),
       source: sources.get(sample.clip.sourceId)!,
+      ...(input.track.hiddenLanes ? { hiddenLanes: input.track.hiddenLanes } : {}),
       bindings: [
-        ...input.bindings.layer(sample.clip, sample.time, time),
+        ...input.bindings.layer(lane?.clip ?? sample.clip, lane?.time ?? time, time),
         ...(incomingBindings
           .get(input.track.id)
           ?.flatMap((entry) => entry.bindings.attachedTo(input.track.id, time)) ?? []),

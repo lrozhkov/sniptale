@@ -3,7 +3,7 @@ import { planReviewActionEdits } from '../action-edits';
 import type { ReviewTelemetryMarker } from '../telemetry-types';
 import { editSequence } from './commands';
 import {
-  canvasClicks,
+  canvasEvents,
   eventInRun,
   eventOnTimeline,
   needsSequenceEventProjection,
@@ -79,8 +79,8 @@ it('keeps identity through a neutral split and reuses the physical key after A â
   expect(action.focus).toMatchObject({ start: 10, end: 12 });
   expect(eventOnTimeline(runs[2]!, click(7))?.start).toBe(11);
   const manual = click(7);
-  expect(canvasClicks(montage, [marker, manual])).toEqual([manual]);
-  expect(canvasClicks(undefined, [marker, manual])).toEqual([marker, manual]);
+  expect(canvasEvents(montage, [marker, manual])).toEqual([manual]);
+  expect(canvasEvents(undefined, [marker, manual])).toEqual([marker, manual]);
 });
 
 it('preserves independent occurrence identities and bounded override keys on repeat', () => {

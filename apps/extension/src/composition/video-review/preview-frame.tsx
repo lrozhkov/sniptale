@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { Maximize, Settings, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { PreviewMonitorControls } from './preview-monitor-controls';
 import { ReviewHostContext } from './review-host';
 import { useLibraryFullscreen } from '../library-preview/viewport';
 import { VideoControls } from '../library-preview/video-controls';
@@ -154,6 +155,11 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
         <ReviewStageDisplayScaleProvider value={fullscreen.fullscreen ? displayScale : 'fit'}>
           {props.children(fullscreen.fullscreen)}
         </ReviewStageDisplayScaleProvider>
+        <PreviewMonitorControls
+          inset={!!SettingsButton}
+          disabled={props.disabled}
+          fullscreen={fullscreen.fullscreen}
+        />
         {!fullscreen.fullscreen && SettingsButton && (
           <SettingsButton className={previewOverlayButtonClassName + ' left-2'} />
         )}
@@ -161,8 +167,8 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
           <ContentToolbarButton
             dataUi="gallery.videoReview.previewSettings"
             className={`${previewOverlayButtonClassName} right-12`}
-            title={translate('gallery.videoReview.previewSettings')}
-            aria-label={translate('gallery.videoReview.previewSettings')}
+            title={translate('gallery.videoReview.projectSettings')}
+            aria-label={translate('gallery.videoReview.projectSettings')}
             disabled={props.disabled}
             onClick={(event) => void openSettings(event.currentTarget)}
           >

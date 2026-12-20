@@ -1414,6 +1414,7 @@ function ReviewZoomRegionBlock(
       <ReviewKeyframeMarkers
         pillSelected={props.selected}
         dataAttr="focus-key"
+        draggingId={keyGesture?.keyId}
         markers={keyMarkers}
         verticalBand="top"
         suppressClickIdRef={suppressMarkerClickId}

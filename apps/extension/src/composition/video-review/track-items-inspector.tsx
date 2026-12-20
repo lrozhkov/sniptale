@@ -1,7 +1,8 @@
+import { GraphicsLayers, type ReorderLayers } from './graphics-layers';
 import { useReviewRemoval } from './review-removal';
 import { useCallback, useMemo, useState, useRef, useLayoutEffect, useContext } from 'react';
 import { ReviewProjectSources } from './project-sources';
-import { videoItemOwner } from './sequence-rows';
+import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { SequenceControlsContext } from './sequence-controls';
 import { ChevronRight, Trash2, X } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
@@ -41,6 +42,7 @@ type CollectionCommands = {
 /** Track collections share History row/checkbox styling and keep batch choice separate from opening. */
 export function ReviewTrackItemsInspector(props: {
   track: QuickEditTrack;
+  reorderLayers?: ReorderLayers | undefined;
   styleLane?: boolean;
   document: ReviewDocument;
   advanced: QuickEditAdvancedState;
@@ -55,6 +57,7 @@ export function ReviewTrackItemsInspector(props: {
   const { document, advanced, selection, snapshots, commands, track, resource, navigation } = props;
   const locale = useAppLocale();
   const sequence = track === 'source' && !props.styleLane ? document.sequence : undefined;
+  const pendingOwners = useContext(PendingFocusOwners);
   const controls = useContext(SequenceControlsContext);
   const styles = props.styleLane ? controls?.track?.styles : undefined;
   const video = controls?.track?.id;
@@ -64,6 +67,15 @@ export function ReviewTrackItemsInspector(props: {
   const [pending, setPending] = useState(false);
   const [limit, setLimit] = useState(50);
   const list = useRef<HTMLUListElement>(null);
+  // Resolve overlap only among regions owned by the inspected video.
+  const saved = document.sequence;
+  const content = useMemo(() => {
+    if (!saved || !video || (track !== 'zoom' && track !== 'annotationEffects')) return advanced;
+    const regions = advanced.zoom.regions.filter(
+      (region) => videoItemOwner(saved, 'focus', region.id, pendingOwners) === video
+    );
+    return { ...advanced, zoom: { ...advanced.zoom, regions } };
+  }, [advanced, saved, video, track, pendingOwners]);
   const rows = useMemo<ReviewTrackItem[]>(
     () =>
       styles
@@ -86,7 +98,7 @@ export function ReviewTrackItemsInspector(props: {
           }))
         : reviewTrackItems({
             track,
-            document: { ...document, advancedContent: advanced },
+            document: { ...document, advancedContent: content },
             source: resource.source,
             filename: resource.filename,
             assets: props.audio.assets,
@@ -97,21 +109,20 @@ export function ReviewTrackItemsInspector(props: {
             if (!document.sequence || !video) return true;
             const graphics = advanced.annotationEffects;
             const kind =
-              row.selection.kind === 'zoom'
-                ? 'focus'
-                : row.selection.kind === 'cursor-motion'
-                  ? 'cursor'
-                  : row.selection.kind === 'annotation-effect'
-                    ? graphics?.textClips?.some((item) => item.id === row.id)
-                      ? 'label'
-                      : graphics?.shapeClips?.some((item) => item.id === row.id)
-                        ? 'shape'
-                        : 'effect'
-                    : undefined;
+              row.selection.kind === 'cursor-motion'
+                ? 'cursor'
+                : row.selection.kind === 'annotation-effect'
+                  ? graphics?.textClips?.some((item) => item.id === row.id)
+                    ? 'label'
+                    : graphics?.shapeClips?.some((item) => item.id === row.id)
+                      ? 'shape'
+                      : 'effect'
+                  : undefined;
             return !kind || videoItemOwner(document.sequence, kind, row.id) === video;
           }),
     [
       styles,
+      content,
       video,
       sequence,
       track,
@@ -344,6 +355,17 @@ export function ReviewTrackItemsInspector(props: {
       }),
     [locked, filtered, limit, checked, activeSelection, selectLabel, openRow, toggleRow, keyOf]
   );
+  if (props.reorderLayers)
+    return (
+      <GraphicsLayers
+        key={video}
+        rows={rows}
+        disabled={disabled}
+        locked={locked || !!controls?.track?.locked}
+        onOpen={openRow}
+        onReorder={props.reorderLayers}
+      />
+    );
   return (
     <fieldset
       disabled={disabled}

@@ -1,3 +1,5 @@
+import { translate } from '../../platform/i18n';
+import { videoItemOwner } from '../../features/video/review/montage/links';
 import { cardSpatial } from '../../features/video/review/montage/carousel';
 import {
   quickEditPlaneProjection,
@@ -252,6 +254,7 @@ function sequenceOverlayPlane(
 }
 
 function laneFor(lane: ReviewAnnotationEffects, layer: Layer) {
+  if (layer.hiddenLanes?.includes('annotationEffects')) return;
   const ids = new Set(
     layer.bindings
       .filter(
@@ -359,6 +362,18 @@ export function ReviewSequenceOverlay({ time, ...props }: Props & { time: number
     { zoomRegions: [], annotationEffects: { lane } },
     execution.sequence
   ).annotationEffects.lane;
+  const selected = binding.selectedId;
+  const shape = lane.shapeClips?.find((item) => item.id === selected);
+  const title = lane.textClips?.find((item) => item.id === selected);
+  const graphic = shape ?? title ?? lane.instances.find((item) => item.id === selected);
+  const owner =
+    graphic?.enabled &&
+    lane.enabled &&
+    !owns(canvas, graphic.id) &&
+    graphic.start <= time &&
+    time < graphic.end
+      ? videoItemOwner(execution.sequence, shape ? 'shape' : title ? 'label' : 'effect', graphic.id)
+      : undefined;
   return (
     <>
       {frame.layers.map((layer) => {
@@ -392,6 +407,13 @@ export function ReviewSequenceOverlay({ time, ...props }: Props & { time: number
         );
       })}
       <Tools {...props} binding={planeBinding(binding, canvas, geometry)} />
+      {owner && !frame.layers.some((layer) => layer.trackId === owner) && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+          <span role="status" className="rounded bg-black/75 px-3 py-1 text-xs text-white">
+            {translate('gallery.videoReview.graphicWithoutVideo')}
+          </span>
+        </div>
+      )}
     </>
   );
 }

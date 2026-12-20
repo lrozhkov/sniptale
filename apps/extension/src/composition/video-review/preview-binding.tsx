@@ -61,7 +61,6 @@ type ReviewPreviewScene = Pick<
   | 'windowHeader'
   | 'background'
   | 'zoomRegions'
-  | 'comments'
   | 'annotations'
   | 'overlaysVisible'
   | 'cursorAppearance'
@@ -125,7 +124,6 @@ interface ReviewPreviewOverlays {
   mouseTrackLocked?: boolean | undefined;
   annotationEditor?: NonNullable<StageProps['annotationEditing']>['editor'] | undefined;
   annotationSnapshots: NonNullable<StageProps['annotationEditing']>['snapshots'];
-  canvasComments: StageProps['canvasComments'];
   webcamEditor: NonNullable<StageProps['webcam']>['editor'];
   watermark: Omit<NonNullable<StageProps['watermark']>, 'settings' | 'output' | 'editable'> & {
     pending: boolean;
@@ -520,9 +518,7 @@ function ReviewPreviewStage(
       }
       focusTimeMap={request.timeMap.getSegments()}
       focusPicker={fullscreenFocus(props, props.fullscreen && sceneEditable)}
-      comments={scene.comments}
       annotations={scene.annotations}
-      canvasComments={overlays.canvasComments}
       overlaysVisible={scene.overlaysVisible}
       time={stageTime}
       busy={status.busy}

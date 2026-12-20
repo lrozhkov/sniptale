@@ -57,6 +57,35 @@ it('limits editor keys to its surface and yields to open layers including native
   }
 });
 
+it('recovers document shortcuts after the focused control is removed from the open editor', () => {
+  const editor = document.createElement('dialog');
+  editor.dataset['ui'] = 'gallery.videoReview.dialog';
+  editor.open = true;
+  const control = document.createElement('button');
+  editor.append(control);
+  document.body.append(editor);
+  try {
+    control.focus();
+    control.remove();
+    expect(document.activeElement).toBe(document.body);
+    const event = { target: document.body };
+    expect(reviewKeyboardTarget(event)).toBeNull();
+    expect(reviewKeyboardTarget(event, true)).toBe(editor);
+    const other = document.createElement('dialog');
+    other.open = true;
+    document.body.append(other);
+    try {
+      expect(reviewKeyboardTarget(event, true)).toBeNull();
+    } finally {
+      other.remove();
+    }
+    editor.open = false;
+    expect(reviewKeyboardTarget(event, true)).toBeNull();
+  } finally {
+    editor.remove();
+  }
+});
+
 it('cycles regions in both directions while preserving each region’s local controls', () => {
   const editor = document.createElement('div');
   editor.dataset['ui'] = 'gallery.videoReview.dialog';

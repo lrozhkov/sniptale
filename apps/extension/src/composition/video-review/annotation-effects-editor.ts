@@ -27,6 +27,7 @@ import {
   prepareReviewAnnotationAppend,
   annotationOrderBounds,
   moveAnnotationLayer,
+  reorderGraphicLayers,
 } from '../../features/video/review/annotation-effects/types';
 import type {
   ReviewAnnotationEffect,
@@ -1023,6 +1024,10 @@ export function useReviewAnnotationEffects(
     previewLane,
     add,
     addText: addGraphic,
+    reorderLayers: (before: readonly string[], after: readonly string[]) => {
+      if (draft.current) return;
+      void stageField((lane) => lane && reorderGraphicLayers(lane, before, after));
+    },
     orderShape: (id: string, front: boolean) => {
       if (draft.current) return;
       void stageField((lane) => {

@@ -13,6 +13,7 @@ import {
   useVideoItems,
   videoItemOwner,
   VideoDocumentContext,
+  PendingFocusOwners,
   VideoOwnerContext,
 } from './sequence-rows';
 
@@ -237,6 +238,19 @@ it('reserves 3D time only on the owning video, including retargeted clips', () =
           <Probe trackId="B" />
           <Probe trackId={track.id} />
         </>
+      )
+    );
+    expect(results.get('B')).toBe(false);
+    expect(results.get(track.id)).toBe(true);
+    advanced.zoom.regions = [
+      spatialFocus(createQuickEditZoomRegion({ id: 'fresh', at: 2, duration: 3 })),
+    ];
+    act(() =>
+      root.render(
+        <PendingFocusOwners.Provider value={new Map([['fresh', 'B']])}>
+          <Probe trackId="B" />
+          <Probe trackId={track.id} />
+        </PendingFocusOwners.Provider>
       )
     );
     expect(results.get('B')).toBe(false);

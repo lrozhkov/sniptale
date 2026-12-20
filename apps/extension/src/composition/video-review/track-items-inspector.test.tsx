@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps } from 'react';
+import { GraphicsLayers } from './graphics-layers';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewTrackItemsInspector as TrackItemsSurface } from './track-items-inspector';
@@ -8,6 +9,7 @@ import { createQuickEditWebcam } from '../../features/video/review/advanced/webc
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { PendingFocusOwners } from './sequence-rows';
 import { SequenceControlsContext, type Controls } from './sequence-controls';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
@@ -211,6 +213,36 @@ it('navigates source and authored rows, filters, pages and removes through the a
       host.querySelector('[data-ui="gallery.videoReview.sourceGroup"]')?.textContent
     ).toContain('0.0 – 12.0');
     expect(host.textContent).not.toContain('capture.mp4');
+    const firstFocus = createQuickEditZoomRegion({ id: 'existing', at: 1, duration: 1 });
+    const secondary = { ...sequenceFixture().tracks[0]!, id: 'B' };
+    Object.assign(documentState, {
+      sequence: { ...sequenceFixture(), tracks: [sequenceFixture().tracks[0]!, secondary] },
+    });
+    props.state = {
+      ...props.state,
+      advanced: {
+        ...advanced,
+        zoom: {
+          ...advanced.zoom,
+          regions: [firstFocus, { ...firstFocus, id: 'new-focus', overlapPolicy: 'suppress' }],
+        },
+      },
+    };
+    await act(async () =>
+      root.render(
+        <PendingFocusOwners.Provider value={new Map([['new-focus', secondary.id]])}>
+          <SequenceControlsContext.Provider
+            value={{ track: secondary, focus: {} } as unknown as Controls}
+          >
+            <ReviewTrackItemsInspector {...props} key="pending" track="zoom" />
+          </SequenceControlsContext.Provider>
+        </PendingFocusOwners.Provider>
+      )
+    );
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(1);
+    expect(host.querySelector('[data-track-item="new-focus"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('gallery.videoReview.trackItemInactive');
+    Object.assign(documentState, { sequence: sequenceFixture() });
     const styled = {
       ...sequenceFixture().tracks[0]!,
       styles: [{ id: 'override', start: 2, end: 4, appearance: { windowHeader: null } }],
@@ -637,6 +669,77 @@ it('uses drainAdvanced for track item removal without durable flush', async () =
     act(() => root.unmount());
     host.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('moves checked graphic layers together and keeps content and screen stacks separate', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const reorder = vi.fn();
+  const rows = ['back', 'middle', 'content', 'front'].map((id, layerOrder) => ({
+    id,
+    label: id,
+    layerOrder,
+    layerPlane: id === 'content' ? ('content' as const) : ('viewport' as const),
+    start: 0,
+    end: 3,
+    detail: '',
+    removable: true,
+    selection: { kind: 'annotation-effect' as const, id },
+  }));
+  function render(locked: boolean) {
+    act(() =>
+      root.render(
+        <GraphicsLayers
+          rows={rows}
+          locked={locked}
+          disabled={false}
+          onOpen={vi.fn()}
+          onReorder={reorder}
+        />
+      )
+    );
+  }
+  try {
+    render(false);
+    const layers = [...host.querySelectorAll<HTMLElement>('[data-graphic-layer]')];
+    expect(layers.map((node) => node.dataset['graphicLayer'])).toEqual([
+      'front',
+      'middle',
+      'back',
+      'content',
+    ]);
+    for (const index of [0, 1]) act(() => layers[index]!.querySelector('input')!.click());
+    const down = layers[0]!.querySelector<HTMLButtonElement>('[aria-label*="graphicsLayerDown"]')!;
+    act(() => down.click());
+    expect(reorder).toHaveBeenCalledWith(['front', 'middle', 'back'], ['back', 'front', 'middle']);
+    const transfer = { setData: vi.fn(), setDragImage: vi.fn() };
+    const drag = (target: Element, type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: 10 });
+      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+    };
+    const grip = layers[0]!.querySelector('[draggable="true"]')!;
+    drag(grip, 'dragstart');
+    drag(layers[3]!, 'drop');
+    expect(reorder).toHaveBeenCalledTimes(1);
+    drag(layers[2]!, 'dragover');
+    expect(layers[2]!.dataset['insert']).toBe('after');
+    drag(layers[2]!, 'drop');
+    expect(reorder).toHaveBeenCalledTimes(2);
+    expect(reorder).toHaveBeenLastCalledWith(
+      ['front', 'middle', 'back'],
+      ['back', 'front', 'middle']
+    );
+    render(true);
+    expect(down.disabled).toBe(true);
+    expect(host.querySelector('[draggable="true"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });

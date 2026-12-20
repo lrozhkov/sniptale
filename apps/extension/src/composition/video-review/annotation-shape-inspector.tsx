@@ -195,8 +195,33 @@ function CopyGroup({
     </ReviewDetails>
   );
 }
+// Older connectors can store a constant alpha in their color. Fold that factor
+// into the opacity curve without changing its timing or rewriting saved clips on open.
+function connectorOpacity(clip: ReviewShapeClip): ReviewShapeClip {
+  if (!isConnector(clip.kind)) return clip;
+  const alpha = parseInt(clip.fill.slice(7), 16) / 255;
+  if (alpha === 1 || clip.keys?.fill?.some((key) => key.value.slice(7) !== clip.fill.slice(7)))
+    return clip;
+  return {
+    ...clip,
+    fill: clip.fill.slice(0, 7) + 'ff',
+    opacity: clip.opacity * alpha,
+    ...(clip.keys && {
+      keys: {
+        ...clip.keys,
+        ...(clip.keys.opacity && {
+          opacity: clip.keys.opacity.map((key) => ({ ...key, value: key.value * alpha })),
+        }),
+        ...(clip.keys.fill && {
+          fill: clip.keys.fill.map((key) => ({ ...key, value: key.value.slice(0, 7) + 'ff' })),
+        }),
+      },
+    }),
+  };
+}
+
 export function ReviewShapeInspector({
-  clip,
+  clip: authored,
   editor,
   busy,
   time,
@@ -206,10 +231,12 @@ export function ReviewShapeInspector({
   resource,
   layout = liveLayout({}),
 }: Props) {
+  const clip = useMemo(() => connectorOpacity(authored), [authored]);
   const [chosen, setActive] = useState<KeyframeScope>(
     () => Object.keys(clip.keys ?? {}).find(isRectangleProperty) ?? 'opacity'
   );
-  const visible = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id) ?? clip;
+  const draft = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id);
+  const visible = draft ? connectorOpacity(draft) : clip;
   const connector = isConnector(visible.kind);
   const labels = resolveReviewShapePropertyLabels(visible.kind);
   const live = visible.sourceX !== undefined;
@@ -253,7 +280,7 @@ export function ReviewShapeInspector({
   const at = clock?.elapsed ?? (time < clip.start ? 0 : duration);
   const frame = sampleRectangle(visible, visible, at);
   const change = (edit: (shape: ReviewShapeClip) => ReviewShapeClip) => {
-    void editor.changeShape(clip.id, edit);
+    void editor.changeShape(clip.id, (current) => edit(connectorOpacity(current)));
   };
   const keyAt = (name: Field) => editablePropertyKey(visible.keys?.[name], at);
   function setValue(
@@ -308,10 +335,15 @@ export function ReviewShapeInspector({
             label={label}
             title={label}
             disabled={blocked}
-            value={frame.fill}
+            allowAlpha={!connector}
+            allowTransparent={!connector}
+            value={connector ? frame.fill.slice(0, 7) + 'ff' : frame.fill}
             onChange={(value) => {
               const color = normalizePaintColor(value);
-              if (color) change((current) => setValue(current, name, color));
+              if (!color) return;
+              // Retain independently animated alpha from older color keys.
+              const next = connector ? color.slice(0, 7) + frame.fill.slice(7) : color;
+              change((current) => setValue(current, name, next));
             }}
           />
         ) : (
@@ -357,8 +389,8 @@ export function ReviewShapeInspector({
         const right = channel?.[index + 1]?.at ?? duration;
         if (at - left < 1e-6 || right - at < 1e-6 || Math.abs(at - key.at) < 1e-6) return null;
         const moveKey = (current: ReviewShapeClip) =>
-          JSON.stringify(current) === JSON.stringify(clip)
-            ? changeRectangleKey(current, activeField, key.id, { ...key, at })
+          JSON.stringify(current) === JSON.stringify(authored)
+            ? changeRectangleKey(clip, activeField, key.id, { ...key, at })
             : current;
         const draft: ReviewKeyDragDraft = (advanced) => {
           const lane = advanced.annotationEffects;
@@ -409,7 +441,7 @@ export function ReviewShapeInspector({
         },
       ];
     });
-  }, [clip, channel, segments, active, duration]);
+  }, [authored, clip, channel, segments, active, duration]);
   const overviewLabelKey = keyedFields.map((name) => labels[name]).join('\0');
   const allOverviewBuckets = useMemo(() => {
     if (keyedFields.length === 0) return [];
@@ -455,15 +487,15 @@ export function ReviewShapeInspector({
       close: () => openGraph(false),
       commit(speed: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed) {
         void curveActions.current.editor.changeShape(clip.id, (current) =>
-          JSON.stringify(current) === JSON.stringify(clip)
-            ? editRectangleKeys(current, [
+          JSON.stringify(current) === JSON.stringify(authored)
+            ? editRectangleKeys(clip, [
                 { property: active, at: selected.at, value: selected.value, speed },
               ])
             : current
         );
       },
     };
-  }, [graphOpen, selected, disabled, activeClock, channel, clip, active, curveLabel]);
+  }, [graphOpen, selected, disabled, activeClock, channel, authored, clip, active, curveLabel]);
   const show =
     expanded && (!active || !locked(active)) && (points.length > 0 || overviewPoints.length > 0);
   const addKeyAtResultTimeRef = useRef<(resultTime: number) => void>(() => {});

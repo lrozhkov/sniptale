@@ -94,13 +94,18 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined) {
   );
   // When undo temporarily removes one member, never apply a group command to the rest.
   const clipId = selected && (!picked?.group || group) ? picked?.clipId : undefined;
-  const clear = useCallback(() => {
-    setPicked((current) =>
-      (current?.clipId || current?.positionId !== undefined || current?.styleLane) && trackId
-        ? { trackId, clipId: undefined }
-        : current
-    );
-  }, [trackId]);
+  const clear = useCallback(
+    (scope: 'item' | 'all' = 'all') => {
+      setPicked((current) => {
+        // The row selects its lane before the same pointer event reaches the seek handler.
+        if (scope === 'item' && current?.styleLane) return current;
+        if (!current?.clipId && current?.positionId === undefined && !current?.styleLane)
+          return current;
+        return trackId ? { trackId, clipId: undefined } : current;
+      });
+    },
+    [trackId]
+  );
   const styleLane = !!picked?.styleLane && picked.trackId === trackId;
   const leftId = selected ? picked?.leftId : undefined;
   const positionId = picked?.trackId === trackId ? picked?.positionId : undefined;

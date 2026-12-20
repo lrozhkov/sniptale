@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { sequenceDuration } from '../../features/video/review/montage/clock';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -99,7 +100,7 @@ async function mount() {
             onNavigate={vi.fn()}
             navigation={{ start: 0, end: duration }}
           />
-          <ReviewTimelineMagnets>
+          <ReviewTimelineMagnets display={createReviewDisplayMap(duration, [])}>
             <div data-lane data-ui="gallery.videoReview.timePlane">
               <ReviewSequenceClips />
             </div>
@@ -477,6 +478,44 @@ it('cancels a pointer trim on Escape or intervening edits and commits one change
     expect(test.clips()[0]?.sourceEnd).toBe(9);
     expect(test.history()).toHaveLength(2);
   } finally {
+    await test.dispose();
+  }
+});
+
+it('moves partially past a snapped project end and extends only on release', async () => {
+  const test = await mount();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    const lane = test.host.querySelector<HTMLElement>('[data-lane]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
+    const guide = document.createElement('div');
+    guide.dataset['reviewSnapStart'] = '12';
+    lane.append(guide);
+    vi.spyOn(guide, 'getBoundingClientRect').mockReturnValue(new DOMRect(1200, 48, 1, 48));
+    const button = test.button('[data-review-video-clip]');
+    button.setPointerCapture = vi.fn();
+    const point = (type: string, clientX: number) =>
+      act(async () => {
+        const event = new MouseEvent(type, { bubbles: true, clientX, button: 0 });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        button.dispatchEvent(event);
+      });
+    await point('pointerdown', 1150);
+    clock.mockReturnValue(200);
+    await point('pointermove', 1270);
+    expect(button.parentElement?.style.left).toBe('10%');
+    expect(test.controls().duration).toBe(12);
+    expect(test.history()).toHaveLength(0);
+    await point('pointerup', 1270);
+    expect(test.clips()[0]?.start).toBe(1.2);
+    expect(test.controls().duration).toBeCloseTo(13.2);
+    expect(test.history()).toHaveLength(1);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.controls().duration).toBe(12);
+  } finally {
+    clock.mockRestore();
     await test.dispose();
   }
 });

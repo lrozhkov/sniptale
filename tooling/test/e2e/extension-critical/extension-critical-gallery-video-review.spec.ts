@@ -5105,8 +5105,12 @@ test('manages video lanes separately from project settings', async ({ page }, in
     await name.press('Enter');
     await expect(headers.filter({ hasText: 'Камера' })).toHaveCount(1);
     await page.screenshot({ path: info.outputPath('tracks.png'), fullPage: false });
-    await ui('projectSettings').click();
+    await expect(ui('projectSettings')).toHaveCount(0);
+    await ui('previewSettings').click();
     await expect(name).toBeHidden();
+    await expect(
+      page.getByRole('tab', { name: label('gallery.videoReview.previewSection') })
+    ).toHaveAttribute('aria-selected', 'true');
     for (const key of [
       'gallery.videoReview.canvas',
       'gallery.videoReview.presentation',
@@ -5115,7 +5119,8 @@ test('manages video lanes separately from project settings', async ({ page }, in
     ] as const)
       await page.getByRole('tab', { name: label(key), exact: true }).click();
     await page.screenshot({ path: info.outputPath('settings.png'), fullPage: false });
-    await ui('projectSettings').click();
+    await expect(ui('inspectorBack')).toHaveCount(0);
+    await ui('previewInspector').press('Escape');
     await expect(name).toHaveValue('Камера');
     await ui('sequenceRemoveTrack').click();
     await expect(page.getByRole('alertdialog')).toContainText('Камера');

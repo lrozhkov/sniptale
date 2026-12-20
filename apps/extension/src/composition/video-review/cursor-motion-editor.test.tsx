@@ -2,6 +2,10 @@
 import { act, startTransition, Suspense, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { linkSequenceContent } from '../../features/video/review/montage/links';
+import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { ReviewSelection } from '../../features/video/review/types';
@@ -339,6 +343,78 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     vi.restoreAllMocks();
     act(() => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('reserves a cursor interval only on its own video and keeps both paths editable', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const initial = sequenceFixture();
+  const track = initial.tracks[0]!;
+  let sequence: typeof initial = {
+    ...initial,
+    tracks: [...initial.tracks, { ...track, id: 'B', clips: [] }],
+  };
+  let content = createQuickEditAdvancedContent();
+  let advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const commands = createReviewCommandFixture(() => ({
+    duration: 12,
+    time: 2,
+    resultTime: 2,
+    advanced,
+    document: {
+      annotations: [],
+      canvasComments: [],
+      edits: [],
+      advancedContent: content,
+      sequence,
+    },
+  }));
+  let editor!: ReturnType<typeof useReviewCursorMotions>;
+  function Probe({ id }: { id: string }) {
+    editor = useReviewCursorMotions({
+      commands,
+      advanced,
+      sequence,
+      videoTrackId: id,
+      segments: buildReviewTimeMap(12, []),
+      duration: 12,
+      time: 2,
+      selection: { kind: 'none' },
+      onChange(cursorMotions) {
+        const next = { ...content, cursorMotions };
+        expect(loadQuickEditAdvancedContentState(next)).not.toBeNull();
+        sequence = linkSequenceContent(sequence, content, next, id);
+        advanced = { ...advanced, cursorMotions };
+        content = next;
+      },
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      seek: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+    });
+    return null;
+  }
+  try {
+    for (const id of [track.id, 'B']) {
+      act(() => root.render(<Probe id={id} />));
+      expect(editor.canAdd).toBe(true);
+      act(() => editor.add());
+      act(() => root.render(<Probe id={id} />));
+      expect(editor.canAdd).toBe(false);
+    }
+    expect(content.cursorMotions?.map(({ start, end }) => [start, end])).toEqual([
+      [2, 5],
+      [2, 5],
+    ]);
+    expect(sequence.tracks.map((video) => video.bindings?.[0]?.itemId)).toEqual(
+      content.cursorMotions?.map((motion) => motion.id)
+    );
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });
@@ -1090,6 +1166,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     const p2 = pill.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="end"]')!;
 
     // First click on interior point of an unselected pill with real capture retargeting (pointerup + click on pill).
+    expect(p1.style.cursor).toBe('pointer');
     dispatchPointer(p1, 'pointerdown', 300, 1);
     expect(setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
     dispatchPointer(pill, 'pointerup', 300, 1);
@@ -1097,6 +1174,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     expect(selectSpy.mock.calls).toEqual([[{ kind: 'cursor-motion', id: 'm1', pointId: 'p1' }]]);
     expect(currentSelection).toEqual({ kind: 'cursor-motion', id: 'm1', pointId: 'p1' });
     expect(editor.pointId).toBe('p1');
+    expect(p1.style.cursor).toBe('grab');
     expect(onChange).not.toHaveBeenCalled();
     expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).not.toBeNull();
 
@@ -1110,6 +1188,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     expect(selectSpy.mock.calls).toEqual([[{ kind: 'cursor-motion', id: 'm1', pointId: 'p0' }]]);
     expect(currentSelection).toEqual({ kind: 'cursor-motion', id: 'm1', pointId: 'p0' });
     expect(editor.pointId).toBe('p0');
+    expect(p0.style.cursor).toBe('pointer');
     expect(setPointerCapture).not.toHaveBeenCalled();
     expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).not.toBeNull();
 
@@ -1158,6 +1237,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     dispatchPointer(p0Glyph, 'click', 100, 6);
     expect(selectSpy.mock.calls).toEqual([[{ kind: 'cursor-motion', id: 'm1', pointId: 'p0' }]]);
     expect(editor.pointId).toBe('p0');
+    expect(p0.style.cursor).toBe('pointer');
     expect(setPointerCapture).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());

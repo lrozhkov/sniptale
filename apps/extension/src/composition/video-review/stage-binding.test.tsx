@@ -155,14 +155,7 @@ it.each(['spotlight', 'border', 'zoom'] as const)(
               onChange: vi.fn(),
               onInteract: vi.fn(),
             }}
-            comments={[]}
             annotations={[]}
-            canvasComments={{
-              selectedId: null,
-              onSelect: vi.fn(),
-              onPatch: vi.fn(async () => {}),
-              setGeometry: vi.fn(),
-            }}
             overlaysVisible
             time={3}
             busy={false}
@@ -255,14 +248,7 @@ it.each([false, true])(
       background: { enabled: false },
       outputTime: 0,
       zoomOverlay: undefined,
-      comments: [],
       annotations: [],
-      canvasComments: {
-        selectedId: null,
-        onSelect: vi.fn(),
-        onPatch: vi.fn(async () => {}),
-        setGeometry: vi.fn(),
-      },
       overlaysVisible: true,
       time: 0,
       busy: false,
@@ -343,14 +329,7 @@ it.each(['plain', 'crop', 'spatial', 'spatial-neighbor'] as const)(
       ...(canvas ? { canvas } : {}),
       outputTime: 2,
       time: 2,
-      comments: [],
       annotations: [],
-      canvasComments: {
-        selectedId: null,
-        onSelect: vi.fn(),
-        onPatch: vi.fn(async () => {}),
-        setGeometry: vi.fn(),
-      },
       overlaysVisible: true,
       busy: false,
       onRegion: vi.fn(),
@@ -568,14 +547,7 @@ it.each(['spotlight', 'lens'] as const)(
         onInteract: vi.fn(),
       },
       selectedFocusKeyId: 'k1',
-      comments: [],
       annotations: [],
-      canvasComments: {
-        selectedId: null,
-        onSelect: vi.fn(),
-        onPatch: vi.fn(async () => {}),
-        setGeometry: vi.fn(),
-      },
       overlaysVisible: true,
       busy: false,
       onRegion: vi.fn(),
@@ -710,14 +682,7 @@ it('does not replace normal scene state at the projected midpoint when a Cut-hid
             onInteract: vi.fn(),
           }}
           selectedFocusKeyId="kHidden"
-          comments={[]}
           annotations={[]}
-          canvasComments={{
-            selectedId: null,
-            onSelect: vi.fn(),
-            onPatch: vi.fn(async () => {}),
-            setGeometry: vi.fn(),
-          }}
           overlaysVisible
           busy={false}
           onRegion={vi.fn()}
@@ -808,14 +773,7 @@ it('uses base image loading for inheritance and verifies custom Style background
           outputTime={outputTime}
           time={outputTime}
           zoomOverlay={undefined}
-          comments={[]}
           annotations={[]}
-          canvasComments={{
-            selectedId: null,
-            onSelect: vi.fn(),
-            onPatch: vi.fn(async () => {}),
-            setGeometry: vi.fn(),
-          }}
           overlaysVisible
           busy={false}
           onRegion={vi.fn()}
@@ -892,14 +850,7 @@ it('shows the original frame for a live sample and restores the result for place
           canvas={canvas}
           outputTime={2}
           time={2}
-          comments={[]}
           annotations={[]}
-          canvasComments={{
-            selectedId: null,
-            onSelect: vi.fn(),
-            onPatch: vi.fn(),
-            setGeometry: vi.fn(),
-          }}
           overlaysVisible
           busy={false}
           onRegion={vi.fn()}

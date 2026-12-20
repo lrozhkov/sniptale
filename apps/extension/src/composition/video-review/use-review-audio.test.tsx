@@ -17,6 +17,43 @@ vi.mock('../persistence/media-library', () => ({
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import type { QuickEditAudioState } from '../../features/video/review/advanced/types';
 
+it('moves independent audio beyond the last frame without trimming the recording', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const clip = createQuickEditAudioClip({
+    id: 'music',
+    assetId: 'asset',
+    timelineStart: 1,
+    duration: 2,
+    endMax: 10,
+  });
+  let audio: QuickEditAudioState = {
+    original: { muted: false, volume: 1 },
+    voiceover: [],
+    music: [{ ...clip, binding: 'timeline', timeDomain: 'result', tempo: 2 }],
+  };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewAudio>;
+  function Harness() {
+    hook = useReviewAudio({
+      audio,
+      timelineDuration: 10,
+      extendTimeline: true,
+      setAudio(update) {
+        audio = update(audio);
+      },
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    act(() => hook.moveClip('music', 'music', 12));
+    expect(audio.music[0]).toMatchObject({ timelineStart: 12, duration: 2, tempo: 2 });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('owns selection, bounded clip mutations, and the original audio gate', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const clipA = createQuickEditAudioClip({

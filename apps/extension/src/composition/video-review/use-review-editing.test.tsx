@@ -2,13 +2,20 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useSequenceSelection } from './use-sequence-selection';
 import { useReviewEditingTools } from './use-review-editing';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { linkSequenceContent } from '../../features/video/review/montage/links';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import type { useReviewZoomEditor } from './zoom-editor';
 import type { ReviewEdit } from '../../features/video/review/types';
 const decode = vi.hoisted(() => vi.fn());
 vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: decode }));
-vi.mock('./zoom-editor', () => ({ useReviewZoomEditor: () => ({}) }));
+type ZoomInput = Parameters<typeof useReviewZoomEditor>[0];
+const zoomProbe = vi.hoisted(() => vi.fn((_args: ZoomInput) => ({})));
+vi.mock('./zoom-editor', () => ({ useReviewZoomEditor: zoomProbe }));
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -84,9 +91,12 @@ function mount() {
     { pause }
   );
   const root = createRoot(globalThis.document.createElement('div'));
+  let selectTrack!: (id: string) => void;
   let hook!: ReturnType<typeof useReviewEditingTools>;
   function Probe() {
-    hook = useReviewEditingTools(args);
+    const sequenceSelection = useSequenceSelection(args.sequence);
+    hook = useReviewEditingTools({ ...args, sequenceSelection });
+    selectTrack = sequenceSelection.select;
     return null;
   }
   const render = () => act(() => root.render(<Probe />));
@@ -94,6 +104,8 @@ function mount() {
   dispose = () => act(() => root.unmount());
   return {
     get: () => hook,
+    selectTrack: (id: string) => act(() => selectTrack(id)),
+    advancedState: args.advancedState,
     workspace,
     document,
     commit,
@@ -260,4 +272,90 @@ it('drains advanced state locally for Cut, Speed and Freeze edits', async () => 
   expect(drainLocal).toHaveBeenCalledTimes(3);
   expect(flush).not.toHaveBeenCalled();
   expect(probe.document.edits.map((edit) => edit.kind)).toEqual(['cut', 'speed', 'freeze']);
+});
+
+it('edits focus on the active video while keeping a simultaneous region on another video', () => {
+  const probe = mount();
+  const seed = sequenceFixture();
+  const first = seed.tracks[0]!;
+  const second = {
+    ...first,
+    id: 'camera',
+    clips: [{ ...first.clips[0]!, id: 'second', occurrenceId: 'other' }],
+  };
+  const advanced = createQuickEditAdvancedState();
+  const other = createQuickEditZoomRegion({ id: 'other', at: 1, duration: 3 });
+  const own = createQuickEditZoomRegion({ id: 'own', at: 5, duration: 3 });
+  const foreign = { ...advanced, zoom: { enabled: true, regions: [other] } };
+  const both = { ...advanced, zoom: { enabled: true, regions: [other, own] } };
+  const linked = linkSequenceContent(
+    { ...seed, tracks: [first, second] },
+    advanced,
+    foreign,
+    second.id
+  );
+  const sequence = linkSequenceContent(linked, foreign, both, first.id);
+  let zoom = both.zoom;
+  probe.change({
+    sequence,
+    zoom,
+    advancedState: {
+      ...probe.advancedState,
+      readCurrentContent: () => ({ ...advanced, zoom }),
+      setZoom: (update) => {
+        zoom = update(zoom);
+      },
+    },
+  });
+  const tools = zoomProbe.mock.lastCall![0];
+  expect(tools.readZoom?.().regions).toEqual([own]);
+  tools.setZoom((current) => current);
+  expect(zoom).toBe(both.zoom);
+  tools.setZoom((current) => ({ ...current, regions: [{ ...own, start: 1, end: 4 }] }));
+  expect(zoom.regions[0]).toBe(other);
+  expect(zoom.regions[1]).toMatchObject({ id: 'own', start: 1, overlapPolicy: 'suppress' });
+  tools.setZoom((current) => ({ ...current, regions: [] }));
+  expect(zoom.regions).toEqual([other]);
+  tools.setZoom((current) => ({ ...current, regions: [own] }));
+  expect(zoom.regions).toEqual([other, own]);
+});
+
+it('keeps new focus on the second video for changes and deletion before autosave', () => {
+  const probe = mount();
+  const seed = sequenceFixture();
+  const first = seed.tracks[0]!;
+  const camera = {
+    ...first,
+    id: 'camera',
+    clips: [{ ...first.clips[0]!, id: 'second', occurrenceId: 'other' }],
+  };
+  const advanced = createQuickEditAdvancedState();
+  const saved = createQuickEditZoomRegion({ id: 'first', at: 1 });
+  const pending = createQuickEditZoomRegion({ id: 'new', at: 4 });
+  let zoom = { enabled: true, regions: [saved, pending] };
+  probe.change({
+    sequence: { ...seed, tracks: [first, camera] },
+    zoom,
+    advancedState: {
+      ...probe.advancedState,
+      pendingFocusOwners: new Map([[pending.id, camera.id]]),
+      readCurrentContent: () => ({ ...advanced, zoom }),
+      setZoom: (update) => {
+        zoom = update(zoom);
+      },
+    },
+  });
+  probe.selectTrack(camera.id);
+  const tools = zoomProbe.mock.lastCall![0];
+  expect(tools.readZoom?.().regions).toEqual([pending]);
+  tools.setZoom((lane) => ({
+    ...lane,
+    regions: lane.regions.map((region) => ({ ...region, end: 8 })),
+  }));
+  expect(zoom.regions[1]?.end).toBe(8);
+  probe.selectTrack(first.id);
+  expect(zoomProbe.mock.lastCall![0].readZoom?.().regions).toEqual([saved]);
+  probe.selectTrack(camera.id);
+  zoomProbe.mock.lastCall![0].setZoom((lane) => ({ ...lane, regions: [] }));
+  expect(zoom.regions).toEqual([saved]);
 });

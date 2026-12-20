@@ -60,6 +60,53 @@ const insert = {
   time: 6,
 } as const;
 
+it('uses an available gap before shifting the remaining clips for a dropped video', () => {
+  const sequence = apply(
+    { kind: 'shift', trackId: screen.id, seconds: 2 },
+    { ...insert, newTrack: true, trackId: 'second', time: 0, ripple: false }
+  );
+  const moved = sequence.tracks[1]!.clips[0]!;
+  const result = editSequence(
+    sequence,
+    {
+      kind: 'move',
+      trackId: 'second',
+      clipId: moved.id,
+      toTrackId: screen.id,
+      time: 0,
+      ripple: true,
+    },
+    ids()
+  );
+  expect(result.tracks[0]?.clips).toEqual([moved, { ...clip, start: 4 }]);
+});
+
+it('hides a nested output only on its own video and restores it through history', () => {
+  const sequence = apply({ ...insert, newTrack: true, trackId: 'second', time: 0, ripple: false });
+  const visibility = (value: typeof sequence) =>
+    createSequenceProjection(value)
+      .frameAt(1)
+      .layers.map((layer) => [layer.trackId, layer.hiddenLanes]);
+  for (const lane of ['zoom', 'annotationEffects', 'cursorMotion', 'mouse', 'keyboard'] as const) {
+    const change = planSequenceEdit(
+      sequence,
+      { kind: 'visibility', lane, visible: false, trackId: 'screen' },
+      ids()
+    )!;
+    expect(visibility(change.after)).toEqual(
+      expect.arrayContaining([
+        ['screen', [lane]],
+        ['second', undefined],
+      ])
+    );
+    const undo = applySequenceChange(change.after, change.change, 'undo');
+    expect(undo).toEqual(sequence);
+    expect(visibility(applySequenceChange(undo, change.change, 'redo'))).toEqual(
+      visibility(change.after)
+    );
+  }
+});
+
 it('matches the Review clock after trimming, two consecutive holds, speed and an incoming join', () => {
   const bounds = (start: number, end: number) => ({
     start,

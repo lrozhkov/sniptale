@@ -416,10 +416,6 @@ function selectionIntervals(
         ? point(anchor.time)
         : ranges(anchor?.kind === 'range' ? anchor : undefined);
     }
-    case 'canvas-comment': {
-      const item = document.canvasComments.find((item) => item.id === selection.id);
-      return item ? ranges({ start: item.start ?? 0, end: item.end ?? duration }) : [];
-    }
     case 'annotation-effect': {
       const clip =
         advanced.annotationEffects?.shapeClips?.find((item) => item.id === selection.id) ??
@@ -642,8 +638,6 @@ export function reviewSelectionExists(
     return !!advanced.sourceStyles?.some((item) => item.id === selection.id);
   if (selection.kind === 'annotation')
     return document.annotations.some((item) => item.id === selection.id);
-  if (selection.kind === 'canvas-comment')
-    return document.canvasComments.some((item) => item.id === selection.id);
   if (selection.kind === 'annotation-effect')
     return (
       !!advanced.annotationEffects?.instances.some((item) => item.id === selection.id) ||
@@ -698,7 +692,6 @@ export function useReviewSelectionLifecycle(args: {
   deleteCursorMotionPoint?(motionId: string, pointId: string): void;
   commit(operation: ReviewOperation): Promise<unknown>;
   run(action: () => Promise<unknown>): Promise<unknown>;
-  deleteCanvas(id: string): void;
   deleteText?(id: string): void;
   deleteAnnotationEffect?(id: string): void | boolean;
   deleteSourceStyle?(id: string): void;
@@ -807,7 +800,6 @@ export function useReviewSelectionLifecycle(args: {
       args.advanced.ui.mode
     );
     if (historyRemoval) void args.run(() => args.commit(historyRemoval));
-    else if (args.selection.kind === 'canvas-comment') args.deleteCanvas(args.selection.id);
     else if (args.selection.kind === 'annotation-effect') {
       if (args.deleteAnnotationEffect?.(args.selection.id) === false) return;
     } else if (args.selection.kind === 'source-style') args.deleteSourceStyle?.(args.selection.id);
@@ -927,10 +919,6 @@ export function reviewSelectionSourceTime(
       return anchor?.kind === 'point'
         ? anchor.time
         : midpoint(anchor?.kind === 'range' ? anchor : undefined);
-    }
-    case 'canvas-comment': {
-      const comment = document.canvasComments.find((item) => item.id === selection.id);
-      return comment?.visible ? ((comment.start ?? 0) + (comment.end ?? duration)) / 2 : null;
     }
     case 'annotation-effect': {
       const clip =
@@ -1076,8 +1064,6 @@ function selectionTrackVisible(
       const family = marker ? reviewInteractionFamily(marker) : undefined;
       return features.actionsTrackVisible && (!family || reviewTrackEnabled(advanced.ui, family));
     }
-    case 'canvas-comment':
-      return features.overlaysVisible;
     case 'original-audio':
       return originalAudioVisible;
     case 'annotation':

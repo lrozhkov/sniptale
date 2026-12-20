@@ -254,14 +254,8 @@ function observeReviewPaneLayout(
       const parent = row.ruler ? fixed : offset ? pinned : list;
       const position = positions.get(parent) ?? 0;
       positions.set(parent, position + 1);
-      // Source comments occupy leading clearance above the visible video strip.
-      const visibleLane = row.body.querySelector<HTMLElement>(
-        '[data-ui="gallery.videoReview.sourceLane"]'
-      );
-      const rect = (visibleLane ?? row.body).getBoundingClientRect();
-      const top = offset
-        ? offset.top + rect.top - row.body.getBoundingClientRect().top
-        : rect.top - planeRect.top - rulerHeight - stack.height;
+      const rect = row.body.getBoundingClientRect();
+      const top = offset ? offset.top : rect.top - planeRect.top - rulerHeight - stack.height;
       if (!compact && row.header.querySelector('[data-ui="gallery.videoReview.trackControlsAdd"]'))
         hasAddControl = true;
       natural = Math.max(natural, measureHeaderWidth(row.header, compact));

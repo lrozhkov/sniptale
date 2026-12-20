@@ -33,7 +33,10 @@ import {
 
 let root: Root;
 let content: ReturnType<typeof useReviewAdvancedContent>;
-function setup(overrides?: Partial<NonNullable<Parameters<typeof createVideoReviewSession>[1]>>) {
+function setup(
+  overrides?: Partial<NonNullable<Parameters<typeof createVideoReviewSession>[1]>>,
+  videoTrackId?: string
+) {
   let stored: VideoWorkspaceSnapshot = {
     workspace: {
       aggregateId: 'recording:r',
@@ -85,7 +88,13 @@ function setup(overrides?: Partial<NonNullable<Parameters<typeof createVideoRevi
   function Harness() {
     renders();
     const snapshot = useReviewSnapshot(session);
-    content = useReviewAdvancedContent(session, snapshot.document.advancedContent);
+    content = useReviewAdvancedContent(
+      session,
+      snapshot.document.advancedContent,
+      undefined,
+      undefined,
+      videoTrackId
+    );
     return null;
   }
   act(() => root.render(<Harness />));
@@ -704,4 +713,19 @@ it('keeps an independent remote change in a later gesture queued before the ackn
   expect(capture!().change).toMatchObject({
     content: { actionsEnabled: false, zoom: { enabled: false } },
   });
+});
+
+it('retains the focus creator across pending groups and clears it on reset', () => {
+  setup(undefined, 'camera');
+  const region = createQuickEditZoomRegion({ id: 'pending', at: 0, duration: 2 });
+  act(() => content.commands.setZoom((zoom) => ({ ...zoom, regions: [region] })));
+  expect(content.pendingFocusOwners?.get(region.id)).toBe('camera');
+  act(() => content.endTyping());
+  act(() => content.commands.setZoom((zoom) => ({ ...zoom, enabled: true })));
+  expect(content.pendingFocusOwners?.get(region.id)).toBe('camera');
+  act(() => content.commands.setZoom((zoom) => ({ ...zoom, regions: [] })));
+  expect(content.pendingFocusOwners).toBeUndefined();
+  act(() => content.commands.setZoom((zoom) => ({ ...zoom, regions: [region] })));
+  act(() => content.reset());
+  expect(content.pendingFocusOwners).toBeUndefined();
 });

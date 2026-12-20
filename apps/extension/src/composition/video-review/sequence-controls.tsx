@@ -11,6 +11,7 @@ import {
 import {
   VideoDocumentContext,
   VideoOwnerContext,
+  VideoOutputBlockedContext,
   VideoRowsContext,
   videoDetail,
   videoDetails as lanesForVideo,
@@ -83,12 +84,8 @@ export function ReviewVideoRows(props: RowProps) {
   const controls = useContext(SequenceControlsContext);
   const tracks = (controls?.cuts?.sequence ?? controls?.sequence)?.tracks;
   const selected = controls?.track ?? tracks?.[0];
-  const sequence = controls?.sequence;
-  const composition = useMemo(
-    () => sequence && selected && compositionTrack(compositionOf(sequence), selected),
-    [sequence, selected]
-  );
-  if (!controls || !tracks?.length || !selected || !composition) {
+  const nested = useContext(VideoRowsContext);
+  if (!controls || !tracks?.length || !selected) {
     return (
       <ReviewTrackRow
         track="source"
@@ -111,28 +108,36 @@ export function ReviewVideoRows(props: RowProps) {
           single={tracks.length === 1}
         />
       ))}
-      {controls.cuts?.mode !== 'basic' && (
-        <ReviewTrackRow
-          track="composition"
-          label={translate('gallery.videoReview.sequenceArrangement')}
-          icon={LayoutDashboard}
-          videoTrack={{
-            selected: controls.active && controls.focus.positionId !== undefined,
-            select: () =>
-              controls.select({
-                trackId: selected.id,
-                positionId: pointAt(composition, controls.time)?.id ?? null,
-              }),
-          }}
-        >
-          <ReviewSequencePositionLane
-            controls={controls}
-            track={composition}
-            compact={props.compact}
-          />
-        </ReviewTrackRow>
-      )}
+      {!nested?.slot && <ReviewCompositionRow compact={props.compact} />}
     </VideoDocumentContext.Provider>
+  );
+}
+
+export function ReviewCompositionRow(props: { compact?: boolean | undefined }) {
+  const controls = useContext(SequenceControlsContext);
+  const selected = controls?.track ?? controls?.sequence.tracks[0];
+  const sequence = controls?.sequence;
+  const composition = useMemo(
+    () => sequence && selected && compositionTrack(compositionOf(sequence), selected),
+    [sequence, selected]
+  );
+  if (!controls || !selected || !composition || controls.cuts?.mode === 'basic') return null;
+  return (
+    <ReviewTrackRow
+      track="composition"
+      label={translate('gallery.videoReview.sequenceArrangement')}
+      icon={LayoutDashboard}
+      videoTrack={{
+        selected: controls.active && controls.focus.positionId !== undefined,
+        select: () =>
+          controls.select({
+            trackId: selected.id,
+            positionId: pointAt(composition, controls.time)?.id ?? null,
+          }),
+      }}
+    >
+      <ReviewSequencePositionLane controls={controls} track={composition} compact={props.compact} />
+    </ReviewTrackRow>
   );
 }
 
@@ -257,15 +262,34 @@ function VideoGroup({
   const details = useMemo(() => {
     const common = identity;
     return new Map(
-      [...lanesForVideo, 'style' as const].map((detail) => [
-        detail,
-        {
-          active: { ...common, detail, current: true },
-          inactive: { ...common, detail, current: false },
-        },
-      ])
+      [...lanesForVideo, 'style' as const].map((detail) => {
+        const output =
+          detail === 'style' ||
+          detail === 'originalAudio' ||
+          (single && !track.hiddenLanes?.includes(detail))
+            ? undefined
+            : {
+                hidden: !!track.hiddenLanes?.includes(detail),
+                disabled: !!track.locked,
+                toggle: () =>
+                  currentControls.current.apply({
+                    kind: 'visibility',
+                    trackId: track.id,
+                    lane: detail,
+                    visible: !!track.hiddenLanes?.includes(detail),
+                  }),
+              };
+        const value = { ...common, detail, ...(output ? { output } : {}) };
+        return [
+          detail,
+          {
+            active: { ...value, current: true },
+            inactive: { ...value, current: false },
+          },
+        ] as const;
+      })
     );
-  }, [identity]);
+  }, [identity, single, track.id, track.hiddenLanes, track.locked]);
   function detail(key: VideoDetail | 'style', row: ReactNode) {
     if (!row) return null;
     const values = details.get(key)!;
@@ -274,12 +298,108 @@ function VideoGroup({
         key={key}
         value={activeLane === key ? values.active : values.inactive}
       >
-        {row}
+        <VideoOutputBlockedContext.Provider value={!!controls.blocked}>
+          {row}
+        </VideoOutputBlockedContext.Provider>
       </VideoOwnerContext.Provider>
     );
   }
-  const lanes = nested?.order.filter(videoDetail) ?? [];
+  const lanes: (VideoDetail | 'style')[] = nested?.slot
+    ? nested.order.filter(
+        (row): row is VideoDetail | 'style' =>
+          videoDetail(row) || (row === 'style' && !nested.stylePinned)
+      )
+    : ['style', ...(nested?.order.filter(videoDetail) ?? [])];
+  if (controls.soundRow && !lanes.includes('originalAudio')) lanes.push('originalAudio');
   const linked = controls.soundRow ?? nested?.rows.originalAudio;
+  const styleToggle = {
+    enabled: !track.styleHidden,
+    disabled: !!(controls.blocked || track.locked || controls.styleLocked),
+    toggle: () =>
+      controls.apply({
+        kind: 'style-visibility',
+        trackId: track.id,
+        visible: !!track.styleHidden,
+      }),
+  };
+  const styleRow = () =>
+    detail(
+      'style',
+      <ReviewTrackRow
+        track="source"
+        label={translate('gallery.videoReview.overlayStyle')}
+        icon={Palette}
+        videoTrack={{
+          selected: styleLane,
+          select: () => controls.select({ trackId: track.id, styleLane: true }),
+        }}
+        muted={!!track.styleHidden}
+        styleToggle={styleToggle}
+        controls={
+          !controls.configuring && (
+            <ReviewButton
+              data-ui="gallery.videoReview.sequenceStyleVisibility"
+              label={
+                translate(
+                  track.styleHidden
+                    ? 'gallery.videoReview.sequenceStyleShow'
+                    : 'gallery.videoReview.sequenceStyleHide'
+                ) +
+                ' · ' +
+                label
+              }
+              aria-pressed={!!track.styleHidden}
+              disabled={styleToggle.disabled}
+              className={reviewCompactTrackButtonClassName}
+              onClick={styleToggle.toggle}
+            >
+              {track.styleHidden ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+            </ReviewButton>
+          )
+        }
+      >
+        <div
+          data-review-style-lane=""
+          className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
+          style={{ height: reviewTrackMetrics(compact).step }}
+        >
+          {current
+            ? styles
+            : track.styles.map((style) => (
+                <button
+                  key={style.id}
+                  type="button"
+                  className={
+                    'absolute inset-y-0.5 flex items-center justify-center ' +
+                    'rounded border text-xs overflow-hidden ' +
+                    reviewTimelineItemTone(false, 'style')
+                  }
+                  data-review-hint={reviewTimelineHint(
+                    translate('gallery.videoReview.overlayStyle'),
+                    style.start,
+                    style.end
+                  )}
+                  style={{
+                    left: (100 * style.start) / controls.duration + '%',
+                    width: (100 * (style.end - style.start)) / controls.duration + '%',
+                  }}
+                  onClick={() =>
+                    controls.select(
+                      { trackId: track.id, styleLane: true, styleId: style.id },
+                      style.start
+                    )
+                  }
+                >
+                  <ReviewTimelineLabel
+                    icon={<Palette size={12} />}
+                    name={translate('gallery.videoReview.overlayStyle')}
+                  />
+                </button>
+              ))}
+        </div>
+      </ReviewTrackRow>
+    );
+  if (nested?.slot === 'style') return advanced ? styleRow() : null;
   return (
     <>
       <VideoOwnerContext.Provider value={owner}>
@@ -355,7 +475,7 @@ function VideoGroup({
               data-review-clip-row=""
               data-ui="gallery.videoReview.sourceLane"
               className={
-                'relative mt-1 rounded bg-[var(--sniptale-color-surface-hover)] ' +
+                'relative rounded bg-[var(--sniptale-color-surface-hover)] ' +
                 (compact ? 'h-8' : 'h-12')
               }
             >
@@ -366,95 +486,11 @@ function VideoGroup({
       </VideoOwnerContext.Provider>
       {open && (
         <>
-          {detail(
-            'style',
-            <ReviewTrackRow
-              track="source"
-              label={translate('gallery.videoReview.overlayStyle')}
-              icon={Palette}
-              videoTrack={{
-                selected: styleLane,
-                select: () => controls.select({ trackId: track.id, styleLane: true }),
-              }}
-              muted={!!track.styleHidden}
-              controls={
-                <ReviewButton
-                  data-ui="gallery.videoReview.sequenceStyleVisibility"
-                  label={
-                    translate(
-                      track.styleHidden
-                        ? 'gallery.videoReview.sequenceStyleShow'
-                        : 'gallery.videoReview.sequenceStyleHide'
-                    ) +
-                    ' · ' +
-                    label
-                  }
-                  aria-pressed={!!track.styleHidden}
-                  disabled={controls.blocked || track.locked}
-                  className={reviewCompactTrackButtonClassName}
-                  onClick={() =>
-                    controls.apply({
-                      kind: 'style-visibility',
-                      trackId: track.id,
-                      visible: !!track.styleHidden,
-                    })
-                  }
-                >
-                  {track.styleHidden ? (
-                    <EyeOff size={14} aria-hidden />
-                  ) : (
-                    <Eye size={14} aria-hidden />
-                  )}
-                </ReviewButton>
-              }
-            >
-              <div
-                data-review-style-lane=""
-                className="relative mt-1 rounded bg-[var(--sniptale-color-surface-hover)]"
-                style={{ height: reviewTrackMetrics(compact).step }}
-              >
-                {current
-                  ? styles
-                  : track.styles.map((style) => (
-                      <button
-                        key={style.id}
-                        type="button"
-                        className={
-                          'absolute inset-y-0.5 flex items-center justify-center ' +
-                          'rounded border text-xs overflow-hidden ' +
-                          reviewTimelineItemTone(false, 'style')
-                        }
-                        data-review-hint={reviewTimelineHint(
-                          translate('gallery.videoReview.overlayStyle'),
-                          style.start,
-                          style.end
-                        )}
-                        style={{
-                          left: (100 * style.start) / controls.duration + '%',
-                          width: (100 * (style.end - style.start)) / controls.duration + '%',
-                        }}
-                        onClick={() =>
-                          controls.select(
-                            { trackId: track.id, styleLane: true, styleId: style.id },
-                            style.start
-                          )
-                        }
-                      >
-                        <ReviewTimelineLabel
-                          icon={<Palette size={12} />}
-                          name={translate('gallery.videoReview.overlayStyle')}
-                        />
-                      </button>
-                    ))}
-              </div>
-            </ReviewTrackRow>
-          )}
-          {lanes.map((lane) =>
-            lane === 'originalAudio' ? null : detail(lane, nested?.rows[lane])
-          )}
-          {sound &&
-            (controls.soundRow || lanes.includes('originalAudio')) &&
-            detail(
+          {lanes.map((lane) => {
+            if (lane === 'style') return styleRow();
+            if (lane !== 'originalAudio') return detail(lane, nested?.rows[lane]);
+            if (!sound) return null;
+            return detail(
               'originalAudio',
               current ? (
                 linked
@@ -472,7 +508,8 @@ function VideoGroup({
                   </div>
                 </ReviewTrackRow>
               )
-            )}
+            );
+          })}
         </>
       )}
     </>

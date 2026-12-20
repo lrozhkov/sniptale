@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   reviewLockableTracks,
+  type ReviewTimelineTrack,
   type QuickEditTrack,
 } from '../../features/video/review/advanced/types';
 
 /** View order has no effect on composition, history, or persisted project content. */
 export const REVIEW_TRACK_ORDER: readonly QuickEditTrack[] = reviewLockableTracks;
+export const REVIEW_SEQUENCE_ORDER: readonly ReviewTimelineTrack[] = [
+  'source',
+  'style',
+  'composition',
+  ...reviewLockableTracks.slice(1),
+];
 
 function moveTrack(
-  order: readonly QuickEditTrack[],
-  pinned: ReadonlySet<QuickEditTrack>,
-  from: QuickEditTrack,
-  to: QuickEditTrack
+  order: readonly ReviewTimelineTrack[],
+  pinned: ReadonlySet<ReviewTimelineTrack>,
+  from: ReviewTimelineTrack,
+  to: ReviewTimelineTrack
 ) {
   if (from === to || pinned.has(from) !== pinned.has(to)) return order;
   const next = order.filter((track) => track !== from);
@@ -20,21 +27,35 @@ function moveTrack(
 }
 
 type Drag = {
-  track: QuickEditTrack;
-  before: readonly QuickEditTrack[];
+  track: ReviewTimelineTrack;
+  before: readonly ReviewTimelineTrack[];
   anchor: Element;
-  slots: readonly { track: QuickEditTrack; center: number }[];
+  slots: readonly { track: ReviewTimelineTrack; center: number }[];
   slot: number;
   surface: HTMLElement | null;
   pointerId: number;
 };
 
-function trackHeaders(node: Element, order: readonly QuickEditTrack[]) {
+function trackHeaders(node: Element, order: readonly ReviewTimelineTrack[]) {
+  const origin = node.closest<HTMLElement>('[data-review-header-track]');
+  const nested =
+    origin?.hasAttribute('data-review-header-detail') &&
+    !origin.closest('[data-review-track-group="pinned"]');
   const viewport = node.closest('[data-ui="gallery.videoReview.trackListViewport"]');
+  const seen = new Set<ReviewTimelineTrack>();
   return [...(viewport?.querySelectorAll<HTMLElement>('[data-review-header-track]') ?? [])].flatMap(
     (header) => {
-      const track = order.find((item) => item === header.dataset['reviewHeaderTrack']);
-      return track ? [{ track, header }] : [];
+      const detail = header.dataset['reviewHeaderDetail'];
+      const key = detail ?? header.dataset['reviewHeaderTrack'];
+      const track = order.find((item) => item === key);
+      const pinned = !!header.closest('[data-review-track-group="pinned"]');
+      if (nested) {
+        if (!detail || header.dataset['reviewHeaderOwner'] !== origin?.dataset['reviewHeaderOwner'])
+          return [];
+      } else if (detail && !pinned) return [];
+      if (!track || seen.has(track)) return [];
+      seen.add(track);
+      return [{ track, header }];
     }
   );
 }
@@ -54,16 +75,20 @@ function dragSlot(drag: Drag, clientY: number) {
 }
 
 /** One disposable order receiver supports pointer preview, keyboard moves, and cancellation. */
-export function useReviewTrackOrder(active: boolean) {
-  const [order, setOrder] = useState(REVIEW_TRACK_ORDER);
-  const [pinned, setPinned] = useState<ReadonlySet<QuickEditTrack>>(() => new Set(['source']));
-  const [hidden, setHidden] = useState<ReadonlySet<QuickEditTrack>>(() => new Set());
-  const [folded, setFolded] = useState<ReadonlySet<QuickEditTrack>>(() => new Set());
+export function useReviewTrackOrder(active: boolean, sequence = false) {
+  const [layout, setOrder] = useState<readonly ReviewTimelineTrack[]>(REVIEW_SEQUENCE_ORDER);
+  const [pinned, setPinned] = useState<ReadonlySet<ReviewTimelineTrack>>(() => new Set(['source']));
+  const [hidden, setHidden] = useState<ReadonlySet<ReviewTimelineTrack>>(() => new Set());
+  const [folded, setFolded] = useState<ReadonlySet<ReviewTimelineTrack>>(() => new Set());
   const [actionsCollapsed, setActionsCollapsed] = useState(false);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [compact, setCompact] = useState(false);
   const [compactWidth, setCompactWidth] = useState(false);
   const [splitMusic, setSplitMusic] = useState(false);
+  const order = useMemo(
+    () => (sequence ? layout : layout.filter((row) => row !== 'style' && row !== 'composition')),
+    [layout, sequence]
+  );
   const visible = useMemo(
     () =>
       order.filter(
@@ -71,9 +96,9 @@ export function useReviewTrackOrder(active: boolean) {
       ),
     [order, pinned, pinnedOnly, hidden, folded]
   );
-  const current = useRef(order);
+  const current = useRef(layout);
   const drag = useRef<Drag | null>(null);
-  const update = useCallback((next: readonly QuickEditTrack[]) => {
+  const update = useCallback((next: readonly ReviewTimelineTrack[]) => {
     if (next === current.current) return;
     current.current = next;
     setOrder(next);
@@ -134,7 +159,7 @@ export function useReviewTrackOrder(active: boolean) {
       window.removeEventListener('keydown', escape, true);
     };
   }, [finish, move]);
-  const start = (event: PointerEvent<HTMLButtonElement>, track: QuickEditTrack) => {
+  const start = (event: PointerEvent<HTMLButtonElement>, track: ReviewTimelineTrack) => {
     if (!active || event.button !== 0 || drag.current) return;
     const node = event.currentTarget;
     const anchor = node.closest(
@@ -186,10 +211,10 @@ export function useReviewTrackOrder(active: boolean) {
       setFolded(actionsCollapsed ? new Set() : new Set(['cursorMotion', 'mouse', 'keyboard']));
       setActionsCollapsed(!actionsCollapsed);
     },
-    isHidden(track: QuickEditTrack) {
+    isHidden(track: ReviewTimelineTrack) {
       return hidden.has(track) || (folded.has(track) && !pinned.has(track));
     },
-    setVisible(track: QuickEditTrack, show: boolean) {
+    setVisible(track: ReviewTimelineTrack, show: boolean) {
       finish(true);
       const next = new Set(hidden);
       if (show) next.delete(track);
@@ -211,9 +236,9 @@ export function useReviewTrackOrder(active: boolean) {
       setFolded(new Set());
       setActionsCollapsed(false);
       setPinned(new Set(['source']));
-      update(REVIEW_TRACK_ORDER);
+      update(REVIEW_SEQUENCE_ORDER);
     },
-    togglePin(track: QuickEditTrack) {
+    togglePin(track: ReviewTimelineTrack) {
       if (!active) return;
       finish(true);
       const nextPinned = new Set(pinned);
@@ -225,7 +250,7 @@ export function useReviewTrackOrder(active: boolean) {
       setPinned(nextPinned);
       update(next);
     },
-    interaction: (track: QuickEditTrack) => ({
+    interaction: (track: ReviewTimelineTrack) => ({
       onPointerDown: (event: PointerEvent<HTMLButtonElement>) => start(event, track),
       onKeyDown: (event: import('react').KeyboardEvent<HTMLButtonElement>) => {
         if (!active || drag.current || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key))

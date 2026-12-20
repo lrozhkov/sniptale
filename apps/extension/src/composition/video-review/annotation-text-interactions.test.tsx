@@ -87,6 +87,7 @@ function fixture() {
     changeShape: vi.fn(),
     splitShape: vi.fn(),
     copyGroup: vi.fn(),
+    reorderLayers: vi.fn(),
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
     solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },

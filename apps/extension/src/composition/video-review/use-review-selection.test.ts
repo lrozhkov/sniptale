@@ -289,7 +289,6 @@ it('uses one inside/outside rule for interval selections on every lane', () => {
   };
   const cases: [ReviewSelection, number, number, 'source' | 'result'][] = [
     [{ kind: 'annotation', id: 'range' }, 2, 6, 'source'],
-    [{ kind: 'canvas-comment', id: 'c' }, 3, 7, 'source'],
     [{ kind: 'zoom', id: 'zoom' }, 1, 3, 'result'],
     [{ kind: 'zoom-link', id: 'zoom' }, 3, 7, 'result'],
     [{ kind: 'cursor-motion', id: 'cursor' }, 3, 7, 'result'],
@@ -462,7 +461,6 @@ describe('review selection owner', () => {
     const live: ReviewSelection[] = [
       { kind: 'edit', id: 'e' },
       { kind: 'annotation', id: 'a' },
-      { kind: 'canvas-comment', id: 'c' },
       { kind: 'zoom', id: 'z' },
       { kind: 'zoom-link', id: 'z' },
       { kind: 'audio', lane: 'music', id: 'm' },
@@ -512,7 +510,6 @@ it('resolves active source objects and falls back for stale selections', () => {
     [{ kind: 'edit', id: 'e' }, 1.5],
     [{ kind: 'annotation', id: 'a' }, 1],
     [{ kind: 'annotation', id: 'range' }, 4],
-    [{ kind: 'canvas-comment', id: 'c' }, 4],
     [{ kind: 'zoom', id: 'z' }, 6],
     [{ kind: 'zoom-link', id: 'z' }, 8],
     [{ kind: 'original-audio', id: 'volume' }, 3],
@@ -697,15 +694,12 @@ it('ignores hidden actions and overlays while preserving their selections', () =
     eventType: 'CLICK',
   };
   const action: ReviewSelection = { kind: 'telemetry', ref: marker.ref };
-  const comment: ReviewSelection = { kind: 'canvas-comment', id: 'c' };
   expect(reviewSelectionSourceTime(action, document, advanced, 10, [marker])).toBe(7);
-  expect(reviewSelectionSourceTime(comment, document, advanced, 10)).not.toBeNull();
   advanced.ui.tracks.actions = false;
   advanced.ui.overlaysVisible = false;
-  const before = structuredClone({ action, comment, advanced });
+  const before = structuredClone({ action, advanced });
   expect(reviewSelectionSourceTime(action, document, advanced, 10, [marker])).toBeNull();
-  expect(reviewSelectionSourceTime(comment, document, advanced, 10)).toBeNull();
-  expect({ action, comment, advanced }).toEqual(before);
+  expect({ action, advanced }).toEqual(before);
 });
 
 it('falls back when media indexing removes an unavailable original-audio lane', () => {
@@ -716,19 +710,6 @@ it('falls back when media indexing removes an unavailable original-audio lane', 
   expect(reviewSelectionSourceTime(selection, document, advanced, 10, [], true)).toBe(3);
   expect(reviewSelectionSourceTime(selection, document, advanced, 10, [], false)).toBeNull();
   expect(advanced.audio.original.ranges).toHaveLength(1);
-});
-
-it('ignores an individually hidden canvas comment without clearing it', () => {
-  const advanced = createQuickEditAdvancedState();
-  advanced.ui.mode = 'advanced';
-  const selection: ReviewSelection = { kind: 'canvas-comment', id: 'c' };
-  const hidden = {
-    ...document,
-    canvasComments: [{ ...document.canvasComments[0]!, visible: false }],
-  };
-  const before = structuredClone({ selection, hidden });
-  expect(reviewSelectionSourceTime(selection, hidden, advanced, 10)).toBeNull();
-  expect({ selection, hidden }).toEqual(before);
 });
 
 it('retains disabled effect selection and source timing, but stops navigation in basic mode', () => {
@@ -775,7 +756,10 @@ it('selects the full bounding interval across lanes and gaps without changing au
   const source = {
     ...document,
     edits: [],
-    canvasComments: [{ ...document.canvasComments[0]!, start: 7, end: 9 }],
+    annotations: [
+      ...document.annotations,
+      { id: 'other', text: 'Note', anchor: { kind: 'range' as const, start: 7, end: 9 } },
+    ],
   };
   const context = { advanced, document: source, duration: 12, markers: [] };
   expect(reviewSelectionInterval([{ kind: 'annotation', id: 'range' }], context)).toEqual({
@@ -787,12 +771,11 @@ it('selects the full bounding interval across lanes and gaps without changing au
     reviewSelectionInterval(
       [
         { kind: 'annotation', id: 'range' },
-        { kind: 'canvas-comment', id: 'c' },
+        { kind: 'annotation', id: 'other' },
       ],
       context
     )
   ).toEqual({ start: 2, end: 9, result: { start: 2, end: 9 } });
-  expect(source.canvasComments[0]!.start).toBe(7);
   expect(reviewSelectionInterval([], context)).toBeNull();
   expect(reviewSelectionInterval([{ kind: 'annotation', id: 'a' }], context)).toBeNull();
   expect(

@@ -686,27 +686,21 @@ it('plans render requirements and audio-only processing from applied changes', (
   });
 });
 
-it('routes only effectively visible burn-in comments through frame rendering', () => {
+it('ignores legacy frame comments when choosing an export path', () => {
   const document = (renderToVideo: boolean, visible = true) => ({
     edits: [],
     canvasComments: [{ ...createCanvasComment({ id: 'c', at: 0 }), renderToVideo, visible }],
   });
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
-  expect(resolveQuickEditExportPlan({ document: document(true), advanced })).toMatchObject({
-    kind: 'ready',
-    video: 'render',
-    audio: 'copy',
-    reasons: ['comments'],
-  });
   expect(
     resolveQuickEditExportPlan({
       document: document(true),
       advanced,
       videoRenderAvailable: false,
     })
-  ).toMatchObject({ kind: 'unavailable', reasons: ['video-encoder'] });
-  for (const candidate of [document(false), document(true, false)])
+  ).toMatchObject({ kind: 'ready', video: 'copy', reasons: [] });
+  for (const candidate of [document(true), document(false), document(true, false)])
     expect(resolveQuickEditExportPlan({ document: candidate, advanced })).toMatchObject({
       kind: 'ready',
       video: 'copy',
