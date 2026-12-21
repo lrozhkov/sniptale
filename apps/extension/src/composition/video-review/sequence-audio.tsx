@@ -1,3 +1,4 @@
+import { ClipOwnerField } from './clip-owner-field';
 import { createContext, useContext, useMemo, useState } from 'react';
 import { Headphones, Mic, Music, RotateCcw, Scissors, Square, Trash2 } from 'lucide-react';
 import { sameReviewValue } from '../../features/video/review/history-value';
@@ -359,6 +360,7 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
     });
   return (
     <div data-ui="gallery.videoReview.independentSound" className="sniptale-parameter-stack">
+      <ClipOwnerField kind="sound" itemId={sound.id} disabled={disabled} />
       <SelectField
         label={translate(
           lane === 'music' ? 'gallery.videoReview.audioMusic' : 'gallery.videoReview.audioVoiceover'

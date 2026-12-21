@@ -223,6 +223,7 @@ export function connectedEdits(
         case 'add-track':
         case 'rename-track':
         case 'delete-track':
+        case 'clip-timing':
         case 'clip-audio':
         case 'detach':
         case 'track-audio':

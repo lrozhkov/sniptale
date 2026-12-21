@@ -71,6 +71,10 @@ import {
   selectReviewOriginal,
   type LocalReviewChange,
 } from './local-session';
+import {
+  changeClipTiming,
+  type ClipTimingCommand,
+} from '../../features/video/review/montage/clip-timing';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import { clipDuplicate } from '../../features/video/review/montage/occurrences';
 import {
@@ -2040,7 +2044,7 @@ class VideoReviewSession {
 
   /** One gesture, one difference, one history entry. Redo never generates fresh identities. */
   private async commitSequence(
-    command: SequenceCommand | ReviewLibraryInsert | ReviewLibraryReplacement,
+    command: SequenceCommand | ClipTimingCommand | ReviewLibraryInsert | ReviewLibraryReplacement,
     admission: ReviewSequenceAdmission = {}
   ) {
     const input = structuredClone(command);
@@ -2052,7 +2056,8 @@ class VideoReviewSession {
         throw new Error('stale');
     };
     check();
-    let captured: SequenceCommand;
+    const timingBasis = this.state.document.advancedContent;
+    let captured: SequenceCommand | ClipTimingCommand;
     if ('mediaId' in input) {
       const { mediaId, expected, ...insert } = input;
       const source = await this.resolveSequenceInsert(mediaId, admission);
@@ -2075,6 +2080,42 @@ class VideoReviewSession {
         )
       )
         throw new ReviewTrackLocked('originalAudio');
+      if (captured.kind === 'clip-timing') {
+        if (!sameReviewWorkspaceValue(timingBasis, this.state.document.advancedContent))
+          throw new Error('stale');
+        const result = changeClipTiming(basis, timingBasis, captured, locks, () =>
+          crypto.randomUUID()
+        );
+        if (result.content && sameReviewWorkspaceValue(basis, result.sequence))
+          return this.acceptLocalChange(
+            {
+              kind: 'commit',
+              consumeDraft: false,
+              operation: {
+                target: 'advancedContent',
+                id: crypto.randomUUID(),
+                at: Date.now(),
+                ...result.content,
+              },
+            },
+            true
+          );
+        return this.acceptLocalChange(
+          {
+            kind: 'commit',
+            consumeDraft: false,
+            operation: {
+              target: 'sequence',
+              action: 'target',
+              id: crypto.randomUUID(),
+              at: Date.now(),
+              change: differenceOfSequence(basis, result.sequence),
+              ...(result.content && { content: result.content }),
+            },
+          },
+          true
+        );
+      }
       if (captured.kind === 'target') {
         const lane = captured.family === 'focus' ? 'zoom' : 'annotationEffects';
         if (locks?.[lane]) throw new ReviewTrackLocked(lane);
@@ -2090,7 +2131,8 @@ class VideoReviewSession {
         captured,
         () => crypto.randomUUID(),
         locked,
-        this.state.document.advancedContent
+        this.state.document.advancedContent,
+        locks
       );
       if (!planned) return this.state.snapshot;
       const change =
@@ -2100,9 +2142,11 @@ class VideoReviewSession {
               planned.after,
               this.state.document.advancedContent,
               captured.group ?? [captured.clipId],
-              () => crypto.randomUUID()
+              () => crypto.randomUUID(),
+              locks,
+              planned.independent
             )
-          : { change: planned.change };
+          : { change: planned.change, ...(planned.content && { content: planned.content }) };
       return this.acceptLocalChange(
         {
           kind: 'commit',

@@ -11,6 +11,8 @@ import { SNAP_THRESHOLD_PX, snapTimelineTime } from '../../features/video/review
 import type { createReviewDisplayMap } from '../../features/video/review/timeline';
 
 const LANE_PREFERENCE_PX = 3;
+// Keep the accepted edge through small reversals, without enlarging initial capture.
+export const MAGNET_RELEASE_MARGIN_PX = 4;
 
 export type ReviewTimelineSnapDomain = 'source' | 'display' | 'result';
 
@@ -21,6 +23,7 @@ export type ReviewTimelineDisplayMap = Pick<
 
 export type ReviewMagnetHighlight = {
   readonly element: HTMLElement;
+  readonly displayTime?: number;
   readonly edge: 'start' | 'end' | 'point';
 };
 
@@ -70,6 +73,16 @@ export type ReviewTimelineMagnetOptions = {
 };
 
 export type ReviewTimelineMagnet = {
+  /** Match a rigid selection against the same snapshot used for single edges. */
+  movingEdges?(
+    edges: readonly number[],
+    delta: number,
+    threshold: number,
+    bypass: boolean,
+    ignored: ReadonlySet<string>,
+    held?: number
+  ): { offset: number; time: number; target: ReviewMagnetHighlight }[];
+
   /** Pure point snap with no DOM highlight side effect. */
   point(request: ReviewTimelinePointSnapRequest): ReviewTimelineSnapMatch;
   /** Pure range snap for active edge(s) only, with no DOM highlight side effect. */
@@ -88,6 +101,7 @@ export type ReviewTimelineSnap = (
 ) => { time: number; candidate: number | null };
 
 type ReviewMagnetTarget = {
+  itemId?: string | undefined;
   time: number;
   displayTime?: number;
   y: number;
@@ -99,11 +113,13 @@ type ReviewMagnetTarget = {
 type RankedTarget = ReviewMagnetTarget & { distance: number };
 
 type Snapshot = {
+  guide: HTMLElement | null;
+  duration: number;
   targets: readonly ReviewMagnetTarget[];
   y: number;
   pxPerDisplaySec: number | null;
   pointerId: number;
-  highlighted?: HTMLElement | undefined;
+  highlighted?: ReviewMagnetHighlight | undefined;
   bypass: boolean;
 };
 
@@ -124,6 +140,37 @@ type OwnerState = {
 };
 
 const Context = createContext<{ current: OwnerState } | null>(null);
+
+// Only merge arithmetic round-off. Even a subpixel gap can be a real edit.
+// Project and check bounds first: a freeze can give one source time two display positions.
+function sameInstant(a: number, b: number) {
+  return Math.abs(a - b) <= 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
+}
+
+function distinctTargets(targets: RankedTarget[], y: number) {
+  if (targets.length < 2) return targets;
+  targets.sort((a, b) => a.time - b.time || (a.displayTime ?? a.time) - (b.displayTime ?? b.time));
+  const result: RankedTarget[] = [];
+  for (const item of targets) {
+    const previous = result.at(-1);
+    if (
+      !previous ||
+      !sameInstant(previous.time, item.time) ||
+      !sameInstant(previous.displayTime ?? previous.time, item.displayTime ?? item.time)
+    ) {
+      result.push(item);
+      continue;
+    }
+    // Keep an actual lane ahead of a fallback timestamp and preserve lane preference.
+    const order =
+      (item.priority ?? 0) - (previous.priority ?? 0) ||
+      Math.abs(item.y - y) - Math.abs(previous.y - y) ||
+      item.y - previous.y ||
+      Number(previous.edge === 'start') - Number(item.edge === 'start');
+    if (order < 0) result[result.length - 1] = item;
+  }
+  return result;
+}
 
 /** Within the lane-preference tieband of the closest endpoint, prefer the nearest row, then upper row. */
 function pickRankedMagnet(
@@ -159,7 +206,7 @@ export function snapReviewMagnet(
     distance: Math.abs(target.time - time),
   }));
   const target = pickRankedMagnet(
-    ranked,
+    distinctTargets(ranked, y),
     threshold,
     y,
     threshold * (LANE_PREFERENCE_PX / SNAP_THRESHOLD_PX)
@@ -188,10 +235,23 @@ export function isReviewTimelineMagnetActive(enabled: boolean, invertModifier = 
 }
 
 function showTarget(snapshot: Snapshot, target?: ReviewMagnetHighlight | null) {
-  if (snapshot.highlighted && snapshot.highlighted !== target?.element)
-    delete snapshot.highlighted.dataset['reviewMagnetEdge'];
-  snapshot.highlighted = target?.element;
-  if (target?.element && target.edge) target.element.dataset['reviewMagnetEdge'] = target.edge;
+  const previous = snapshot.highlighted;
+  if (previous?.element === target?.element && previous?.edge === target?.edge) return;
+  if (previous && previous.element !== target?.element)
+    delete previous.element.dataset['reviewMagnetEdge'];
+  snapshot.highlighted = target ?? undefined;
+  if (target) target.element.dataset['reviewMagnetEdge'] = target.edge;
+  const { guide, duration } = snapshot;
+  if (!guide) return;
+  if (target?.displayTime === undefined || duration <= 0) {
+    guide.style.removeProperty('left');
+    delete guide.dataset['active'];
+    return;
+  }
+  const ratio = target.displayTime / duration;
+  const gutter = 'var(--review-track-gutter, 0px)';
+  guide.style.left = `min(100% - 1px, ${gutter} + (100% - ${gutter}) * ${ratio})`;
+  guide.dataset['active'] = 'true';
 }
 
 function toDisplayTime(
@@ -285,6 +345,7 @@ function evaluatePointSnap(
     ? LANE_PREFERENCE_PX
     : activeThreshold * (LANE_PREFERENCE_PX / SNAP_THRESHOLD_PX);
 
+  const margin = (activeThreshold * MAGNET_RELEASE_MARGIN_PX) / SNAP_THRESHOLD_PX;
   const ranked: RankedTarget[] = [];
   for (const target of snapshot.targets) {
     const mapped = mapTargetToConsumerTime(target, domain, display, options.clock);
@@ -305,7 +366,8 @@ function evaluatePointSnap(
       usePx && targetDisplay !== undefined
         ? Math.abs(targetDisplay - queryDisplay) * snapshot.pxPerDisplaySec!
         : Math.abs(mapped - time);
-    ranked.push({ ...target, time: mapped, distance });
+    if (distance <= activeThreshold + margin + 1e-9)
+      ranked.push({ ...target, time: mapped, distance });
   }
 
   for (const value of candidates) {
@@ -322,16 +384,42 @@ function evaluatePointSnap(
       usePx && candidateDisplay !== undefined
         ? Math.abs(candidateDisplay - queryDisplay) * snapshot.pxPerDisplaySec!
         : Math.abs(value - time);
-    ranked.push({ time: value, y: Infinity, distance });
+    if (distance <= activeThreshold + margin + 1e-9)
+      ranked.push({
+        time: value,
+        y: Infinity,
+        distance,
+        ...(candidateDisplay !== undefined && { displayTime: candidateDisplay }),
+      });
   }
 
-  const picked = pickRankedMagnet(ranked, activeThreshold, snapshot.y, tieband);
+  const distinct = distinctTargets(ranked, snapshot.y);
+  const nearest = pickRankedMagnet(distinct, activeThreshold, snapshot.y, tieband);
+  const held =
+    snapshot.highlighted &&
+    distinct.find(
+      (item) =>
+        item.element === snapshot.highlighted?.element && item.edge === snapshot.highlighted?.edge
+    );
+  const picked =
+    held &&
+    held.distance <= activeThreshold + margin &&
+    (!nearest || held.distance <= nearest.distance + margin)
+      ? held
+      : nearest;
   if (!picked) return empty;
   return {
     time: picked.time,
     candidate: picked.time,
     distance: picked.distance,
-    target: picked.element && picked.edge ? { element: picked.element, edge: picked.edge } : null,
+    target:
+      picked.element && picked.edge
+        ? {
+            element: picked.element,
+            edge: picked.edge,
+            ...(picked.displayTime !== undefined && { displayTime: picked.displayTime }),
+          }
+        : null,
   };
 }
 
@@ -401,9 +489,10 @@ export function ReviewTimelineMagnets({
     // Ruler clicks and playback-range edges own unsnapped time navigation.
     if (event.target.closest('[data-ui="gallery.videoReview.ruler"],[data-playback-range-edge]'))
       return;
-    const plane = event.target.closest('[data-ui="gallery.videoReview.timePlane"]');
+    const plane = event.target.closest<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]');
     if (!plane) return;
-    const planeWidth = plane.getBoundingClientRect().width;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    const planeWidth = plane.getBoundingClientRect().width - gutter;
     const pxPerDisplaySec =
       display && display.duration > 0 && planeWidth > 0 ? planeWidth / display.duration : null;
 
@@ -434,6 +523,14 @@ export function ReviewTimelineMagnets({
       // Preserve zero-width vertical point markers while skipping hidden 0x0 targets.
       if (rect.width <= 0 && rect.height <= 0) continue;
       const y = rect.top + rect.height / 2;
+      const data = node.dataset;
+      const itemId =
+        data['audioId'] ??
+        data['textId'] ??
+        data['reviewSound'] ??
+        data['annotationEffectId'] ??
+        data['reviewRemovalKey']?.replace(/^[^:]+:/, '') ??
+        data['reviewActionKey']?.replace(/^telemetry:[^:]+:/, '');
       const isDisplayDomain = Boolean(node.closest('[data-review-snap-domain="display"]'));
       for (const [index, value] of [
         node.dataset['reviewSnapStart'],
@@ -461,11 +558,14 @@ export function ReviewTimelineMagnets({
             y,
             priority,
             element: node,
+            itemId,
             edge,
           });
       }
     }
     owner.current.snapshot = {
+      guide: plane.querySelector<HTMLElement>('[data-review-magnet-guide]'),
+      duration: display?.duration ?? 0,
       targets,
       y: originY,
       pxPerDisplaySec,
@@ -480,8 +580,9 @@ export function ReviewTimelineMagnets({
     snapshot.bypass = event.altKey;
     // Keep the snapshot through the complete native capture/bubble dispatch.
     setTimeout(() => {
+      if (owner.current.snapshot !== snapshot) return;
       showTarget(snapshot, null);
-      if (owner.current.snapshot === snapshot) owner.current.snapshot = null;
+      owner.current.snapshot = null;
     }, 0);
   };
 
@@ -494,7 +595,8 @@ export function ReviewTimelineMagnets({
           const snapshot = owner.current.snapshot;
           if (snapshot && snapshot.pointerId === event.pointerId) {
             snapshot.bypass = event.altKey;
-            showTarget(snapshot, null);
+            if (!isReviewTimelineMagnetActive(owner.current.enabled, snapshot.bypass))
+              showTarget(snapshot, null);
           }
         }}
         onPointerUpCapture={end}
@@ -516,6 +618,63 @@ export function useReviewTimelineMagnet(
 
   return useMemo<ReviewTimelineMagnet>(
     () => ({
+      movingEdges: (edges, delta, threshold, bypass, ignored, held) => {
+        const state = owner?.current;
+        const snapshot = state?.snapshot;
+        if (
+          !state ||
+          !snapshot ||
+          !edges.length ||
+          threshold <= 0 ||
+          !isReviewTimelineMagnetActive(state.enabled, bypass)
+        )
+          return [];
+        const { domain, clock } = latest.current;
+        const margin = (threshold * MAGNET_RELEASE_MARGIN_PX) / SNAP_THRESHOLD_PX;
+        const matches: {
+          offset: number;
+          time: number;
+          target: ReviewMagnetHighlight;
+          score: number;
+          laneDistance: number;
+        }[] = [];
+        for (const target of snapshot.targets) {
+          const { element, edge, displayTime } = target;
+          if (!element || !edge) continue;
+          if (target.itemId && ignored.has(target.itemId)) continue;
+          const time = mapTargetToConsumerTime(target, domain, state.display, clock);
+          if (!Number.isFinite(time)) continue;
+          const center = time - delta;
+          let lo = 0,
+            hi = edges.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (edges[mid]! < center - margin - threshold) lo = mid + 1;
+            else hi = mid;
+          }
+          for (let i = lo; i < edges.length && edges[i]! <= center + threshold + margin; i++) {
+            const offset = time - edges[i]!;
+            const retain =
+              held !== undefined &&
+              sameInstant(held, offset) &&
+              snapshot.highlighted?.element === element &&
+              snapshot.highlighted.edge === edge;
+            const score = Math.abs(offset - delta) - (retain ? margin : 0);
+            if (score > threshold + 1e-9) continue;
+            matches.push({
+              offset,
+              time,
+              score,
+              laneDistance: Math.abs(target.y - snapshot.y),
+              target: { element, edge, ...(displayTime !== undefined && { displayTime }) },
+            });
+          }
+        }
+        matches.sort(
+          (a, b) => a.score - b.score || a.laneDistance - b.laneDistance || a.time - b.time
+        );
+        return matches;
+      },
       point: (request) => evaluatePointSnap(owner?.current ?? null, request, latest.current),
       range: (request) => {
         if (request.edge === 'start') {
@@ -575,9 +734,23 @@ export function useReviewTimelineMagnet(
           latest.current,
           request.extendFrom
         );
+        const snapshot = owner?.current.snapshot;
+        const previous = snapshot?.highlighted;
+        const margin =
+          (snapshot?.pxPerDisplaySec ? 1 : (request.threshold ?? 0) / SNAP_THRESHOLD_PX) *
+          MAGNET_RELEASE_MARGIN_PX;
+        const score = (match: ReviewTimelineSnapMatch) =>
+          match.distance -
+          (previous &&
+          match.target?.element === previous.element &&
+          match.target.edge === previous.edge
+            ? margin
+            : 0);
         if (
           startMatch.candidate !== null &&
-          (endMatch.candidate === null || startMatch.distance <= endMatch.distance)
+          (endMatch.candidate === null ||
+            score(startMatch) < score(endMatch) ||
+            (score(startMatch) === score(endMatch) && (startMatch.target || !endMatch.target)))
         ) {
           return { edge: 'start', ...startMatch };
         }

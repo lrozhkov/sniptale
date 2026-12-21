@@ -538,3 +538,39 @@ it('navigates to a hold on the correct track and removes only the still frame', 
   expect(track().clips[0]!.sourceEnd).toBe(4);
   expect(view.invalid).not.toHaveBeenCalled();
 });
+it('previews inspector speed changes and confirms overwrite only after the user accepts', async () => {
+  const view = fixture({ time: 1 });
+  try {
+    await act(async () => {
+      view.focus().select('screen', 'a1');
+      view.focus().setSpeedSpacing('overwrite');
+    });
+    const field = view.host.querySelector<HTMLInputElement>('input[type=text]')!;
+    const step = async (deltaY: number) =>
+      act(async () => {
+        field.dispatchEvent(
+          new WheelEvent('wheel', { deltaY, altKey: true, cancelable: true, bubbles: true })
+        );
+      });
+    await act(async () => field.focus());
+    await step(-10);
+    await step(10);
+    await step(10);
+    expect(Number(field.value)).toBeLessThan(1);
+    await act(async () => field.blur());
+    expect(view.current().tracks[0]?.clips[0]?.rate).toBe(1);
+    const buttons = () =>
+      [...view.host.querySelectorAll('button')].filter(
+        (x) => x.textContent === translate('gallery.videoReview.placeOverwrite')
+      );
+    expect(buttons().length).toBeGreaterThan(0);
+    await act(async () => buttons().at(-1)!.click());
+    expect(view.current().tracks[0]?.clips[0]?.rate).toBeLessThan(1);
+    await act(async () => {
+      await view.session.history('undo');
+    });
+    expect(view.current().tracks[0]?.clips[0]?.rate).toBe(1);
+  } finally {
+    window.localStorage.clear();
+  }
+});

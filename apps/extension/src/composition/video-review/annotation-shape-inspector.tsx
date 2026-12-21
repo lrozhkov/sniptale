@@ -798,6 +798,8 @@ export function ReviewShapeInspector({
   const ratio = sample ? (layout.aspect * sample.width) / sample.height : 1;
   const bindingField = (
     <InspectorTimingBindingField
+      kind="shape"
+      itemId={visible.id}
       disabled={disabled || !segments?.length || visible.graphicTrack === null}
       value={visible.graphicTrack === null ? 'timeline' : visible.binding}
       onChange={(binding) =>

@@ -20,6 +20,7 @@ import { ReviewJoinFields } from './selected-properties';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import { NumericRow } from '../../ui/compact-inspector-controls';
 import { formatNumber, translate } from '../../platform/i18n';
+import { LinkedScope } from './sequence-operation';
 import { ReviewSequenceClipTiming } from './sequence-editing';
 import { SequenceClipSound } from './sequence-audio';
 import { SequenceControlsContext } from './sequence-controls';
@@ -142,6 +143,33 @@ export function ReviewSequenceClipInspector() {
           )}{' '}
           · {reviewTimeLabel(start)}–{reviewTimeLabel(end)}
         </h3>
+        <LinkedScope clips={members.map((member) => member.clip)} />
+        <div
+          className="flex items-center gap-2 text-xs font-medium text-[var(--sniptale-color-text-secondary)]"
+          title={translate('gallery.videoReview.groupCutScope')}
+        >
+          <Scissors size={14} aria-hidden />
+          {translate('gallery.videoReview.groupRippleAmount')}
+        </div>
+        {[...new Set(members.map(({ track }) => track))].map((owner) => {
+          const selected = members.filter((member) => member.track === owner);
+          const length = selected.reduce(
+            (sum, item) => sum + (clipEnd(item.clip) - item.clip.start),
+            0
+          );
+          return (
+            <div key={owner.id} className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate">
+                {owner.name ??
+                  translate('gallery.videoReview.sequenceTrack').replace(
+                    '{number}',
+                    String(controls.sequence.tracks.indexOf(owner) + 1)
+                  )}
+              </span>
+              <span className="shrink-0 tabular-nums">−{reviewTimeLabel(length)}</span>
+            </div>
+          );
+        })}
         {locked && <p className="text-xs">{translate('gallery.videoReview.trackEditBlocked')}</p>}
         {controls.failed && (
           <p role="alert" className="text-xs">
@@ -175,6 +203,7 @@ export function ReviewSequenceClipInspector() {
       <div className="sniptale-parameter-stack">
         <ClipSummary controls={controls} clip={clip} />
         {timing}
+        <LinkedScope clips={[clip]} />
       </div>
     );
   const fields = [
@@ -263,6 +292,7 @@ export function ReviewSequenceClipInspector() {
         />
       )}
       {timing}
+      <LinkedScope clips={[clip]} />
       {!clip.still && !editableSound && (
         <SequenceClipSound controls={controls} clip={clip} track={track} />
       )}

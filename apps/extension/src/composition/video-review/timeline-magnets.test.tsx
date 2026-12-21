@@ -197,7 +197,8 @@ it('snaps the real gesture to authored bounds, excludes history, and clears Alt/
   view.pointer('pointermove', view.node('source'), 2);
   expect(view.node('authored').dataset['reviewMagnetEdge']).toBe('end');
   view.pointer('pointermove');
-  expect(view.node('authored').dataset['reviewMagnetEdge']).toBeUndefined();
+  // Keep the accepted guide until the solver publishes another target or clears it.
+  expect(view.node('authored').dataset['reviewMagnetEdge']).toBe('end');
   expect(view.snap(7.98, [], 0.1).time).toBe(8);
   expect(view.node('point').dataset['reviewMagnetEdge']).toBe('point');
   view.pointer('pointerup');
@@ -709,19 +710,19 @@ it('snaps edit edges and whole-block moves through the canonical solver with byp
     start: 3,
     end: 6,
     guide: 3,
-    target: { element: view.node('left'), edge: 'end' },
+    target: { element: view.node('left'), edge: 'end', displayTime: 3 },
   });
   expect(snapReviewEditDrag({ ...base, edge: 'end', deltaPx: 196 })).toEqual({
     start: 4,
     end: 8,
     guide: 8,
-    target: { element: view.node('right'), edge: 'start' },
+    target: { element: view.node('right'), edge: 'start', displayTime: 8 },
   });
   expect(snapReviewEditDrag({ ...base, edge: 'move', deltaPx: 195 })).toEqual({
     start: 6,
     end: 8,
     guide: 8,
-    target: { element: view.node('right'), edge: 'start' },
+    target: { element: view.node('right'), edge: 'start', displayTime: 8 },
   });
   expect(snapReviewEditDrag({ ...base, edge: 'move', deltaPx: 195, bypass: true })).toEqual({
     start: 5.95,

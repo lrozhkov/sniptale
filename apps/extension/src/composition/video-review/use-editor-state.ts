@@ -674,13 +674,16 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     },
     resource.acquireAnnotation
   );
-  const beforeAction = (action: () => void) => {
-    if (!annotationEffects.hasPending()) return base.beforeAction(action);
+  const beforeAction = (action: () => void, refused?: () => void) => {
+    if (!annotationEffects.hasPending()) return base.beforeAction(action, refused);
     const wrapped = base.wrapTimelinePointer(action);
     void annotationEffects
       .flush()
-      .then(() => base.admitAction(wrapped))
-      .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
+      .then(() => base.admitAction(wrapped, refused))
+      .catch(() => {
+        refused?.();
+        base.setMessage(translate('gallery.videoReview.saveFailed'));
+      });
   };
   const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) => {
     if (!annotationEffects.hasPending()) return base.beforeNoteSwitch(action, options);
@@ -938,7 +941,10 @@ function useReviewEditorBase(resource: LoadedReview) {
     () => setMessage(translate('gallery.videoReview.trackEditBlocked')),
     [setMessage]
   );
-  const sequenceSelection = useSequenceSelection(snapshot.document.sequence);
+  const sequenceSelection = useSequenceSelection(
+    snapshot.document.sequence,
+    exporter.index?.frameRate
+  );
   const sharedAdvanced = useReviewAdvanced(
     session,
     beforeEdit,
@@ -1053,12 +1059,21 @@ function useReviewEditorBase(resource: LoadedReview) {
   const speechGuard = speechGuardRef.current;
   const performAction = async (action: () => Promise<boolean>): Promise<boolean | undefined> =>
     await speechGuard.perform(async () => await transitions.perform(action));
-  const admitAction = (action: () => void) =>
-    void speechGuard.perform(() => transitions.beforeAction(action));
+  const admitAction = (action: () => void, refused?: () => void) => {
+    const result = speechGuard.perform(() => {
+      transitions.beforeAction(action, refused);
+      return true;
+    });
+    if (result === undefined) refused?.();
+    else if (result instanceof Promise)
+      void result.then((ok) => {
+        if (!ok) refused?.();
+      });
+  };
   const admitNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) =>
     void speechGuard.perform(() => transitions.performNoteSwitch(action, options));
-  const beforeAction: typeof transitions.beforeAction = (action) =>
-    admitAction(wrapTimelinePointer(action));
+  const beforeAction: typeof transitions.beforeAction = (action, refused) =>
+    admitAction(wrapTimelinePointer(action), refused);
   const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) =>
     admitNoteSwitch(wrapTimelinePointer(action), options);
   const commandAdmission = useRef(beforeAction);
@@ -1096,7 +1111,7 @@ function useReviewEditorBase(resource: LoadedReview) {
           return commandRuntime.current.readPosition();
         },
         pauseAt: (position) => commandRuntime.current?.pauseAt(position) ?? false,
-        beforeAction: (action) => commandAdmission.current(action),
+        beforeAction: (action, refused) => commandAdmission.current(action, refused),
       }),
     [session, resource.file]
   );

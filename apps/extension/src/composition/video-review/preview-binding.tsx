@@ -185,6 +185,8 @@ export interface ReviewPreviewInputs {
 }
 
 type PreviewProps = ReviewPreviewInputs & {
+  moveNotice?: { message: string } | null;
+  dismissMoveNotice?: () => void;
   sceneActive: boolean;
   watermarkEditingAvailability?: ReviewWatermarkEditingAvailability | undefined;
   annotationMagnetEnabled?: boolean | undefined;
@@ -282,6 +284,19 @@ function ReviewPreviewContent(props: SurfaceProps) {
               fullscreen={fullscreen}
               focusInteracting={zoom.previewing}
             />
+            {props.moveNotice && props.dismissMoveNotice && (
+              <div
+                className="pointer-events-none absolute inset-x-3 bottom-3 z-[42] mx-auto
+                max-h-full w-fit max-w-[min(calc(100%_-_1.5rem),32rem)]
+                overflow-auto rounded-[var(--sniptale-radius-sm)]"
+              >
+                <ReviewFeedback
+                  message={props.moveNotice.message}
+                  originalFeedback={null}
+                  onDismiss={props.dismissMoveNotice}
+                />
+              </div>
+            )}
             <div
               data-ui="gallery.videoReview.previewNoticeStack"
               className="pointer-events-none absolute inset-x-0 top-0 z-40 flex max-h-full flex-col

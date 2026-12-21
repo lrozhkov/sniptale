@@ -32,7 +32,7 @@ const [first, middle, last] = track.clips;
 const point = (time: number) => ({ kind: 'point' as const, time });
 const range = (start: number, end: number) => ({ kind: 'range' as const, start, end });
 
-it('selects only the gap bounded by the neighbouring displayed clips', () => {
+it('selects a bounded gap including empty time before the first displayed clip', () => {
   const lane = { ...track, clips: [first!, last!] };
   expect(sequenceGapAt(lane, 7.25)).toEqual({ start: 6, end: 10 });
   expect(sequenceGapAt({ ...lane, gaps: [{ start: 6, end: 10 }] }, 6)).toEqual({
@@ -41,7 +41,7 @@ it('selects only the gap bounded by the neighbouring displayed clips', () => {
   });
   expect(sequenceGapAt(lane, 10)).toBeUndefined();
   expect(sequenceGapAt(track, 7)).toBeUndefined();
-  expect(sequenceGapAt({ ...lane, clips: [last!] }, 7)).toBeUndefined();
+  expect(sequenceGapAt({ ...lane, clips: [last!] }, 7)).toEqual({ start: 0, end: 10 });
   expect(sequenceGapAt({ ...lane, clips: [first!] }, 7)).toBeUndefined();
 });
 

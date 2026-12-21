@@ -480,6 +480,12 @@
   --review-label-weight: 600;
   color: var(--sniptale-color-text-primary);
 }
+/* The clip itself marks the destination during a move. */
+[data-review-clip-target][data-review-moving] {
+  --review-drag-fill: transparent;
+  --review-drag-accent: var(--review-drag-color, var(--sniptale-color-field-focus));
+  box-shadow: 0 2px 6px rgb(0 0 0 / 14%) !important;
+}
 @media (forced-colors: active) {
   [data-review-dragging='true']:not(:has(.review-timeline-item)),
   [data-review-dragging='true'] .review-timeline-item {
@@ -489,24 +495,34 @@
 }
 
 /* The destination endpoint is visible as long as the current gesture is snapped to it. */
-[data-review-magnet-edge]::after {
-  content: '';
+/* A single display-clock guide spans the rows, independent of borders and rounded corners. */
+[data-review-magnet-guide] {
+  display: none;
   position: absolute;
+  inset-block: 0 0.5rem;
   z-index: 40;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 2px;
-  background: var(--sniptale-color-accent);
+  width: 1px;
   pointer-events: none;
+  background: var(--sniptale-color-info);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sniptale-color-surface-panel) 45%, transparent);
 }
-[data-review-magnet-edge='end']::after {
-  left: auto;
-  right: 0;
+[data-review-magnet-guide][data-active] {
+  display: block;
 }
-[data-review-magnet-edge='point']::after {
-  left: 50%;
-  transform: translateX(-50%);
+/* Resize already owns the full-height white line and its time label. */
+[data-review-magnet-guide][data-active]:has(
+    ~ [data-ui='gallery.videoReview.hoverTime'][data-resizing='true']
+  ),
+[data-review-magnet-guide][data-active]
+  ~ *
+  :is(
+    [data-clip-snap-guide],
+    [data-source-snap-guide],
+    [data-zoom-guide],
+    [data-annotation-effect-guide],
+    [data-ui='gallery.videoReview.audioSnapGuide']
+  ) {
+  display: none;
 }
 
 /* Cursor motion and authored/recorded presses share a quiet, theme-aware plate. */
@@ -931,7 +947,6 @@
   pointer-events: none;
 }
 
-/* Highlight the selected portion of the active track, including pauses. */
 [data-review-cut-preview] {
   position: absolute;
   inset-block: 4px;
@@ -944,6 +959,87 @@
     color-mix(in srgb, var(--sniptale-color-accent) 24%, transparent) 0 3px,
     color-mix(in srgb, var(--sniptale-color-accent) 9%, transparent) 3px 8px
   );
+}
+
+/* Thin outline includes pauses. Only actual footage gets the cut hatch. */
+[data-review-cut-time],
+[data-review-cut-shift] {
+  position: absolute;
+  inset-block: 4px;
+  pointer-events: none;
+  z-index: 12;
+  border-radius: 4px;
+}
+[data-review-cut-time] {
+  outline: 1px dashed var(--sniptale-color-accent-emphasis);
+  outline-offset: -1px;
+}
+[data-review-cut-shift],
+[data-ui='gallery.videoReview.dialog']:has(
+    [data-ui='gallery.videoReview.sequenceBackground']:is(:hover, :focus-visible)
+  )
+  [data-review-cut-time] {
+  display: none;
+}
+[data-ui='gallery.videoReview.dialog']:has(
+    [data-ui='gallery.videoReview.sequenceCut']:is(:hover, :focus-visible):enabled
+  )
+  [data-review-cut-shift] {
+  display: block;
+  background: color-mix(in srgb, var(--sniptale-color-info) 16%, transparent);
+  box-shadow: inset 0 -2px var(--sniptale-color-info);
+}
+[data-placement-owner] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: clip;
+  z-index: 22;
+}
+[data-review-placement],
+[data-review-impact] {
+  position: absolute;
+  inset-block: 3px;
+  border-radius: 4px;
+  --impact: var(--sniptale-color-info);
+}
+[data-review-placement] {
+  box-shadow: inset 0 0 0 1px var(--impact);
+  background: color-mix(in srgb, var(--impact) 14%, transparent);
+}
+[data-review-placement='blocked'],
+[data-review-placement='overwrite'],
+[data-review-impact='replace'] {
+  --impact: var(--sniptale-color-danger);
+}
+[data-review-impact='conflict'] {
+  min-width: 2px;
+  border-inline: 1px solid var(--sniptale-color-danger);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--sniptale-color-danger) 32%, transparent) 4px 6px
+  );
+}
+[data-review-impact='replace'] {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--impact) 30%, transparent) 4px 7px
+  );
+}
+[data-review-impact='shift'] {
+  box-shadow: inset 0 -3px var(--impact);
+}
+
+[data-review-impact][data-moving-impact] {
+  inset-block: auto 1px;
+  height: 2px;
+  background: var(--impact);
+  box-shadow: none;
+}
+[data-review-impact='shift'][data-moving-impact] {
+  --impact: var(--sniptale-color-accent);
 }
 
 /* Keep a selectable centre on fragments narrower than the trim grips. */
@@ -963,4 +1059,172 @@
   [data-review-video-clip] > * {
     visibility: hidden;
   }
+}
+
+/* These marks share the time plane but never participate in picking or snapping. */
+[data-review-nearest] {
+  position: absolute;
+  inset-block: 3px;
+  min-width: 3px;
+  box-sizing: border-box;
+  border: 1px dashed var(--sniptale-color-info);
+  background: color-mix(in srgb, var(--sniptale-color-info) 16%, transparent);
+  border-radius: 4px;
+  pointer-events: none;
+}
+[data-review-hidden-issue] {
+  --issue-color: var(--sniptale-color-danger);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 28;
+}
+[data-review-hidden-issue] > span {
+  position: sticky;
+  left: var(--review-track-gutter, 0px);
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  max-width: 100%;
+  padding: 2px 6px;
+  color: var(--sniptale-color-text-primary);
+  background: var(--sniptale-color-surface-panel);
+  border-radius: 4px;
+  box-shadow: inset 3px 0 var(--issue-color);
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+  z-index: 28;
+}
+[data-review-hidden-issue='limit'] {
+  --issue-color: var(--sniptale-color-info);
+}
+[data-review-hidden-issue] b {
+  color: var(--issue-color);
+  font-weight: 700;
+}
+[data-review-track-content]:has(> [data-review-hidden-issue]) {
+  box-shadow: inset 0 -2px var(--sniptale-color-danger);
+}
+[data-review-track-content]:has(> [data-review-hidden-issue='limit']) {
+  box-shadow: inset 0 -2px var(--sniptale-color-info);
+}
+[data-review-drag-projection] {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: 23;
+}
+[data-review-drag-mark] {
+  position: absolute;
+  inset-block: 4px;
+  min-width: 3px;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+[data-review-drag-mark='conflict'] {
+  box-shadow: inset 0 0 0 1.5px var(--sniptale-color-danger);
+  background: color-mix(in srgb, var(--sniptale-color-danger) 14%, transparent);
+}
+[data-review-drag-mark='outside'] {
+  border: 1px dashed var(--sniptale-color-danger);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--sniptale-color-danger) 28%, transparent) 4px 6px
+  );
+}
+[data-review-drag-mark='boundary'] {
+  border-left: 3px solid var(--sniptale-color-danger);
+  border-radius: 0;
+}
+[data-review-drag-mark='boundary']::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  transform: translateY(-50%);
+  border-block: 5px solid transparent;
+  border-right: 6px solid var(--sniptale-color-danger);
+}
+[data-review-drag-mark='detached'] {
+  border-bottom: 2px dashed var(--sniptale-color-text-secondary);
+}
+[data-review-drag-mark='linked'] {
+  box-shadow: inset 0 -2px color-mix(in srgb, var(--sniptale-color-field-focus) 70%, transparent);
+  background: color-mix(in srgb, var(--sniptale-color-field-focus) 8%, transparent);
+}
+[data-ui='gallery.videoReview.timePlane']:has(
+    [data-review-dragging='true'],
+    [data-review-drag-projection]:not([data-review-drag-projection='linked']),
+    [data-review-placement]
+  )
+  [data-review-drag-projection='linked'] {
+  display: none;
+}
+[data-review-drag-mark='origin'] {
+  border: 1px dashed var(--sniptale-color-text-secondary);
+  background: color-mix(in srgb, var(--sniptale-color-surface-panel) 48%, transparent);
+}
+[data-review-drag-mark='landing'] {
+  border: 1px solid var(--sniptale-color-field-focus);
+  background: color-mix(in srgb, var(--sniptale-color-field-focus) 14%, transparent);
+  z-index: 1;
+}
+[data-review-drag-mark='removed'] {
+  border-bottom: 2px solid var(--sniptale-color-danger);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--sniptale-color-danger) 22%, transparent) 4px 6px
+  );
+}
+[data-review-drag-mark='landing']:has(> span) {
+  display: grid;
+  align-items: center;
+  container-type: inline-size;
+  background: color-mix(
+    in srgb,
+    var(--sniptale-color-field-focus) 9%,
+    var(--sniptale-color-surface-panel)
+  );
+}
+[data-review-drag-mark] > span {
+  padding-inline: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--sniptale-color-text-primary);
+}
+@container (width < 44px) {
+  [data-review-drag-mark] > span {
+    display: none;
+  }
+}
+
+[data-clip-snap-guide] {
+  position: absolute;
+  z-index: 36;
+  pointer-events: none;
+  inset-block: -5px;
+  width: 1px;
+  background: var(--sniptale-color-info);
+}
+[data-clip-snap-guide]::before,
+[data-clip-snap-guide]::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 7px;
+  height: 2px;
+  border-radius: 2px;
+  background: inherit;
+}
+[data-clip-snap-guide]::after {
+  bottom: 0;
 }

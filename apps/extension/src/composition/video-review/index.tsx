@@ -637,6 +637,7 @@ type ReviewPreviewHostProps = {
   preparingPlayback: boolean;
   exporting: boolean;
   message: string | null;
+  moveNotice: ReviewPreviewBindingProps['moveNotice'];
   originalFeedback: ReviewPreviewBindingProps['status']['originalFeedback'];
   historyFailed: boolean;
   historyInitialLoading: boolean;
@@ -1488,6 +1489,8 @@ function ReviewEditorContent({
     ? trackNavigation.project?.sourceSettings
     : trackNavigation.view.sourceSettings;
   const previewBindingProps: ReviewPreviewBindingProps = {
+    moveNotice: state.sequenceSelection.moveNotice,
+    dismissMoveNotice: () => state.sequenceSelection.setMoveNotice(null),
     annotationMagnetEnabled,
     previewOverlay: (
       <ReviewLiveSeekOverlay
@@ -2226,6 +2229,7 @@ function ReviewEditorContent({
                                 ? translate('gallery.videoReview.previousGraphicsSwitch')
                                 : null)
                             }
+                            moveNotice={state.sequenceSelection.moveNotice}
                             originalFeedback={state.audio.originalFeedback}
                             historyFailed={state.history.failed}
                             historyInitialLoading={state.history.initialLoading}

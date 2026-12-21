@@ -316,6 +316,7 @@ const bindings = z
       time: z.enum(['material', 'project']),
       position: z.enum(['layer', 'canvas']),
       positionTrackId: id.exactOptional(),
+      timingOffset: z.number().min(-172800).max(172800).exactOptional(),
     })
   )
   .min(1)
@@ -327,6 +328,16 @@ const clips = z
       .strictObject({
         ...span,
         occurrenceId: id,
+        followers: z
+          .array(
+            z.strictObject({
+              kind: z.enum(['music', 'voiceover', 'sound', 'caption']),
+              itemId: id,
+              at: time,
+            })
+          )
+          .min(1)
+          .exactOptional(),
         still: z.literal(true).exactOptional(),
         cut: cut.exactOptional(),
         appearance: override.exactOptional(),

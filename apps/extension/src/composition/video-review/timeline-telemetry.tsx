@@ -555,6 +555,7 @@ function ReviewHistoryItem({
         magnet.highlight(null);
         setDraft(undefined);
       }}
+      data-event-clip={marker.sequenceEvent?.clipId}
       data-review-action-key={`telemetry:${marker.ref.kind}:${marker.ref.id}`}
       data-review-draggable={props.editable && item.members.length === 1 ? 'true' : undefined}
       data-review-dragging={draft ? 'true' : undefined}

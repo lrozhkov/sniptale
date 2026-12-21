@@ -1,6 +1,6 @@
+import { clipEnd } from '../../features/video/review/montage/clock';
 import { InsertMonitorContext } from './sequence-insert-preview';
-import { sequenceGapAt } from './sequence-ranges';
-import { rippleRanges } from '../../features/video/review/montage/clips';
+import { intervalImpact, sequenceGapAt } from './sequence-ranges';
 import { ReviewCompositionRow, SequenceControlsContext } from './sequence-controls';
 import {
   videoDetail,
@@ -790,6 +790,7 @@ function ReviewTimelineSurface(
                 hover.clear();
               }}
             >
+              <span aria-hidden="true" data-review-magnet-guide="" />
               {insertMonitor && <div ref={insertMonitor.lane} className="review-insert-layer" />}
               <ReviewPlanePlaybackRangeOverlay
                 previewSource={plane.previewSource}
@@ -1037,17 +1038,34 @@ function SequenceIntervalHighlight({
     return null;
   const anchor = { ...selection, kind: 'range' as const };
   if (!editing.canApply('cut', anchor)) return null;
-  return rippleRanges(editing.track, selection).map(({ start, end }) => (
-    <span
-      key={start}
-      aria-hidden="true"
-      data-review-cut-preview=""
-      style={{
-        left: (start / controls.duration) * 100 + '%',
-        width: ((end - start) / controls.duration) * 100 + '%',
-      }}
-    />
-  ));
+  const impact = intervalImpact(editing.track, selection);
+  const position = (start: number, end: number) => ({
+    left: (start / controls.duration) * 100 + '%',
+    width: ((end - start) / controls.duration) * 100 + '%',
+  });
+  return (
+    <>
+      {impact.spans.map(({ start, end }) => (
+        <span key={start} aria-hidden="true" data-review-cut-time="" style={position(start, end)} />
+      ))}
+      {impact.footage.map(({ start, end }) => (
+        <span
+          key={start}
+          aria-hidden="true"
+          data-review-cut-preview=""
+          style={position(start, end)}
+        />
+      ))}
+      {impact.later.map((clip) => (
+        <span
+          key={clip.id}
+          aria-hidden="true"
+          data-review-cut-shift=""
+          style={position(Math.max(impact.end, clip.start), clipEnd(clip))}
+        />
+      ))}
+    </>
+  );
 }
 
 /** Subscribes only the range overlay to imperative track range-drag preview updates. */

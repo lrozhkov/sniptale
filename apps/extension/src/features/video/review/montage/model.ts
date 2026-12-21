@@ -75,6 +75,8 @@ export interface SequenceBinding {
   position: 'layer' | 'canvas';
   /** Omit to follow the same clip when it moves between tracks. */
   positionTrackId?: string;
+  /** Result seconds between the material and an independently slipped authored layer. */
+  timingOffset?: number;
 }
 
 export interface SequenceMediaSpan {
@@ -88,7 +90,15 @@ export interface SequenceMediaSpan {
 
 export const STILL_CLIP_SECONDS = 5;
 
+export type ClipFollower = {
+  kind: 'music' | 'voiceover' | 'sound' | 'caption';
+  itemId: string;
+  /** Clip-local point that owns the whole item across a split. */
+  at: number;
+};
+
 export interface SequenceClip extends SequenceMediaSpan {
+  followers?: readonly ClipFollower[];
   /** A static image is held for its entire result interval, including in basic mode. */
   still?: true;
   id: string;

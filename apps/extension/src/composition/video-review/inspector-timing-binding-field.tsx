@@ -1,14 +1,33 @@
+import { ClipOwnerField } from './clip-owner-field';
+import type { ComponentProps } from 'react';
+import { useCommandPress } from '@sniptale/ui/control-language/press';
+import { Link2, Unlink2, type LucideIcon } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 
 type ReviewTimingBinding = 'timeline' | 'recording';
 
 /** Adaptive timeline/recording ownership switch shared by Gallery inspectors. */
-export function InspectorTimingBindingField(props: {
-  value?: ReviewTimingBinding | undefined;
-  disabled?: boolean | undefined;
-  onChange(binding: ReviewTimingBinding): void;
-}) {
+export function InspectorTimingBindingField(
+  props: Pick<ComponentProps<typeof ClipOwnerField>, 'kind' | 'itemId'> & {
+    value?: ReviewTimingBinding | undefined;
+    disabled?: boolean | undefined;
+    onChange(binding: ReviewTimingBinding): void;
+  }
+) {
+  const fallback = <TimingChoice {...props} />;
+  return props.kind && props.itemId ? (
+    <ClipOwnerField
+      kind={props.kind}
+      itemId={props.itemId}
+      disabled={props.disabled}
+      fallback={fallback}
+    />
+  ) : (
+    fallback
+  );
+}
+function TimingChoice(props: ComponentProps<typeof InspectorTimingBindingField>) {
   const disabled = Boolean(props.disabled);
   const value: ReviewTimingBinding = props.value ?? 'recording';
   const label = translate('gallery.videoReview.audioBinding');
@@ -43,5 +62,102 @@ export function InspectorTimingBindingField(props: {
         }}
       />
     </fieldset>
+  );
+}
+
+export function ClipLinkState({ linked, group }: { linked: boolean; group: boolean }) {
+  const Status = linked ? Link2 : Unlink2;
+  const together = translate(
+    group ? 'gallery.videoReview.followGroup' : 'gallery.videoReview.followClip'
+  );
+  const fixed = translate('gallery.videoReview.timingIndependent');
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium leading-5 ${
+        linked
+          ? 'text-[var(--sniptale-color-text-primary)]'
+          : 'text-[var(--sniptale-color-text-secondary)]'
+      }`}
+    >
+      <Status
+        size={15}
+        aria-hidden
+        className={linked ? 'text-[var(--sniptale-color-accent-emphasis)]' : undefined}
+      />
+      <span className="grid">
+        <span className={`col-start-1 row-start-1 ${linked ? '' : 'invisible'}`}>{together}</span>
+        <span className={`col-start-1 row-start-1 ${linked ? 'invisible' : ''}`}>{fixed}</span>
+      </span>
+    </span>
+  );
+}
+
+/** Keep the hit area and row order stable while the session commits a timing change. */
+export function ClipLinkRow({
+  icon: Icon,
+  name,
+  detail,
+  group = false,
+  linked,
+  disabled,
+  reason,
+  onChange,
+}: {
+  icon: LucideIcon;
+  name: string;
+  detail: string;
+  group?: boolean;
+  linked: boolean;
+  disabled: boolean;
+  reason?: string | undefined;
+  onChange(): void;
+}) {
+  const together = translate(
+    group ? 'gallery.videoReview.followGroup' : 'gallery.videoReview.followClip'
+  );
+  const action = translate(
+    linked
+      ? 'gallery.videoReview.timingUnlink'
+      : group
+        ? 'gallery.videoReview.timingLinkGroup'
+        : 'gallery.videoReview.timingLinkClip'
+  );
+  const blocked = disabled || !!reason;
+  const press = useCommandPress({
+    disabled: blocked,
+    onClick: () => {
+      if (!blocked) onChange();
+    },
+  });
+  return (
+    <button
+      type="button"
+      {...press.props}
+      data-command-press=""
+      data-pressing={press.pressed ? 'true' : undefined}
+      aria-label={[name, detail, together, reason || action].join(' · ')}
+      aria-pressed={linked}
+      aria-disabled={blocked}
+      title={[name, detail, reason || action].join(' · ')}
+      className="grid min-h-14 w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5
+        rounded-[var(--sniptale-radius-sm)] px-2 py-2 text-left text-xs
+        aria-[disabled=false]:cursor-pointer
+        aria-[disabled=false]:hover:bg-[var(--sniptale-color-surface-hover)] aria-disabled:cursor-default
+        focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--sniptale-color-field-focus)]"
+    >
+      <Icon aria-hidden size={16} className="text-[var(--sniptale-color-text-secondary)]" />
+      <span className="min-w-0 truncate text-[13px] leading-5 text-[var(--sniptale-color-text-primary)]">
+        {name}
+      </span>
+      <ClipLinkState linked={linked} group={group} />
+      <span className="col-start-2 col-end-4 truncate text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
+        {detail}
+      </span>
+      {reason && (
+        <span className="col-start-2 col-end-4 text-xs text-[var(--sniptale-color-text-secondary)]">
+          {reason}
+        </span>
+      )}
+    </button>
   );
 }

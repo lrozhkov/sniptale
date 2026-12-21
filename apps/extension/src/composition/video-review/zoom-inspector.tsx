@@ -463,6 +463,8 @@ export function ReviewZoomInspector(props: {
   );
   const bindingField = (
     <InspectorTimingBindingField
+      kind="focus"
+      itemId={region.id}
       disabled={props.busy || !!region.dormant}
       value={region.binding ?? 'recording'}
       onChange={(binding) => onChange({ binding })}

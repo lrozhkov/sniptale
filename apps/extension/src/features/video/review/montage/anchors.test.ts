@@ -330,3 +330,41 @@ it('keeps through-track time moving on both sides of a transition and freezes on
   expect(side.left.bindings[1]?.elapsed).toBe(previousInstant(6) - 4);
   expect(side.right.bindings).toHaveLength(1);
 });
+
+it.each([false, true])(
+  'keeps canvas time and ownership after a solo move with replacement %s',
+  (replacement) => {
+    const canvas = { ...original, position: 'canvas' as const };
+    const base = { ...initial, tracks: [{ ...track, clips: [{ ...clip, bindings: [canvas] }] }] };
+    const moved = edit(base, { ...move, clipId, time: 12, solo: true });
+    const sequence = replacement
+      ? edit(moved, { ...insert, source: { ...other, duration: 12 }, ripple: false, time: 0 })
+      : moved;
+    const view = createSequenceProjection(sequence, content);
+    expect(view.frameAt(5.5).canvasBindings).toMatchObject([
+      { clip: { id: clipId, start: 12 }, elapsed: 1.5, owner: label },
+    ]);
+    expect(view.frameAt(8).canvasBindings).toEqual([]);
+    expect(view.frameAt(17.5).canvasBindings).toEqual([]);
+  }
+);
+
+it('keeps a solo layer on its original row when its owner moves to another empty row', () => {
+  const base = {
+    ...initial,
+    tracks: [
+      { ...track, clips: [{ ...clip, bindings: [original] }] },
+      { ...track, id: 'camera', clips: [] },
+    ],
+  };
+  const sequence = edit(
+    base,
+    { ...move, clipId, time: 12, toTrackId: 'camera', solo: true },
+    { ...insert, source: { ...other, duration: 12 }, ripple: false, time: 0 }
+  );
+  const view = createSequenceProjection(sequence, content);
+  expect(view.frameAt(5.5).layers.find((x) => x.trackId === 'screen')?.bindings).toMatchObject([
+    { elapsed: 1.5, owner: label },
+  ]);
+  expect(view.frameAt(17.5).layers.flatMap((x) => x.bindings)).toEqual([]);
+});

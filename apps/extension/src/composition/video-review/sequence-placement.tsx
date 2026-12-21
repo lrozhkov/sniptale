@@ -15,6 +15,7 @@ import type {
 import { snapTimelineTime, SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { translate } from '../../platform/i18n';
 import { formatPreciseTime } from '../library-preview/time-format';
+import { SequenceControlsContext } from './use-sequence-controls';
 import { gestureTime } from './sequence-clip';
 import { InsertMonitorContext } from './sequence-insert-preview';
 
@@ -38,13 +39,13 @@ type Point =
 // A ripple insert inside a clip splits it. Prefer the existing seam when
 // the cut would otherwise leave at most one frame on either side.
 function insertTime(track: SequenceTrack | undefined, at: number, frame: number, exact = false) {
-  const time = gestureTime(track, at);
-  if (exact) return time;
-  const clip = track?.clips.find((item) => !item.cut && item.start < time && time < clipEnd(item));
+  if (exact) return at;
+  const time = gestureTime(track, at, 1 / frame);
+  const clip = track?.clips.find((item) => !item.cut && item.start < at && at < clipEnd(item));
   if (!clip) return time;
   const end = clipEnd(clip);
-  const edge = time - clip.start <= end - time ? clip.start : end;
-  return Math.abs(time - edge) <= frame + 0.5e-6 ? edge : time;
+  const edge = at - clip.start <= end - at ? clip.start : end;
+  return Math.abs(at - edge) <= frame + 0.5e-6 ? edge : time;
 }
 
 /** Keep the original trim while auditioning different destinations. */
@@ -62,7 +63,7 @@ export function useInsertPosition(
   const track = sequence.tracks.find((row) => row.id === trackId);
   const total = Math.max(cursor, sequenceDuration(sequence), monitor?.duration ?? 0);
   const { gaps, end } = freeRanges(track, total);
-  const fps = monitor?.frameRate;
+  const fps = useContext(SequenceControlsContext)?.focus.frameRate ?? monitor?.frameRate;
   const frame = fps && Number.isFinite(fps) && fps > 0 ? 1 / fps : 1 / 30;
   const gap = point.kind === 'gap' ? point.gap : null;
   const time =
@@ -147,7 +148,7 @@ export function useInsertPosition(
     if (disabled || !bounds.width) return;
     const raw = ((event.clientX - bounds.left) / bounds.width) * total;
     const snapped = snapTimelineTime(raw, edges, (SNAP_THRESHOLD_PX * total) / bounds.width);
-    place(event.altKey ? raw : snapped.time, event.altKey);
+    place(event.altKey ? raw : snapped.time, event.altKey || snapped.candidate !== null);
   }
   const label = translate('gallery.videoReview.insertWhere');
   const layer = monitor?.lane.current;
@@ -178,8 +179,8 @@ export function useInsertPosition(
               if (disabled) return;
               if (event.key === 'ArrowLeft') place(time - frame, true);
               else if (event.key === 'ArrowRight') place(time + frame, true);
-              else if (event.key === 'Home') place(0);
-              else if (event.key === 'End') place(total);
+              else if (event.key === 'Home') place(0, true);
+              else if (event.key === 'End') place(total, true);
               else if (event.key === 'Escape') onBack();
               else return;
               event.preventDefault();

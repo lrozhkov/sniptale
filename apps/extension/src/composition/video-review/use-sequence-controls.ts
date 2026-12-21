@@ -1,12 +1,24 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createClipMotion, type ClipLanding } from './sequence-motion';
+import { translate } from '../../platform/i18n';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ReviewSequencePaint } from './use-sequence';
 import type { WindowPreview } from './sequence-styles';
 import { sameReviewValue } from '../../features/video/review/history-value';
 import { clipEnd } from '../../features/video/review/montage/clock';
-import type { ReviewSequence, SequenceClip } from '../../features/video/review/montage/model';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
 import type { LoadedReview } from './use-session';
 import type { ReviewCommandPort } from './command-context';
 import { useSequenceSelection } from './use-sequence-selection';
+import type { ClipTimingCommand } from '../../features/video/review/montage/clip-timing';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import type { SequenceWaveform } from './sequence-waveform';
 
@@ -21,9 +33,7 @@ type Selection = {
   styleId?: string;
   group?: import('./use-sequence-selection').ClipGroup;
 };
-type Landing =
-  | { clip: SequenceClip; offset: number; offsetY?: number }
-  | { positionTimes: ReadonlyMap<string, number> };
+type Landing = { positionTimes: ReadonlyMap<string, number> };
 type ControlInputs = {
   soundRow?: ReactNode;
   selectedLane?: string | undefined;
@@ -68,10 +78,13 @@ export function useReviewSequenceControls(input: ControlInputs) {
     ((anchor: HTMLElement, trackId: string, camera?: boolean) => void) | null
   >(null);
   const [failed, setFailed] = useState(false);
-  const [offset, setOffset] = useState(0);
+  const [timingPending, setTimingPending] = useState(false);
+  const [timingFailed, setTimingFailed] = useState(false);
+  const motion = useMemo(createClipMotion, [resource?.session]);
+  useLayoutEffect(() => motion.receive(sequence), [motion, sequence]);
   const [landing, setLanding] = useState<(Landing & { basis: ReviewSequence }) | null>(null);
   const currentLanding = landing && landing.basis === sequence ? landing : undefined;
-  const clipLanding = currentLanding && 'clip' in currentLanding ? currentLanding : undefined;
+
   useEffect(() => {
     if (landing && 'positionTimes' in landing && landing.basis !== sequence)
       setLanding((current) => (current === landing ? null : current));
@@ -151,49 +164,110 @@ export function useReviewSequenceControls(input: ControlInputs) {
     const position = commands.capture()?.position.resultTime ?? input.time;
     if (position !== time && Math.abs(position - time) <= 0.5e-6) input.seek(time);
   }
-  function apply(command: SequenceCommand, after?: () => void, draft?: Landing | WindowPreview) {
-    if (input.blocked || !resource || !sequence) return;
+  function apply(
+    command: SequenceCommand | ClipTimingCommand,
+    after?: () => void,
+    draft?: Landing | WindowPreview | ClipLanding
+  ) {
+    if (input.blocked || timingPending || !resource || !sequence) return;
+    const fail = (error?: unknown) => {
+      if (error instanceof Error && error.message === 'sync-blocked')
+        focus.setMoveNotice({ message: translate('gallery.videoReview.syncBlocked') });
+      else if (command.kind === 'clip-timing') setTimingFailed(true);
+      else if (
+        command.kind === 'move' ||
+        command.kind === 'duplicate' ||
+        command.kind === 'speed'
+      ) {
+        const code = error instanceof Error ? error.message : undefined;
+        const message = translate(
+          code === 'occupied-clip'
+            ? 'gallery.videoReview.sequenceClipConflict'
+            : code === 'track-locked'
+              ? 'gallery.videoReview.trackEditBlocked'
+              : code === 'invalid-placement' && (command.kind === 'speed' || command.time >= 0)
+                ? 'gallery.videoReview.linkedBeforeStart'
+                : 'gallery.videoReview.sequenceFailed'
+        );
+        focus.setMoveNotice({ message });
+      } else setFailed(true);
+    };
     const context = commands.capture();
     if (!context || !sameReviewValue(context.document.sequence, sequence)) {
-      setFailed(true);
+      fail();
       return;
     }
-    commands.admit(context, () => {
-      setFailed(false);
-      // Keep the release geometry only on the document it was computed against.
-      const windowDraft = draft && 'placement' in draft ? draft : undefined;
-      if (windowDraft) paint?.(windowDraft);
-      const pending = draft && !('placement' in draft) ? { ...draft, basis: sequence } : undefined;
-      if (pending) setLanding(pending);
-      const settle = (accepted: boolean) => {
-        if (windowDraft) paint?.((value) => (value === windowDraft ? undefined : value));
-        // The commit can finish before the timeline receives the new document.
-        if (accepted && pending && 'positionTimes' in pending) return;
-        if (pending) setLanding((value) => (value === pending ? null : value));
-      };
-      const commit = () =>
-        resource.session.commitSequence(command, {
-          available: () => commands.isCurrent(context, 'temporal'),
-        });
-      // A mode switch can still own the local UI buffer on the first inspector click.
-      const result =
-        input.prepareTrackEdit &&
-        (command.kind === 'add-track' ||
-          command.kind === 'rename-track' ||
-          command.kind === 'delete-track')
-          ? input.prepareTrackEdit().then(commit)
-          : commit();
-      void result.then(
-        () => {
-          settle(true);
-          after?.();
-        },
-        () => {
-          settle(false);
-          setFailed(true);
-        }
-      );
-    });
+    const rollback = draft && 'frames' in draft ? motion.land(sequence, draft) : undefined;
+    commands.admit(
+      context,
+      () => {
+        focus.setMoveNotice(null);
+        setTimingFailed(false);
+        if (command.kind === 'clip-timing') setTimingPending(true);
+        setFailed(false);
+        // Keep the release geometry only on the document it was computed against.
+        const windowDraft = draft && 'placement' in draft ? draft : undefined;
+        if (windowDraft) paint?.(windowDraft);
+        const pending =
+          draft && 'positionTimes' in draft ? { ...draft, basis: sequence } : undefined;
+        if (pending) setLanding(pending);
+        const settle = (accepted: boolean) => {
+          if (
+            rollback &&
+            (!accepted ||
+              sameReviewValue(resource.session.getSnapshot().document.sequence, sequence))
+          )
+            rollback();
+          if (command.kind === 'clip-timing') setTimingPending(false);
+          if (windowDraft) paint?.((value) => (value === windowDraft ? undefined : value));
+          // The commit can finish before the timeline receives the new document.
+          if (accepted && pending && 'positionTimes' in pending) return;
+          if (pending) setLanding((value) => (value === pending ? null : value));
+        };
+        const commit = () =>
+          resource.session.commitSequence(
+            (command.kind === 'remove' ||
+              command.kind === 'move' ||
+              command.kind === 'duplicate') &&
+              command.ripple &&
+              focus.sync.length
+              ? { ...command, sync: focus.sync }
+              : command,
+            {
+              available: () =>
+                commands.isCurrent(
+                  context,
+                  'temporal',
+                  (current) =>
+                    command.kind !== 'clip-timing' ||
+                    sameReviewValue(
+                      context.document.advancedContent,
+                      current.document.advancedContent
+                    )
+                ),
+            }
+          );
+        // A mode switch can still own the local UI buffer on the first inspector click.
+        const result =
+          input.prepareTrackEdit &&
+          (command.kind === 'add-track' ||
+            command.kind === 'rename-track' ||
+            command.kind === 'delete-track')
+            ? input.prepareTrackEdit().then(commit)
+            : commit();
+        void result.then(
+          () => {
+            settle(true);
+            after?.();
+          },
+          (error: unknown) => {
+            settle(false);
+            fail(error);
+          }
+        );
+      },
+      rollback
+    );
   }
   return {
     ...input,
@@ -205,14 +279,14 @@ export function useReviewSequenceControls(input: ControlInputs) {
     accepted,
     apply,
     failed,
+    timingPending,
+    timingFailed,
     openInsert,
     focus,
     clear: focus.clear,
-    landing: clipLanding,
+    motion,
     positionLane: focus.positionLane,
     positionLanding:
       currentLanding && 'positionTimes' in currentLanding ? currentLanding : undefined,
-    offset: clipLanding?.offset ?? offset,
-    setOffset,
   };
 }

@@ -32,7 +32,11 @@ export interface ReviewCommandContext {
 
 export interface ReviewCommandPort {
   capture(): ReviewCommandContext | null;
-  admit(context: ReviewCommandContext, action: (context: ReviewCommandContext) => void): void;
+  admit(
+    context: ReviewCommandContext,
+    action: (context: ReviewCommandContext) => void,
+    refused?: () => void
+  ): void;
   isCurrent(
     context: ReviewCommandContext,
     basis: 'source' | 'temporal',
@@ -44,7 +48,7 @@ export interface ReviewCommandPort {
 export function createReviewCommandPort(dependencies: {
   read(): Omit<ReviewCommandContext, 'position'> | null;
   readPosition(): ReviewTransportPosition;
-  beforeAction(action: () => void): void;
+  beforeAction(action: () => void, refused?: () => void): void;
   pauseAt(position: ReviewTransportPosition): boolean;
 }): ReviewCommandPort {
   const current = (
@@ -75,10 +79,11 @@ export function createReviewCommandPort(dependencies: {
         playbackRange: state.playbackRange ? structuredClone(state.playbackRange) : null,
       };
     },
-    admit(context, action) {
+    admit(context, action, refused) {
       dependencies.beforeAction(() => {
         if (current(context, 'temporal') && dependencies.pauseAt(context.position)) action(context);
-      });
+        else refused?.();
+      }, refused);
     },
     isCurrent: current,
   };

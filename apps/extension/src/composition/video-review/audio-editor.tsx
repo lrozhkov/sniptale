@@ -40,6 +40,30 @@ import {
 } from './controls';
 import type { useReviewAudio } from './use-review-audio';
 
+function AudioTimingField({
+  lane,
+  id,
+  busy,
+  binding,
+  onChange,
+}: {
+  lane: 'music' | 'voiceover' | undefined;
+  id: string;
+  busy: boolean;
+  binding: 'timeline' | 'recording';
+  onChange: (value: 'timeline' | 'recording') => void;
+}) {
+  return (
+    <InspectorTimingBindingField
+      kind={lane}
+      itemId={id}
+      disabled={busy}
+      value={binding}
+      onChange={onChange}
+    />
+  );
+}
+
 /** Editor for the selected audio clip: level, fades, and the delete action. */
 export function ReviewAudioClipEditor(props: {
   clip: QuickEditAudioClip;
@@ -70,9 +94,11 @@ export function ReviewAudioClipEditor(props: {
       content: (
         <>
           <ReviewInspectorColumns>
-            <InspectorTimingBindingField
-              disabled={props.busy}
-              value={props.clip.binding ?? 'recording'}
+            <AudioTimingField
+              lane={props.lane}
+              id={props.clip.id}
+              busy={props.busy}
+              binding={props.clip.binding ?? 'recording'}
               onChange={(binding) => props.onPatch({ binding })}
             />
             {props.lane === 'music' && (

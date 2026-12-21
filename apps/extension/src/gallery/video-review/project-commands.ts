@@ -34,7 +34,7 @@ import type {
 } from '../../workflows/video-review/session-types';
 import type { LoadedReview } from '../../composition/video-review/use-session';
 import { sequenceDuration } from '../../features/video/review/montage/clock';
-import { isReviewSpeedRate } from '../../features/video/review/speed';
+import { isSequenceRate } from '../../features/video/review/speed';
 import {
   isSequenceAppearance,
   isSequenceStyle,
@@ -46,6 +46,7 @@ import {
 } from '../../features/video/review/montage/parser';
 import { audioClipFields } from '../../features/video/review/advanced/types';
 import { parseReviewTransitionSettings } from '../../features/video/review/transition-edit';
+import type { ClipTimingCommand } from '../../features/video/review/montage/clip-timing';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import type {
   ReviewLibraryInsert,
@@ -78,8 +79,34 @@ const id = z.string().min(1).max(512);
 const instant = z.number().nonnegative();
 const range = z.strictObject({ start: instant, end: z.number().positive() });
 const selection = { trackId: id, clipId: id };
-const clipSelection = { ...selection, group: z.array(id).min(2).exactOptional() };
+const sync = z.array(id).exactOptional();
+const clipSelection = { ...selection, sync, group: z.array(id).min(2).exactOptional() };
 const sequenceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('clip-timing'),
+    destination: id.exactOptional(),
+    clips: z.array(id).min(1),
+    follow: z.boolean(),
+    items: z
+      .array(
+        z.strictObject({
+          kind: z.enum([
+            'shape',
+            'effect',
+            'label',
+            'focus',
+            'cursor',
+            'press',
+            'music',
+            'voiceover',
+            'sound',
+            'caption',
+          ]),
+          itemId: id,
+        })
+      )
+      .min(1),
+  }),
   z.strictObject({
     kind: z.literal('replace-source'),
     sourceId: id,
@@ -116,6 +143,8 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('split'), ...selection, time: instant }),
   z.strictObject({
     kind: z.literal('insert'),
+    sync,
+    overwrite: z.literal(true).exactOptional(),
     still: z.literal(true).exactOptional(),
     insertRange: range.exactOptional(),
     trackId: id,
@@ -129,6 +158,7 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('trim'),
+    partnerId: id.exactOptional(),
     ...selection,
     edge: z.enum(['start', 'end']),
     sourceTime: instant,
@@ -136,11 +166,13 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('remove'), ...clipSelection, ripple: z.boolean() }),
   z.strictObject({
     kind: z.enum(['move', 'duplicate']),
+    solo: z.literal(true).exactOptional(),
     ...clipSelection,
     toTrackId: id,
     time: instant,
     ripple: z.boolean(),
     closeGap: z.boolean().optional(),
+    overwrite: z.literal(true).exactOptional(),
   }),
   z.strictObject({ kind: z.literal('lock'), trackId: id, locked: z.boolean() }),
   z.strictObject({ kind: z.literal('visibility'), trackId: id, visible: z.boolean() }),
@@ -208,6 +240,8 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('cut'),
+    sync,
+    discard: z.boolean().exactOptional(),
     trackId: id,
     range,
     mode: z.enum(['ripple', 'background']),
@@ -217,9 +251,11 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('restore'), trackId: id, cutId: id }),
   z.strictObject({
     kind: z.literal('speed'),
+    anchorEnd: z.literal(true).exactOptional(),
+    spacing: z.enum(['free', 'shift', 'overwrite']).exactOptional(),
     trackIds: z.array(id).nonempty(),
     range,
-    rate: z.number().refine((value) => value === 1 || isReviewSpeedRate(value)),
+    rate: z.number().refine(isSequenceRate),
     audio: z.enum(['speed', 'mute']).optional(),
   }),
   z.strictObject({
@@ -250,6 +286,7 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 type ApprovedSequenceCommand =
+  | ClipTimingCommand
   | Extract<
       SequenceCommand,
       { kind: Exclude<z.infer<typeof sequenceSchema>['kind'], 'insert' | 'replace-source'> }

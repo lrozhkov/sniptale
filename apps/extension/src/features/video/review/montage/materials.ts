@@ -55,7 +55,7 @@ function projectedSpans(
 
 // A background cut removes pixels but leaves project time intact. Only switch
 // clocks when every surviving phase already agrees with the authored interval.
-function matchesProjectClock(spans: Spans, item: ReviewVisualPlacement) {
+export function matchesProjectClock(spans: Spans, item: ReviewVisualPlacement) {
   let edge = item.start;
   for (const span of spans) {
     if (
@@ -101,7 +101,7 @@ export function preserveGapVisuals(
   sequence: ReviewSequence,
   content: QuickEditAdvancedContent,
   trackId: string,
-  range: SequenceRange
+  ranges: readonly SequenceRange[]
 ): ReviewSequence {
   const track = sequence.tracks.find((entry) => entry.id === trackId);
   if (!track?.clips.some((clip) => clip.bindings?.length)) return sequence;
@@ -119,7 +119,8 @@ export function preserveGapVisuals(
         continue;
       const key = bindingKey(link.kind, link.itemId);
       const item = find(link);
-      if (!item || item.start >= range.end || item.end <= range.start || shared.has(key)) continue;
+      if (!item || item.binding === 'recording' || shared.has(key)) continue;
+      if (!ranges.some((range) => item.start < range.end && item.end > range.start)) continue;
       const spans = clocks.get(key);
       if (!spans?.length || !matchesProjectClock(spans, item)) continue;
       const { id, kind, itemId } = link;
@@ -153,7 +154,7 @@ export function preserveGapVisuals(
 
 type Mutation = (content: QuickEditAdvancedContent) => QuickEditAdvancedContent;
 
-function mapVisuals(
+export function mapVisuals(
   content: QuickEditAdvancedContent,
   change: <T extends VisualItem>(kind: VisualKind, list: T[]) => T[]
 ) {

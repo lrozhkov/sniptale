@@ -1,5 +1,27 @@
 // @vitest-environment jsdom
-import { act, useSyncExternalStore } from 'react';
+import { runWithPersistentDataErasureBarrier } from '../persistence/infrastructure/mutation-barrier';
+import { type ComponentProps, type ReactNode } from 'react';
+import { InspectorTimingBindingField } from './inspector-timing-binding-field';
+import { conflictInfo } from './sequence-conflict';
+import { clipCommands } from './sequence-clip';
+import { ClipOwnerField } from './clip-owner-field';
+import { LinkedScope } from './sequence-operation';
+import {
+  SequenceDragPreview,
+  SpeedImpact,
+  LinkedConflictHint,
+  clipPreviewEvents,
+} from './sequence-drag-preview';
+import { RippleSyncButton, syncMessage } from './sequence-sync';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import { divideClip, planClipPlacement } from '../../features/video/review/montage/clips';
+import { speedLayout } from '../../features/video/review/montage/speed-layout';
+import { resolveGroup } from './use-sequence-selection';
+import { planClipGroup } from '../../features/video/review/montage/clip-group';
+import { readPlacement, savePlacement } from './placement-preferences';
+import { act, Profiler, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -86,6 +108,7 @@ async function mount(still = false) {
     duration: sequenceDuration(current()),
     document: session.getSnapshot().document,
   }));
+  const inspector = vi.fn();
   const interval = vi.fn();
   const boundary = vi.fn();
   let controls: Controls;
@@ -132,7 +155,9 @@ async function mount(still = false) {
               </ReviewTimelineResizeGuide>
             </div>
           </ReviewTimelineMagnets>
-          <ReviewSequenceClipInspector />
+          <Profiler id="inspector" onRender={inspector}>
+            <ReviewSequenceClipInspector />
+          </Profiler>
         </ReviewSelectionActionsSurface>
       </SequenceControlsContext.Provider>
     );
@@ -151,6 +176,8 @@ async function mount(still = false) {
   };
   return {
     host,
+    inspector,
+    commands,
     session,
     clips,
     history,
@@ -198,7 +225,7 @@ it('keeps a refused trim reversible and records a single retry', async () => {
         .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' }));
     });
     expect(test.host.querySelector('[role=alert]')).toBeNull();
-    expect(test.clips()[0]?.sourceEnd).toBe(11.99);
+    expect(test.clips()[0]?.sourceEnd).toBe(12 - 1 / 30);
     expect(test.history()).toHaveLength(1);
     await act(async () => {
       await test.session.history('undo');
@@ -401,6 +428,8 @@ it.each(['remove', 'move', 'shift'] as const)(
           });
           Object.defineProperty(event, 'pointerId', { value: 1 });
           node.dispatchEvent(event);
+          if (type === 'pointermove')
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         });
       await point('pointerdown', kind === 'shift' ? 13.5 : 10.5);
       clock.mockReturnValue(200);
@@ -530,7 +559,7 @@ it.each(['start', 'end'] as const)(
         );
       });
       const stretched = test.clips()[0]!;
-      expect(stretched.rate).toBeCloseTo(12 / 11.99, 8);
+      expect(stretched.rate).toBeCloseTo(12 / (12 - 1 / 30), 8);
       expect(stretched.sourceStart).toBe(original.sourceStart);
       expect(stretched.sourceEnd).toBe(original.sourceEnd);
     } finally {
@@ -738,7 +767,9 @@ it('separates timing, source bounds and sound in one tab row without nested disc
     expect(panel.querySelectorAll('[role=tab]')).toHaveLength(3);
     expect(panel.querySelector('[data-section=timing]')).not.toBeNull();
     expect(panel.querySelector('details[open]')).toBeNull();
-    expect(panel.querySelectorAll('details')).toHaveLength(0);
+    expect(panel.querySelectorAll('details')).toHaveLength(1);
+    expect(panel.querySelector('details[data-level=group] > summary')).not.toBeNull();
+    expect(panel.querySelector('details details')).toBeNull();
     expect(panel.querySelector('[data-ui="gallery.videoReview.sequenceClipSound"]')).toBeNull();
     await act(async () => panel.querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!.click());
     expect(panel.querySelector('[data-section=source]')).not.toBeNull();
@@ -756,6 +787,16 @@ it('separates timing, source bounds and sound in one tab row without nested disc
 it('follows the interval, base position and restored cuts without keeping stale clip actions', () => {
   const seq = sequenceFixture();
   const layer: Controls['focus'] = {
+    moveNotice: null,
+    setMoveNotice: vi.fn(),
+    sync: [],
+    toggleSync: vi.fn(),
+    placementRows: { current: new Map() },
+    placement: 'free',
+    setPlacement: vi.fn(),
+    speedSpacing: 'free',
+    setSpeedSpacing: vi.fn(),
+    frameRate: 30,
     trackId: 'screen',
     clipId: undefined,
     leftId: undefined,
@@ -813,5 +854,555 @@ it('offers a duration control for a still without speed or sound tabs', async ()
     expect(view.clips()[0]?.holds[0]?.duration).toBe(8);
   } finally {
     await view.dispose();
+  }
+});
+
+it('keeps the last sample before admission, isolates the inspector and allows retry after refusal', async () => {
+  const test = await mount();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    const lane = test.host.querySelector<HTMLElement>('[data-lane]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
+    const node = test.button('[data-review-video-clip]');
+    node.setPointerCapture = vi.fn();
+    const left = () => node.parentElement!.style.left;
+    const point = (type: string, clientX: number) =>
+      act(async () => {
+        const event = new MouseEvent(type, { bubbles: true, clientX, button: 0 });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        node.dispatchEvent(event);
+      });
+    let refuse: (() => void) | undefined;
+    vi.spyOn(test.commands, 'admit').mockImplementationOnce((_ctx, _action, denied) => {
+      refuse = denied;
+    });
+    for (const start of [0, 500]) {
+      clock.mockReturnValue(start);
+      await point('pointerdown', 100);
+      test.inspector.mockClear();
+      clock.mockReturnValue(start + 200);
+      await point('pointermove', 300);
+      await point('pointermove', 350);
+      expect(test.inspector).not.toHaveBeenCalled();
+      await point('pointerup', 400);
+      if (!start) {
+        expect(left()).toBe('25%');
+        expect(test.history()).toHaveLength(0);
+        expect(refuse).toBeDefined();
+        await act(async () => refuse!());
+        expect(left()).toBe('0%');
+      }
+    }
+    expect(test.history()).toHaveLength(1);
+    expect(test.clips()[0]!.start).toBe(3);
+    expect(left()).toBe('20%');
+  } finally {
+    clock.mockRestore();
+    await test.dispose();
+  }
+});
+
+it('retains the last accepted placement independently of speed spacing', async () => {
+  try {
+    await Promise.all([
+      savePlacement('clipPlacement', 'shift'),
+      savePlacement('speedSpacing', 'overwrite'),
+    ]);
+    expect(readPlacement('clipPlacement')).toBe('shift');
+    expect(readPlacement('speedSpacing')).toBe('overwrite');
+    await savePlacement('clipPlacement', 'free');
+    expect(readPlacement('clipPlacement')).toBe('free');
+    expect(readPlacement('speedSpacing')).toBe('overwrite');
+  } finally {
+    window.localStorage.clear();
+  }
+});
+
+async function linkedTimeline() {
+  const test = await mount();
+  const controls = test.controls();
+  const sequence = sequenceFixture();
+  const track = divideClip(sequence.tracks[0]!, 'a1', 6, () => 'a2');
+  const [clip, other] = track.clips;
+  const content = createQuickEditAdvancedState();
+  const take = {
+    id: 'voice',
+    binding: 'timeline' as const,
+    assetId: 'audio',
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 3,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  content.audio.voiceover = [take];
+  content.audio.music = [
+    { ...take, id: 'song' },
+    { ...take, id: 'bed', timelineStart: 8 },
+  ];
+  content.text = {
+    version: 1,
+    fragments: [
+      {
+        id: 'speech',
+        start: 2,
+        end: 5,
+        timeDomain: 'result',
+        alignment: 'word',
+        revision: 0,
+        timingRevision: 0,
+        showInVideo: true,
+        text: 'Hi',
+        originalText: 'Hi',
+      },
+    ],
+  };
+  const shape = createReviewRectangle(1, 3, 0);
+  content.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [shape],
+    textClips: [
+      createReviewAnnotationTextClip('title', 'Title', 2, 5, 1),
+      { ...createReviewAnnotationTextClip('canvas', 'Canvas', 4, 7, 2), graphicTrack: null },
+    ],
+  };
+  content.zoom = {
+    ...content.zoom,
+    regions: [createQuickEditZoomRegion({ id: 'zoom', at: 2, duration: 3 })],
+  };
+  content.interactionTimeline = {
+    presses: [
+      { id: 'click', family: 'mouse', label: 'Click', button: 0, x: 0.5, y: 0.5, start: 3, end: 4 },
+    ],
+    overrides: [],
+  };
+  clip!.bindings = (
+    [
+      { kind: 'label', itemId: 'title' },
+      { kind: 'shape', itemId: shape.id },
+      { kind: 'focus', itemId: 'zoom' },
+      { kind: 'press', itemId: 'click' },
+    ] as const
+  ).map((item) => ({ ...item, id: 'link-' + item.itemId, time: 'material', position: 'layer' }));
+  clip!.followers = [
+    { kind: 'caption', itemId: 'speech', at: 2 },
+    { kind: 'voiceover', itemId: 'voice', at: 2 },
+  ];
+  track.styles = [
+    { id: 'style', start: 1, end: 10, appearance: { background: { enabled: false } } },
+  ];
+  const second = {
+    ...sequence.tracks[0]!,
+    id: 'second',
+    clips: [{ ...sequence.tracks[0]!.clips[0]!, id: 'other', occurrenceId: 'extra' }],
+  };
+  const scene = { ...sequence, tracks: [track, second] };
+  const snapshot = test.session.getSnapshot();
+  const spy = vi.spyOn(test.session, 'getSnapshot').mockReturnValue({
+    ...snapshot,
+    document: {
+      ...snapshot.document,
+      sequence: scene,
+      advancedContent: reviewAdvancedContentBaseline(content),
+    },
+  });
+  const apply = vi.fn(),
+    toggleSync = vi.fn();
+  const local = {
+    ...controls,
+    apply,
+    sequence: scene,
+    track,
+    clip: clip!,
+    focus: { ...controls.focus, sync: ['voiceover', 'music', 'text', 'video:second'], toggleSync },
+  };
+  const plane = document.createElement('div');
+  document.body.append(plane);
+  for (const owner of ['screen', 'second', ''])
+    for (const lane of owner
+      ? ['source', 'originalAudio', 'style', 'zoom', 'annotationEffects', 'mouse']
+      : ['text', 'music', 'voiceover']) {
+      const row = document.createElement('div');
+      row.dataset['reviewOwner'] = owner;
+      row.dataset['reviewTrack'] = lane;
+      const node = document.createElement('div');
+      node.dataset['reviewTrackContent'] = '';
+      row.append(node);
+      plane.append(row);
+      const part = document.createElement('span');
+      node.append(part);
+      if (lane === 'music') part.dataset['audioId'] = 'song';
+      if (lane === 'text') part.dataset['textId'] = 'speech';
+      if (lane === 'mouse') {
+        part.dataset['eventClip'] = 'a1';
+        part.dataset['reviewSnapStart'] = '1';
+        part.dataset['reviewSnapEnd'] = '2';
+      }
+      if (lane === 'annotationEffects') {
+        part.dataset['annotationEffectId'] = 'title';
+        part.dataset['reviewHint'] = 'Title';
+        part.dataset['reviewRemovalKey'] = 'label:title';
+      }
+      vi.spyOn(part, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 120, 18));
+    }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (child: ReactNode, c: Controls = local) =>
+    act(async () =>
+      root.render(
+        <SequenceControlsContext.Provider value={c}>{child}</SequenceControlsContext.Provider>
+      )
+    );
+  return {
+    controls: local,
+    apply,
+    toggleSync,
+    track,
+    clip: clip!,
+    other: other!,
+    scene,
+    plane,
+    host,
+    render,
+    async dispose() {
+      spy.mockRestore();
+      await act(async () => root.unmount());
+      host.remove();
+      plane.remove();
+      await test.dispose();
+    },
+  };
+}
+it('projects the precise affected pieces for linked, trim, overwrite, conflict and synchronized shifts', async () => {
+  const v = await linkedTimeline();
+  const { controls, track, plane, clip, scene } = v;
+  const marks = (state: string) => [
+    ...plane.querySelectorAll<HTMLElement>('[data-review-drag-mark="' + state + '"]'),
+  ];
+  const draw = (options: Partial<ComponentProps<typeof SequenceDragPreview>>) =>
+    v.render(
+      <SequenceDragPreview
+        controls={controls}
+        plane={plane}
+        track={track}
+        destination={track}
+        clip={clip}
+        group={undefined}
+        copying={false}
+        delta={2}
+        conflict={false}
+        plan={undefined}
+        groupPlan={undefined}
+        {...options}
+      />
+    );
+  try {
+    await draw({ intent: 'linked' });
+    expect(marks('linked').length).toBeGreaterThan(3);
+    await draw({});
+    expect(marks('landing').some((n) => n.textContent === 'Title')).toBe(true);
+    await draw({ solo: true });
+    expect(marks('detached').length).toBeGreaterThan(1);
+    for (const intent of ['remove', 'ripple'] as const) {
+      await draw({ intent, interval: [{ start: 1, end: 3 }] });
+      expect(marks('removed').length).toBeGreaterThan(0);
+      expect(marks('detached').length).toBeGreaterThan(0);
+    }
+    await draw({ intent: 'ripple', interval: [{ start: 0, end: 1 }] });
+    expect(marks('landing').length).toBeGreaterThan(0);
+    for (const mode of ['shift', 'overwrite'] as const) {
+      const plan = planClipPlacement(track, 1, 3, mode);
+      await draw({ intent: 'insert', plan });
+      expect(marks(mode === 'shift' ? 'landing' : 'removed').length).toBeGreaterThan(1);
+      const speed = speedLayout(track, new Set([clip.id]), 0.75, false, mode);
+      await draw({ speed, showClip: true });
+      expect(marks('landing').length).toBeGreaterThan(0);
+      await v.render(<SpeedImpact layout={speed} />);
+      expect(v.host.textContent).toBeTruthy();
+    }
+    const group = resolveGroup(scene, { ids: ['a1', 'a2'], anchor: 'a1' })!;
+    const groupPlan = planClipGroup(
+      scene,
+      {
+        kind: 'duplicate',
+        trackId: track.id,
+        toTrackId: track.id,
+        clipId: clip.id,
+        ripple: true,
+        time: 2,
+      },
+      group.ids
+    );
+    await draw({ intent: 'duplicate', group, groupPlan, copying: true });
+    expect(marks('landing').length).toBeGreaterThan(1);
+    const blockedLinks = (['text', 'music', 'voiceover'] as const).map((lane) => ({
+      trackId: 'screen',
+      lane,
+      itemId: 'speech',
+      start: 2,
+      end: 5,
+      delta: -3,
+    }));
+    await draw({ conflict: true, blockedLinks, group, offerDelta: 2 });
+    expect(marks('boundary')).toHaveLength(3);
+    expect(marks('outside')).toHaveLength(3);
+    plane.querySelector('[data-review-track=text]')?.remove();
+    await draw({ intent: 'linked', conflict: true, blockedLinks });
+    expect(plane.querySelector('[data-review-hidden-issue=conflict]')).not.toBeNull();
+    for (const reason of ['locked', 'start'] as const) {
+      await v.render(<LinkedConflictHint items={blockedLinks} reason={reason} />);
+      expect(v.host.textContent).toBeTruthy();
+    }
+  } finally {
+    await v.dispose();
+  }
+});
+it('shows linked owners, dispatches individual and group changes and exposes synchronized rows', async () => {
+  const v = await linkedTimeline();
+  const { controls, track, clip, host, render } = v;
+  try {
+    await render(
+      <>
+        <LinkedScope clips={track.clips} />
+        <ClipOwnerField itemId="speech" kind="caption" />
+        <RippleSyncButton lane="text" />
+      </>
+    );
+    const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('li button[aria-pressed]')];
+    expect(buttons().length).toBeGreaterThan(4);
+    const row = buttons().find((x) => x.textContent?.includes('Hi'))!;
+    expect(row.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => row.click());
+    expect(v.apply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'clip-timing',
+        follow: false,
+        items: [{ kind: 'caption', itemId: 'speech' }],
+      })
+    );
+    const all = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="' + translate('gallery.videoReview.timingLinkAll') + '"]'
+    )!;
+    await act(async () => all.click());
+    expect(v.apply).toHaveBeenLastCalledWith(expect.objectContaining({ follow: true }));
+    await act(async () =>
+      host.querySelectorAll('button')[host.querySelectorAll('button').length - 1]!.click()
+    );
+    expect(v.toggleSync).toHaveBeenCalledWith('text');
+    for (const lane of ['text', 'voiceover', 'music', 'screen'])
+      expect(syncMessage(controls, lane)).toBeTruthy();
+    await render(
+      <>
+        <LinkedScope clips={[clip]} />
+        <ClipOwnerField kind="music" itemId="song" />
+      </>,
+      { ...controls, timingFailed: true }
+    );
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    await render(<LinkedScope clips={track.clips} range={{ start: 0, end: 4 }} />);
+    expect(host.querySelector('summary')).not.toBeNull();
+    await render(
+      <LinkedScope clips={track.clips} ripple={{ trackId: track.id, from: 1 }} compact />
+    );
+    expect(host.textContent).toBeTruthy();
+  } finally {
+    await v.dispose();
+  }
+});
+it('switches from selection preview to menu preview and removes it when leaving the command', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-review-video-clip]');
+    const controls = test.controls(),
+      track = controls.sequence.tracks[0]!,
+      clip = track.clips[0]!;
+    const trigger = test.button('[data-review-video-clip]');
+    const row = document.createElement('div');
+    row.dataset['reviewTrack'] = 'source';
+    row.dataset['reviewOwner'] = 'screen';
+    const content = document.createElement('div');
+    content.dataset['reviewTrackContent'] = '';
+    row.append(content);
+    test.host.querySelector('[data-lane]')!.append(row);
+    for (const action of ['duplicate', 'remove', 'ripple'] as const) {
+      const events = clipPreviewEvents(controls, track, clip, action);
+      await act(async () => events.onFocus({ currentTarget: trigger }));
+      expect(
+        test.host.querySelector('[data-review-drag-projection="' + action + '"]')
+      ).not.toBeNull();
+      await act(async () => {
+        trigger.dispatchEvent(new Event('pointerleave'));
+      });
+      expect(test.host.querySelector('[data-review-drag-projection="' + action + '"]')).toBeNull();
+    }
+  } finally {
+    await test.dispose();
+  }
+});
+it('offers only viable resolutions for a group and reports blocked arrow moves', async () => {
+  const v = await linkedTimeline();
+  try {
+    const { track, clip, scene, controls, host, render } = v;
+    const selection = resolveGroup(scene, { ids: ['a1', 'a2'], anchor: 'a1' })!;
+    const group = { selection, trackId: track.id, toTrackId: track.id, clipId: clip.id, time: 2 };
+    const occupied = planClipPlacement(track, 4, 4, 'free', clip.id);
+    expect(conflictInfo(controls, occupied, { group }).overwrite).toBe(true);
+    expect(conflictInfo(controls, occupied, { group, copy: true }).overwrite).toBe(false);
+    expect(conflictInfo(controls, occupied, { trim: true }).shift).toBeUndefined();
+    expect(conflictInfo(controls, planClipPlacement(track, 16, 2, 'free')).detail).toBeTruthy();
+    const notify = vi.fn();
+    clipCommands({
+      track,
+      clip,
+      controls: { ...controls, focus: { ...controls.focus, setMoveNotice: notify } },
+    }).move(4);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(v.apply).not.toHaveBeenCalled();
+    const change = vi.fn();
+    await render(<InspectorTimingBindingField onChange={change} />);
+    await act(async () => host.querySelectorAll('button')[0]!.click());
+    expect(change).toHaveBeenCalledWith('timeline');
+    await render(<InspectorTimingBindingField kind="caption" itemId="speech" onChange={change} />);
+    const choose = async (index: number) => {
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>('button[aria-haspopup]')!.click()
+      );
+      const options = [...document.querySelectorAll<HTMLButtonElement>('[role=option]')];
+      await act(async () => options[index]!.click());
+    };
+    await choose(0);
+    expect(v.apply).toHaveBeenCalledWith(expect.objectContaining({ follow: false }));
+    await choose(2);
+    expect(v.apply).toHaveBeenCalledWith(
+      expect.objectContaining({ follow: true, destination: 'a2' })
+    );
+    track.locked = true;
+    expect(conflictInfo(controls, occupied).detail).toBe(
+      translate('gallery.videoReview.trackEditBlocked')
+    );
+  } finally {
+    await v.dispose();
+  }
+});
+
+it.each(['move', 'roll', 'stretch', 'group'] as const)(
+  'updates %s from modifiers without losing the last pointer sample',
+  async (kind) => {
+    const test = await mount();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      for (const time of [8, 4])
+        await act(async () => {
+          await test.session.commitSequence({
+            kind: 'split',
+            trackId: 'screen',
+            clipId: 'a1',
+            time,
+          });
+        });
+      const lane = test.host.querySelector<HTMLElement>('[data-lane]')!;
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
+      const group = kind === 'group';
+      if (group) {
+        const ids = test
+          .clips()
+          .slice(0, 2)
+          .map((c) => c.id);
+        await act(async () =>
+          test.controls().focus.select('screen', 'a1', undefined, undefined, { ids, anchor: 'a1' })
+        );
+      }
+      const resize = kind === 'roll' || kind === 'stretch';
+      const node = test.button(resize ? '[data-edge=end]' : '[data-review-video-clip]');
+      node.setPointerCapture = vi.fn();
+      const point = (type: string, clientX: number) =>
+        act(async () => {
+          const event = new MouseEvent(type, {
+            bubbles: true,
+            clientX,
+            button: 0,
+            shiftKey: kind === 'stretch',
+            ctrlKey: kind === 'roll',
+          });
+          Object.defineProperty(event, 'pointerId', { value: 1 });
+          node.dispatchEvent(event);
+          if (type === 'pointermove')
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        });
+      const key = (value: string, code = '', ctrlKey = false) =>
+        act(async () => {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: value,
+              code,
+              bubbles: true,
+              ctrlKey,
+              shiftKey: kind === 'stretch',
+            })
+          );
+        });
+      await point('pointerdown', resize ? 400 : 100);
+      clock.mockReturnValue(250);
+      await point('pointermove', resize ? 350 : 250);
+      await point('pointermove', resize ? 300 : 300);
+      const left = () => test.button('[data-review-video-clip]').parentElement!;
+      if (kind === 'roll') {
+        await key('Control');
+        await key('Control', '', true);
+        expect(left().style.width).toBe('25%');
+        await point('pointerup', 300);
+        expect(test.clips()[1]?.start).toBe(3);
+      } else if (kind === 'stretch') {
+        for (const value of ['2', '3', '1']) await key(value, 'Digit' + value);
+        await point('pointerup', 300);
+        expect(test.clips()[0]?.rate).toBeCloseTo(4 / 3);
+      } else {
+        expect(left().dataset['reviewDropConflict']).toBe('true');
+        await key('Control', '', true);
+        await key('Control');
+        await key('2');
+        expect(left().dataset['reviewDropConflict']).toBeUndefined();
+        await key('3');
+        await key('1');
+        await key('d', 'KeyD');
+        await key('3');
+        await key('d', 'KeyD');
+        if (group) {
+          expect(test.host.querySelectorAll('[data-review-moving]')).toHaveLength(2);
+          await point('pointermove', 1300);
+          await point('pointerup', 1300);
+          expect(test.clips().map((c) => c.start)).toEqual([8, 12, 16]);
+        } else {
+          await key('Enter');
+          expect(test.clips().find((c) => c.id === 'a1')?.start).toBe(12);
+        }
+      }
+    } finally {
+      clock.mockRestore();
+      window.localStorage.clear();
+      await test.dispose();
+    }
+  }
+);
+
+it('rejects placement writes during erasure without replaying them after the barrier', async () => {
+  try {
+    await savePlacement('clipPlacement', 'shift');
+    await runWithPersistentDataErasureBarrier(async () => {
+      window.localStorage.clear();
+      await savePlacement('clipPlacement', 'overwrite');
+      expect(readPlacement('clipPlacement')).toBe('free');
+    });
+    await savePlacement('speedSpacing', 'shift');
+    expect(readPlacement('clipPlacement')).toBe('free');
+    expect(readPlacement('speedSpacing')).toBe('shift');
+    await savePlacement('clipPlacement', 'overwrite');
+    expect(readPlacement('clipPlacement')).toBe('overwrite');
+  } finally {
+    window.localStorage.clear();
   }
 });

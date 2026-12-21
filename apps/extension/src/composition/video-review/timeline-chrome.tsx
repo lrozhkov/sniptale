@@ -591,6 +591,7 @@ export function ReviewToolbar(props: {
                 }
               : actions && sequence
                 ? {
+                    preview: actions.preview,
                     clipActions: !actions.group && !clip?.cut && (
                       <>
                         <ReviewSequenceSplitButton controls={sequence} />
@@ -606,7 +607,13 @@ export function ReviewToolbar(props: {
                     ripple: !clip?.cut && !actions.blocked && (
                       <ReviewButton
                         label={translate('gallery.videoReview.sequenceRipple')}
+                        title={
+                          actions.group
+                            ? translate('gallery.videoReview.groupCutScope')
+                            : translate('gallery.videoReview.sequenceRippleHint')
+                        }
                         data-ui="gallery.videoReview.sequenceRipple"
+                        {...actions.preview('ripple')}
                         onClick={() => actions.remove(true)}
                       >
                         <BetweenHorizontalEnd size={16} aria-hidden />
@@ -620,6 +627,11 @@ export function ReviewToolbar(props: {
                               actions.group?.end ?? clipEnd(clip)
                             )
                         : undefined,
+                    duplicateLabel: translate(
+                      actions.group
+                        ? 'gallery.videoReview.duplicateAfterGroup'
+                        : 'gallery.videoReview.sequenceDuplicate'
+                    ),
                     duplicate: clip?.cut || actions.blocked ? undefined : actions.duplicate,
                     removeLabel: translate(
                       actions.group

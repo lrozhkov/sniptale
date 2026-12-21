@@ -21,10 +21,32 @@ import { reviewInsertionRange } from './range-placement';
 
 /** Both moved and removed clips can leave space between displayed clip edges. */
 export function sequenceGapAt(track: SequenceTrack, time: number) {
-  const index = track.clips.findIndex((clip) => clip.start > time);
-  if (index <= 0) return;
-  const start = clipEnd(track.clips[index - 1]!);
-  if (time >= start) return { start, end: track.clips[index]!.start };
+  let start = 0;
+  for (const clip of track.clips) {
+    if (clip.cut?.mode === 'ripple') continue;
+    if (clip.start > time) return time >= start ? { start, end: clip.start } : undefined;
+    start = Math.max(start, clipEnd(clip));
+  }
+  const end = track.gaps?.at(-1)?.end ?? start;
+  if (time >= start && time < end) return { start, end };
+}
+
+/** Both cut controls and the timeline use these same half-open intersections. */
+export function intervalImpact(track: SequenceTrack, range: SequenceRange) {
+  const spans = rippleRanges(track, range);
+  const footage = discardRanges(track, range);
+  const duration = (parts: SequenceRange[]) =>
+    parts.reduce((seconds, part) => seconds + (part.end - part.start), 0);
+  const removed = duration(spans);
+  const cleared = duration(footage);
+  const start = spans[0]?.start ?? range.start;
+  const end = spans.at(-1)?.end ?? range.end;
+  const affected = track.clips.filter(
+    (clip) => !clip.cut && clipEnd(clip) > start && !endsAt(clip, start)
+  );
+  const later = affected.filter((clip) => clipEnd(clip) > end && !endsAt(clip, end));
+  const touched = affected.filter((clip) => clip.start < end);
+  return { spans, footage, removed, cleared, start, end, later, touched };
 }
 
 /** Scale only material. A hold always keeps its own wall time. */

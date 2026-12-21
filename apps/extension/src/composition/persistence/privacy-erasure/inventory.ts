@@ -43,6 +43,8 @@ export const LOCAL_EXTENSION_PAGE_STORAGE_KEYS = [
   'sniptale.gallery.caption-conflict-dismissed',
   'sniptale.review.order.active',
   'sniptale.review.order.done',
+  'sniptale.videoReview.clipPlacement',
+  'sniptale.videoReview.speedSpacing',
   'sniptale.context-menu.pending-layout',
 ] as const;
 

@@ -1,4 +1,7 @@
-import type { QuickEditAdvancedContent } from '../advanced/types';
+import { transportFollowers } from './clip-followers';
+import { sameReviewValue } from '../history-value';
+import { validateSequence } from './commands';
+import type { QuickEditAdvancedContent, QuickEditUiState } from '../advanced/types';
 import { copyReviewFocus } from '../advanced/zoom';
 import { editRectangleKeys } from '../annotation-effects/shape';
 import {
@@ -139,7 +142,9 @@ export function clipDuplicate(
   after: ReviewSequence,
   content: QuickEditAdvancedContent,
   selected: readonly string[],
-  ids: SequenceIds
+  ids: SequenceIds,
+  locks?: QuickEditUiState['lockedTracks'],
+  independent?: Parameters<typeof transportFollowers>[5]
 ) {
   const clips = before.tracks.flatMap((track) => track.clips);
   const existing = new Set(clips.map((item) => item.occurrenceId));
@@ -161,7 +166,7 @@ export function clipDuplicate(
     return { source, copy };
   });
   const { content: result, clips: replacements } = copyOwners(content, pairs, ids);
-  if (result === content) return { change: differenceOfSequence(before, after) };
+
   const sequence = {
     ...after,
     tracks: after.tracks.map((track) => ({
@@ -169,9 +174,13 @@ export function clipDuplicate(
       clips: track.clips.map((clip) => replacements.get(clip.id) ?? clip),
     })),
   };
-  if (!sequenceBindingsFit(sequence, result)) throw new RangeError('invalid-binding');
+  const moved = transportFollowers(before, sequence, result, locks, { pairs, ids }, independent);
+  validateSequence(moved.sequence, before);
+  if (!sequenceBindingsFit(moved.sequence, moved.content)) throw new RangeError('invalid-binding');
   return {
-    change: differenceOfSequence(before, sequence),
-    content: { before: content, after: result },
+    change: differenceOfSequence(before, moved.sequence),
+    ...(!sameReviewValue(content, moved.content) && {
+      content: { before: content, after: moved.content },
+    }),
   };
 }

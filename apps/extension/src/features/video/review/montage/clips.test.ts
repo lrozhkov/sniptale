@@ -1,3 +1,5 @@
+import { speedLayout } from './speed-layout';
+import { closingSteps, syncImpact } from './sequence-sync';
 import { expect, it } from 'vitest';
 import { sequenceFixture } from './test-support';
 import { clipEnd, trackClock } from './clock';
@@ -160,4 +162,31 @@ it('restores adjacent ripple cuts in either order without exchanging their physi
     expect(trackClock(restored.clips)(5)?.address.sourceTime).toBe(5);
     expect(trackClock(restored.clips)(7)?.address.sourceTime).toBe(7);
   }
+});
+
+it('uses free time before moving or overwriting adjacent material on a speed change', () => {
+  const part = { ...first, sourceEnd: 4 };
+  const next = { ...first, id: 'next', start: 5, sourceStart: 4, sourceEnd: 9 };
+  const row = { ...track, clips: [part, next] };
+  const affected = new Set([part.id]);
+  expect(() => speedLayout(row, affected, 0.5, false, 'free')).toThrow('occupied-clip');
+  const shifted = speedLayout(row, affected, 0.5, false, 'shift');
+  expect(shifted.clips[1]?.start).toBe(8);
+  expect(shifted.shift).toBe(3);
+  expect(shifted.removed).toEqual([]);
+  const replaced = speedLayout(row, affected, 0.5, false, 'overwrite');
+  expect(replaced.removed).toEqual([{ clip: next, start: 5, end: 8 }]);
+  expect(replaced.shift).toBe(0);
+  expect(next.start).toBe(5);
+});
+it('refuses closing occupied time on a synchronized row and skips the primary row', () => {
+  const steps = closingSteps([{ start: 3, end: 6 }]);
+  const keys = ['video:' + track.id];
+  const impact = syncImpact(sequence, undefined, keys, new Set(), steps);
+  expect(impact.blocked).toBe(track.id);
+  expect(impact.shiftAt(6)).toBe(-3);
+  expect(impact.shiftAt(2)).toBe(0);
+  const skipped = syncImpact(sequence, undefined, keys, new Set([track.id]), steps);
+  expect(skipped.tracks).toEqual([]);
+  expect(skipped.blocked).toBeUndefined();
 });

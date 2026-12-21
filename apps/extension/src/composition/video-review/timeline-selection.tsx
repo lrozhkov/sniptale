@@ -214,6 +214,7 @@ export function ReviewSourceLane(props: SelectionProps) {
             aria-hidden="true"
             className="pointer-events-none absolute inset-y-0 z-20 w-px
               bg-[var(--sniptale-color-accent-emphasis)]"
+            data-source-snap-guide=""
             style={{ left: percent(guide, props.duration) }}
           />
         ) : null}

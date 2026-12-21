@@ -1,3 +1,4 @@
+import { ClipOwnerField } from './clip-owner-field';
 import { reviewInsertionRange } from './range-placement';
 import {
   reviewCommandInsertion,
@@ -644,6 +645,7 @@ export function ReviewInteractionProperties({
     />
   ) : p ? (
     <>
+      <ClipOwnerField kind="press" itemId={p.id} />{' '}
       {p.family === 'keyboard' ? (
         <ReviewKeyboardChord
           key={p.id}

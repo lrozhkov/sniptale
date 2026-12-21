@@ -410,7 +410,7 @@ describe('useInsertPosition', () => {
       requested,
       monitor: createMonitor({ duration: 10, frameRate: 25 }),
     });
-    expect(currentPosition().time).toBe(3.5);
+    expect(currentPosition().time).toBe(88 / 25);
 
     renderHarness({
       sequence,
@@ -419,7 +419,7 @@ describe('useInsertPosition', () => {
       requested,
       monitor: createMonitor({ duration: 10, frameRate: 25 }),
     });
-    expect(currentPosition().time).toBe(4.5);
+    expect(currentPosition().time).toBe(113 / 25);
 
     renderHarness({
       sequence,
@@ -428,7 +428,7 @@ describe('useInsertPosition', () => {
       requested,
       monitor: createMonitor({ duration: 10, frameRate: 25 }),
     });
-    expect(currentPosition().time).toBe(6.02);
+    expect(currentPosition().time).toBe(6);
 
     for (const invalidFps of [undefined, 0, -24, Number.NaN, Number.POSITIVE_INFINITY]) {
       renderHarness({
@@ -447,7 +447,9 @@ describe('useInsertPosition', () => {
         requested,
         monitor: createMonitor({ duration: 10, frameRate: invalidFps }),
       });
-      expect(currentPosition().time).toBe(2.05);
+      const position = currentPosition().time;
+      expect(Number.isInteger(position * 30)).toBe(true);
+      expect(Math.abs(position - 2.05)).toBeLessThanOrEqual(0.5 / 30 + Number.EPSILON * 2.05);
     }
 
     const gapSequence: ReviewSequence = {

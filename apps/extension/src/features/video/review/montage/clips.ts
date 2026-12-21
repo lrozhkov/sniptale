@@ -1,5 +1,5 @@
+import { speedLayout, stretchRate, type SpeedSpacing } from './speed-layout';
 import { STILL_CLIP_SECONDS } from './model';
-import { MIN_SEQUENCE_RATE, MAX_SEQUENCE_RATE } from '../speed';
 import { reviewSegmentAtResult, reviewSegmentSourceTime } from '../timeline';
 import { clipEnd, endsAt, spanDuration, spanSegments } from './clock';
 import type {
@@ -63,11 +63,9 @@ export function createSequence(
 }
 
 /** Split at an output instant. Both pieces reference the original occurrence and physical sample. */
-export function splitAt<T extends SequenceMediaSpan & Pick<SequenceClip, 'id' | 'cut'>>(
-  clip: T,
-  time: number,
-  ids: SequenceIds
-): [T, T] {
+export function splitAt<
+  T extends SequenceMediaSpan & Pick<SequenceClip, 'id' | 'cut' | 'followers'>,
+>(clip: T, time: number, ids: SequenceIds): [T, T] {
   if (clip.cut || !(clip.start < time && time < clipEnd(clip)))
     throw new RangeError('split-outside-clip');
   const segments = spanSegments(clip);
@@ -94,10 +92,20 @@ export function splitAt<T extends SequenceMediaSpan & Pick<SequenceClip, 'id' | 
       });
     }
   }
-  return [
-    { ...clip, sourceEnd: boundary, holds: before },
-    { ...clip, id: ids(), start: time, sourceStart: boundary, holds: after },
-  ];
+  const left = { ...clip, sourceEnd: boundary, holds: before };
+  const right = { ...clip, id: ids(), start: time, sourceStart: boundary, holds: after };
+  if (clip.followers) {
+    const boundaryTime = time - clip.start;
+    const earlier = clip.followers.filter((link) => link.at < boundaryTime - 1e-7);
+    const later = clip.followers
+      .filter((link) => link.at >= boundaryTime - 1e-7)
+      .map((link) => ({ ...link, at: Math.max(0, link.at - boundaryTime) }));
+    if (earlier.length) left.followers = earlier;
+    else delete left.followers;
+    if (later.length) right.followers = later;
+    else delete right.followers;
+  }
+  return [left, right];
 }
 
 /** The outgoing join belongs to the new right half. The split itself is always direct. */
@@ -174,7 +182,24 @@ function openSpace(track: SequenceTrack, time: number, duration: number, ids: Se
         ]
       : [item]
   );
-  return retimeTrack({ ...track, gains, hidden }, (at, edge) =>
+  // A shared layer can span a gap after a previous cut. Split its local clock
+  // without interpolating the authored motion across the newly inserted footage.
+  const bindings = track.bindings?.map((link) => {
+    if (!link.anchor) return link;
+    const anchor = link.anchor.flatMap((part) => {
+      if (part.end <= time) return [part];
+      const start = Math.max(time, part.start);
+      const right = {
+        ...part,
+        start: start + duration,
+        end: part.end + duration,
+        offset: part.offset + (start - part.start),
+      };
+      return part.start < time ? [{ ...part, end: time }, right] : [right];
+    });
+    return { ...link, anchor };
+  });
+  return retimeTrack({ ...track, gains, hidden, ...(bindings && { bindings }) }, (at, edge) =>
     at > time || (at === time && edge === 'start') ? at + duration : at
   );
 }
@@ -219,6 +244,7 @@ export function insertMaterial(
     trackId: string;
     time: number;
     ripple: boolean;
+    overwrite?: true;
     still?: true;
     insertRange?: SequenceRange;
   },
@@ -248,8 +274,9 @@ export function insertMaterial(
     clip.sourceStart = range.start;
     clip.sourceEnd = range.end;
   }
+  if (target.overwrite && !track) throw new RangeError('missing-track');
   return track
-    ? placeClip(track, clip, clip.start, false, target.ripple, ids)
+    ? placeClip(track, clip, clip.start, false, target.ripple, ids, target.overwrite)
     : videoTrack(target.trackId, clip);
 }
 
@@ -275,8 +302,10 @@ export function duplicateClip(
   ids: SequenceIds,
   occurrenceId?: string
 ): SequenceClip {
+  // The occurrence copy creates new item IDs after the placement is known.
+  const { followers: _followers, ...base } = clip;
   return {
-    ...clip,
+    ...base,
     id: ids(),
     occurrenceId: occurrenceId ?? ids(),
     start: time,
@@ -299,23 +328,80 @@ export function insertionSpace(track: SequenceTrack, time: number, duration: num
   return { at: next.start, shift: time + duration - next.start };
 }
 
+export type ClipPlacement = 'free' | 'shift' | 'overwrite';
+
+/** Use the destination after lifting the moving clip. A saved cut must remain restorable. */
+export function planClipPlacement(
+  track: SequenceTrack,
+  time: number,
+  duration: number,
+  mode: ClipPlacement,
+  movingId?: string
+) {
+  const destination = movingId
+    ? { ...track, clips: track.clips.filter((clip) => clip.id !== movingId) }
+    : track;
+  const end = time + duration;
+  const occupied = destination.clips.filter(
+    (clip) =>
+      clip.start < end &&
+      clipEnd(clip) > time &&
+      !endsAt(clip, time) &&
+      end - clip.start > 4 * Number.EPSILON * Math.max(end, clip.start)
+  );
+  const protectedCut =
+    mode === 'shift' ? insideSavedCut(destination, time) : occupied.some((clip) => clip.cut);
+  const conflict = track.locked || protectedCut || (mode === 'free' && occupied.length > 0);
+  const space =
+    !conflict && mode === 'shift' && occupied.length
+      ? insertionSpace(destination, time, duration)
+      : { at: time, shift: 0 };
+  const shifted = space.shift
+    ? destination.clips.filter(
+        (clip) => !clip.cut && clipEnd(clip) > space.at && !endsAt(clip, space.at)
+      )
+    : [];
+  return {
+    ...space,
+    conflict,
+    protectedCut,
+    occupied,
+    shifted,
+    time,
+    end,
+    mode,
+    trackId: track.id,
+  };
+}
+
 export function placeClip(
   track: SequenceTrack,
   clip: SequenceClip,
   time: number,
   copy: boolean,
   ripple: boolean,
-  ids: SequenceIds
+  ids: SequenceIds,
+  overwrite = false
 ) {
   const moved = copy ? duplicateClip(clip, time, ids) : { ...clip, start: time };
-  if (!copy && ripple) {
-    const { at, shift } = insertionSpace(track, time, spanDuration(moved));
-    if (at > time && !endsAt(moved, at)) {
-      const shifted = openSpace(track, at, shift, ids);
-      return insert(shifted, moved, false, ids);
-    }
+  if (overwrite && (copy || ripple)) throw new RangeError('invalid-placement');
+  const plan = planClipPlacement(
+    track,
+    time,
+    spanDuration(moved),
+    overwrite ? 'overwrite' : ripple ? 'shift' : 'free'
+  );
+  if (plan.conflict) throw new RangeError('occupied-clip');
+  if (overwrite && plan.occupied.length) {
+    const range = { start: time, end: clipEnd(moved) };
+    const vacant = cutMaterial(track, range, 'background', ids, { discard: true });
+    return insert(vacant, moved, false, ids);
   }
-  return insert(track, moved, ripple, ids);
+  if (plan.shift && plan.at > time) {
+    const shifted = openSpace(track, plan.at, plan.shift, ids);
+    return insert(shifted, moved, false, ids);
+  }
+  return insert(track, moved, plan.shift > 0, ids);
 }
 
 function touches(clip: SequenceClip, range: SequenceRange) {
@@ -372,62 +458,76 @@ function rateProjection(
   };
 }
 
-function stretchClipStart(clip: SequenceClip, rate: number) {
-  const material = clip.sourceEnd - clip.sourceStart;
-  const start = clip.start + (material / clip.rate - material / rate);
-  // Three arithmetic operations can put an exact origin a few ULPs before zero.
-  return Math.abs(start) <= 4 * Number.EPSILON * (clip.start + material / clip.rate) ? 0 : start;
+export function planStretch(
+  track: SequenceTrack,
+  clip: SequenceClip,
+  edge: 'start' | 'end',
+  delta: number,
+  spacing: SpeedSpacing
+) {
+  const rate = stretchRate(track, clip, edge, delta, spacing);
+  try {
+    const layout = speedLayout(track, new Set([clip.id]), rate, edge === 'start', spacing);
+    return { layout, clip: layout.clips[track.clips.findIndex((item) => item.id === clip.id)]! };
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }
 
-// A left extension can move a control past an earlier one in the preceding gap.
-// Check the same projection before preview and commit, before retime removes empty spans.
-function leftStretchMap(track: SequenceTrack, clip: SequenceClip, rate: number): MapPoint | null {
-  const start = stretchClipStart(clip, rate);
-  const end = clipEnd(clip);
-  const offset = start - clip.start;
-  const project = rateProjection([clip], new Set([clip.id]), rate);
-  const map: MapPoint = (time, edge) => {
-    if (time >= end || time < clip.start || (time === clip.start && edge === 'end')) return time;
-    return time === clip.start ? start : project(time) + offset;
-  };
-  if (offset >= 0) return map;
-  for (const ranges of [track.styles, track.gains, track.hidden]) {
-    let previous = 0;
-    for (const item of ranges) {
-      const left = map(item.start, 'start');
-      const right = map(item.end, 'end');
-      if (left < previous || left >= right) return null;
-      previous = right;
-    }
-  }
-  let previous = -Infinity;
-  for (const key of track.positions) {
-    const time = map(key.time, 'start');
-    if (time <= previous) return null;
-    previous = time;
-  }
-  return map;
-}
-
-/** Stretch only moving material. A freeze retains its duration in project seconds. */
 export function stretchClip(
   track: SequenceTrack,
   clip: SequenceClip,
   edge: 'start' | 'end',
-  delta: number
-): SequenceClip | null {
-  const material = clip.sourceEnd - clip.sourceStart;
-  if (!material || !delta) return clip;
-  const seconds = material / clip.rate;
-  const previous = edge === 'start' ? track.clips[track.clips.indexOf(clip) - 1] : undefined;
-  const available = Math.max(0, clip.start - (previous ? clipEnd(previous) : 0));
-  const change = edge === 'start' ? Math.min(-delta, available) : delta;
-  if (!change) return clip;
-  const duration = Math.max(material / MAX_SEQUENCE_RATE, seconds + change);
-  const rate = Math.min(MAX_SEQUENCE_RATE, Math.max(MIN_SEQUENCE_RATE, material / duration));
-  const start = edge === 'start' ? stretchClipStart(clip, rate) : clip.start;
-  if (start < clip.start && !leftStretchMap(track, clip, rate)) return null;
-  return { ...clip, start, rate };
+  delta: number,
+  spacing: SpeedSpacing = 'free'
+) {
+  return planStretch(track, clip, edge, delta, spacing)?.clip ?? null;
+}
+
+function speedSelection(
+  track: SequenceTrack,
+  range: SequenceRange,
+  ids: SequenceIds,
+  changed: (clip: SequenceClip) => boolean
+) {
+  // A rounded source duration must not split a sliver off the following clip.
+  const whole = track.clips.find(
+    (clip) => !clip.cut && clip.start === range.start && endsAt(clip, range.end)
+  );
+  const split = whole ? track : partition(track, range, ids, changed);
+  const selected = whole
+    ? [whole]
+    : split.clips.filter((clip) => !clip.cut && touches(clip, range));
+  if (!selected.length) throw new RangeError('no-material');
+  const affected = new Set(selected.filter(changed).map((clip) => clip.id));
+  return { split, selected, affected };
+}
+
+export function previewRangeSpeed(
+  track: SequenceTrack,
+  range: SequenceRange,
+  rate: number,
+  spacing: SpeedSpacing
+) {
+  let index = 0;
+  const { split, affected, selected } = speedSelection(
+    track,
+    range,
+    () => `speed-preview-${index++}`,
+    (clip) => !clip.still && !clip.cut && clip.rate !== rate
+  );
+  return {
+    track: split,
+    layout: speedLayout(
+      split,
+      affected,
+      rate,
+      false,
+      spacing,
+      new Set(selected.map((item) => item.id))
+    ),
+  };
 }
 
 export function changeSpeed(
@@ -436,7 +536,8 @@ export function changeSpeed(
   rate: SequenceClip['rate'],
   ids: SequenceIds,
   sound?: { mode: 'speed' | 'mute'; sources: ReadonlySet<string> },
-  anchorEnd = false
+  anchorEnd = false,
+  spacing?: SpeedSpacing
 ) {
   const changesAudio = (clip: SequenceClip) =>
     !!sound &&
@@ -445,29 +546,86 @@ export function changeSpeed(
     (clip.audio?.speedMode ?? 'speed') !== sound.mode;
   const changed = (clip: SequenceClip) =>
     !clip.still && !clip.cut && (clip.rate !== rate || changesAudio(clip));
-  const split = partition(track, range, ids, changed);
-  const selected = split.clips.filter((clip) => !clip.cut && touches(clip, range));
-  if (!selected.length) throw new RangeError('no-material');
-  const affected = new Set(selected.filter(changed).map((clip) => clip.id));
+  const { split, selected, affected } = speedSelection(track, range, ids, changed);
   if (!affected.size) return track;
-  let map: MapPoint;
-  if (anchorEnd) {
-    const clip = selected[0]!;
-    if (selected.length !== 1 || clip.start !== range.start || !endsAt(clip, range.end))
-      throw new RangeError('invalid-range');
-    const anchored = leftStretchMap(split, clip, rate);
-    if (!anchored) throw new RangeError('occupied-effect');
-    map = anchored;
-  } else map = rateProjection(split.clips, affected, rate);
+  if (
+    anchorEnd &&
+    (selected.length !== 1 ||
+      selected[0]!.start !== range.start ||
+      !endsAt(selected[0]!, range.end))
+  )
+    throw new RangeError('invalid-range');
+  // The simple editor still uses its continuous recording timeline.
+  const layout =
+    spacing || anchorEnd
+      ? speedLayout(
+          split,
+          affected,
+          rate,
+          anchorEnd,
+          spacing ?? 'free',
+          new Set(selected.map((item) => item.id))
+        )
+      : undefined;
+  const map = layout?.map ?? rateProjection(split.clips, affected, rate);
   const shifted = retimeTrack(split, map);
+  let clips = layout?.clips ?? shifted.clips;
+  let joins = split.joins;
+  if (layout?.removed.length) {
+    // Use the ordinary overwrite split, including hold IDs, local links and outgoing joins.
+    const removed = layout.removed;
+    const victims = new Set(removed.map((part) => part.clip.id));
+    const remaining = cutMaterial(
+      { ...split, clips: removed.map((part) => part.clip) },
+      { start: removed[0]!.start, end: removed.at(-1)!.end },
+      'background',
+      ids,
+      { discard: true }
+    );
+    clips = [...clips.filter((clip) => !victims.has(clip.id)), ...remaining.clips].sort(order);
+    joins = remaining.joins;
+  }
   return {
     ...shifted,
-    clips: shifted.clips.map((clip) => {
+    joins,
+    clips: clips.map((clip) => {
       if (!affected.has(clip.id)) return clip;
       if (!sound || !changesAudio(clip)) return { ...clip, rate };
       return { ...clip, rate, audio: { ...clip.audio, speedMode: sound.mode } };
     }),
   };
+}
+
+export function rollPartner(track: SequenceTrack, clip: SequenceClip, edge: 'start' | 'end') {
+  const adjacent = track.clips[track.clips.indexOf(clip) + (edge === 'end' ? 1 : -1)];
+  if (!adjacent || adjacent.cut || clip.cut) return;
+  return (edge === 'end' ? endsAt(clip, adjacent.start) : endsAt(adjacent, clip.start))
+    ? adjacent
+    : undefined;
+}
+
+export function rollTrim(
+  track: SequenceTrack,
+  clip: SequenceClip,
+  edge: 'start' | 'end',
+  sourceTime: number,
+  partnerId: string,
+  ids?: SequenceIds
+) {
+  const partner = rollPartner(track, clip, edge);
+  if (!partner || partner.id !== partnerId) throw new RangeError('invalid-trim');
+  const changed = trimClip(clip, edge, sourceTime, ids);
+  const end = edge === 'end';
+  const time = end ? clipEnd(changed) : changed.start;
+  const otherTime = partner.still
+    ? time
+    : end
+      ? partner.sourceStart + (time - partner.start) * partner.rate
+      : partner.sourceEnd + (time - clipEnd(partner)) * partner.rate;
+  const other = trimClip(partner, end ? 'start' : 'end', otherTime, ids);
+  if (!(end ? endsAt(changed, other.start) : endsAt(other, changed.start)))
+    throw new RangeError('invalid-trim');
+  return { changed, other };
 }
 
 export function trimClip(
@@ -493,19 +651,39 @@ export function trimClip(
     // Keep existing hold identities and offsets intact for graphics bound to the same image.
     const extra = stillHolds(duration - spanDuration(clip), clip.holds[0]!.frameDuration, next);
     const holds = edge === 'start' ? [...extra, ...clip.holds] : [...clip.holds, ...extra];
-    return { ...clip, start, holds };
+    return {
+      ...clip,
+      start,
+      holds,
+      ...(clip.followers && {
+        followers: clip.followers.map((link) => ({ ...link, at: link.at + clip.start - start })),
+      }),
+    };
   }
   const start = edge === 'start' ? sourceTime : clip.sourceStart;
   const end = edge === 'end' ? sourceTime : clip.sourceEnd;
   if (end <= start) throw new RangeError('invalid-trim');
   if (clip.holds.some((hold) => hold.at < start || hold.at > end))
     throw new RangeError('trim-across-hold');
-  return {
+  const next = {
     ...clip,
     start: clip.start + (start - clip.sourceStart) / clip.rate,
     sourceStart: start,
     sourceEnd: end,
   };
+  if (clip.followers) {
+    const retained = clip.followers.filter(
+      (link) =>
+        clip.start + link.at >= next.start - 1e-7 && clip.start + link.at < clipEnd(next) - 1e-7
+    );
+    if (retained.length)
+      next.followers = retained.map((link) => ({
+        ...link,
+        at: Math.max(0, clip.start + link.at - next.start),
+      }));
+    else delete next.followers;
+  }
+  return next;
 }
 
 /** A replacement consumes only the time it actually fills. A later move must not revive the gap. */
@@ -590,7 +768,7 @@ function cutPhases(
   return result;
 }
 
-function closeGap(track: SequenceTrack, start: number, end: number, ids: SequenceIds) {
+export function closeGap(track: SequenceTrack, start: number, end: number, ids: SequenceIds) {
   const positions = track.positions.filter((key) => key.time < start || key.time >= end);
   const project = collapse(start, end);
   return retimeTrack({ ...cutPhases(track, [{ start, end }], ids, project), positions }, project);
@@ -676,8 +854,30 @@ function discardMaterial(
     ...track,
     clips: track.clips.filter((item) => item.cut || !touches(item, range)),
   };
+  return removeSpans(next, spans, mode === 'ripple', ids);
+}
+
+/** Remove only selected clip lengths, never the pauses between group members. */
+export function removeSelectedClips(
+  track: SequenceTrack,
+  selected: readonly SequenceClip[],
+  ripple: boolean,
+  ids: SequenceIds
+) {
+  const removed = new Set(selected);
+  const spans = selected.map((clip) => ({ start: clip.start, end: clipEnd(clip) }));
+  const next = { ...track, clips: track.clips.filter((clip) => !removed.has(clip)) };
+  return removeSpans(next, spans, ripple, ids);
+}
+
+function removeSpans(
+  next: SequenceTrack,
+  spans: SequenceRange[],
+  ripple: boolean,
+  ids: SequenceIds
+) {
   if (!spans.length) throw new RangeError('occupied-cut');
-  if (mode === 'ripple') {
+  if (ripple) {
     if (spans.length === 1) return closeGap(next, spans[0]!.start, spans[0]!.end, ids);
     // Map the track clock once around protected restoration intervals.
     let removedSeconds = 0;
@@ -707,7 +907,7 @@ function discardMaterial(
     return retimeTrack({ ...cutPhases(next, spans, ids, project), positions }, project);
   }
   const gaps: SequenceRange[] = [];
-  for (const span of [...(track.gaps ?? []), ...spans].sort((a, b) => a.start - b.start)) {
+  for (const span of [...(next.gaps ?? []), ...spans].sort((a, b) => a.start - b.start)) {
     const last = gaps.at(-1);
     if (last && last.end >= span.start) last.end = Math.max(last.end, span.end);
     else gaps.push({ ...span });

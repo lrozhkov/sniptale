@@ -44,6 +44,11 @@ export function validateBindingOwners(sequence: ReviewSequence) {
       const current = versions.get(binding.id);
       const target = bindingKey(binding.kind, binding.itemId);
       if (
+        (binding.timingOffset !== undefined &&
+          (!Number.isFinite(binding.timingOffset) ||
+            Math.abs(binding.timingOffset) > 172800 ||
+            binding.time !== 'material' ||
+            binding.kind === 'caption')) ||
         (binding.positionTrackId !== undefined &&
           (!binding.positionTrackId.trim() ||
             binding.position !== 'layer' ||
@@ -290,7 +295,15 @@ export function projectBinding(
   const slices: Slice[] = isCaption(owner)
     ? captionSlices(owner, segments, anchor)
     : projectReviewVisualAnchor(anchor, segments);
-  return { binding, owner, duration, slices };
+  const offset = binding.timingOffset ?? 0;
+  return {
+    binding,
+    owner,
+    duration,
+    slices: offset
+      ? slices.map((slice) => ({ ...slice, start: slice.start + offset, end: slice.end + offset }))
+      : slices,
+  };
 }
 
 function at(
@@ -330,6 +343,8 @@ export function prepareTrackBindings(
 ) {
   const common = track.bindings?.map((binding) => projectBinding(binding, find(binding))) ?? [];
   const local = new Map<string, ReturnType<typeof projectBinding>[]>();
+  const slipped: ReturnType<typeof projectBinding>[] = [];
+  const canvasOffsets: { clip: SequenceClip; items: typeof slipped }[] = [];
   let hasCanvas = false;
   for (const { clip, segments } of clock.entries) {
     if (!clip.bindings) continue;
@@ -337,34 +352,46 @@ export function prepareTrackBindings(
       projectBinding(binding, find(binding), clip, segments)
     );
     if (items.some((item) => item.binding.position === 'canvas')) hasCanvas = true;
-    local.set(clip.id, items);
+    const localItems = items.filter((item) => !item.binding.timingOffset);
+    const shifted = items.filter((item) => item.binding.timingOffset);
+    if (shifted.length) {
+      const canvas = shifted.filter((item) => item.binding.position === 'canvas');
+      if (canvas.length) canvasOffsets.push({ clip, items: canvas });
+      for (const item of shifted) if (item.binding.position === 'layer') slipped.push(item);
+    }
+    local.set(clip.id, localItems);
   }
   return {
     layer(clip: SequenceClip, sampleTime: number, projectTime: number) {
       return [
         ...at(common, 'layer', sampleTime, projectTime),
-        ...at(local.get(clip.id) ?? [], 'layer', sampleTime, projectTime).filter(
-          (item) => !item.binding.positionTrackId || item.binding.positionTrackId === track.id
-        ),
+        ...at(local.get(clip.id) ?? [], 'layer', sampleTime, projectTime)
+          .concat(at(slipped, 'layer', projectTime, projectTime))
+          .filter(
+            (item) => !item.binding.positionTrackId || item.binding.positionTrackId === track.id
+          ),
       ];
     },
     attachedTo(trackId: string, time: number) {
       const clip = clock.entryAt(time)?.clip;
-      return !clip
-        ? []
-        : at(local.get(clip.id) ?? [], 'layer', time, time).filter(
-            (item) => item.binding.positionTrackId === trackId
-          );
+      const own = clip ? at(local.get(clip.id) ?? [], 'layer', time, time) : [];
+      return own
+        .concat(at(slipped, 'layer', time, time))
+        .filter((item) => item.binding.positionTrackId === trackId);
     },
     canvas(time: number) {
       if (!hasCanvas) return [];
       const clip = clock.entryAt(time)?.clip;
-      if (!clip) return [];
-      return at(local.get(clip.id) ?? [], 'canvas', time, time).map((item) => ({
-        ...item,
-        trackId: track.id,
-        clip,
-      }));
+      // A solo move can leave the artwork over a gap or over a different clip.
+      const collect = (owner: SequenceClip, items: typeof slipped) =>
+        at(items, 'canvas', time, time).map((item) => ({
+          ...item,
+          trackId: track.id,
+          clip: owner,
+        }));
+      const result = clip ? collect(clip, local.get(clip.id) ?? []) : [];
+      for (const entry of canvasOffsets) result.push(...collect(entry.clip, entry.items));
+      return result;
     },
   };
 }

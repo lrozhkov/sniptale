@@ -40,7 +40,13 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { sameReviewValue } from '../../features/video/review/history-value';
-import { insideSavedCut, insertionSpace } from '../../features/video/review/montage/clips';
+import {
+  LinkedScope,
+  PlacementField,
+  PlacementFootprint,
+  placementSummary,
+} from './sequence-operation';
+import { planClipPlacement, type ClipPlacement } from '../../features/video/review/montage/clips';
 import { clipEnd, endsAt, sequenceDuration } from '../../features/video/review/montage/clock';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductModalHeader, ProductModalBody } from '@sniptale/ui/product-modal';
@@ -59,6 +65,9 @@ import { ReviewPresentationLibrary } from './presentation-library';
 import { ReviewButton, reviewIconButtonClassName, reviewTextButtonClassName } from './controls';
 import { reviewTrackMetrics, ReviewTrackRow } from './track-row';
 import { SequenceJoinMarkers } from './sequence-join';
+import { previewSync, syncMessage } from './sequence-sync';
+import { conflictInfo } from './sequence-conflict';
+import { ClipSelectionPreview } from './sequence-drag-preview';
 import { gestureTime, ReviewSequenceClip, ReviewVideoTrackSettings } from './sequence-clip';
 import { useSourceNames } from './project-sources';
 import { compositionOf, compositionTrack } from '../../features/video/review/montage/composition';
@@ -534,11 +543,27 @@ export function ReviewSequenceClips(props: { track?: SequenceTrack }) {
     props.track ?? tracks?.find((item) => item.id === controls?.track?.id) ?? tracks?.[0];
   const name = useSourceNames(controls?.sequence.sources ?? noSources);
   const wave = useVideoWave(controls, track);
+
   if (!controls || !track) return null;
   const duration = controls.duration;
   if (!(duration > 0)) return null;
   return (
     <>
+      <div
+        aria-hidden="true"
+        data-placement-owner={track.id}
+        ref={(node) => {
+          if (!node) return;
+          const rows = controls.focus.placementRows.current;
+          rows.set(track.id, node);
+          return () => {
+            if (rows.get(track.id) === node) rows.delete(track.id);
+          };
+        }}
+      />
+      {controls.cuts?.mode !== 'basic' && (
+        <ClipSelectionPreview controls={controls} track={track} />
+      )}
       {track.clips.map((clip) =>
         clip.cut ? null : (
           <ReviewSequenceClip
@@ -591,13 +616,16 @@ export function ReviewSequenceSplitButton({ controls }: { controls: Controls }) 
   const [failed, setFailed] = useState(false);
   const { commands, resource } = controls;
   const label = translate('gallery.videoReview.sequenceSplit');
-  const available = !!splitAt(controls, gestureTime(controls.track, controls.time));
+  const available = !!splitAt(
+    controls,
+    gestureTime(controls.track, controls.time, controls.focus.frameRate)
+  );
   function split() {
     const context = commands.capture();
     if (!context || !sameReviewValue(context.document.sequence, controls.sequence)) return;
     const trackId = controls.track?.id;
     if (!trackId || context.position.resultTime === null) return;
-    const time = gestureTime(controls.track, context.position.resultTime);
+    const time = gestureTime(controls.track, context.position.resultTime, controls.focus.frameRate);
     const clip = splitAt(controls, time);
     if (!clip) return;
     commands.admit(context, () => {
@@ -640,21 +668,36 @@ type Insertion = {
   current(): boolean;
 };
 
-function insertPlacement({ sequence, trackId, time, newTrack }: Insertion, duration: number) {
-  const track = sequence.tracks.find((item) => item.id === trackId);
-  const neighbors =
-    track?.clips.filter((clip) => clipEnd(clip) > time && !endsAt(clip, time)) ?? [];
-  const { at, shift } = track ? insertionSpace(track, time, duration) : { at: time, shift: 0 };
-  const ripple = shift > 0;
-  const conflict = !newTrack && (!track || track.locked || insideSavedCut(track, time));
+function insertPlacement(
+  { sequence, trackId, time, newTrack }: Insertion,
+  duration: number,
+  mode: ClipPlacement
+) {
+  const track = newTrack ? undefined : sequence.tracks.find((item) => item.id === trackId);
+  const plan = track && planClipPlacement(track, time, duration, mode);
+  const shift = plan?.shift ?? 0;
+  const conflict = !newTrack && (!plan || plan.conflict);
   const mute = newTrack && sequence.tracks.some((item) => item.clips.some((clip) => !clip.cut));
-  const style = track?.styles.some((item) => item.start < at && item.end > at);
+  const style =
+    plan &&
+    track?.styles.some(
+      (item) => item.binding !== 'timeline' && item.start < plan.at && item.end > plan.at
+    );
   const previous = sequenceDuration(sequence);
-  const end = neighbors.reduce(
-    (latest, clip) => Math.max(latest, clipEnd(clip) + shift),
-    time + duration
-  );
-  return { track, mute, conflict, ripple, shift, style, extension: end > previous ? end : null };
+  const end =
+    plan?.shifted.reduce(
+      (latest, clip) => Math.max(latest, clipEnd(clip) + shift),
+      time + duration
+    ) ?? time + duration;
+  return {
+    track,
+    plan,
+    mute,
+    conflict,
+    ripple: shift > 0,
+    style,
+    extension: end > previous ? end : null,
+  };
 }
 
 function InsertionConfirmation(props: {
@@ -670,9 +713,11 @@ function InsertionConfirmation(props: {
   onChange(next: Insertion): void;
   onBack(): void;
   onClose(): void;
-  onConfirm(range: SequenceRange, time: number): void;
+  onConfirm(range: SequenceRange, time: number, mode: ClipPlacement): void;
 }) {
   const { preview, target, busy } = props;
+  const controls = useContext(SequenceControlsContext);
+  const [mode, setMode] = useState<ClipPlacement>('shift');
   const { sequence, trackId } = target;
   const [requested, setRange] = useState({ start: 0, end: preview.duration });
   const position = useInsertPosition(
@@ -686,9 +731,18 @@ function InsertionConfirmation(props: {
   );
   const { time, range } = position;
   const seconds = range.end - range.start;
-  const placement = insertPlacement({ ...target, time }, seconds);
+  if (position.limit !== undefined && mode === 'overwrite') setMode('shift');
+  const effectiveMode = position.limit !== undefined || target.newTrack ? 'free' : mode;
+  const placement = insertPlacement({ ...target, time }, seconds, effectiveMode);
+  const syncBlocked =
+    controls &&
+    placement.plan &&
+    previewSync(controls, new Set([trackId]), [placement.plan])?.blocked;
+  const replacing = effectiveMode === 'overwrite' && !!placement.plan?.occupied.length;
   const fresh = useRef(crypto.randomUUID());
-  const label = translate('gallery.videoReview.insertAction');
+  const label = translate(
+    replacing ? 'gallery.videoReview.placeOverwrite' : 'gallery.videoReview.insertAction'
+  );
   const duration = formatPreciseTime(seconds);
   const choices = sequence.tracks.map((track, i) => ({
     value: track.id,
@@ -725,6 +779,9 @@ function InsertionConfirmation(props: {
           {mediaDisplayName(props.filename)}
         </h3>
         {position.marker}
+        {placement.plan && controls && (
+          <PlacementFootprint plan={placement.plan} controls={controls} />
+        )}
         <SequenceInsertPreview
           mediaId={props.mediaId}
           still={props.still}
@@ -749,6 +806,7 @@ function InsertionConfirmation(props: {
                     { value: newId, label: translate('gallery.videoReview.sequenceNewTrack') },
                   ]}
                   onChange={(id) => {
+                    setMode('shift');
                     position.changeTrack();
                     props.onChange({
                       ...target,
@@ -772,8 +830,8 @@ function InsertionConfirmation(props: {
                 <ProductActionButton
                   compact
                   data-ui="gallery.videoReview.sequenceConfirm"
-                  disabled={busy || placement.conflict}
-                  onClick={() => props.onConfirm(range, time)}
+                  disabled={busy || placement.conflict || !!syncBlocked}
+                  onClick={() => props.onConfirm(range, time, effectiveMode)}
                 >
                   {label}
                 </ProductActionButton>
@@ -797,6 +855,9 @@ function InsertionConfirmation(props: {
             )}
           </div>
         )}
+        {!target.newTrack && position.limit === undefined && (
+          <PlacementField disabled={busy} value={mode} onChange={setMode} />
+        )}
         {target.newTrack ? (
           <div className="review-insert-option">
             <ToggleField
@@ -809,8 +870,24 @@ function InsertionConfirmation(props: {
           </div>
         ) : null}
         <div className="review-insert-notes">
-          {placement.conflict ? (
-            <p role="alert">{translate('gallery.videoReview.sequenceInsertConflict')}</p>
+          {syncBlocked && controls ? (
+            <p role="alert">{syncMessage(controls, syncBlocked)}</p>
+          ) : placement.conflict ? (
+            <p role="alert">
+              {placement.plan && controls
+                ? (() => {
+                    const info = conflictInfo(controls, placement.plan);
+                    return [
+                      info.title,
+                      info.detail,
+                      info.shift,
+                      info.overwrite && translate('gallery.videoReview.placeOverwrite'),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                  })()
+                : translate('gallery.videoReview.sequenceInsertConflict')}
+            </p>
           ) : (
             <>
               {position.limit !== undefined && !props.still && range.end < requested.end && (
@@ -819,13 +896,25 @@ function InsertionConfirmation(props: {
               {preview.hasAudio && (placement.mute || placement.track?.audio.muted) && (
                 <p>{translate('gallery.videoReview.muteSound')}</p>
               )}
-              {placement.ripple && (
-                <p>
-                  {translate('gallery.videoReview.sequenceMoves').replace(
-                    '{duration}',
-                    formatPreciseTime(placement.shift)
-                  )}
+              {placement.plan && (
+                <p aria-live="polite">
+                  {placementSummary(placement.plan)} · {formatPreciseTime(time)} –{' '}
+                  {formatPreciseTime(time + seconds)}
                 </p>
+              )}
+              {replacing && <p>{translate('gallery.videoReview.overwriteHint')}</p>}
+              {placement.plan && (!!placement.plan.occupied.length || placement.ripple) && (
+                <LinkedScope
+                  compact
+                  heading={translate(
+                    placement.ripple
+                      ? 'gallery.videoReview.shiftLinks'
+                      : 'gallery.videoReview.replaceLinks'
+                  )}
+                  ripple={placement.ripple ? { trackId, from: placement.plan.at } : undefined}
+                  clips={placement.ripple ? placement.plan.shifted : placement.plan.occupied}
+                  range={{ start: time, end: placement.ripple ? Infinity : time + seconds }}
+                />
               )}
               {placement.style && placement.ripple ? (
                 <p>{translate('gallery.videoReview.sequenceStyleContinues')}</p>
@@ -913,7 +1002,7 @@ export function ReviewSequenceInsertButton({
     const context = commands.capture();
     if (!context || !sameReviewValue(context.document.sequence, controls.sequence)) return;
     if (context.position.resultTime === null) return;
-    const time = gestureTime(existing, context.position.resultTime);
+    const time = gestureTime(existing, context.position.resultTime, controls.focus.frameRate);
     commands.admit(context, () =>
       setPicker({
         anchor,
@@ -944,7 +1033,8 @@ export function ReviewSequenceInsertButton({
     mediaId: string,
     preview?: ReviewSequencePreview,
     insertRange?: SequenceRange,
-    file?: File
+    file?: File,
+    mode: ClipPlacement = 'shift'
   ) {
     if (request.current) return;
     const controller = new AbortController();
@@ -979,15 +1069,17 @@ export function ReviewSequenceInsertButton({
         mediaId = id;
         preview = await resource.session.previewSequenceInsert(id, admission);
       }
-      const { ripple, mute, conflict } = insertPlacement(
+      const { ripple, mute, conflict, plan } = insertPlacement(
         target,
-        insertRange ? insertRange.end - insertRange.start : preview.duration
+        insertRange ? insertRange.end - insertRange.start : preview.duration,
+        mode
       );
       if (conflict) throw new RangeError('occupied-clip');
       const expected = { id: preview.id, duration: preview.duration };
       await resource.session.commitSequence(
         {
           kind: 'insert',
+          ...(mode === 'overwrite' && plan?.occupied.length && { overwrite: true as const }),
           ...(insertRange &&
             (still || insertRange.start !== 0 || insertRange.end !== preview.duration) && {
               insertRange,
@@ -995,6 +1087,7 @@ export function ReviewSequenceInsertButton({
           ...(still && { still: true as const }),
           trackId,
           mediaId,
+          ...(ripple && controls?.focus.sync.length && { sync: controls.focus.sync }),
           time,
           newTrack,
           ripple,
@@ -1089,8 +1182,15 @@ export function ReviewSequenceInsertButton({
                         onChange={setPicker}
                         onBack={back}
                         onClose={close}
-                        onConfirm={(range, time) =>
-                          void insert({ ...picker, time }, chosen.mediaId, chosen.preview, range)
+                        onConfirm={(range, time, mode) =>
+                          void insert(
+                            { ...picker, time },
+                            chosen.mediaId,
+                            chosen.preview,
+                            range,
+                            undefined,
+                            mode
+                          )
                         }
                       />
                     ) : (

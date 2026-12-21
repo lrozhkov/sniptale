@@ -26,6 +26,55 @@ const spatialResourceMappings = [
 
 const sequenceOwnerMappings = [
   ...[
+    'apps/extension/src/composition/video-review/clip-owner-field.tsx',
+    'apps/extension/src/composition/video-review/inspector-timing-binding-field.tsx',
+  ].map((productionFile) => ({
+    owner: 'review-clip-bindings',
+    productionFile,
+    reason:
+      'The clip inspector and the individual lane inspectors share timing and owner controls.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-group.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-effects-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-shape-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/interaction-editor.test.tsx',
+      'apps/extension/src/composition/video-review/cursor-motion-editor.test.tsx',
+      'apps/extension/src/composition/video-review/audio-editor.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/video-review/sequence-conflict.tsx',
+    'apps/extension/src/composition/video-review/sequence-drag-preview.tsx',
+    'apps/extension/src/composition/video-review/sequence-motion.ts',
+    'apps/extension/src/composition/video-review/sequence-move.ts',
+    'apps/extension/src/composition/video-review/sequence-operation.tsx',
+    'apps/extension/src/composition/video-review/sequence-sync.tsx',
+    'apps/extension/src/composition/video-review/placement-preferences.ts',
+  ].map((productionFile) => ({
+    owner: 'review-clip-placement',
+    productionFile,
+    reason:
+      'Timeline gestures and placement preferences drive clip geometry, magnets and linked group commands.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-group.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-editing.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-stability.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-magnets.test.tsx',
+      'apps/extension/src/composition/video-review/track-row.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/features/video/review/montage/clips.test.ts',
+      'apps/extension/src/features/video/review/montage/clip-group.test.ts',
+      'apps/extension/src/features/video/review/montage/commands.test.ts',
+      'apps/extension/src/composition/persistence/privacy-erasure/page-local-storage.test.ts',
+    ],
+  })),
+
+  ...[
     'apps/extension/src/composition/video-review/graphic-lane-layout.tsx',
     'apps/extension/src/composition/video-review/track-controls-menu.tsx',
     'apps/extension/src/composition/video-review/sequence-rows.tsx',

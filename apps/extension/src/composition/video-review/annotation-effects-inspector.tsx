@@ -397,6 +397,8 @@ function AnnotationParameters(
       content: (
         <>
           <InspectorTimingBindingField
+            kind="effect"
+            itemId={instance.id}
             disabled={disabled || instance.graphicTrack === null}
             value={instance.graphicTrack === null ? 'timeline' : instance.binding}
             onChange={(binding) => editor.change(instance.id, { binding })}

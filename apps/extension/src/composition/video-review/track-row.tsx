@@ -1,3 +1,4 @@
+import { RippleSyncButton } from './sequence-sync';
 import {
   GraphicsRowContext,
   VideoOutputBlockedContext,
@@ -657,6 +658,10 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           <VisibilityIcon size={16} aria-hidden />
         </ReviewButton>
       ) : null}
+      {controls?.configuring &&
+        (controlTrack === 'music' || controlTrack === 'voiceover' || controlTrack === 'text') && (
+          <RippleSyncButton lane={controlTrack} />
+        )}
       {controlTrack &&
       controlTrack !== 'actions' &&
       controls?.setLocked &&

@@ -126,6 +126,8 @@ export function ReviewAnnotationTextInspector({
       content: (
         <>
           <InspectorTimingBindingField
+            kind="label"
+            itemId={visible.id}
             disabled={disabled || !segments?.length || visible.graphicTrack === null}
             value={visible.graphicTrack === null ? 'timeline' : visible.binding}
             onChange={(binding) =>

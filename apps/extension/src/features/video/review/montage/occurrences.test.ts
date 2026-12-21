@@ -42,8 +42,42 @@ function fixture() {
     revision: 0,
     timingRevision: 0,
   };
+  const motion = {
+    visualAnchor: [{ start: 1, end: 7, offset: 0, rate: 1 }],
+    binding: 'recording' as const,
+    timeDomain: 'result' as const,
+    id: 'authored-cursor',
+    start: 1,
+    end: 7,
+    enabled: true,
+    shape: 'pointer' as const,
+    size: 44,
+    color: '#eeeeee',
+    outline: '#252525',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'from', at: 0, x: 0.2, y: 0.3 },
+      { id: 'to', at: 1, x: 0.8, y: 0.7 },
+    ],
+  };
   const after = {
     ...before,
+    cursorMotionEnabled: true,
+    cursorMotions: [motion],
+    interactionTimeline: {
+      presses: [1, 7].map((start) => ({
+        id: 'click-' + start,
+        start,
+        end: start + 0.5,
+        family: 'mouse' as const,
+        label: 'Click',
+        button: 0 as const,
+        x: 0.5,
+        y: 0.5,
+      })),
+      overrides: [],
+    },
     annotationEffects: {
       enabled: true,
       instances: [],
@@ -107,6 +141,8 @@ it('keeps the phase and the parent of a copied title while retaining one free ti
   const { sequence, content } = duplicate();
   const lane = content.annotationEffects!;
   expect(sequence.sources).toHaveLength(1);
+  expect(content.interactionTimeline?.presses).toHaveLength(3);
+  expect(content.cursorMotions).toHaveLength(2);
   expect(lane.shapeClips).toHaveLength(2);
   expect(lane.textClips).toHaveLength(3);
   expect(lane.shapeClips![1]!.id).not.toBe(shape.id);

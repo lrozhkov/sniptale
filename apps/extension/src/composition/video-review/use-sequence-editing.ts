@@ -1,3 +1,8 @@
+import {
+  minimumClipRate,
+  type SpeedSpacing,
+} from '../../features/video/review/montage/speed-layout';
+import { translate } from '../../platform/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sameReviewValue } from '../../features/video/review/history-value';
 import { discardRanges, restoreMaterial } from '../../features/video/review/montage/clips';
@@ -67,6 +72,8 @@ export function useSequenceEditing(
 ) {
   const { sequence: authored, sequenceSelection: selection, session, commands } = args;
   const mode = args.advancedState.advanced.ui.mode;
+  const spacing: SpeedSpacing = selection?.speedSpacing ?? 'free';
+  const speedOptions = mode === 'advanced' ? { spacing } : {};
   const media = useSequenceExecution()?.media;
   const request = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
@@ -163,8 +170,27 @@ export function useSequenceEditing(
               });
             }
           }
-        } catch {
-          if (available()) args.onInvalid();
+        } catch (error) {
+          if (!available()) return;
+          if (
+            selection &&
+            error instanceof Error &&
+            ['occupied-clip', 'occupied-effect', 'track-locked', 'sync-blocked'].includes(
+              error.message
+            )
+          ) {
+            selection.setMoveNotice({
+              message: translate(
+                error.message === 'sync-blocked'
+                  ? 'gallery.videoReview.syncBlocked'
+                  : error.message === 'occupied-effect'
+                    ? 'gallery.videoReview.sequenceStretchConflict'
+                    : error.message === 'track-locked'
+                      ? 'gallery.videoReview.trackEditBlocked'
+                      : 'gallery.videoReview.sequenceClipConflict'
+              ),
+            });
+          } else args.onInvalid();
         }
       });
       return accepted;
@@ -203,10 +229,13 @@ export function useSequenceEditing(
     return commit(context, async (signal) => {
       const range = await snap(requested, signal);
       return kind === 'speed'
-        ? { kind, trackIds: [track.id], range, rate, audio }
+        ? { kind, trackIds: [track.id], range, rate, audio, ...speedOptions }
         : {
             kind: 'cut',
             discard: true,
+            ...(mode === 'advanced' &&
+              kind === 'cut' &&
+              selection?.sync.length && { sync: selection.sync }),
             trackId: track.id,
             range,
             requested,
@@ -266,6 +295,8 @@ export function useSequenceEditing(
   return {
     sequence,
     mode,
+    spacing,
+    setSpacing: selection?.setSpeedSpacing,
     duration,
     track,
     pending,
@@ -332,7 +363,11 @@ export function useSequenceEditing(
             kind: 'speed',
             trackIds: [raw.id],
             range: { start: selected.start, end: clipEnd(selected) },
-            rate: value,
+            rate:
+              mode === 'advanced'
+                ? Math.max(value, minimumClipRate(raw, selected, 'end', spacing))
+                : value,
+            ...speedOptions,
             ...(sound ? { audio: sound } : {}),
           };
         })
@@ -356,7 +391,7 @@ export function useSequenceEditing(
             return false;
           return commit(context, async (signal) => {
             const range = await snap(requested, signal);
-            return { kind: 'speed', trackIds, range, rate: value, audio: sound };
+            return { kind: 'speed', trackIds, range, rate: value, audio: sound, ...speedOptions };
           });
         },
         undefined,

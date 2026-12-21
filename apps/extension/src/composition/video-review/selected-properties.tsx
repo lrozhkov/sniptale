@@ -1,3 +1,4 @@
+import { ClipOwnerField } from './clip-owner-field';
 import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { graphicName } from './graphic-kind';
 import { TransitionScopeField } from '../../ui/presentation-join-fields';
@@ -1336,6 +1337,7 @@ export function ReviewSelectedTextProperties(props: {
       : props.editor.projection.resultDuration;
   return (
     <fieldset ref={voiceMode.root} disabled={props.busy} className="min-w-0 space-y-3">
+      <ClipOwnerField kind="caption" itemId={fragment.id} disabled={props.busy} />
       <ReviewTextPhrase
         inspector
         key={fragment.id}

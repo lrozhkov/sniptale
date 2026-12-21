@@ -58,6 +58,7 @@ export function prepareSequenceExecution(
 }
 
 export type ClipResizePreview = {
+  partner?: SequenceClip;
   trackId: string;
   clip: SequenceClip;
   edge: 'start' | 'end';
@@ -79,7 +80,18 @@ export function previewClipResize(base: ReviewSequenceExecution, draft: ClipResi
       if (!original || original.sourceId !== clip.sourceId) throw new RangeError('missing-clip');
       const updated =
         clip.rate === original.rate
-          ? { ...track, clips: track.clips.map((item) => (item === original ? clip : item)) }
+          ? {
+              ...track,
+              clips: track.clips.map((item) =>
+                item === original
+                  ? clip
+                  : draft.partner &&
+                      item.id === draft.partner.id &&
+                      item.sourceId === draft.partner.sourceId
+                    ? draft.partner
+                    : item
+              ),
+            }
           : changeSpeed(
               track,
               { start: original.start, end: clipEnd(original) },

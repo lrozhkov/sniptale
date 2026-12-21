@@ -16,6 +16,8 @@ const preservedPreferenceKeys = new Set([
   'sniptale.gallery.caption-conflict-dismissed',
   'sniptale.review.order.active',
   'sniptale.review.order.done',
+  'sniptale.videoReview.clipPlacement',
+  'sniptale.videoReview.speedSpacing',
 ]);
 
 function shouldRemoveKey(key: string, options: ExtensionPageLocalStorageErasureOptions): boolean {

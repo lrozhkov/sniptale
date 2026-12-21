@@ -1544,6 +1544,8 @@ export function ReviewCursorMotionInspector({
     >
       {editor.setBinding && (
         <InspectorTimingBindingField
+          kind="cursor"
+          itemId={m.id}
           value={m.binding ?? (m.timeDomain === 'result' ? 'timeline' : 'recording')}
           disabled={busy}
           onChange={editor.setBinding}

@@ -36,12 +36,14 @@ import {
   cutMaterial,
   retainEmptyGaps,
   deleteClip,
+  removeSelectedClips,
   divideClip,
   insertMaterial,
   placeClip,
   restoreMaterial,
   retimeTrack,
   trimClip,
+  rollTrim,
 } from './clips';
 import { clipEnd, endsAt, spanDuration, spanSegments } from './clock';
 import { editClipGroup, type RemoveClip, type MoveClip } from './clip-group';
@@ -79,10 +81,11 @@ type BindingCommand = {
 type TrackCommand =
   | BindingCommand
   | { kind: 'split'; clipId: string; time: number }
-  | { kind: 'trim'; clipId: string; edge: 'start' | 'end'; sourceTime: number }
+  | { kind: 'trim'; partnerId?: string; clipId: string; edge: 'start' | 'end'; sourceTime: number }
   | RemoveClip
   | {
       kind: 'cut';
+      sync?: readonly string[];
       range: SequenceRange;
       mode: 'ripple' | 'background';
       requested?: SequenceRange;
@@ -121,6 +124,7 @@ export type SequenceCommand =
   | {
       kind: 'speed';
       anchorEnd?: true;
+      spacing?: import('./speed-layout').SpeedSpacing;
       trackIds: readonly string[];
       range: SequenceRange;
       rate: SequenceClip['rate'];
@@ -131,6 +135,8 @@ export type SequenceCommand =
       | TrackCommand
       | {
           kind: 'insert';
+          sync?: readonly string[];
+          overwrite?: true;
           still?: true;
           insertRange?: SequenceRange;
           source: SequenceSource;
@@ -253,12 +259,23 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
     case 'split':
       return divideClip(track, command.clipId, command.time, ids);
     case 'trim':
+      if (command.partnerId !== undefined) {
+        const { changed, other } = rollTrim(
+          track,
+          requireClip(track, command.clipId),
+          command.edge,
+          command.sourceTime,
+          command.partnerId,
+          ids
+        );
+        return replaceClip(replaceClip(track, changed), other);
+      }
       return replaceClip(
         track,
         trimClip(requireClip(track, command.clipId), command.edge, command.sourceTime, ids)
       );
     case 'remove':
-      return deleteClip(track, requireClip(track, command.clipId), command.ripple, ids);
+      return removeSelectedClips(track, [requireClip(track, command.clipId)], command.ripple, ids);
     case 'cut':
       return cutMaterial(
         command.cutId === undefined ? track : restoreMaterial(track, command.cutId),
@@ -547,7 +564,15 @@ function reduce(
       ...sequence,
       tracks: sequence.tracks.map((track) =>
         selected.has(track.id)
-          ? changeSpeed(track, command.range, command.rate, ids, sound, command.anchorEnd)
+          ? changeSpeed(
+              track,
+              command.range,
+              command.rate,
+              ids,
+              sound,
+              command.anchorEnd,
+              command.spacing
+            )
           : track
       ),
     };
@@ -563,6 +588,12 @@ function reduce(
     else delete next.name;
     return replaceTrack(sequence, next);
   }
+  if (
+    (command.kind === 'move' || command.kind === 'duplicate') &&
+    command.overwrite &&
+    (command.kind !== 'move' || command.closeGap || command.ripple)
+  )
+    throw new RangeError('invalid-placement');
   if (
     (command.kind === 'remove' || command.kind === 'duplicate' || command.kind === 'move') &&
     command.group
@@ -584,7 +615,10 @@ function reduce(
         ? sequence
         : replaceTrack(sequence, deleteClip(track, clip, !!command.closeGap, ids));
       const target = editable(requireTrack(next, command.toTrackId));
-      return replaceTrack(next, placeClip(target, clip, command.time, copy, command.ripple, ids));
+      return replaceTrack(
+        next,
+        placeClip(target, clip, command.time, copy, command.ripple, ids, command.overwrite)
+      );
     }
     case 'order': {
       editable(track);
@@ -743,12 +777,19 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
   unique(sequence.tracks.flatMap((track) => track.clips));
   const sounds = unique(sequence.sounds);
   unique(sequence.backgrounds);
+  const followers = new Set<string>();
   const occurrences = new Map<string, string>();
   const cuts = new Set<string>();
   for (const track of sequence.tracks) {
     checkMuteLinks(track.audio, sounds);
     let previous: SequenceClip | undefined;
     for (const clip of track.clips) {
+      for (const link of clip.followers ?? []) {
+        const key = link.kind + ':' + link.itemId;
+        if (followers.has(key) || !Number.isFinite(link.at) || link.at < 0)
+          throw new RangeError('invalid-binding');
+        followers.add(key);
+      }
       const source = sources.get(clip.sourceId);
       checkSpan(clip, source);
       if (
@@ -850,7 +891,47 @@ export function editSequence(
   if (command.kind === 'detach' && lockedAudio.has(command.lane))
     throw new RangeError('track-locked');
   const next = reduce(sequence, command, ids, lockedAudio);
-  const tracks = next.tracks.map((track) => retainValidJoins(retainEmptyGaps(track)));
+  let tracks = next.tracks.map((track) => retainValidJoins(retainEmptyGaps(track)));
+  if (command.kind === 'move' && command.solo) {
+    const selected = new Set(command.group ?? [command.clipId]);
+    const origins = new Map(
+      sequence.tracks.flatMap((track) =>
+        track.clips.map((clip) => [clip.id, { clip, track }] as const)
+      )
+    );
+    tracks = tracks.map((track) => {
+      if (!track.clips.some((c) => selected.has(c.id) && c.bindings)) return track;
+      return {
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (!selected.has(clip.id) || !clip.bindings) return clip;
+          const origin = origins.get(clip.id)!;
+          const delta = origin.clip.start - clip.start;
+          if (!delta && origin.track.id === track.id) return clip;
+          return {
+            ...clip,
+            bindings: clip.bindings.map((binding) => {
+              if (binding.time !== 'material' || binding.kind === 'caption') return binding;
+              const updated = {
+                ...binding,
+                id: ids(),
+                timingOffset: (binding.timingOffset ?? 0) + delta,
+              };
+              if (Math.abs(updated.timingOffset) < 1e-9)
+                Reflect.deleteProperty(updated, 'timingOffset');
+              if (
+                origin.track.id !== track.id &&
+                binding.position === 'layer' &&
+                !binding.positionTrackId
+              )
+                updated.positionTrackId = origin.track.id;
+              return updated;
+            }),
+          };
+        }),
+      };
+    });
+  }
   const used = new Set(tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId)));
   for (const sound of next.sounds) used.add(sound.sourceId);
   if (next.composition)
@@ -868,6 +949,8 @@ export function editSequence(
   const result =
     command.kind === 'remove' ||
     command.kind === 'delete-track' ||
+    ((command.kind === 'move' || command.kind === 'insert') && command.overwrite) ||
+    (command.kind === 'speed' && command.spacing === 'overwrite') ||
     (command.kind === 'cut' && command.discard)
       ? parkRemovedTargets(sequence, current)
       : current;

@@ -751,6 +751,8 @@ it('moves one clip between video rows at its original time, rejects overlap and 
         });
         Object.defineProperty(event, 'pointerId', { value: 1 });
         from.dispatchEvent(event);
+        if (type === 'pointermove')
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       });
     await point('pointerdown', 1300, 24);
     clock.mockReturnValue(200);
@@ -796,11 +798,16 @@ it('moves one clip between video rows at its original time, rejects overlap and 
     await point('pointerdown', 1300, 24, true, restored);
     clock.mockReturnValue(600);
     await point('pointermove', 900, 108, true, restored);
-    expect(restored.parentElement?.style.left).toBe('75%');
+    // Shift inserts at the dragged coordinate even inside an occupied clip.
+    expect(restored.parentElement?.style.left).toBe('50%');
+    expect(restored.parentElement?.dataset['reviewInserting']).toBe('true');
     await point('pointermove', 400, 108, true, restored);
+    expect(restored.parentElement?.style.left).toBe('18.75%');
+    expect(restored.parentElement?.dataset['reviewInserting']).toBe('true');
+    await point('pointermove', 100, 108, true, restored);
     expect(restored.parentElement?.dataset['reviewInserting']).toBe('true');
     expect(restored.parentElement?.style.left).toBe('0%');
-    await point('pointerup', 400, 108, true, restored);
+    await point('pointerup', 100, 108, true, restored);
     expect(test.current().tracks[0]?.clips).toEqual([
       { ...moved, start: 0 },
       { ...before.tracks[0]!.clips[0]!, start: 4 },

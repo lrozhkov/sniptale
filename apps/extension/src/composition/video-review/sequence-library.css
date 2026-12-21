@@ -563,7 +563,7 @@
 }
 
 .review-insert-span {
-  background: color-mix(in srgb, var(--sniptale-color-info) 9%, transparent);
+  background: color-mix(in srgb, var(--sniptale-color-info) 3%, transparent);
 }
 
 .review-insert-span:not([data-overflow]) {

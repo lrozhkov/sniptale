@@ -22,6 +22,7 @@ import { translate } from '../../platform/i18n';
 import { ReviewButton, reviewCompactTrackButtonClassName } from './controls';
 
 export type TrackMenuCommand = {
+  preview?: (event: { currentTarget: HTMLElement }) => void;
   label: string;
   icon: LucideIcon;
   run(onSettlement?: (settlement: PromiseLike<unknown>) => void): void | PromiseLike<unknown>;
@@ -247,6 +248,20 @@ export function ReviewTrackControlsDropdown(props: {
         ? createPortal(
             <div
               ref={menu}
+              onPointerOver={(event) => {
+                const button =
+                  event.target instanceof Element ? event.target.closest('button') : null;
+                if (
+                  !button ||
+                  button.disabled ||
+                  (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))
+                )
+                  return;
+                const index = Array.from(
+                  event.currentTarget.querySelectorAll('button[role="menuitem"]')
+                ).indexOf(button);
+                props.items.filter(Boolean)[index]?.preview?.({ currentTarget: button });
+              }}
               data-floating-ui-root="true"
               data-theme={theme ?? undefined}
               style={{ ...portalStyle, colorScheme: theme ?? undefined }}
@@ -257,6 +272,13 @@ export function ReviewTrackControlsDropdown(props: {
                 if (index !== -1) {
                   menuOwnedFocus.current = true;
                   focusedIndex.current = index;
+                  const button = buttons[index]!;
+                  const all = Array.from(
+                    event.currentTarget.querySelectorAll('button[role="menuitem"]')
+                  );
+                  props.items
+                    .filter(Boolean)
+                    [all.indexOf(button)]?.preview?.({ currentTarget: button });
                   props.onFocusOwner?.(anchor.current?.querySelector('button') ?? null);
                 }
               }}
