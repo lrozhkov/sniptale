@@ -11,6 +11,7 @@ import type { GalleryAppLayoutProps } from './types';
 import { MEDIA_IMPORT_ACCEPT } from '../../../features/media-hub/media-import-profile';
 import { GalleryImportDropTarget } from './import-drop-target';
 import { GalleryRecordingRecovery } from '../../recording-recovery';
+import { EditorSettingsButton } from '../../video-review/standalone-settings';
 
 function GalleryImportInput(props: GalleryAppLayoutProps) {
   return (
@@ -182,6 +183,9 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-clip">
         <GalleryHeader
+          {...(import.meta.env.MODE === 'standalone'
+            ? { titleAction: <EditorSettingsButton /> }
+            : {})}
           searchNavigation={{
             inputRef: searchRef,
             onExit: () => props.gridViewportRef.current?.focus(),

@@ -318,19 +318,12 @@ function WebcamTiming({ editor }: { editor: Editor }) {
             unit="s"
             onChange={(time) => editor.movePosition(position.id, time)}
           />
-          <SelectField
-            className={reviewSelectFieldClassName}
+          <WebcamTransitionField
             label={translate('gallery.videoReview.webcamTransition')}
             value={position.transition.type}
-            options={[
-              { value: 'none', label: translate('gallery.videoReview.webcamInstant') },
-              { value: 'ease-in-out', label: translate('gallery.videoReview.webcamSmooth') },
-              { value: 'shrink', label: translate('videoEditor.sidebar.cameraTransitionShrink') },
-            ]}
-            onChange={(type) => {
-              if (type === 'none' || type === 'ease-in-out' || type === 'shrink')
-                editor.setPositionTransition(position.id, { ...position.transition, type });
-            }}
+            onChange={(type) =>
+              editor.setPositionTransition(position.id, { ...position.transition, type })
+            }
           />
           {position.transition.type !== 'none' ? (
             <ReviewNumberRow
@@ -353,6 +346,38 @@ function WebcamTiming({ editor }: { editor: Editor }) {
         </>
       ) : null}
     </div>
+  );
+}
+
+type WebcamTransitionType = 'none' | 'ease-in-out' | 'shrink';
+
+export function isWebcamTransitionType(value: string): value is WebcamTransitionType {
+  return value === 'none' || value === 'ease-in-out' || value === 'shrink';
+}
+
+export function WebcamTransitionField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: WebcamTransitionType;
+  onChange(type: WebcamTransitionType): void;
+}) {
+  return (
+    <SelectField
+      className={reviewSelectFieldClassName}
+      label={label}
+      value={value}
+      options={[
+        { value: 'none', label: translate('gallery.videoReview.webcamInstant') },
+        { value: 'ease-in-out', label: translate('gallery.videoReview.webcamSmooth') },
+        { value: 'shrink', label: translate('videoEditor.sidebar.cameraTransitionShrink') },
+      ]}
+      onChange={(type) => {
+        if (isWebcamTransitionType(type)) onChange(type);
+      }}
+    />
   );
 }
 

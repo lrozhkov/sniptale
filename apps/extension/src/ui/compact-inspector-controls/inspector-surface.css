@@ -403,8 +403,8 @@
   }
 }
 
-.sniptale-compact-workspace .sniptale-parameter-row {
-  --sniptale-parameter-label-whitespace: initial;
+/* Shared element-level column geometry so each row resolves descendant and container-query tokens. */
+.sniptale-compact-workspace :is(.sniptale-parameter-row, .sniptale-parameter-columns) {
   display: grid;
   grid-template-columns:
     minmax(
@@ -422,9 +422,13 @@
         )
       )
     );
+  column-gap: 8px;
+  min-width: 0;
+}
+.sniptale-compact-workspace .sniptale-parameter-row {
+  --sniptale-parameter-label-whitespace: initial;
   align-items: center;
   justify-content: start;
-  min-width: 0;
   min-height: var(--sniptale-parameter-row-height);
   padding: 0 8px var(--sniptale-parameter-context-space);
   gap: 8px;

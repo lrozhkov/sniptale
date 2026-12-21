@@ -11,7 +11,11 @@ import { sequenceDuration } from '../../features/video/review/montage/clock';
 import { sequenceOutput, sequenceBoundaries } from '../../features/video/review/montage/output';
 import { prepareSequenceExecution, type ReviewSequenceExecution } from './sequence-frames';
 import { effectiveSequence } from '../../features/video/review/montage/output';
-import { createReviewSequenceMedia, type ReviewSequenceMediaView } from './sequence-media';
+import {
+  createReviewSequenceMedia,
+  isUnavailableSequenceMedia,
+  type ReviewSequenceMediaView,
+} from './sequence-media';
 import { inspectReviewMedia } from './media-index';
 import { hasReviewAudioProcessing } from './audio-clip-processing';
 import {
@@ -154,6 +158,20 @@ type ReviewExportDependencies = typeof persistence & {
   runWithPersistenceMutationTransition?: typeof runWithPersistenceMutationTransition;
 };
 
+async function readSequenceAudioBlob(
+  sequenceAudio: ReviewSequenceAudio | undefined,
+  sourceId: string,
+  signal: AbortSignal
+) {
+  try {
+    return (await sequenceAudio?.media.read(sourceId, signal))?.file;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (isUnavailableSequenceMedia(error)) throw new QuickEditExportUnavailable(['asset-missing']);
+    throw error;
+  }
+}
+
 /**
  * Builds the applied external-audio mix plan and opens bounded native PCM readers
  * once per asset; a missing asset blocks the export with a user-visible reason instead of
@@ -243,14 +261,21 @@ export async function buildReviewExportClipPlan(
       args.signal.throwIfAborted();
       if (source.kind === 'bundled')
         throw new Error('Bundled source requires action audio admission.');
+      const blob =
+        source.kind === 'sequence'
+          ? await readSequenceAudioBlob(args.sequenceAudio, source.sourceId, args.signal)
+          : await (async () => {
+              try {
+                return await args.readProjectAsset(source.assetId);
+              } catch (error) {
+                args.signal.throwIfAborted();
+                throw error;
+              }
+            })();
+      args.signal.throwIfAborted();
+      if (!blob) throw new QuickEditExportUnavailable(['asset-missing']);
       let opened: ReviewAudioClipInput;
       try {
-        const blob =
-          source.kind === 'sequence'
-            ? (await args.sequenceAudio?.media.read(source.sourceId, args.signal))?.file
-            : await args.readProjectAsset(source.assetId);
-        args.signal.throwIfAborted();
-        if (!blob) throw new QuickEditExportUnavailable(['asset-missing']);
         opened = await deps.openAudioSource(blob, args.signal);
       } catch {
         args.signal.throwIfAborted();

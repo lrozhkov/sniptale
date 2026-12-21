@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { legacyQuickEditProjectId } from '../../apps/extension/src/composition/persistence/media-library/legacy-projects';
+import {
+  clearStoredItems,
+  getStoredItemsSnapshot,
+} from '../test/harness/browser-mocks/browser-mocks.shared';
 import { applyProdSurfacePageState, parseProdSurfaceConfig } from './prod-adapter';
+import { installProdChromeShim } from './prod-chrome-shim';
 import {
   buildSeedGalleryCandidates,
   buildSeedTargetUrl,
@@ -760,6 +765,9 @@ it('serves isolated production seed endpoints with digest, same-origin guard, an
   const seedScriptText = await seedScript.text();
   expect(seedScriptText).toContain('seed-config');
   expect(seedScriptText).not.toContain('?worker&inline');
+  expect(seedScriptText).not.toContain('data-sniptale-entry');
+  expect(seedScriptText).not.toContain('startProdDevSurface');
+  expect(seedScriptText).not.toContain('ensureMediaDevices');
   expect(seedScriptText.length).toBeGreaterThan(1000);
 
   // Seed config exposes only fixed same-origin endpoints and digest, never filesystem paths.
@@ -1219,4 +1227,127 @@ it('maps canonical legacy quick-edit identity only and prevents unrelated worksp
   expect(reopened.outcome).toBe('reopened');
   expect(reopened.selectedId).toBe(canonicalLegacyId);
   expect(redirects).toEqual([imported.targetUrl, reopened.targetUrl]);
+});
+
+async function withBrowserWindow(
+  initialChrome: unknown,
+  run: (win: Record<string, unknown>) => Promise<void>
+): Promise<void> {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const win: Record<string, unknown> = {};
+  if (initialChrome !== undefined) {
+    win['chrome'] = initialChrome;
+  }
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: win,
+  });
+  clearStoredItems();
+  try {
+    await run(win);
+  } finally {
+    clearStoredItems();
+    if (originalWindow) {
+      Object.defineProperty(globalThis, 'window', originalWindow);
+    } else {
+      delete (globalThis as Record<string, unknown>)['window'];
+    }
+  }
+}
+
+it('preserves a real chrome runtime and avoids seeding storage on early exit', async () => {
+  const realManifest = { manifest_version: 3, name: 'Real Extension' };
+  const realChrome = {
+    runtime: {
+      id: 'real-extension-id',
+      getManifest: () => realManifest,
+    },
+  };
+
+  await withBrowserWindow(realChrome, async (win) => {
+    installProdChromeShim({
+      manifest: { manifest_version: 3, name: 'Shim Extension' },
+      resolveRuntimeResponse: () => ({ overridden: true }),
+      storageSeed: { 'sniptale-locale-preference': 'ru' },
+    });
+
+    expect(win['chrome']).toBe(realChrome);
+    expect((win['chrome'] as typeof realChrome).runtime.getManifest()).toBe(realManifest);
+    expect(getStoredItemsSnapshot()).toEqual({});
+  });
+});
+
+it('installs shim for absent or partial chrome, cloning manifest and options', async () => {
+  const sourceManifest = {
+    manifest_version: 3,
+    name: 'Sniptale',
+    nested: { mode: 'prod' },
+  };
+
+  // 1. Absent chrome with injected runtime response and storage seed (adapter path).
+  await withBrowserWindow(undefined, async (win) => {
+    installProdChromeShim({
+      manifest: sourceManifest,
+      resolveRuntimeResponse: (message) =>
+        typeof message === 'object' &&
+        message !== null &&
+        (message as Record<string, unknown>)['type'] === 'KNOWN'
+          ? { success: true, source: 'adapter' }
+          : undefined,
+      storageSeed: {
+        'sniptale-locale-preference': 'ru',
+        'sniptale-theme-preference': 'dark',
+      },
+    });
+
+    const installed = win['chrome'] as typeof chrome;
+    expect(installed).toBeDefined();
+    const firstManifest = installed.runtime.getManifest() as unknown as {
+      name: string;
+      nested: { mode: string };
+    };
+    expect(firstManifest).toEqual(sourceManifest);
+    firstManifest.nested.mode = 'mutated';
+    expect(sourceManifest.nested.mode).toBe('prod');
+    expect(
+      (installed.runtime.getManifest() as unknown as { nested: { mode: string } }).nested.mode
+    ).toBe('prod');
+
+    await expect(installed.runtime.sendMessage({ type: 'KNOWN' })).resolves.toEqual({
+      success: true,
+      source: 'adapter',
+    });
+    await expect(installed.runtime.sendMessage({ type: 'UNHANDLED' })).resolves.toEqual({
+      success: true,
+    });
+    await expect(
+      installed.storage.local.get(['sniptale-locale-preference', 'sniptale-theme-preference'])
+    ).resolves.toEqual({
+      'sniptale-locale-preference': 'ru',
+      'sniptale-theme-preference': 'dark',
+    });
+  });
+
+  // 2. Partial chrome without runtime.id, without custom runtime response or storage seed (seed path).
+  const partialChrome: Record<string, unknown> = {
+    existingMarker: 'keep-me',
+    runtime: {},
+  };
+  await withBrowserWindow(partialChrome, async (win) => {
+    installProdChromeShim({ manifest: null });
+
+    expect(win['chrome']).toBe(partialChrome);
+    expect(partialChrome['existingMarker']).toBe('keep-me');
+    const installed = win['chrome'] as typeof chrome;
+    expect(typeof installed.runtime.getManifest).toBe('function');
+    await expect(installed.runtime.sendMessage({ type: 'GET_RECORDING_STATE' })).resolves.toEqual({
+      success: true,
+    });
+    await expect(installed.storage.local.get(null)).resolves.toEqual({});
+    await installed.storage.local.set({ seededLater: 'ok' });
+    await expect(installed.storage.local.get('seededLater')).resolves.toEqual({
+      seededLater: 'ok',
+    });
+  });
 });

@@ -77,9 +77,12 @@ import {
 import type { TrackMenuCommand } from './track-controls-menu';
 import { ReviewButton, reviewIconButtonClassName, reviewTextButtonClassName } from './controls';
 import { createTrackProjection, type ReviewTrackProjection } from './track-projection';
-import { ReviewTimeline, type ReviewTimelineZoomAnchor } from './timeline';
+import {
+  ReviewTimeline,
+  type ReviewTimelinePreviewCallbacks,
+  type ReviewTimelineZoomAnchor,
+} from './timeline';
 import type { ReviewHoveredAnnotationSource } from './timeline-comment-markers';
-import type { ReviewKeyDragDraft, ReviewKeyDropHandle } from './timeline-resize-guide';
 import type { ReviewAuthoredSelectionDisplay } from './use-review-selection';
 import type { ReviewWaveform } from '../../workflows/video-review/waveform';
 import {
@@ -120,20 +123,13 @@ import type { LoadedReview } from './use-session';
 type Editing = ReturnType<typeof useReviewEdits>;
 type Exporter = ReturnType<typeof useReviewExport>;
 
-type TimelineBindingProps = {
+type TimelineBindingProps = ReviewTimelinePreviewCallbacks & {
   sequenceSelection?:
     | ReturnType<typeof import('./use-sequence-selection').useSequenceSelection>
     | undefined;
   sequence?: ReviewSequence | undefined;
   sequenceResource?: Pick<LoadedReview, 'session' | 'sequenceMedia'> | undefined;
   commands: ReviewCommandPort;
-  onHoverIntent?: ((starting: boolean) => void) | undefined;
-  onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
-  onResizePreviewTime?:
-    | ((time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => void)
-    | undefined;
-  onResizePreviewRelease?: ((time: number, resultTime?: number) => void) | undefined;
-  onKeyDropBegin?: (() => ReviewKeyDropHandle) | undefined;
   interactionEditor?: import('./interaction-editor').ReviewInteractionEditor;
   onInteractionAdded?(): void;
   cursorMotion?: ReviewCursorMotionEditor;

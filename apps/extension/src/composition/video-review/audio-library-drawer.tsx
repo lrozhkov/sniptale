@@ -181,6 +181,8 @@ function ReviewAudioLibraryDrawerContent(
         translate('gallery.videoReview.musicAll')
       );
       break;
+    case null:
+      break;
   }
   const uploadLabel = translate(
     busy === 'upload' ? 'gallery.videoReview.musicAdding' : 'gallery.videoReview.musicUpload'

@@ -27,6 +27,7 @@ import {
   SequenceControlsContext,
   useReviewSequenceControls,
 } from './sequence-controls';
+import type { SequenceEditing } from './use-sequence-editing';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -85,6 +86,7 @@ function fixture(
   const current = () => session.getSnapshot().document.sequence!;
   let time = 3;
   let configuring = false;
+  let currentMode: 'advanced' | 'basic' = mode;
   const detailRenders = vi.fn();
   const Icon = forwardRef<SVGSVGElement, LucideProps>((props, ref) => {
     detailRenders();
@@ -114,6 +116,10 @@ function fixture(
     const order = useReviewTrackOrder(true, true);
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const duration = sequenceDuration(current());
+    const currentAdvanced =
+      currentMode === advanced.ui.mode
+        ? advanced
+        : { ...advanced, ui: { ...advanced.ui, mode: currentMode } };
     const controls = useReviewSequenceControls({
       waveform: strip && { trackId: strip.trackId, wave: { duration, peaks: [0, 1] } },
       resource,
@@ -121,6 +127,7 @@ function fixture(
       duration,
       time,
       sequence: state.document.sequence,
+      cuts: strip?.trackId === 'nested' ? ({ mode: currentMode } as SequenceEditing) : undefined,
       configuring,
       soundRow: <span data-ui="gallery.videoReview.testSoundLane" />,
       active: true,
@@ -146,14 +153,17 @@ function fixture(
         </ReviewSelectionActionsSurface>
         <ReviewTimelineToolbar
           selectedTrack="source"
-          advanced={advanced}
+          advanced={currentAdvanced}
           busy={!!state.pending}
           composerBusy={false}
           selection={{ kind: 'point', time }}
           edits={[]}
           sourceStyleTool={{ available: true, onAdd: vi.fn() }}
           trackTools={<ReviewButton trackTool label="Hold" />}
-          setMode={vi.fn()}
+          setMode={(next) => {
+            currentMode = next;
+            void render();
+          }}
           setTrackVisibility={vi.fn()}
           telemetryAvailable={false}
           editing={{
@@ -170,7 +180,10 @@ function fixture(
         />
         <ReviewTrackControlsProvider
           value={{
-            ui: state.snapshot.workspace.advanced.ui,
+            ui:
+              currentMode === state.snapshot.workspace.advanced.ui.mode
+                ? state.snapshot.workspace.advanced.ui
+                : { ...state.snapshot.workspace.advanced.ui, mode: currentMode },
             order,
             configuring,
             setLocked: (track, locked) => {
@@ -271,6 +284,10 @@ function fixture(
     detailRenders,
     configure() {
       configuring = true;
+      return render();
+    },
+    setMode(next: 'advanced' | 'basic') {
+      currentMode = next;
       return render();
     },
     button,
@@ -1224,6 +1241,82 @@ it('selects an empty style lane separately and toggles only its appearance with 
     expect(toggle().getAttribute('aria-checked')).toBe('false');
     await act(async () => toggle().click());
     expect(test.current().tracks[0]).toEqual(before);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it(
+  'expands the single video track with nested lanes on basic to advanced transition ' +
+    'and allows manual collapse',
+  async () => {
+    const test = fixture(12, { trackId: 'nested', compact: false }, 'basic');
+    try {
+      await test.render();
+      expect(test.button('sequenceExpand')).toBeNull();
+      expect(test.host.querySelector('[data-review-header-detail="zoom"]')).toBeNull();
+      expect(test.host.querySelector('[data-review-detail="style"]')).toBeNull();
+      expect(test.button('testSoundLane')).toBeNull();
+
+      await test.setMode('advanced');
+
+      const fold = test.button('sequenceExpand');
+      expect(fold).toBeTruthy();
+      expect(fold.getAttribute('aria-expanded')).toBe('true');
+      expect(test.host.querySelector('[data-review-header-detail="zoom"]')).toBeTruthy();
+      expect(test.host.querySelector('[data-review-detail="style"]')).toBeTruthy();
+      expect(test.button('testSoundLane')).toBeTruthy();
+
+      await act(async () => fold.click());
+      expect(fold.getAttribute('aria-expanded')).toBe('false');
+      expect(test.host.querySelector('[data-review-header-detail="zoom"]')).toBeNull();
+      expect(test.host.querySelector('[data-review-detail="style"]')).toBeNull();
+      expect(test.button('testSoundLane')).toBeNull();
+
+      await test.render();
+      expect(test.button('sequenceExpand').getAttribute('aria-expanded')).toBe('false');
+      expect(test.host.querySelector('[data-review-header-detail="zoom"]')).toBeNull();
+      expect(test.host.querySelector('[data-review-detail="style"]')).toBeNull();
+      expect(test.button('testSoundLane')).toBeNull();
+
+      await test.setMode('basic');
+      expect(test.button('sequenceExpand')).toBeNull();
+      await test.setMode('advanced');
+      expect(test.button('sequenceExpand').getAttribute('aria-expanded')).toBe('false');
+      expect(test.host.querySelector('[data-review-header-detail="zoom"]')).toBeNull();
+      expect(test.host.querySelector('[data-review-detail="style"]')).toBeNull();
+      expect(test.button('testSoundLane')).toBeNull();
+    } finally {
+      await test.dispose();
+    }
+  }
+);
+
+it('keeps multi-track video rows collapsed on basic to advanced transition', async () => {
+  const base = sequenceFixture(12);
+  const multiTrack = {
+    ...base,
+    sources: [...base.sources, material],
+    tracks: [
+      ...base.tracks,
+      {
+        ...base.tracks[0]!,
+        id: 'other',
+        clips: [{ ...base.tracks[0]!.clips[0]!, id: 'b1', sourceId: material.id, sourceEnd: 4 }],
+      },
+    ],
+  };
+  const test = fixture(12, { trackId: 'nested', compact: false }, 'basic', multiTrack);
+  try {
+    await test.render();
+    expect(test.host.querySelectorAll('[data-review-disclosure]')).toHaveLength(0);
+
+    await test.setMode('advanced');
+
+    const folds = [...test.host.querySelectorAll<HTMLButtonElement>('[data-review-disclosure]')];
+    expect(folds).toHaveLength(2);
+    expect(folds.map((fold) => fold.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+    expect(test.host.querySelector('[data-review-header-detail="zoom"]')).toBeNull();
   } finally {
     await test.dispose();
   }

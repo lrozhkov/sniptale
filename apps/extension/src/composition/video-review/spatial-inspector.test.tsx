@@ -558,3 +558,100 @@ it('opens Precise Position and focuses requested depth field on revealPrecise', 
   expect(onHandled).toHaveBeenCalledWith(2);
   expect(onChange).not.toHaveBeenCalled();
 });
+
+it('preserves focus when precise position is unavailable and restores focus after closing and revealing again', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  hosts.push(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const onChange = vi.fn();
+  const onHandled = vi.fn();
+  const disabledRegion = {
+    ...createQuickEditZoomRegion({ id: 'depth-focus-timing', at: 0 }),
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true },
+    depthOfField: { ...DEFAULT_QUICK_EDIT_DEPTH, enabled: false, x: 0.25, y: 0.4, strength: 0.5 },
+  };
+  const enabledRegion = {
+    ...disabledRegion,
+    depthOfField: { ...disabledRegion.depthOfField, enabled: true },
+  };
+
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        region={disabledRegion}
+        onRevealPreciseHandled={onHandled}
+        onChange={onChange}
+      />
+    )
+  );
+  const modeButton = host.querySelector<HTMLButtonElement>('button')!;
+  act(() => modeButton.focus());
+  expect(document.activeElement).toBe(modeButton);
+
+  // Unavailable precise position handles the request without stealing focus.
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        region={disabledRegion}
+        revealPrecise={{ field: 'x', seq: 1 }}
+        onRevealPreciseHandled={onHandled}
+        onChange={onChange}
+      />
+    )
+  );
+  expect(document.activeElement).toBe(modeButton);
+  expect(onHandled).toHaveBeenCalledWith(1);
+
+  // Focus tool mode opens closed Precise Position and focuses the requested field.
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        tool="focus"
+        region={enabledRegion}
+        revealPrecise={{ field: 'y', seq: 2 }}
+        onRevealPreciseHandled={onHandled}
+        onChange={onChange}
+      />
+    )
+  );
+  const details = host.querySelector<HTMLDetailsElement>('details')!;
+  const depthY = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.depthY"]'
+  )!;
+  expect(details.open).toBe(true);
+  expect(document.activeElement).toBe(depthY);
+  expect(onHandled).toHaveBeenCalledWith(2);
+
+  // Closing the disclosure and requesting another field re-opens it and moves focus.
+  act(() => {
+    details.open = false;
+    details.dispatchEvent(new Event('toggle'));
+  });
+  expect(details.open).toBe(false);
+
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        tool="focus"
+        region={enabledRegion}
+        revealPrecise={{ field: 'x', seq: 3 }}
+        onRevealPreciseHandled={onHandled}
+        onChange={onChange}
+      />
+    )
+  );
+  const depthX = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.depthX"]'
+  )!;
+  expect(details.open).toBe(true);
+  expect(document.activeElement).toBe(depthX);
+  expect(onHandled).toHaveBeenCalledWith(3);
+  expect(onChange).not.toHaveBeenCalled();
+});

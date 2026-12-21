@@ -12,7 +12,7 @@ import {
   parseVoiceInputPreferences,
   VOICE_INPUT_TRANSCRIPT_MAX_CHARS,
 } from '@sniptale/runtime-contracts/voice-input';
-import { transcribeVoiceAudio, getVoiceInputProcessingErrorCode } from '../voice-input/processing';
+import { getVoiceTranscriptionErrorCode, transcribeVoiceAudio } from './audio/voice-transcription';
 import { correctVoiceTranscript } from './llm/voice-correction';
 import {
   initializeAiStorageAccess,
@@ -259,7 +259,7 @@ export function startEditorServices() {
           return text;
         }
       } catch (error) {
-        throw new Error(getVoiceInputProcessingErrorCode(error), { cause: error });
+        throw new Error(getVoiceTranscriptionErrorCode(error), { cause: error });
       } finally {
         recognition = undefined;
       }

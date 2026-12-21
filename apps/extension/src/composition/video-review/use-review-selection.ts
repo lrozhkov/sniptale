@@ -356,6 +356,18 @@ function seekAuthoredDisplayRange(
   return { domain: 'source', time: display.displayToSource(at) };
 }
 
+function findAnnotationEffectTarget(
+  effects: QuickEditAdvancedState['annotationEffects'],
+  id: string
+) {
+  const clip =
+    effects?.shapeClips?.find((item) => item.id === id) ??
+    effects?.textClips?.find((item) => item.id === id);
+  if (clip) return { kind: 'clip' as const, clip };
+  const instance = effects?.instances.find((item) => item.id === id);
+  return instance ? { kind: 'instance' as const, instance } : null;
+}
+
 function selectionIntervals(
   selection: ReviewSelection,
   context: SelectionGeometry
@@ -417,26 +429,24 @@ function selectionIntervals(
         : ranges(anchor?.kind === 'range' ? anchor : undefined);
     }
     case 'annotation-effect': {
-      const clip =
-        advanced.annotationEffects?.shapeClips?.find((item) => item.id === selection.id) ??
-        advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
-      if (clip) {
-        if (clip.visualAnchor) {
-          const { slices } = projectReviewAnnotationTextClip(clip, segments);
+      const target = findAnnotationEffectTarget(advanced.annotationEffects, selection.id);
+      if (!target) return [];
+      if (target.kind === 'clip') {
+        if (target.clip.visualAnchor) {
+          const { slices } = projectReviewAnnotationTextClip(target.clip, segments);
           return slices.length
             ? slices.flatMap((part) => ranges(part, 'result'))
-            : ranges(reviewVisualAnchorSourceRange(clip.visualAnchor), 'source');
+            : ranges(reviewVisualAnchorSourceRange(target.clip.visualAnchor), 'source');
         }
-        return ranges(clip, 'result');
+        return ranges(target.clip, 'result');
       }
-      const item = advanced.annotationEffects?.instances.find((item) => item.id === selection.id);
-      if (item?.visualAnchor) {
-        const slices = projectReviewVisualAnchor(item.visualAnchor, segments);
+      if (target.instance.visualAnchor) {
+        const slices = projectReviewVisualAnchor(target.instance.visualAnchor, segments);
         return slices.length
           ? slices.flatMap((part) => ranges(part, 'result'))
-          : ranges(reviewVisualAnchorSourceRange(item.visualAnchor), 'source');
+          : ranges(reviewVisualAnchorSourceRange(target.instance.visualAnchor), 'source');
       }
-      return ranges(item, item?.timeDomain ?? 'source');
+      return ranges(target.instance, target.instance.timeDomain ?? 'source');
     }
     case 'text': {
       const item = advanced.text?.fragments.find((item) => item.id === selection.id);
@@ -639,11 +649,7 @@ export function reviewSelectionExists(
   if (selection.kind === 'annotation')
     return document.annotations.some((item) => item.id === selection.id);
   if (selection.kind === 'annotation-effect')
-    return (
-      !!advanced.annotationEffects?.instances.some((item) => item.id === selection.id) ||
-      !!advanced.annotationEffects?.shapeClips?.some((item) => item.id === selection.id) ||
-      !!advanced.annotationEffects?.textClips?.some((item) => item.id === selection.id)
-    );
+    return findAnnotationEffectTarget(advanced.annotationEffects, selection.id) !== null;
   if (selection.kind === 'text')
     return !!advanced.text?.fragments.some((item) => item.id === selection.id);
   if (selection.kind === 'zoom')
@@ -921,26 +927,28 @@ export function reviewSelectionSourceTime(
         : midpoint(anchor?.kind === 'range' ? anchor : undefined);
     }
     case 'annotation-effect': {
-      const clip =
-        advanced.annotationEffects?.shapeClips?.find((item) => item.id === selection.id) ??
-        advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
-      if (clip) {
-        if (clip.visualAnchor) return midpoint(reviewVisualAnchorSourceRange(clip.visualAnchor));
+      const target = findAnnotationEffectTarget(advanced.annotationEffects, selection.id);
+      if (!target) return null;
+      if (target.kind === 'clip') {
+        if (target.clip.visualAnchor)
+          return midpoint(reviewVisualAnchorSourceRange(target.clip.visualAnchor));
         const projection = createTrackProjection(duration, effectiveEdits);
-        if (clip.start >= projection.resultDuration) return null;
-        return projection.source((clip.start + Math.min(clip.end, projection.resultDuration)) / 2);
+        if (target.clip.start >= projection.resultDuration) return null;
+        return projection.source(
+          (target.clip.start + Math.min(target.clip.end, projection.resultDuration)) / 2
+        );
       }
-      const instance = advanced.annotationEffects?.instances.find(
-        (item) => item.id === selection.id
-      );
-      if (!instance) return null;
-      if (instance.visualAnchor)
-        return midpoint(reviewVisualAnchorSourceRange(instance.visualAnchor));
-      if (instance.timeDomain === 'result') {
+      if (target.instance.visualAnchor)
+        return midpoint(reviewVisualAnchorSourceRange(target.instance.visualAnchor));
+      if (target.instance.timeDomain === 'result') {
         const projection = createTrackProjection(duration, effectiveEdits);
-        return (projection.source(instance.start) + projection.source(instance.end, 'end')) / 2;
+        return (
+          (projection.source(target.instance.start) +
+            projection.source(target.instance.end, 'end')) /
+          2
+        );
       }
-      return midpoint(instance);
+      return midpoint(target.instance);
     }
     case 'text': {
       const fragment = advanced.text?.fragments.find((item) => item.id === selection.id);

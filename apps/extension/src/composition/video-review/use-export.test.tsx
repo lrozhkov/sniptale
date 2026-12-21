@@ -1,8 +1,8 @@
+// @vitest-environment jsdom
 import { createSequence } from '../../features/video/review/montage/clips';
 import { editSequence } from '../../features/video/review/montage/commands';
 import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
 import { ReviewSequenceContext } from './use-sequence';
-// @vitest-environment jsdom
 import * as telemetryProjection from '../../features/video/review/telemetry';
 import { translate } from '../../platform/i18n';
 import { QuickEditExportUnavailable } from '../../workflows/video-review/export-lifecycle';

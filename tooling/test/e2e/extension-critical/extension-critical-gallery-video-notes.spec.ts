@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
@@ -75,7 +75,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           );
           await page.screenshot({ path: testInfo.outputPath('new-note.png'), fullPage: false });
           await button('gallery.videoReview.save').click();
-          const marker = source.locator('button[title="A saved note"]');
+          const marker = dialog.locator(
+            '[data-ui="gallery.videoReview.rulerRow"] [data-review-task-rail] button[title="A saved note"]'
+          );
           await expect(marker).toBeVisible();
           const markerBox = (await marker.boundingBox())!;
           const noteSourceBox = (await source.boundingBox())!;
@@ -167,12 +169,15 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           await remove.click();
           await expect(row).toHaveCount(0);
           await button('gallery.videoReview.undo').click();
+          if (
+            (await button('gallery.videoReview.comments').getAttribute('aria-pressed')) !== 'true'
+          ) {
+            await button('gallery.videoReview.comments').click();
+          }
           await expect(row).toContainText('An edited note');
           await button('common.actions.close').click();
-          await page.locator('[data-ui="gallery.videoReview.enter"]').click();
           await page
-            .getByRole('dialog', { name: 'beta-v1.webm', exact: true })
-            .getByRole('button', { name: /^beta-v1\.webm / })
+            .getByRole('button', { name: label('gallery.preview.openReview'), exact: true })
             .click();
           await button('gallery.videoReview.comments').click();
           await expect(row).toContainText('An edited note');
@@ -245,9 +250,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
               await expect(second).toBeVisible();
               const span = (await ruler.boundingBox())!;
               await page.mouse.click(span.x + span.width / 4, span.y + span.height / 2);
-              const video = dialog.locator('video').first();
-              const currentTime = () =>
-                video.evaluate((node: HTMLVideoElement) => node.currentTime);
+              const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+              const currentTime = async () => Number(await plane.getAttribute('aria-valuenow'));
               await expect.poll(currentTime).toBeCloseTo(3, 1);
               await row
                 .filter({ hasText: 'Saved while switching' })
@@ -267,6 +271,106 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
         }
       });
     }
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`quick editor note draft navigation via previewSettings ${viewport.name} (en/dark)`, async ({
+    page,
+  }, testInfo) => {
+    const host = await startHostServer();
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
+    const dialog = page.locator('dialog');
+    const button = (key: Parameters<typeof translate>[0]) =>
+      dialog.getByRole('button', { name: label(key), exact: true });
+    try {
+      await page.setViewportSize(viewport.size);
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: {
+          'sniptale-locale-preference': 'en',
+          'sniptale-theme-preference': 'dark',
+        },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=dark`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', {
+        width: 160,
+        height: 90,
+        duration: 12,
+      });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await button('gallery.videoReview.advancedEditing').click();
+      await button('gallery.videoReview.comments').click();
+      await dialog.locator('[data-ui="gallery.videoReview.feedAddComment"]').click();
+      const form = dialog.locator('[data-ui="gallery.videoReview.commentComposer"]');
+      const field = form.getByRole('textbox', {
+        name: label('gallery.videoReview.commentText'),
+        exact: true,
+      });
+      await expect(field).toBeFocused();
+      const noteText = 'Draft saved via previewSettings';
+      await field.fill(noteText);
+      await waitForUiSettled(page);
+      await page.screenshot({ path: testInfo.outputPath('note-draft.png'), fullPage: false });
+
+      await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+      await expect(form).toHaveCount(0);
+      const marker = dialog.locator(
+        `[data-ui="gallery.videoReview.rulerRow"] [data-review-task-rail] button[title="${noteText}"]`
+      );
+      await expect(marker).toBeVisible();
+      const previewInspector = dialog.locator('[data-ui="gallery.videoReview.previewInspector"]');
+      await expect(previewInspector).toBeVisible();
+      await dialog
+        .getByRole('tab', { name: label('gallery.videoReview.canvas'), exact: true })
+        .click();
+      await expect(
+        previewInspector.locator('[data-ui="gallery.videoReview.canvasSettings"]')
+      ).toBeVisible();
+      await waitForUiSettled(page);
+      await page.screenshot({
+        path: testInfo.outputPath('scene-canvas-after-draft.png'),
+        fullPage: false,
+      });
+
+      await button('gallery.videoReview.exportSection').click();
+      await expect(dialog.locator('[data-ui="gallery.videoReview.exportSection"]')).toBeVisible();
+      await waitForUiSettled(page);
+      await page.screenshot({
+        path: testInfo.outputPath('export-after-draft.png'),
+        fullPage: false,
+      });
+
+      await button('gallery.videoReview.comments').click();
+      const row = dialog.locator('.review-inspector-list > li');
+      await expect(row).toHaveCount(1);
+      await expect(row.locator('.review-note-text')).toHaveText(noteText);
+      await waitForUiSettled(page);
+      await page.screenshot({
+        path: testInfo.outputPath('returned-note.png'),
+        fullPage: false,
+      });
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
+async function waitForUiSettled(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined))
+    );
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+  });
+}
 
 async function noteFormStyle(form: Locator) {
   return form.evaluate((node) => {

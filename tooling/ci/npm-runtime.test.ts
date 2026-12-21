@@ -26,10 +26,13 @@ function runtimeFixture() {
   const dependencies = {
     npm: '12.2.1',
     'brace-expansion': '5.0.12',
+    glob: '14.0.9',
     undici: '6.29.1',
     'http-cache-semantics': '4.3.0',
     'ip-address': '10.7.4',
+    minimatch: '11.0.13',
     'postcss-selector-parser': '7.1.6',
+    semver: '7.8.6',
   };
   const packages: Record<string, unknown> = { '': { dependencies } };
   for (const [name, version] of Object.entries(dependencies)) {
@@ -38,7 +41,9 @@ function runtimeFixture() {
   }
   const npmRoot = path.join(root, 'node_modules/npm');
   for (const name of [
-    'minimatch',
+    '@npmcli/arborist',
+    '@npmcli/map-workspaces',
+    'npm-packlist',
     'node-gyp',
     'make-fetch-happen',
     'socks',
@@ -46,7 +51,15 @@ function runtimeFixture() {
     'unrelated',
   ])
     writePackage(path.join(npmRoot, 'node_modules', name), name, '1.0.0');
+  writePackage(
+    path.join(npmRoot, 'node_modules/npm-packlist/node_modules/ignore-walk'),
+    'ignore-walk',
+    '8.0.0'
+  );
   writePackage(path.join(npmRoot, 'node_modules/brace-expansion'), 'brace-expansion', '5.0.9');
+  writePackage(path.join(npmRoot, 'node_modules/glob'), 'glob', '13.0.6');
+  writePackage(path.join(npmRoot, 'node_modules/minimatch'), 'minimatch', '10.2.5');
+  writePackage(path.join(npmRoot, 'node_modules/semver'), 'semver', '7.8.5');
   writePackage(path.join(npmRoot, 'node_modules/undici'), 'undici', '6.28.0');
   writePackage(
     path.join(npmRoot, 'node_modules/http-cache-semantics'),
@@ -87,13 +100,35 @@ it('normalizes only reviewed bundles and validates actual consumer resolution id
   for (const [consumer, name] of [
     ['socks', 'ip-address'],
     ['@npmcli/query', 'postcss-selector-parser'],
+    ['@npmcli/arborist', 'semver'],
+    ['npm-packlist', 'glob'],
+    ['@npmcli/map-workspaces', 'glob'],
+    ['@npmcli/map-workspaces', 'minimatch'],
   ] as const) {
     const resolver = createRequire(path.join(npmRoot, 'node_modules', consumer, 'index.js'));
     expect(resolver.resolve(`${name}/package.json`)).toBe(
       path.join(root, 'node_modules', name, 'package.json')
     );
   }
+  const ignoreWalkResolver = createRequire(
+    path.join(npmRoot, 'node_modules/npm-packlist/node_modules/ignore-walk/index.js')
+  );
+  expect(ignoreWalkResolver.resolve('minimatch/package.json')).toBe(
+    path.join(root, 'node_modules/minimatch/package.json')
+  );
+  const globResolver = createRequire(path.join(root, 'node_modules/glob/index.js'));
+  expect(globResolver.resolve('minimatch/package.json')).toBe(
+    path.join(root, 'node_modules/minimatch/package.json')
+  );
   expect(fs.existsSync(path.join(npmRoot, 'node_modules/unrelated/index.js'))).toBe(true);
+});
+
+it('rejects a nested vulnerable minimatch bundled under the glob replacement', () => {
+  const { root, lock } = runtimeFixture();
+  writePackage(path.join(root, 'node_modules/glob/node_modules/minimatch'), 'minimatch', '10.2.5');
+  expect(() => normalizeNpmRuntime(root, lock)).toThrow(
+    'still resolves a bundled dependency: minimatch'
+  );
 });
 
 it('rejects lock drift before touching any bundled copy', () => {

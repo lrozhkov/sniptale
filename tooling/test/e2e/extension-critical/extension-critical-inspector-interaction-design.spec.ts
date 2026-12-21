@@ -93,10 +93,27 @@ async function openReviewEditor(page: Page, extensionId: string, c: Composition)
   return inspector;
 }
 
-async function selectTrack(page: Page, track: 'source' | 'text' | 'cursorMotion') {
+async function selectTrack(
+  page: Page,
+  track: 'source' | 'composition' | 'style' | 'text' | 'cursorMotion'
+) {
   const header = page.locator(`[data-review-header-track="${track}"] [data-review-track-select]`);
   await header.scrollIntoViewIfNeeded();
   await header.click();
+}
+
+async function openProjectTab(page: Page, inspector: Locator, c: Composition, key: TranslationKey) {
+  const workspace = inspector.locator('[data-ui="gallery.videoReview.projectWorkspace"]');
+  if (!(await workspace.isVisible())) {
+    await ui(page, 'gallery.videoReview.previewSettings').click();
+    await expect(workspace).toBeVisible();
+  }
+  const nav = workspace.locator(
+    ':scope > [data-ui="gallery.videoReview.inspectorSectionNavigation"]'
+  );
+  const tab = nav.getByRole('tab', { name: tr(c, key), exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
 async function selectTrackTab(inspector: Locator, c: Composition, key: TranslationKey) {
@@ -108,13 +125,38 @@ async function selectTrackTab(inspector: Locator, c: Composition, key: Translati
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
+async function openCompositionSection(
+  page: Page,
+  section: 'sequence-background' | 'sequence-video'
+) {
+  await selectTrack(page, 'composition');
+  const sequence = ui(page, 'gallery.videoReview.sequencePositionInspector');
+  await expect(sequence).toBeVisible();
+  const tab = sequence.locator(`[role="tab"][aria-controls$="-${section}"]`);
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  return sequence;
+}
+
+async function openCompositionAppearance(page: Page, c: Composition) {
+  const sequence = await openCompositionSection(page, 'sequence-video');
+  await choose(
+    page,
+    sequence,
+    c,
+    'gallery.videoReview.sequenceVideoStyle',
+    'gallery.videoReview.sequenceVideo'
+  );
+  return sequence;
+}
+
 async function openSourceStyleTab(
   page: Page,
   inspector: Locator,
   c: Composition,
-  subTab: 'gallery.videoReview.background' | 'gallery.videoReview.styleHeader'
+  subTab: 'gallery.videoReview.styleHeader'
 ) {
-  await selectTrack(page, 'source');
+  await selectTrack(page, 'style');
   await selectTrackTab(inspector, c, 'videoEditor.sidebar.inspectorGroupStyle');
   const styleNav = ui(page, 'gallery.videoReview.sourceStyleInspector').locator(
     ':scope > [data-ui="gallery.videoReview.inspectorSectionNavigation"]'
@@ -187,8 +229,7 @@ async function canvasControls(
   info: TestInfo,
   suffix: string
 ) {
-  await selectTrack(page, 'source');
-  await selectTrackTab(inspector, c, 'gallery.videoReview.canvas');
+  await openProjectTab(page, inspector, c, 'gallery.videoReview.canvas');
   const canvas = ui(page, 'gallery.videoReview.canvasSettings');
   await expect(canvas).toBeVisible();
   await capture(page, info, `inspector-before-${suffix}`);
@@ -285,23 +326,33 @@ async function editAppearance(control: Locator): Promise<EditAppearance> {
   });
 }
 
+/**
+ * Sequence-editor equivalent of the shared compact-inspector numeric, range, color, and mixed
+ * vertical-rhythm checks. In the sequence editor, composition backdrop omits legacy frame
+ * padding/radius/shadow/shadowColor controls; equivalent shared controls live under
+ * composition -> sequence-video -> appearance:
+ * - cameraRoundness (side-stepper NumericRow with '%' unit; plus sequenceBorder for 'px' unit)
+ * - webcamShadow (inline range-field NumericRow with '%' unit)
+ * - webcamShadowColor (inline ColorField revealed when webcamShadow > 0)
+ */
 async function numericControls(
   page: Page,
-  background: Locator,
+  inspector: Locator,
+  appearance: Locator,
   c: Composition,
   info: TestInfo,
   suffix: string
 ) {
-  const row = background.locator('[data-ui="shared.ui.compact-inspector.numeric-row"]').filter({
+  const row = appearance.locator('[data-ui="shared.ui.compact-inspector.numeric-row"]').filter({
     has: page.getByRole('textbox', {
-      name: tr(c, 'gallery.videoReview.backgroundPadding'),
+      name: tr(c, 'videoEditor.sidebar.cameraRoundness'),
       exact: true,
     }),
   });
   await row.scrollIntoViewIfNeeded();
   const field = row.locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"]');
   const input = row.getByRole('textbox', {
-    name: tr(c, 'gallery.videoReview.backgroundPadding'),
+    name: tr(c, 'videoEditor.sidebar.cameraRoundness'),
     exact: true,
   });
   await titleHover(page, row, field);
@@ -324,9 +375,7 @@ async function numericControls(
     fieldBounds.x + fieldBounds.width + 1
   );
   expect(increaseBounds.x + increaseBounds.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-  const scroll = ui(page, 'gallery.videoReview.trackWorkspace').locator(
-    ':scope > [role="tabpanel"]:not([hidden])'
-  );
+  const scroll = inspector.locator('.review-inspector-scroll');
   expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   const unit = entry.locator(':scope > span');
   await expect(unit).toBeVisible();
@@ -390,12 +439,49 @@ async function numericControls(
   await input.press('Escape');
   await row.locator('.sniptale-parameter-name').click();
   await expect(input).not.toBeFocused();
-  const color = background.locator('[data-ui="shared.ui.compact-inspector.color-field"]').filter({
-    hasText: tr(c, 'gallery.videoReview.backgroundShadowColor'),
+  const borderRow = appearance
+    .locator('[data-ui="shared.ui.compact-inspector.numeric-row"]')
+    .filter({
+      has: page.getByRole('textbox', {
+        name: tr(c, 'gallery.videoReview.sequenceBorder'),
+        exact: true,
+      }),
+    });
+  await expect(borderRow.locator('.sniptale-numeric-entry > span')).toHaveText('px');
+  const shadowRow = appearance
+    .locator('[data-ui="shared.ui.compact-inspector.numeric-row"]')
+    .filter({
+      has: page.getByRole('slider', {
+        name: tr(c, 'gallery.videoReview.webcamShadow'),
+        exact: true,
+      }),
+    });
+  await shadowRow.scrollIntoViewIfNeeded();
+  const range = shadowRow.locator('input[type="range"]');
+  const initialShadow = await range.inputValue();
+  const hit = await range.boundingBox();
+  if (!hit) throw new Error('Inline range hit area unavailable');
+  await page.mouse.click(hit.x + hit.width * 0.3, hit.y + hit.height / 2);
+  await expect(range).not.toHaveValue(initialShadow);
+  const clicked = await range.inputValue();
+  await page.mouse.move(hit.x + hit.width * 0.3, hit.y + hit.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hit.x + hit.width * 0.5, hit.y + hit.height / 2);
+  await page.mouse.up();
+  await expect(range).not.toHaveValue(clicked);
+  const accepted = await range.inputValue();
+  await range.focus();
+  await page.keyboard.down('ArrowRight');
+  await range.press('Escape');
+  await page.keyboard.up('ArrowRight');
+  await expect(range).toHaveValue(accepted);
+  const color = appearance.locator('[data-ui="shared.ui.compact-inspector.color-field"]').filter({
+    hasText: tr(c, 'gallery.videoReview.webcamShadowColor'),
   });
   const colorTrigger = color.locator('[data-ui="shared.ui.color-selector.trigger"]');
   const value = color.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
   const colorEditor = color.locator('[data-ui="shared.ui.color-selector.value-editor"]');
+  await color.scrollIntoViewIfNeeded();
   await color.locator('.sniptale-parameter-name').click();
   await expect(colorEditor).toHaveCount(0);
   await expect(value).toBeVisible();
@@ -426,66 +512,47 @@ async function numericControls(
   await expect(colorEditor).toHaveCSS('outline-width', '1px');
   await colorInput.press('Escape');
   await expect(color).toHaveAttribute('data-layout', 'inline');
-  await checkMixedRhythm(background, c);
+  await checkMixedRhythm(appearance, c);
   const swatch = color.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
   await expect(swatch).toHaveCSS('width', '33px');
   await expect(swatch).toHaveCSS('height', '30px');
   await expect(swatch.locator(':scope > span')).toHaveCSS('width', '16px');
   await expect(swatch.locator(':scope > span')).toHaveCSS('height', '16px');
-  const shadowRow = background
-    .locator('[data-ui="shared.ui.compact-inspector.numeric-row"]')
-    .filter({
-      has: page.getByRole('slider', {
-        name: tr(c, 'gallery.videoReview.backgroundShadow'),
-        exact: true,
-      }),
-    });
-  await shadowRow.scrollIntoViewIfNeeded();
-  const range = shadowRow.locator('input[type="range"]');
-  const initialShadow = await range.inputValue();
-  const hit = await range.boundingBox();
-  if (!hit) throw new Error('Inline range hit area unavailable');
-  await page.mouse.click(hit.x + hit.width * 0.3, hit.y + hit.height / 2);
-  await expect(range).not.toHaveValue(initialShadow);
-  const clicked = await range.inputValue();
-  await page.mouse.move(hit.x + hit.width * 0.3, hit.y + hit.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(hit.x + hit.width * 0.5, hit.y + hit.height / 2);
-  await page.mouse.up();
-  await expect(range).not.toHaveValue(clicked);
-  const accepted = await range.inputValue();
-  await range.focus();
-  await page.keyboard.down('ArrowRight');
-  await range.press('Escape');
-  await page.keyboard.up('ArrowRight');
-  await expect(range).toHaveValue(accepted);
   await capture(page, info, `numeric-${suffix}`);
   return numericAppearance;
 }
 
-async function checkMixedRhythm(background: Locator, c: Composition) {
-  const keys: TranslationKey[] = [
-    'gallery.videoReview.backgroundPadding',
-    'gallery.videoReview.backgroundCornerRadius',
-    'gallery.videoReview.backgroundShadow',
-    'gallery.videoReview.backgroundShadowColor',
+async function checkMixedRhythm(appearance: Locator, c: Composition) {
+  const stacks: TranslationKey[][] = [
+    [
+      'videoEditor.sidebar.cameraShape',
+      'videoEditor.sidebar.cameraRoundness',
+      'gallery.videoReview.webcamMirror',
+    ],
+    [
+      'gallery.videoReview.webcamShadow',
+      'gallery.videoReview.webcamShadowDirection',
+      'gallery.videoReview.webcamShadowColor',
+    ],
   ];
-  const positions = [];
-  for (const key of keys) {
-    const name = background.getByText(tr(c, key), { exact: true });
-    const geometry = await name.evaluate((node) => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const text = range.getBoundingClientRect();
-      const row = node.closest('.sniptale-parameter-row')!;
-      return { top: text.top, left: text.left, height: row.getBoundingClientRect().height };
-    });
-    positions.push(geometry);
-  }
-  for (let index = 0; index < positions.length; index++) {
-    expect(positions[index]!.height).toBeCloseTo(32, 0);
-    expect(positions[index]!.left).toBeCloseTo(positions[0]!.left, 0);
-    if (index) expect(positions[index]!.top - positions[index - 1]!.top).toBeCloseTo(36, 0);
+  for (const keys of stacks) {
+    const positions = [];
+    for (const key of keys) {
+      const name = appearance.getByText(tr(c, key), { exact: true });
+      const geometry = await name.evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const text = range.getBoundingClientRect();
+        const row = node.closest('.sniptale-parameter-row')!;
+        return { top: text.top, left: text.left, height: row.getBoundingClientRect().height };
+      });
+      positions.push(geometry);
+    }
+    for (let index = 0; index < positions.length; index++) {
+      expect(positions[index]!.height).toBeCloseTo(32, 0);
+      expect(positions[index]!.left).toBeCloseTo(positions[0]!.left, 0);
+      if (index) expect(positions[index]!.top - positions[index - 1]!.top).toBeCloseTo(36, 0);
+    }
   }
 }
 
@@ -561,7 +628,7 @@ async function remainingSceneControls(
     );
   await headerRows.first().scrollIntoViewIfNeeded();
   await capture(page, info, 'header-repaired');
-  await selectTrackTab(inspector, c, 'gallery.videoReview.presentation');
+  await openProjectTab(page, inspector, c, 'gallery.videoReview.presentation');
   const presentation = ui(page, 'gallery.videoReview.presentationInspector');
   await expect(presentation).toBeVisible();
   for (const slotKey of [
@@ -612,7 +679,7 @@ async function remainingSceneControls(
       0
     );
   await capture(page, info, 'cursor-repaired');
-  await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.background');
+  await openCompositionSection(page, 'sequence-background');
   await choose(
     page,
     background,
@@ -646,7 +713,7 @@ async function resizeInspectorWidth(page: Page, inspector: Locator, targetWidth:
     const before = await inspector.boundingBox();
     const handle = await resize.boundingBox();
     if (!before || !handle) throw new Error('Inspector resize owner unavailable');
-    if (Math.abs(before.width - targetWidth) <= 1) return;
+    if (Math.abs(before.width - targetWidth) < 1) return;
     await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
     await page.mouse.down();
     await page.mouse.move(
@@ -748,6 +815,18 @@ async function actionInformationAlignment(
   await checkActionInfo('mouse', 'gallery.videoReview.addMousePress', 'mouse-action-info');
   await checkActionInfo('keyboard', 'gallery.videoReview.addKeyPress', 'keyboard-action-info');
 
+  await page.setViewportSize({ width: 1200, height: 560 });
+  const narrowOverflow = await page.evaluate(() => ({
+    doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    scroller: (() => {
+      const node = document.querySelector('.review-inspector-scroll');
+      return node ? node.scrollWidth - node.clientWidth : 0;
+    })(),
+  }));
+  expect(narrowOverflow.doc).toBeLessThanOrEqual(0);
+  expect(narrowOverflow.scroller).toBeLessThanOrEqual(0);
+  await capture(page, info, 'keyboard-action-info-1200');
+
   await page.setViewportSize(sizes[1]!);
   await resizeInspectorWidth(page, inspector, 800);
   const showAll = named(inspector, c, 'scenario.editor.inspectorShowAll');
@@ -755,42 +834,67 @@ async function actionInformationAlignment(
   await expect(
     properties.locator('[data-section="information"] dl.review-action-info')
   ).toBeVisible();
-  const wideGeometry = await properties.evaluate((root) => {
-    const infoRow = root.querySelector('[data-section="information"] dl > div');
-    const dt = infoRow?.querySelector('dt');
-    const dd = infoRow?.querySelector('dd');
-    const paramRow = root.querySelector('.sniptale-parameter-row');
-    const paramName = paramRow?.querySelector('.sniptale-parameter-name');
-    const paramValue = paramRow?.querySelector('.sniptale-parameter-value');
-    if (!infoRow || !dt || !dd || !paramRow || !paramName || !paramValue) {
-      throw new Error('Missing action info or adjacent parameter row in wide mode');
-    }
-    const infoBox = infoRow.getBoundingClientRect();
-    const dtBox = dt.getBoundingClientRect();
-    const ddBox = dd.getBoundingClientRect();
-    const paramBox = paramRow.getBoundingClientRect();
-    const paramNameBox = paramName.getBoundingClientRect();
-    const paramValueBox = paramValue.getBoundingClientRect();
-    const scroller = root.closest('.review-inspector-scroll');
-    const sameColumn = Math.abs(infoBox.left - paramBox.left) <= 1;
-    return {
-      dtLeftDelta: sameColumn ? Math.abs(dtBox.left - paramNameBox.left) : 0,
-      dtLeftInsetDelta: Math.abs(dtBox.left - infoBox.left - (paramNameBox.left - paramBox.left)),
-      ddRightDelta: sameColumn ? Math.abs(ddBox.right - paramValueBox.right) : 0,
-      ddRightInsetDelta: Math.abs(
-        ddBox.right - infoBox.left - (paramValueBox.right - paramBox.left)
-      ),
-      rowWidthDelta: Math.abs(infoBox.width - paramBox.width),
-      horizontalOverflow: scroller ? scroller.scrollWidth - scroller.clientWidth : 0,
-    };
-  });
-  expect(wideGeometry.dtLeftDelta).toBeLessThanOrEqual(1);
-  expect(wideGeometry.dtLeftInsetDelta).toBeLessThanOrEqual(1);
-  expect(wideGeometry.ddRightDelta).toBeLessThanOrEqual(1);
-  expect(wideGeometry.ddRightInsetDelta).toBeLessThanOrEqual(1);
-  expect(wideGeometry.rowWidthDelta).toBeLessThanOrEqual(1);
-  expect(wideGeometry.horizontalOverflow).toBeLessThanOrEqual(1);
+  const measureWideGeometry = () =>
+    properties.evaluate((root) => {
+      const infoRow = root.querySelector('[data-section="information"] dl > div');
+      const dt = infoRow?.querySelector('dt');
+      const dd = infoRow?.querySelector('dd');
+      const paramRow = root.querySelector('.sniptale-parameter-row');
+      const paramName = paramRow?.querySelector('.sniptale-parameter-name');
+      const paramValue = paramRow?.querySelector('.sniptale-parameter-value');
+      if (!infoRow || !dt || !dd || !paramRow || !paramName || !paramValue) {
+        throw new Error('Missing action info or adjacent parameter row in wide mode');
+      }
+      const infoBox = infoRow.getBoundingClientRect();
+      const dtBox = dt.getBoundingClientRect();
+      const ddBox = dd.getBoundingClientRect();
+      const paramBox = paramRow.getBoundingClientRect();
+      const paramNameBox = paramName.getBoundingClientRect();
+      const paramValueBox = paramValue.getBoundingClientRect();
+      const scroller = root.closest('.review-inspector-scroll');
+      const sameColumn = Math.abs(infoBox.left - paramBox.left) <= 1;
+      return {
+        dtLeftDelta: sameColumn ? Math.abs(dtBox.left - paramNameBox.left) : 0,
+        dtLeftInsetDelta: Math.abs(dtBox.left - infoBox.left - (paramNameBox.left - paramBox.left)),
+        ddRightDelta: sameColumn ? Math.abs(ddBox.right - paramValueBox.right) : 0,
+        ddRightInsetDelta: Math.abs(
+          ddBox.right - infoBox.left - (paramValueBox.right - paramBox.left)
+        ),
+        rowWidthDelta: Math.abs(infoBox.width - paramBox.width),
+        horizontalOverflow: scroller ? scroller.scrollWidth - scroller.clientWidth : 0,
+        dtWidth: dtBox.width,
+        scrollerWidth: scroller ? scroller.getBoundingClientRect().width : 0,
+      };
+    });
+  const assertWideGeometry = (geometry: Awaited<ReturnType<typeof measureWideGeometry>>) => {
+    expect(geometry.dtLeftDelta).toBeLessThanOrEqual(1);
+    expect(geometry.dtLeftInsetDelta).toBeLessThanOrEqual(1);
+    expect(geometry.ddRightDelta).toBeLessThanOrEqual(1);
+    expect(geometry.ddRightInsetDelta).toBeLessThanOrEqual(1);
+    expect(geometry.rowWidthDelta).toBeLessThanOrEqual(1);
+    expect(geometry.horizontalOverflow).toBeLessThanOrEqual(1);
+  };
+  assertWideGeometry(await measureWideGeometry());
   await capture(page, info, 'keyboard-action-info-1920');
+
+  const chromeDelta = await page.evaluate(() => {
+    const inspectorEl = document.querySelector('[data-ui="gallery.videoReview.inspector"]')!;
+    const scrollerEl = document.querySelector('.review-inspector-scroll')!;
+    const scrollerStyle = getComputedStyle(scrollerEl);
+    const contentWidth =
+      scrollerEl.clientWidth -
+      Number.parseFloat(scrollerStyle.paddingLeft) -
+      Number.parseFloat(scrollerStyle.paddingRight);
+    return inspectorEl.getBoundingClientRect().width - contentWidth;
+  });
+  for (const breakpointWidth of [523, 524, 525]) {
+    await resizeInspectorWidth(page, inspector, Math.round(breakpointWidth + chromeDelta));
+    const breakpointGeometry = await measureWideGeometry();
+    assertWideGeometry(breakpointGeometry);
+    if (breakpointWidth === 523) expect(breakpointGeometry.dtWidth).toBeCloseTo(120, 0);
+    else expect(breakpointGeometry.dtWidth).toBeLessThan(115);
+    if (breakpointWidth === 524) await capture(page, info, 'keyboard-action-info-breakpoint-524');
+  }
 }
 
 async function clearControl(
@@ -950,7 +1054,7 @@ for (const locale of ['ru', 'en'] as const)
         for (const size of sizes) {
           await page.setViewportSize(size);
           await canvasControls(page, inspector, c, info, String(size.width));
-          await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.background');
+          await openCompositionSection(page, 'sequence-background');
           await choose(
             page,
             background,
@@ -968,7 +1072,15 @@ for (const locale of ['ru', 'en'] as const)
               tr(c, 'gallery.videoReview.backgroundImage'),
             ]
           );
-          numericAppearance = await numericControls(page, background, c, info, String(size.width));
+          const appearance = await openCompositionAppearance(page, c);
+          numericAppearance = await numericControls(
+            page,
+            inspector,
+            appearance,
+            c,
+            info,
+            String(size.width)
+          );
         }
         await resizeInspectorWidth(page, inspector, 320);
         await canvasControls(page, inspector, c, info, 'narrow');

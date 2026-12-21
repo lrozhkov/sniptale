@@ -377,6 +377,52 @@ it('keeps Scene and Export after the accompanying draft context reset', async ()
   }
 });
 
+it('retains a failed new note on Project/Scene open and enters Scene after retry', async () => {
+  const fixture = createEditorFixture(integration);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.click('addComment');
+    await fixture.fill('Before Project failure');
+    vi.spyOn(fixture.liveSession, 'commit').mockRejectedValueOnce(new Error('Quota'));
+    await act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.previewSettings"]')!
+        .click()
+    );
+    expect(fixture.host.querySelector('textarea')?.value).toBe('Before Project failure');
+    expect(fixture.host.textContent).toContain('gallery.videoReview.saveFailed');
+    expect(
+      fixture.snapshot.workspace.history.filter((operation) => operation.target === 'annotation')
+    ).toHaveLength(0);
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.previewInspector"]')
+    ).toBeNull();
+
+    // Retry succeeds, commits the note, and preserves Project/Scene across the draft context reset.
+    await fixture.click('scene');
+    expect(fixture.host.querySelector('textarea')).toBeNull();
+    expect(
+      fixture.snapshot.workspace.history.filter((operation) => operation.target === 'annotation')
+    ).toHaveLength(1);
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.inspector"]')?.textContent
+    ).toContain('gallery.videoReview.canvas');
+
+    // Switching to Export and back to Comments continues to work normally.
+    await fixture.click('exportSection');
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.exportSection"]')
+    ).not.toBeNull();
+    await fixture.click('comments');
+    expect(fixture.host.textContent).toContain('Before Project failure');
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 it.each(['success', 'cancel', 'failure'] as const)(
   'keeps Export available during playback and releases the editor after %s',
   async (outcome) => {
@@ -485,7 +531,7 @@ it.each(['inspector', 'shortcut'] as const)(
       });
       expect(fixture.host.querySelector('[data-ui="gallery.videoReview.historyTrack"]')).toBeNull();
       const marker = fixture.host.querySelector<HTMLButtonElement>(
-        '[data-ui="gallery.videoReview.sourceLane"] button[title="Ruler note"]'
+        '[data-review-task-rail] button[title="Ruler note"]'
       )!;
       expect(marker).not.toBeNull();
       await act(async () => marker.click());

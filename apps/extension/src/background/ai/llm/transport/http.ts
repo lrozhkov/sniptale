@@ -1,5 +1,6 @@
 import { fetchEditorResource } from '../../../../platform/runtime-messaging/standalone';
 import { isAllowedAIProviderBaseUrl } from '@sniptale/runtime-contracts/ai/provider-base-url-policy';
+import { createPrivilegedCapabilityStore } from '../../../routing-contracts/capabilities/privileged-authority/state';
 
 const DEFAULT_LLM_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_LLM_RESPONSE_BYTES = 1_000_000;
@@ -188,7 +189,17 @@ async function readSdkResponseBytes(
   return bytes;
 }
 
-const grants = new Map<string, { url: string; baseUrl: string; limit: number }>();
+type StandaloneProviderGrant = {
+  readonly url: string;
+  readonly baseUrl: string;
+  readonly limit: number;
+};
+
+const grants = createPrivilegedCapabilityStore<StandaloneProviderGrant>({
+  domain: 'background.privileged.llm-provider-relay-grants',
+  policyId: 'llm-provider-relay-grants',
+  storageClass: 'memory-only',
+});
 
 function standaloneRequest(url: URL, options: ProviderSdkFetchOptions, signal?: AbortSignal) {
   if (window !== window.top || !Reflect.has(window, 'sniptaleOpenReview'))

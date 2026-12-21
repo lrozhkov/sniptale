@@ -17,6 +17,7 @@ export type PolicyStateId =
   | 'frame-annotation-raster-jobs'
   | 'gradient-preset-mutation-queue'
   | 'surface-style-preset-mutation-queue'
+  | 'llm-provider-relay-grants'
   | 'llm-session-tokens'
   | 'native-ingestion-erasure-exclusion'
   | 'offscreen-command-capability-generations'

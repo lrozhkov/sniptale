@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   publish: vi.fn(),
   prepare: vi.fn(),
   missing: vi.fn(),
+  inputCreated: vi.fn(),
   dispose: vi.fn(),
   duration: vi.fn(),
   audio: vi.fn(),
@@ -61,7 +62,12 @@ vi.mock('../../features/media-hub/events', () => ({
 }));
 vi.mock('mediabunny', () => ({
   ALL_FORMATS: [],
-  BlobSource: class {},
+  BlobSource: class {
+    constructor(public readonly blob: Blob) {}
+  },
+  UrlSource: class {
+    constructor(public readonly url: string) {}
+  },
   Input: class {
     dispose = mocks.dispose;
     computeDuration = mocks.duration;
@@ -70,9 +76,13 @@ vi.mock('mediabunny', () => ({
     getPrimaryAudioTrack = mocks.audio;
     getPrimaryVideoTrack = mocks.video;
     getMimeType = mocks.mime;
+    constructor(options: { source: unknown; formats: unknown }) {
+      mocks.inputCreated(options);
+    }
   },
 }));
 import {
+  inspectReviewVideo,
   loadVideoReviewSequenceOpening,
   loadVideoReviewSource,
   readReviewSequenceMaterial,
@@ -1067,4 +1077,86 @@ it('keeps the pending opening identity while exporting a newly inserted file', a
   expect(result.recordingHistorySource?.recordingId).toBe('b');
   expect(mocks.telemetry).toHaveBeenLastCalledWith('b');
   expect(mocks.publish).not.toHaveBeenCalled();
+});
+
+it('inspects video files via BlobSource, removes abort listeners on settle, and preserves failure codes', async () => {
+  const file = new File(['video'], 'clip.webm', { type: 'video/webm' });
+  const okController = new AbortController();
+  const inspected = await inspectReviewVideo(file, okController.signal);
+  expect(inspected).toMatchObject({
+    source: { duration: 12, width: 360, height: 640, size: 5, mimeType: 'video/webm' },
+    hasAudio: false,
+  });
+  expect(mocks.inputCreated).toHaveBeenCalledOnce();
+  expect(mocks.inputCreated.mock.calls[0]?.[0].source).toMatchObject({ blob: file });
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+  okController.abort(new Error('late'));
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+
+  vi.clearAllMocks();
+  const preAborted = new AbortController();
+  preAborted.abort(new Error('pre-aborted'));
+  await expect(inspectReviewVideo(file, preAborted.signal)).rejects.toThrow('pre-aborted');
+  expect(mocks.inputCreated).not.toHaveBeenCalled();
+  expect(mocks.dispose).not.toHaveBeenCalled();
+
+  vi.clearAllMocks();
+  const primary = new Error('decoder-boom');
+  mocks.video.mockRejectedValueOnce(primary);
+  const failController = new AbortController();
+  await expect(inspectReviewVideo(file, failController.signal)).rejects.toBe(primary);
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+  failController.abort(new Error('late'));
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+
+  vi.clearAllMocks();
+  mocks.video.mockResolvedValueOnce(null);
+  await expect(inspectReviewVideo(file, new AbortController().signal)).rejects.toMatchObject({
+    stage: 'metadata',
+    reason: 'missing-track',
+  });
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+});
+
+it('aborts and fails microphone inspection cleanly with listener removal and primary error preservation', async () => {
+  const media = {
+    id: 'recording:r',
+    kind: 'recording',
+    size: 5,
+    filename: 'microphone.webm',
+    mimeType: 'audio/webm',
+    source: { kind: 'recording', recordingId: 'r' },
+    recordingGroup: { role: 'microphone', groupId: 'g', startedAt: 1.75 },
+  };
+  mocks.media.mockResolvedValue(media);
+  mocks.video.mockResolvedValue(null);
+  mocks.audio.mockResolvedValue({});
+  mocks.mime.mockResolvedValue('audio/webm;codecs=opus');
+
+  const durationGate = Promise.withResolvers<number>();
+  const entered = Promise.withResolvers<void>();
+  mocks.duration.mockImplementationOnce(() => {
+    entered.resolve();
+    return durationGate.promise;
+  });
+  const abortController = new AbortController();
+  const pending = readReviewSequenceMaterial(media.id, abortController.signal);
+  await entered.promise;
+  abortController.abort(new Error('mic-aborted'));
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+  durationGate.resolve(12);
+  await expect(pending).rejects.toThrow('mic-aborted');
+
+  vi.clearAllMocks();
+  mocks.duration.mockResolvedValueOnce(Number.NaN);
+  const invalidController = new AbortController();
+  await expect(
+    readReviewSequenceMaterial(media.id, invalidController.signal)
+  ).rejects.toMatchObject({
+    stage: 'metadata',
+    reason: 'invalid-metadata',
+  });
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+  invalidController.abort(new Error('late'));
+  expect(mocks.dispose).toHaveBeenCalledOnce();
 });

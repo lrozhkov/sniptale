@@ -40,28 +40,9 @@
 }
 
 .review-action-info-row {
-  display: grid;
-  grid-template-columns:
-    minmax(
-      0,
-      min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%))
-    )
-    minmax(
-      0,
-      min(
-        var(--sniptale-parameter-value-width),
-        calc(
-          100% -
-            min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%)) -
-            8px
-        )
-      )
-    );
-  column-gap: 8px;
   align-items: baseline;
   min-height: 28px;
   padding: 5px 8px;
-  min-width: 0;
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
 }
 

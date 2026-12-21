@@ -118,6 +118,24 @@ type ShapeDrag = {
 
 type Drag = InstanceDrag | ShapeDrag;
 
+function readKeyboardNudgeStep(
+  event: ReactKeyboardEvent<SVGElement>
+): { step: number; delta: Point } | null {
+  const step = event.shiftKey ? 10 : 1;
+  switch (event.key) {
+    case 'ArrowLeft':
+      return { step, delta: { x: -step, y: 0 } };
+    case 'ArrowRight':
+      return { step, delta: { x: step, y: 0 } };
+    case 'ArrowUp':
+      return { step, delta: { x: 0, y: -step } };
+    case 'ArrowDown':
+      return { step, delta: { x: 0, y: step } };
+    default:
+      return null;
+  }
+}
+
 const SHAPE_DRAG_THRESHOLD_PX = 3;
 
 type BodyBounds = { x: number; y: number; width: number; height: number };
@@ -397,6 +415,25 @@ export function ReviewAnnotationOverlay({
     }
   };
   previewLatest.current = preview;
+  const readActiveInstances = () =>
+    (binding.editor.previewLane?.instances ?? []).flatMap((peer) => {
+      const doc = documents.get(peer.snapshotId);
+      return doc &&
+        sampleReviewAnnotationEffect(
+          projectReviewAnnotationEffect(peer, binding.segments),
+          animationRuntimeDuration(doc),
+          binding.time
+        )
+        ? [{ instance: peer, document: doc }]
+        : [];
+    });
+  const selectByKeyboard = (event: ReactKeyboardEvent<SVGElement>, id: string): boolean => {
+    if (event.key !== 'Enter' && event.key !== ' ') return false;
+    event.preventDefault();
+    if (binding.beforeAction) binding.beforeAction(() => binding.onSelect(id));
+    else binding.onSelect(id);
+    return true;
+  };
   const begin = (
     event: PointerEvent<SVGElement>,
     instance: ReviewAnnotationEffect,
@@ -430,21 +467,7 @@ export function ReviewAnnotationOverlay({
       moved: false,
       bypass: event.altKey,
       locks: {},
-      targets: reviewAnnotationMagnetTargets(
-        instance,
-        (binding.editor.previewLane?.instances ?? []).flatMap((peer) => {
-          const doc = documents.get(peer.snapshotId);
-          return doc &&
-            sampleReviewAnnotationEffect(
-              projectReviewAnnotationEffect(peer, binding.segments),
-              animationRuntimeDuration(doc),
-              binding.time
-            )
-            ? [{ instance: peer, document: doc }]
-            : [];
-        }),
-        geometry
-      ),
+      targets: reviewAnnotationMagnetTargets(instance, readActiveInstances(), geometry),
     };
     drag.current = current;
     if (kind === 'move') setDraggingId(instance.id);
@@ -484,17 +507,7 @@ export function ReviewAnnotationOverlay({
       const frame = sampleRectangle(peer, peer, clock.elapsed);
       return frame.opacity > 0 ? [{ clip: peer, frame }] : [];
     });
-    const activeInstances = (binding.editor.previewLane?.instances ?? []).flatMap((peer) => {
-      const doc = documents.get(peer.snapshotId);
-      return doc &&
-        sampleReviewAnnotationEffect(
-          projectReviewAnnotationEffect(peer, binding.segments),
-          animationRuntimeDuration(doc),
-          binding.time
-        )
-        ? [{ instance: peer, document: doc }]
-        : [];
-    });
+    const activeInstances = readActiveInstances();
     const current: ShapeDrag = {
       target: 'shape',
       clip: structuredClone(clip),
@@ -537,23 +550,15 @@ export function ReviewAnnotationOverlay({
     point: Point
   ) => {
     if (binding.busy || binding.editor.pending) return;
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      if (binding.beforeAction) binding.beforeAction(() => binding.onSelect(instance.id));
-      else binding.onSelect(instance.id);
-      return;
-    }
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    if (selectByKeyboard(event, instance.id)) return;
+    const nudge = readKeyboardNudgeStep(event);
+    if (!nudge) return;
     const node = event.currentTarget.ownerSVGElement;
     const start = reviewAnnotationPlanePoint(geometry, instance.attachment, point);
     if (!node || !start) return;
     event.preventDefault();
     event.stopPropagation();
-    const step = event.shiftKey ? 10 : 1;
-    const delta = {
-      x: event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
-      y: event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0,
-    };
+    const { step, delta } = nudge;
     let next = { x: start.x + delta.x, y: start.y + delta.y };
     if (geometry.layer && kind !== 'rotate') {
       const end = reviewAnnotationLayerStep(geometry.layer, point, delta);
@@ -609,21 +614,13 @@ export function ReviewAnnotationOverlay({
     center: Point
   ) => {
     if (binding.busy || binding.editor.pending) return;
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      if (binding.beforeAction) binding.beforeAction(() => binding.onSelect(clip.id));
-      else binding.onSelect(clip.id);
-      return;
-    }
-    if (clip.fullFrame || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key))
-      return;
+    if (selectByKeyboard(event, clip.id)) return;
+    if (clip.fullFrame) return;
+    const nudge = readKeyboardNudgeStep(event);
+    if (!nudge) return;
     event.preventDefault();
     event.stopPropagation();
-    const step = event.shiftKey ? 10 : 1;
-    const delta = {
-      x: event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
-      y: event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0,
-    };
+    const { delta } = nudge;
     const end = geometry.layer
       ? reviewAnnotationLayerStep(geometry.layer, center, delta)
       : undefined;

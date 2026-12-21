@@ -1,4 +1,4 @@
-import { BlobSource, UrlSource } from 'mediabunny';
+import { ALL_FORMATS, BlobSource, Input, UrlSource } from 'mediabunny';
 import type { Rotation } from 'mediabunny';
 import type { ReviewOutputCodec } from './render-codec';
 export interface ReviewMediaIndex {
@@ -34,4 +34,22 @@ export type ReviewOriginal<T extends Blob = File> = T | ConnectedOriginal;
 
 export function originalSource(original: ReviewOriginal<Blob>) {
   return 'url' in original ? new UrlSource(original.url) : new BlobSource(original);
+}
+
+/** Runs one scoped mediabunny Input read, disposing on completion, failure, or abort. */
+export async function withOriginalInput<T>(
+  original: ReviewOriginal<Blob>,
+  signal: AbortSignal,
+  read: (input: Input) => Promise<T>
+): Promise<T> {
+  signal.throwIfAborted();
+  const input = new Input({ source: originalSource(original), formats: ALL_FORMATS });
+  const dispose = () => input.dispose();
+  signal.addEventListener('abort', dispose, { once: true });
+  try {
+    return await read(input);
+  } finally {
+    signal.removeEventListener('abort', dispose);
+    input.dispose();
+  }
 }

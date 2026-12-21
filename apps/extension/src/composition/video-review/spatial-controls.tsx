@@ -31,6 +31,33 @@ export const ReviewSpatialToolContext = createContext<{
   contextualToolbar?: boolean | undefined;
 } | null>(null);
 
+function SpatialAxisSwitch({
+  axis,
+  disabled,
+  onAxis,
+}: {
+  axis: SpatialAxis;
+  disabled: boolean;
+  onAxis(axis: SpatialAxis): void;
+}) {
+  return (
+    <SegmentedRow<SpatialAxis>
+      ariaLabel={translate('gallery.videoReview.spatialAxis')}
+      value={axis}
+      options={[
+        {
+          value: 'both',
+          label: translate('gallery.videoReview.spatialAxisBoth'),
+          disabled,
+        },
+        { value: 'x', label: 'X', disabled },
+        { value: 'y', label: 'Y', disabled },
+      ]}
+      onChange={onAxis}
+    />
+  );
+}
+
 /** Navigation stays outside the canvas capture scope and never mutates the selected target. */
 export function ReviewSpatialToolbar(props: {
   effect?: '3d' | undefined;
@@ -65,19 +92,10 @@ export function ReviewSpatialToolbar(props: {
         <div className="review-spatial-context-bar" data-ui="gallery.videoReview.spatialContext">
           {props.tool === 'tilt' ? (
             <div className="review-spatial-axis-wrap">
-              <SegmentedRow<SpatialAxis>
-                ariaLabel={translate('gallery.videoReview.spatialAxis')}
-                value={props.axis}
-                options={[
-                  {
-                    value: 'both',
-                    label: translate('gallery.videoReview.spatialAxisBoth'),
-                    disabled: props.disabled,
-                  },
-                  { value: 'x', label: 'X', disabled: props.disabled },
-                  { value: 'y', label: 'Y', disabled: props.disabled },
-                ]}
-                onChange={props.onAxis}
+              <SpatialAxisSwitch
+                axis={props.axis}
+                disabled={props.disabled}
+                onAxis={props.onAxis}
               />
             </div>
           ) : (
@@ -143,20 +161,7 @@ export function ReviewSpatialToolbar(props: {
       ) : null}
       <div className="review-spatial-context">
         {props.tool === 'tilt' ? (
-          <SegmentedRow<SpatialAxis>
-            ariaLabel={translate('gallery.videoReview.spatialAxis')}
-            value={props.axis}
-            options={[
-              {
-                value: 'both',
-                label: translate('gallery.videoReview.spatialAxisBoth'),
-                disabled: props.disabled,
-              },
-              { value: 'x', label: 'X', disabled: props.disabled },
-              { value: 'y', label: 'Y', disabled: props.disabled },
-            ]}
-            onChange={props.onAxis}
-          />
+          <SpatialAxisSwitch axis={props.axis} disabled={props.disabled} onAxis={props.onAxis} />
         ) : (
           props.children
         )}

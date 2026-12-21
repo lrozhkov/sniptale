@@ -75,9 +75,9 @@ it('prepares protection once, retries failure and limits key management to setti
 });
 
 vi.mock('../../composition/persistence/settings', () => ({ loadSettings: deps.loadSettings }));
-vi.mock('../voice-input/processing', () => ({
+vi.mock('./audio/voice-transcription', () => ({
   transcribeVoiceAudio: deps.transcribe,
-  getVoiceInputProcessingErrorCode: (e: Error) => e.message,
+  getVoiceTranscriptionErrorCode: (e: Error) => e.message,
 }));
 vi.mock('./llm/voice-correction', () => ({ correctVoiceTranscript: deps.correct }));
 

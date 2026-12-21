@@ -1005,20 +1005,24 @@ textarea.review-note-editor:focus::placeholder {
   min-width: 0;
 }
 
-.review-keyframe-chip {
+.review-keyframe-chip,
+.review-camera-pose-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  min-height: 22px;
   padding: 2px 7px;
-  border: 1px solid var(--sniptale-color-border-soft);
   border-radius: 999px;
-  background: var(--sniptale-color-surface-hover);
   color: var(--sniptale-color-text-primary);
   font: var(--sniptale-font-weight-interface) 11px / 16px var(--sniptale-font-sans);
   cursor: pointer;
   min-width: 0;
+}
+
+.review-keyframe-chip {
+  min-height: 22px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  background: var(--sniptale-color-surface-hover);
 }
 
 .review-keyframe-chip:hover:not(:disabled) {
@@ -1104,24 +1108,14 @@ textarea.review-note-editor:focus::placeholder {
 }
 
 .review-camera-pose-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
   min-height: 24px;
-  padding: 2px 7px;
   border: 1px solid
     color-mix(in srgb, var(--sniptale-color-accent) 32%, var(--sniptale-color-border-soft));
-  border-radius: 999px;
   background: color-mix(
     in srgb,
     var(--sniptale-color-accent) 10%,
     var(--sniptale-color-surface-panel)
   );
-  color: var(--sniptale-color-text-primary);
-  font: var(--sniptale-font-weight-interface) 11px / 16px var(--sniptale-font-sans);
-  cursor: pointer;
-  min-width: 0;
 }
 
 .review-camera-pose-chip:hover {

@@ -954,6 +954,52 @@ class ManualPresentationSession {
     return { started: true };
   }
 
+  private emitCadenceStageTransition(
+    diagnostics: ReviewPreviewPerformance,
+    exp: NonNullable<ManualPresentationSession['cadenceExperiment']>,
+    currentStage: (typeof CADENCE_EXPERIMENT_STAGES)[number],
+    transition: {
+      phase: 'switch' | 'complete' | 'incomplete';
+      stage?: (typeof CADENCE_EXPERIMENT_STAGES)[number]['id'];
+      prepFps: number;
+      displayFps: number;
+      reason:
+        | 'stage-complete'
+        | 'completed'
+        | 'playback-ended'
+        | 'transport-changed'
+        | 'scene-changed'
+        | 'renderer-changed'
+        | 'invalidated'
+        | 'recording-stopped'
+        | 'disposed';
+      epoch: number;
+      mapRevision: number;
+      seekRevision: number | undefined;
+      resultTime: number | null | undefined;
+      readyFrames: number;
+    }
+  ) {
+    diagnostics.cadenceExperiment({
+      experimentId: exp.id,
+      phase: transition.phase,
+      previousStage: currentStage.id,
+      ...(transition.stage !== undefined ? { stage: transition.stage } : {}),
+      previousPrepFps: currentStage.prepFps,
+      previousDisplayFps: currentStage.displayFps,
+      prepFps: transition.prepFps,
+      displayFps: transition.displayFps,
+      reason: transition.reason,
+      generation: this.sequence,
+      epoch: transition.epoch,
+      mapRevision: transition.mapRevision,
+      ...(transition.seekRevision !== undefined ? { seekRevision: transition.seekRevision } : {}),
+      ...(transition.resultTime != null ? { resultTime: transition.resultTime } : {}),
+      readyFrames: transition.readyFrames,
+      gpuAdmissionMode: this.gpuAdmissionMode,
+    });
+  }
+
   private advanceCadenceExperiment(nowMs: number, position?: Position, readyFrames?: number) {
     const exp = this.cadenceExperiment;
     if (!exp) return;
@@ -984,28 +1030,24 @@ class ManualPresentationSession {
     const currentStage = CADENCE_EXPERIMENT_STAGES[exp.stageIndex]!;
     const nextIndex = exp.stageIndex + 1;
     const input = this.latest().input;
-    const currentReadyFrames = readyFrames ?? this.scheduler.readyFrameCount();
+    const context = {
+      epoch: exp.epoch,
+      mapRevision: exp.mapRevision,
+      seekRevision: input.seekRevision,
+      resultTime: live?.resultTime,
+      readyFrames: readyFrames ?? this.scheduler.readyFrameCount(),
+    };
     if (nextIndex < CADENCE_EXPERIMENT_STAGES.length) {
       const nextStage = CADENCE_EXPERIMENT_STAGES[nextIndex]!;
       exp.stageIndex = nextIndex;
       exp.stageStartedAt = nowMs;
-      this.performanceDiagnostics.cadenceExperiment({
-        experimentId: exp.id,
+      this.emitCadenceStageTransition(this.performanceDiagnostics, exp, currentStage, {
         phase: 'switch',
-        previousStage: currentStage.id,
         stage: nextStage.id,
-        previousPrepFps: currentStage.prepFps,
-        previousDisplayFps: currentStage.displayFps,
         prepFps: nextStage.prepFps,
         displayFps: nextStage.displayFps,
         reason: 'stage-complete',
-        generation: this.sequence,
-        epoch: exp.epoch,
-        mapRevision: exp.mapRevision,
-        ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
-        ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
-        readyFrames: currentReadyFrames,
-        gpuAdmissionMode: this.gpuAdmissionMode,
+        ...context,
       });
       return;
     }
@@ -1016,22 +1058,12 @@ class ManualPresentationSession {
       generation: exp.generation,
     };
     const restoredFps = this.current?.fps ?? 30;
-    this.performanceDiagnostics.cadenceExperiment({
-      experimentId: exp.id,
+    this.emitCadenceStageTransition(this.performanceDiagnostics, exp, currentStage, {
       phase: 'complete',
-      previousStage: currentStage.id,
-      previousPrepFps: currentStage.prepFps,
-      previousDisplayFps: currentStage.displayFps,
       prepFps: restoredFps,
       displayFps: restoredFps,
       reason: 'completed',
-      generation: this.sequence,
-      epoch: exp.epoch,
-      mapRevision: exp.mapRevision,
-      ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
-      ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
-      readyFrames: currentReadyFrames,
-      gpuAdmissionMode: this.gpuAdmissionMode,
+      ...context,
     });
   }
 
@@ -1056,22 +1088,16 @@ class ManualPresentationSession {
     if (!diagnostics || diagnostics.readStatus() !== 'recording') return;
     const input = this.latest().input;
     const live = position ?? (!this.disposed ? input.readPosition?.() : undefined);
-    diagnostics.cadenceExperiment({
-      experimentId: exp.id,
+    this.emitCadenceStageTransition(diagnostics, exp, currentStage, {
       phase: 'incomplete',
-      previousStage: currentStage.id,
-      previousPrepFps: currentStage.prepFps,
-      previousDisplayFps: currentStage.displayFps,
       prepFps: restoredFps,
       displayFps: restoredFps,
       reason,
-      generation: this.sequence,
       epoch: live?.epoch ?? exp.epoch,
       mapRevision: live?.mapRevision ?? exp.mapRevision,
-      ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
-      ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+      seekRevision: input.seekRevision,
+      resultTime: live?.resultTime,
       readyFrames: readyFrames ?? this.scheduler.readyFrameCount(),
-      gpuAdmissionMode: this.gpuAdmissionMode,
     });
   }
 

@@ -44,6 +44,35 @@ type CapturedPointerDrag = {
   pointerId: number;
 };
 
+/** Releases pointer capture on the captured node when that pointer is still held. */
+export function releaseCapturedPointerDrag(
+  current: Pick<CapturedPointerDrag, 'node' | 'pointerId'> | null | undefined
+): void {
+  if (current?.node.hasPointerCapture(current.pointerId))
+    current.node.releasePointerCapture(current.pointerId);
+}
+
+/**
+ * Completes a captured-node pointer drag on pointerup:
+ * stops propagation before rejecting a mismatched pointerId, clears drag before
+ * releasing capture on current.node, and resets preview after release.
+ */
+export function releaseCapturedPointerDragOnPointerUp<
+  T extends Pick<CapturedPointerDrag, 'node' | 'pointerId'>,
+>(
+  drag: MutableRefObject<T | null>,
+  event: Pick<React.PointerEvent<HTMLElement>, 'pointerId' | 'stopPropagation'>,
+  resetPreview: () => void
+): T | null {
+  event.stopPropagation();
+  const current = drag.current;
+  if (!current || current.pointerId !== event.pointerId) return null;
+  drag.current = null;
+  releaseCapturedPointerDrag(current);
+  resetPreview();
+  return current;
+}
+
 const cancelTimelineGesturesEvent = 'sniptale:cancel-review-timeline-gestures';
 
 /** Lane control transitions cancel transient gestures before draining accepted edits. */
@@ -70,8 +99,7 @@ export function useReviewDragEscape<T extends CapturedPointerDrag>(
     drag.current = null;
     current.admission?.cancel();
     resetPreview();
-    if (current.node.hasPointerCapture(current.pointerId))
-      current.node.releasePointerCapture(current.pointerId);
+    releaseCapturedPointerDrag(current);
   });
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => {
@@ -82,8 +110,7 @@ export function useReviewDragEscape<T extends CapturedPointerDrag>(
       drag.current = null;
       current.admission?.cancel();
       resetPreview();
-      if (current.node.hasPointerCapture(current.pointerId))
-        current.node.releasePointerCapture(current.pointerId);
+      releaseCapturedPointerDrag(current);
     };
     window.addEventListener('keydown', cancel, true);
     return () => window.removeEventListener('keydown', cancel, true);
@@ -101,22 +128,52 @@ export function reviewTimelineLaneTime(
   );
 }
 
-export function startReviewRangeDrag(
+export interface ReviewRangeDragState<
+  Edge extends string = 'start' | 'end' | 'move',
+  Admission extends { cancel(): void } = { cancel(): void },
+> {
+  admission: Admission;
+  x: number;
+  latestX: number;
+  bypass: boolean;
+  width: number;
+  edge: Edge;
+  range: { start: number; end: number };
+  moved: boolean;
+  dragIntent: ReviewTimelineDragIntent;
+  node: HTMLDivElement;
+  pointerId: number;
+}
+
+export function startReviewRangeDrag<Edge extends string, Admission extends { cancel(): void }>(
+  drag: { set current(value: ReviewRangeDragState<Edge, Admission> | null) },
   event: React.PointerEvent<HTMLDivElement>,
-  range: { start: number; end: number },
-  intent: ReviewTimelineDragIntentKind = 'move'
-) {
-  return {
+  options: {
+    range: { start: number; end: number };
+    edge: Edge;
+    admission: Admission;
+    onResizeEdge(edge: 'start' | 'end'): void;
+  }
+): ReviewRangeDragState<Edge, Admission> {
+  const { range, edge, admission, onResizeEdge } = options;
+  const state: ReviewRangeDragState<Edge, Admission> = {
+    admission,
     x: event.clientX,
     latestX: event.clientX,
     bypass: event.altKey,
     width: event.currentTarget.parentElement!.getBoundingClientRect().width,
+    edge,
     range: { start: range.start, end: range.end },
     moved: false,
-    dragIntent: createReviewTimelineDragIntent(event.clientX, intent),
+    dragIntent: createReviewTimelineDragIntent(event.clientX, edge === 'move' ? 'move' : 'resize'),
     node: event.currentTarget,
     pointerId: event.pointerId,
   };
+  drag.current = state;
+  if (edge === 'start') onResizeEdge('start');
+  else if (edge === 'end') onResizeEdge('end');
+  event.currentTarget.setPointerCapture(event.pointerId);
+  return state;
 }
 
 const REVIEW_TIMELINE_DRAG_INTENT_PX = 6;
@@ -210,6 +267,44 @@ export function updateReviewRangeDrag<
   }
   current.moved = active;
   return current.moved;
+}
+
+export function advanceReviewRangeDrag<
+  T extends {
+    pointerId: number;
+    edge: string;
+    width: number;
+    x: number;
+    moved: boolean;
+    dragIntent?: ReviewTimelineDragIntent;
+  },
+>(
+  drag: MutableRefObject<T | null>,
+  event: React.PointerEvent<HTMLDivElement>,
+  onActivate: (current: T) => void
+): T | null {
+  const current = drag.current;
+  if (!current || current.pointerId !== event.pointerId) return null;
+  const wasMoved = current.moved;
+  if (!updateReviewRangeDrag(current, event.clientX, current.edge === 'move' ? 'move' : 'resize'))
+    return null;
+  if (!wasMoved) onActivate(current);
+  return current;
+}
+
+export function cancelReviewRangeDrag<
+  T extends { admission?: { cancel(): void }; pointerId: number },
+>(
+  drag: MutableRefObject<T | null>,
+  event: Pick<React.PointerEvent<HTMLElement>, 'pointerId'>,
+  reset: () => void
+): boolean {
+  const current = drag.current;
+  if (!current || current.pointerId !== event.pointerId) return false;
+  drag.current = null;
+  current.admission?.cancel();
+  reset();
+  return true;
 }
 
 export function finishReviewRangeDrag<T extends { pointerId?: number }>(

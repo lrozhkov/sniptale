@@ -17,6 +17,8 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { LoadedReview } from './use-session';
 import { useReviewEditorState } from './use-editor-state';
 import { ReviewTimelineBinding } from './timeline-binding';
+import type { ReviewTimelinePreviewCallbacks } from './timeline';
+import type { ReviewKeyDragDraft, ReviewKeyDropHandle } from './timeline-resize-guide';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import type { ReviewCommandPort } from './command-context';
 import {
@@ -223,6 +225,7 @@ function BindingHarness({
   clock,
   commands,
   noteRangeSelection,
+  previewCallbacks,
 }: {
   loaded: LoadedReview;
   beforeAction?: (action: () => void) => void;
@@ -233,12 +236,14 @@ function BindingHarness({
   clock?: ReviewPlaybackPresentationClock;
   commands?: ReviewCommandPort;
   noteRangeSelection?: boolean;
+  previewCallbacks?: ReviewTimelinePreviewCallbacks;
 }) {
   const state = useReviewEditorState(loaded);
   onState(state);
   return (
     <ReviewPlaybackPresentationClockContext.Provider value={clock ?? null}>
       <ReviewTimelineBinding
+        {...previewCallbacks}
         commands={commands ?? state.commands}
         annotationEffects={
           onAdd || onAddText
@@ -2114,6 +2119,102 @@ it('routes the mounted Graphics eye through canonical output visibility on a loc
     await act(async () => root.unmount());
     await session.dispose();
     dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('forwards shared preview callbacks and preserves explicit undefined under exactOptionalPropertyTypes', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const loaded = resource('preview-callbacks');
+  try {
+    await act(async () =>
+      root.render(
+        <BindingHarness
+          loaded={loaded}
+          previewCallbacks={{
+            onHoverIntent: undefined,
+            onHoverTime: undefined,
+            onResizePreviewTime: undefined,
+            onResizePreviewRelease: undefined,
+            onKeyDropBegin: undefined,
+          }}
+          onState={() => {}}
+        />
+      )
+    );
+    expect(timelineMockState.lastProps?.onHoverIntent).toBeUndefined();
+    expect(timelineMockState.lastProps?.onHoverTime).toBeUndefined();
+    expect(timelineMockState.lastProps?.onResizePreviewTime).toBeUndefined();
+    expect(timelineMockState.lastProps?.onResizePreviewRelease).toBeUndefined();
+    expect(timelineMockState.lastProps?.onKeyDropBegin).toBeUndefined();
+
+    const order: string[] = [];
+    const draft: ReviewKeyDragDraft = (advanced) => advanced;
+    const handle: ReviewKeyDropHandle = {
+      accept: vi.fn((resultTime: number) => order.push(`accept:${resultTime}`)),
+      reject: vi.fn(() => order.push('reject')),
+    };
+    const callbacks: ReviewTimelinePreviewCallbacks = {
+      onHoverIntent: vi.fn((starting) => order.push(`intent:${starting}`)),
+      onHoverTime: vi.fn((time, resultTime) => order.push(`hover:${time}:${resultTime}`)),
+      onResizePreviewTime: vi.fn((time, resultTime, nextDraft) =>
+        order.push(`resize:${time}:${resultTime}:${nextDraft === draft}`)
+      ),
+      onResizePreviewRelease: vi.fn((time, resultTime) =>
+        order.push(`release:${time}:${resultTime}`)
+      ),
+      onKeyDropBegin: vi.fn(() => {
+        order.push('keyDropBegin');
+        return handle;
+      }),
+    };
+
+    await act(async () =>
+      root.render(
+        <BindingHarness loaded={loaded} previewCallbacks={callbacks} onState={() => {}} />
+      )
+    );
+    expect(timelineMockState.lastProps?.onHoverIntent).toBe(callbacks.onHoverIntent);
+    expect(timelineMockState.lastProps?.onHoverTime).toBe(callbacks.onHoverTime);
+    expect(timelineMockState.lastProps?.onResizePreviewTime).toBe(callbacks.onResizePreviewTime);
+    expect(timelineMockState.lastProps?.onResizePreviewRelease).toBe(
+      callbacks.onResizePreviewRelease
+    );
+    expect(timelineMockState.lastProps?.onKeyDropBegin).toBe(callbacks.onKeyDropBegin);
+
+    timelineMockState.lastProps?.onHoverIntent?.(true);
+    timelineMockState.lastProps?.onHoverTime?.(1.25, 1.5);
+    timelineMockState.lastProps?.onResizePreviewTime?.(2, 2.25, draft);
+    const dropHandle = timelineMockState.lastProps?.onKeyDropBegin?.();
+    dropHandle?.accept(2.25);
+    timelineMockState.lastProps?.onResizePreviewRelease?.(2, 2.25);
+    timelineMockState.lastProps?.onHoverIntent?.(false);
+
+    expect(order).toEqual([
+      'intent:true',
+      'hover:1.25:1.5',
+      'resize:2:2.25:true',
+      'keyDropBegin',
+      'accept:2.25',
+      'release:2:2.25',
+      'intent:false',
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }

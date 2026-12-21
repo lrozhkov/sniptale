@@ -3,6 +3,20 @@ import { MINUTE_MS, SECOND_MS } from './constants';
 
 export const capabilityPolicyStateDescriptors = [
   {
+    authorityFamily: 'llm-provider-relay-issuance',
+    failClosedOnRestart: true,
+    id: 'llm-provider-relay-grants',
+    oneShot: true,
+    ownerModule: 'apps/extension/src/background/ai/llm/transport/http.ts',
+    proofModules: ['apps/extension/src/background/ai/llm/transport/http.test.ts'],
+    requiresTtl: false,
+    restartBehavior:
+      'Disposable one-shot standalone provider relay grants fail closed on reload, abort, or disposal.',
+    restartClass: 'disposable-fail-closed',
+    stateClass: 'capability',
+    storageClass: 'memory-only',
+  },
+  {
     authorityFamily: 'llm-session-issuance',
     failClosedOnRestart: true,
     id: 'llm-session-tokens',

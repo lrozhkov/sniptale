@@ -385,3 +385,33 @@ it('passes the shell search navigation contract through the header controls', ()
   expect(onExit).toHaveBeenCalledOnce();
   expect(inputRef.current?.value).toBe('preserved');
 });
+
+it('renders an optional title action immediately after the header title', () => {
+  renderHeader();
+  const segment = container?.querySelector('[data-ui="gallery.header.segment"]');
+  const heading = segment?.querySelector('h1');
+  expect(heading?.nextElementSibling).toBeNull();
+
+  renderHeader({
+    titleAction: (
+      <button type="button" data-ui="test.title-action">
+        Settings
+      </button>
+    ),
+  });
+  const action = segment?.querySelector('[data-ui="test.title-action"]');
+  expect(action).not.toBeNull();
+  expect(segment?.querySelector('h1')?.nextElementSibling).toBe(action);
+
+  renderHeader({
+    trashMode: true,
+    titleAction: (
+      <button type="button" data-ui="test.title-action">
+        Settings
+      </button>
+    ),
+  });
+  expect(segment?.querySelector('h1')?.nextElementSibling).toBe(
+    segment?.querySelector('[data-ui="test.title-action"]')
+  );
+});

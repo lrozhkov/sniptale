@@ -85,6 +85,7 @@ try {
     assert.throws(() => offline('serve', '--editor-only', mode), /invalid-input/);
   assert.throws(() => offline('doctor', '--editor-only'), /invalid-input/);
   assert.throws(() => offline('fields', 'zoom.unknown'), /available: .*regions/);
+  assert.throws(() => offline('fields', 'clips'), /unknown-field:clips available: .*sequence/);
   assert.deepEqual(
     JSON.parse(offline('fields', 'focus')),
     JSON.parse(offline('fields', 'zoom.regions'))
@@ -207,6 +208,8 @@ try {
     assert.equal(check.version, initial.version);
   }
   assert.deepEqual([...roots], [], 'Missing track routes: ' + [...roots].join(', '));
+  assert.deepEqual(cli('tools', 'sequence'), cli('tools', 'timing'));
+  assert.deepEqual(cli('tools', 'clips'), cli('tools', 'timing'));
   assert.deepEqual(cli('tools', 'split', 'screen'), cli('tools', 'webcam'));
   assert.deepEqual(
     cli('tools', 'tap'),
@@ -214,8 +217,16 @@ try {
   );
   const speeds = cli('tools', 'speed');
   assert.equal(speeds.length, 2);
-  for (const item of speeds)
-    assert.deepEqual(item.schema.properties.rate.enum, cli('fields', 'edits.rate')[0].values);
+  const editRates = cli('fields', 'edits.rate')[0].values;
+  assert.ok(
+    Array.isArray(editRates) &&
+      editRates.length > 0 &&
+      editRates.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
+  );
+  for (const item of speeds) assert.deepEqual(item.schema.properties.rate.enum, editRates);
+  const clipRate = cli('fields', 'sequence.tracks.clips.rate')[0];
+  assert.equal(clipRate.type, 'number');
+  assert.equal(clipRate.values, undefined);
   const check = {
     type: 'edit.batch',
     version: initial.version,
@@ -900,10 +911,39 @@ try {
         return original.call(this, destination, ...args);
       };
     };
+    const readPlayback = () => {
+      globalThis.readPlayback = () => {
+        const toggle = globalThis.document.querySelector(
+          '[data-ui="gallery.videoReview.toolbar"] [data-play-toggle]'
+        );
+        const plane = globalThis.document.querySelector(
+          '[data-ui="gallery.videoReview.timePlane"]'
+        );
+        const head = plane?.querySelector('[data-ui="gallery.videoReview.playhead"]');
+        if (!toggle || !plane || !head) return null;
+        const duration = Number(plane.getAttribute('aria-valuemax'));
+        const valueNow = Number(plane.getAttribute('aria-valuenow'));
+        const gutter =
+          Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+        const planeRect = plane.getBoundingClientRect();
+        const headRect = head.getBoundingClientRect();
+        const span = planeRect.width - gutter;
+        if (!(duration > 0) || !(span > 0) || !Number.isFinite(valueNow)) return null;
+        const playhead =
+          ((headRect.left + headRect.width / 2 - planeRect.left - gutter) / span) * duration;
+        return {
+          playing: toggle.getAttribute('data-playing') === 'true',
+          playhead,
+          valueNow,
+          duration,
+        };
+      };
+    };
     const address = offline('url').trim();
     const other = await proof.newPage({ viewport: { width: 1920, height: 900 } });
     for (const page of [other, tab]) {
       await page.addInitScript(capture);
+      await page.addInitScript(readPlayback);
       await page.goto(address);
       await page.waitForSelector('canvas[data-preview-front=true]');
     }
@@ -915,15 +955,36 @@ try {
       });
     await tab.locator('[data-ui="gallery.videoReview.toolbar"] [data-play-toggle]').click();
     await tab.waitForFunction(audible);
-    await tab.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.3);
+    await tab.waitForFunction(() => {
+      const state = globalThis.readPlayback();
+      return Boolean(state?.playing && state.playhead > 0.3 && state.playhead < state.duration);
+    });
     assert.equal(await other.evaluate(audible), false);
-    assert.equal(
-      await other.evaluate(() => globalThis.document.querySelector('video').paused),
-      true
-    );
+    const otherState = await other.evaluate(() => globalThis.readPlayback());
+    assert.equal(otherState?.playing, false);
+    assert.equal(otherState?.valueNow, 0);
+    assert.ok(Math.abs(otherState.playhead) <= 0.05, JSON.stringify(otherState));
     assert.deepEqual(forbidden, []);
     await other.close();
     await tab.keyboard.press('Space');
+    await tab.waitForFunction(() => globalThis.readPlayback()?.playing === false);
+    const paused = await tab.evaluate(() => globalThis.readPlayback());
+    assert.ok(paused.playhead > 0.3 && paused.playhead < paused.duration, JSON.stringify(paused));
+    assert.ok(paused.valueNow > 0.3 && paused.valueNow < paused.duration, JSON.stringify(paused));
+    assert.ok(Math.abs(paused.playhead - paused.valueNow) <= 0.05, JSON.stringify(paused));
+    await tab.waitForTimeout(300);
+    const afterPause = await tab.evaluate(() => globalThis.readPlayback());
+    assert.equal(afterPause?.playing, false);
+    assert.equal(await tab.evaluate(audible), false);
+    assert.ok(
+      Math.abs(afterPause.playhead - paused.playhead) <= 0.02,
+      JSON.stringify({ paused, afterPause })
+    );
+    assert.ok(
+      Math.abs(afterPause.valueNow - paused.valueNow) <= 0.02,
+      JSON.stringify({ paused, afterPause })
+    );
+    assert.deepEqual(forbidden, []);
     await tab.close();
     assert.equal((await call('project.inspect')).projectId, demo.projectId);
   } finally {

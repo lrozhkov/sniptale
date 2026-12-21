@@ -405,3 +405,64 @@ it('aborts pending relay work and blocks provider credentials after disconnect',
     vi.unstubAllGlobals();
   }
 });
+
+it('retains active relay grants until consumed, aborted, or disposed', async () => {
+  const { createProviderSdkFetch } = await import('./http');
+  const baseUrl = 'https://provider.test/v1';
+  const url = baseUrl + '/models';
+  const origin = 'http://127.0.0.1:41419';
+  const page: Record<string, unknown> = { sniptaleOpenReview: true };
+  page['top'] = page;
+  vi.stubEnv('MODE', 'standalone');
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('location', { origin });
+  const lifetime = new AbortController();
+  vi.stubGlobal('sniptaleResourceSignal', lifetime.signal);
+  vi.stubGlobal('sniptaleResourceToken', 'private-session');
+  fetchMock.mockResolvedValue(new Response());
+  try {
+    let activeId = '';
+    await createProviderSdkFetch({
+      baseUrl,
+      timeoutMs: 90_000,
+      transport: async (path) => {
+        activeId = String(path).split('/').at(-1)!;
+        const take = page['sniptaleTakeProviderRequest'] as (key: string) => unknown;
+        expect(take('missing-grant-id')).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(take(activeId)).toEqual({ url, baseUrl, limit: 1_000_000 });
+        expect(take(activeId)).toBeUndefined();
+        return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+      },
+    })(url);
+
+    let disposedId = '';
+    await createProviderSdkFetch({
+      baseUrl,
+      transport: async (path) => {
+        disposedId = String(path).split('/').at(-1)!;
+        return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+      },
+    })(url);
+    const take = page['sniptaleTakeProviderRequest'] as (key: string) => unknown;
+    expect(take(disposedId)).toBeUndefined();
+
+    const controller = new AbortController();
+    let cancelledId = '';
+    await expect(
+      createProviderSdkFetch({
+        baseUrl,
+        signal: controller.signal,
+        transport: async (path) => {
+          cancelledId = String(path).split('/').at(-1)!;
+          controller.abort();
+          expect(take(cancelledId)).toBeUndefined();
+          throw new Error('aborted');
+        },
+      })(url)
+    ).rejects.toThrow('aborted');
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});

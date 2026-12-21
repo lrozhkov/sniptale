@@ -10,6 +10,7 @@ import { createQuickEditAdvancedState } from '../../../features/video/review/adv
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
 import type { SequenceCommand } from '../../../features/video/review/montage/commands';
+import { compositionOf } from '../../../features/video/review/montage/composition';
 import {
   applySequenceChange,
   planSequenceEdit,
@@ -76,15 +77,13 @@ function sequenceSnapshot() {
     current = result.after;
   }
   const trackId = track.id;
+  const scene = compositionOf(current);
   edit({
-    kind: 'style',
-    trackId,
-    replace: false,
-    style: {
-      id: 'poster',
-      start: 3,
-      end: 4,
-      appearance: {
+    kind: 'composition',
+    value: {
+      ...scene,
+      initial: {
+        ...scene.initial,
         background: {
           enabled: true,
           type: 'image',
@@ -179,9 +178,8 @@ it('transfers retained sequence images without remapping a video through the pro
   for (const op of decoded.history) {
     if (op.target !== 'sequence') throw new Error('Expected sequence');
     current = applySequenceChange(current, op.change, 'redo');
-    if (op.action === 'cut') {
-      const saved = current.tracks[0]!.clips.find((item) => item.cut)?.cut?.saved;
-      expect(saved?.styles[0]?.appearance.background).toMatchObject({
+    if (op.action === 'composition') {
+      expect(current.composition?.initial.background).toMatchObject({
         assetId: 'project-asset:frame',
       });
     }

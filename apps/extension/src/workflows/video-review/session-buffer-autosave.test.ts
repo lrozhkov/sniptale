@@ -1040,10 +1040,12 @@ it(
     try {
       projectedSession.setAutosaveEnabled(false);
       await projectedSession.commit(note('ack-1'));
+      const docBeforeSave = projectedSession.getSnapshot().document;
       await projectedSession.saveBuffered();
       expect(legacySave).not.toHaveBeenCalled();
       expect(projectedSave).toHaveBeenCalledTimes(1);
-      expect(projectedSession.getSnapshot().document).toBe(projectedDocs[0]);
+      expect(projectedSession.getSnapshot().document).toBe(docBeforeSave);
+      expect(projectedSession.getSnapshot().document).toEqual(projectedDocs[0]);
       expect(projectedSession.getSnapshot().dirty).toBe(false);
       expect(projectedSession.getCheckpointExitReceipt()).toEqual(receipt1);
 
@@ -1125,3 +1127,211 @@ it(
     }
   }
 );
+
+it('preserves version on unchanged acknowledgement and rejects competing content', async () => {
+  const f = fixture(false);
+  try {
+    f.session.setAutosaveEnabled(false);
+    await f.session.commit(note('unchanged-ack'));
+    const documentBeforeSave = f.session.getSnapshot().document;
+
+    await f.session.saveBuffered();
+    expect(f.calls()).toBe(1);
+    expect(f.session.getSnapshot().dirty).toBe(false);
+    expect(f.session.getSnapshot().document).toBe(documentBeforeSave);
+
+    // Competing writer advances storage revision with different content while a save is queued.
+    await f.session.commit(note('local-before-conflict'));
+    const localDocument = f.session.getSnapshot().document;
+    f.externalWrite();
+    await expect(f.session.saveBuffered()).rejects.toThrow();
+    expect(f.session.getSnapshot().dirty).toBe(true);
+    expect(f.session.getSnapshot().document).toBe(localDocument);
+    expect(f.session.getSnapshot().snapshot.workspace.history.map((entry) => entry.id)).toEqual([
+      'unchanged-ack',
+      'local-before-conflict',
+    ]);
+  } finally {
+    await f.session.dispose();
+  }
+
+  // Normalization of the visible document in the canonical ACK must advance the document reference.
+  let stored: VideoWorkspaceSnapshot = {
+    workspace: {
+      aggregateId: 'recording:normalized',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { duration: 2, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced: createQuickEditAdvancedState(),
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  };
+  const normalizedSession = createVideoReviewSession(structuredClone(stored), {
+    acquireSyncCheckpointEdit: async () => ({ release: async () => undefined }),
+    readVideoWorkspace: async () => structuredClone(stored),
+    moveVideoWorkspaceHistory: async () => structuredClone(stored),
+    saveVideoWorkspaceAdvanced: async () => structuredClone(stored),
+    saveVideoWorkspaceDraft: async () => structuredClone(stored),
+    commitVideoWorkspace: async () => structuredClone(stored),
+    saveVideoWorkspaceSnapshot: async (request) => {
+      const workspace = parseVideoWorkspace(request.workspace)!;
+      const normalizedHistory = workspace.history.map((entry) =>
+        entry.target === 'annotation' && entry.after
+          ? { ...entry, after: { ...entry.after, text: `${entry.after.text} (canonical)` } }
+          : entry
+      );
+      stored = {
+        workspace: {
+          ...workspace,
+          revision: request.expectedRevision + 1,
+          history: normalizedHistory,
+        },
+        draft: null,
+      };
+      return structuredClone(stored);
+    },
+  });
+  try {
+    normalizedSession.setAutosaveEnabled(false);
+    await normalizedSession.commit(note('needs-normalization'));
+    const beforeNormalize = normalizedSession.getSnapshot().document;
+    await normalizedSession.saveBuffered();
+    const afterNormalize = normalizedSession.getSnapshot();
+    expect(afterNormalize.dirty).toBe(false);
+    expect(afterNormalize.document).not.toBe(beforeNormalize);
+    expect(afterNormalize.document.annotations[0]?.text).toBe('Synthetic note (canonical)');
+  } finally {
+    await normalizedSession.dispose();
+  }
+});
+
+it('refuses acknowledgement after identity recreation', async () => {
+  for (const mutation of ['generation', 'createdAt'] as const) {
+    const entered = deferred();
+    const release = deferred();
+    let stored: VideoWorkspaceSnapshot = {
+      workspace: {
+        aggregateId: 'recording:recreated',
+        sourceAssetId: 'source',
+        generation: 'gen-1',
+        formatVersion: 1,
+        source: { duration: 2, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+        revision: 1,
+        cursor: 0,
+        history: [],
+        advanced: createQuickEditAdvancedState(),
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      draft: null,
+    };
+    const session = createVideoReviewSession(structuredClone(stored), {
+      acquireSyncCheckpointEdit: async () => ({ release: async () => undefined }),
+      readVideoWorkspace: async () => structuredClone(stored),
+      moveVideoWorkspaceHistory: async () => structuredClone(stored),
+      saveVideoWorkspaceAdvanced: async () => structuredClone(stored),
+      saveVideoWorkspaceDraft: async () => structuredClone(stored),
+      commitVideoWorkspace: async () => structuredClone(stored),
+      saveVideoWorkspaceSnapshot: async (request) => {
+        entered.resolve();
+        await release.promise;
+        const workspace = parseVideoWorkspace(request.workspace)!;
+        stored = {
+          workspace: {
+            ...workspace,
+            revision: request.expectedRevision + 1,
+            ...(mutation === 'generation' ? { generation: 'gen-2' } : { createdAt: 200 }),
+          },
+          draft: null,
+        };
+        return structuredClone(stored);
+      },
+    });
+    try {
+      session.setAutosaveEnabled(false);
+      await session.commit(note(`recreate-${mutation}`));
+      const beforeSave = session.getSnapshot().document;
+      const save = session.saveBuffered();
+      await entered.promise;
+      release.resolve();
+      await expect(save).rejects.toMatchObject({ code: 'conflict' });
+      expect(session.getSnapshot()).toMatchObject({ dirty: true, error: 'conflict' });
+      expect(session.getSnapshot().document).toBe(beforeSave);
+      expect(session.getSnapshot().snapshot.workspace.history.map((entry) => entry.id)).toEqual([
+        `recreate-${mutation}`,
+      ]);
+    } finally {
+      release.resolve();
+      await session.dispose();
+    }
+  }
+});
+
+it('retains version on retry and advances for tentative publication', async () => {
+  // 1. Retry after storage error and after lost ACK both retain the accepted document reference.
+  const f = fixture(false);
+  try {
+    await f.session.commit(note('retry-after-error'));
+    const docAfterErrorCommit = f.session.getSnapshot().document;
+    f.failNext();
+    await expect(f.session.flush()).rejects.toThrow('Storage unavailable');
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: true, error: 'storage' });
+    expect(f.session.getSnapshot().document).toBe(docAfterErrorCommit);
+
+    await f.session.flush();
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+    expect(f.session.getSnapshot().document).toBe(docAfterErrorCommit);
+    expect(f.writes).toHaveLength(1);
+
+    await f.session.commit(note('retry-after-lost-ack'));
+    const docAfterLostAckCommit = f.session.getSnapshot().document;
+    f.loseNextAck();
+    await expect(f.session.flush()).rejects.toThrow('Acknowledgement lost');
+    expect(f.writes).toHaveLength(2);
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: true, error: 'storage' });
+    expect(f.session.getSnapshot().document).toBe(docAfterLostAckCommit);
+
+    await f.session.flush();
+    expect(f.writes).toHaveLength(2);
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+    expect(f.session.getSnapshot().document).toBe(docAfterLostAckCommit);
+  } finally {
+    await f.session.dispose();
+  }
+
+  // 2. Tentative first publication always advances the document reference (including after lost ACK recovery).
+  const firstChanged = fixture(false, false, true);
+  try {
+    const docBeforeTentative = firstChanged.session.getSnapshot().document;
+    await firstChanged.session.commitDurable(note('tentative-first'));
+    expect(firstChanged.session.getSnapshot().document).not.toBe(docBeforeTentative);
+    expect(
+      firstChanged.session.getSnapshot().document.annotations.map((entry) => entry.id)
+    ).toEqual(['tentative-first']);
+  } finally {
+    await firstChanged.session.dispose();
+  }
+
+  const firstLostAck = fixture(false, false, true);
+  try {
+    const docBeforeTentative = firstLostAck.session.getSnapshot().document;
+    firstLostAck.loseNextAck();
+    await expect(firstLostAck.session.commitDurable(note('tentative-lost-ack'))).rejects.toThrow(
+      'Acknowledgement lost'
+    );
+    expect(firstLostAck.session.getSnapshot().document).toBe(docBeforeTentative);
+    await firstLostAck.session.saveBuffered();
+    expect(firstLostAck.writes).toHaveLength(1);
+    expect(firstLostAck.session.getSnapshot().document).not.toBe(docBeforeTentative);
+    expect(
+      firstLostAck.session.getSnapshot().document.annotations.map((entry) => entry.id)
+    ).toEqual(['tentative-lost-ack']);
+  } finally {
+    await firstLostAck.session.dispose();
+  }
+});

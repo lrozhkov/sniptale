@@ -4,12 +4,18 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import {
   REVIEW_TIMELINE_DRAG_HOLD_MS,
+  advanceReviewRangeDrag,
   advanceReviewTimelineDragIntent,
+  cancelReviewRangeDrag,
   createReviewTimelineDragIntent,
   hasReviewTimelineDragIntent,
+  releaseCapturedPointerDrag,
+  releaseCapturedPointerDragOnPointerUp,
+  startReviewRangeDrag,
   updateReviewRangeDrag,
   reviewPlaneLane,
   useReviewTimelinePlaneDrag,
+  type ReviewRangeDragState,
 } from './timeline-drag';
 import { useReviewNoteTransitions } from './note-transitions';
 
@@ -384,4 +390,150 @@ it('uses 6px inclusive after hold for move/key intent and immediate 4px inclusiv
   expect(resize.moved).toBe(true);
   expect(updateReviewRangeDrag(resize, 199, 'resize', 1000)).toBe(true);
   expect(resize.moved).toBe(true);
+});
+
+it('releases captured-node pointer drags in order and stops propagation before rejecting mismatched pointerId', () => {
+  const order: string[] = [];
+  const capturedNode = document.createElement('button');
+  const otherTarget = document.createElement('div');
+  let captured = true;
+  Object.assign(capturedNode, {
+    hasPointerCapture: vi.fn((id: number) => {
+      order.push(`has:${id}:drag=${drag.current === null ? 'null' : 'active'}`);
+      return captured;
+    }),
+    releasePointerCapture: vi.fn((id: number) => {
+      order.push(`release:${id}:drag=${drag.current === null ? 'null' : 'active'}`);
+      captured = false;
+    }),
+  });
+  Object.assign(otherTarget, {
+    hasPointerCapture: vi.fn(() => true),
+    releasePointerCapture: vi.fn(),
+  });
+  const state = { node: capturedNode, pointerId: 7 };
+  const drag: { current: typeof state | null } = { current: state };
+  const resetPreview = vi.fn(() => order.push('resetPreview'));
+  const stopMismatch = vi.fn(() => order.push('stop:mismatch'));
+
+  const rejected = releaseCapturedPointerDragOnPointerUp(
+    drag,
+    {
+      pointerId: 99,
+      stopPropagation: stopMismatch,
+      currentTarget: otherTarget,
+    } as unknown as PointerEvent<HTMLElement>,
+    resetPreview
+  );
+  expect(rejected).toBeNull();
+  expect(stopMismatch).toHaveBeenCalledOnce();
+  expect(drag.current).toBe(state);
+  expect(capturedNode.hasPointerCapture).not.toHaveBeenCalled();
+  expect(capturedNode.releasePointerCapture).not.toHaveBeenCalled();
+  expect(resetPreview).not.toHaveBeenCalled();
+
+  const stopMatch = vi.fn(() => order.push('stop:match'));
+  const finished = releaseCapturedPointerDragOnPointerUp(
+    drag,
+    {
+      pointerId: 7,
+      stopPropagation: stopMatch,
+      currentTarget: otherTarget,
+    } as unknown as PointerEvent<HTMLElement>,
+    resetPreview
+  );
+  expect(finished).toBe(state);
+  expect(drag.current).toBeNull();
+  expect(otherTarget.hasPointerCapture).not.toHaveBeenCalled();
+  expect(otherTarget.releasePointerCapture).not.toHaveBeenCalled();
+  expect(order).toEqual([
+    'stop:mismatch',
+    'stop:match',
+    'has:7:drag=null',
+    'release:7:drag=null',
+    'resetPreview',
+  ]);
+
+  // Without active capture, skips releasePointerCapture while still clearing drag and resetting preview.
+  order.length = 0;
+  drag.current = state;
+  const releasedWithoutCapture = releaseCapturedPointerDragOnPointerUp(
+    drag,
+    {
+      pointerId: 7,
+      stopPropagation: () => order.push('stop:uncaptured'),
+    },
+    resetPreview
+  );
+  expect(releasedWithoutCapture).toBe(state);
+  expect(drag.current).toBeNull();
+  expect(order).toEqual(['stop:uncaptured', 'has:7:drag=null', 'resetPreview']);
+
+  // Direct release helper ignores nullish drags safely.
+  expect(() => releaseCapturedPointerDrag(null)).not.toThrow();
+  expect(() => releaseCapturedPointerDrag(undefined)).not.toThrow();
+});
+
+it('starts, advances, and cancels range drags with resize-edge timing and pointerId filtering', () => {
+  const order: string[] = [];
+  const lane = document.createElement('div');
+  const block = lane.appendChild(document.createElement('div'));
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 40));
+  const setPointerCapture = vi.fn((id: number) =>
+    order.push(`capture:${id}:active=${drag.current !== null}`)
+  );
+  Object.assign(block, { setPointerCapture });
+  const drag: {
+    current: ReviewRangeDragState<'start' | 'end' | 'move', { cancel(): void }> | null;
+  } = { current: null };
+  const admission = {
+    cancel: vi.fn(() => order.push(`admission:active=${drag.current !== null}`)),
+  };
+  const onResizeEdge = vi.fn((edge: 'start' | 'end') =>
+    order.push(`resizeEdge:${edge}:active=${drag.current !== null}`)
+  );
+  const pointerEvent = (clientX: number, pointerId: number) =>
+    ({
+      clientX,
+      altKey: false,
+      pointerId,
+      currentTarget: block,
+    }) as unknown as PointerEvent<HTMLDivElement>;
+
+  startReviewRangeDrag(drag, pointerEvent(200, 3), {
+    range: { start: 2, end: 4 },
+    edge: 'start',
+    admission,
+    onResizeEdge,
+  });
+  expect(order).toEqual(['resizeEdge:start:active=true', 'capture:3:active=true']);
+
+  const onActivate = vi.fn();
+  // Mismatched pointerId and sub-threshold motion do not activate.
+  expect(advanceReviewRangeDrag(drag, pointerEvent(210, 9), onActivate)).toBeNull();
+  expect(advanceReviewRangeDrag(drag, pointerEvent(203, 3), onActivate)).toBeNull();
+  expect(onActivate).not.toHaveBeenCalled();
+  // Resize activates at 4px inclusive once, then stays active without re-firing onActivate.
+  expect(advanceReviewRangeDrag(drag, pointerEvent(204, 3), onActivate)).toBe(drag.current);
+  expect(advanceReviewRangeDrag(drag, pointerEvent(220, 3), onActivate)).toBe(drag.current);
+  expect(onActivate).toHaveBeenCalledOnce();
+
+  // Mismatched pointerId cancel is ignored; matching pointerId clears drag, cancels admission, resets.
+  const reset = vi.fn(() => order.push('reset'));
+  order.length = 0;
+  expect(cancelReviewRangeDrag(drag, { pointerId: 9 }, reset)).toBe(false);
+  expect(drag.current).not.toBeNull();
+  expect(cancelReviewRangeDrag(drag, { pointerId: 3 }, reset)).toBe(true);
+  expect(drag.current).toBeNull();
+  expect(order).toEqual(['admission:active=false', 'reset']);
+
+  // Move gesture does not fire onResizeEdge on start.
+  onResizeEdge.mockClear();
+  startReviewRangeDrag(drag, pointerEvent(200, 4), {
+    range: { start: 2, end: 4 },
+    edge: 'move',
+    admission,
+    onResizeEdge,
+  });
+  expect(onResizeEdge).not.toHaveBeenCalled();
 });

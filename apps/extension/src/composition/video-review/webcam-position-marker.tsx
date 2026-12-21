@@ -11,6 +11,8 @@ import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions'
 import {
   advanceReviewTimelineDragIntent,
   createReviewTimelineDragIntent,
+  releaseCapturedPointerDrag,
+  releaseCapturedPointerDragOnPointerUp,
   useReviewDragEscape,
   type ReviewTimelineDragIntent,
 } from './timeline-drag';
@@ -107,8 +109,7 @@ export function ReviewWebcamPositionMarker(props: {
     drag.current = null;
     magnet.highlight(null);
     current?.admission.cancel();
-    if (current?.node.hasPointerCapture(current.pointerId))
-      current.node.releasePointerCapture(current.pointerId);
+    releaseCapturedPointerDrag(current);
     setPreview(null);
   };
   useReviewDragEscape(drag, () => {
@@ -268,13 +269,8 @@ export function ReviewWebcamPositionMarker(props: {
         setPreview(current.preview.bounded);
       }}
       onPointerUp={(event) => {
-        event.stopPropagation();
-        const current = drag.current;
-        if (!current || current.pointerId !== event.pointerId) return;
-        drag.current = null;
-        if (current.node.hasPointerCapture(current.pointerId))
-          current.node.releasePointerCapture(current.pointerId);
-        setPreview(null);
+        const current = releaseCapturedPointerDragOnPointerUp(drag, event, () => setPreview(null));
+        if (!current) return;
         const accepted =
           current.preview === null ? null : current.resolve(event.clientX, event.altKey, false);
         magnet.highlight(null);

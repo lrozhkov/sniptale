@@ -325,7 +325,7 @@ function RecordedInformation({ marker }: { marker: ReviewTelemetryMarker }) {
   return (
     <dl className="review-action-info">
       {facts.map(({ label, value }) => (
-        <div key={label} className="review-action-info-row">
+        <div key={label} className="review-action-info-row sniptale-parameter-columns">
           <dt>{label}</dt>
           <dd>{value}</dd>
         </div>

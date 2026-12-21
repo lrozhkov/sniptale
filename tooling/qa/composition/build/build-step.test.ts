@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { expect, it } from 'vitest';
 
+import extensionViteConfig from '../../../../apps/extension/vite.config';
+import { repoRoot } from '../../analysis/repository/shared-paths.mjs';
 import { createTempRoot, writeFile } from '../../test-support/test-helpers';
 import { runBuild, runExtensionBuildEquivalence } from './build-step.mjs';
 
@@ -113,3 +115,16 @@ it('rejects artifact drift, missing release files, stale app output and manifest
   expect(result.stderr).toContain('built popup path differs');
   expect(result.stderr).toContain('built sandbox paths differ');
 });
+
+it.each(['release', 'test-e2e', 'security-e2e'])(
+  'pins Rolldown cwd to the canonical repository root for %s builds',
+  (mode) => {
+    const config =
+      typeof extensionViteConfig === 'function'
+        ? extensionViteConfig({ command: 'build', mode })
+        : extensionViteConfig;
+
+    expect(config.build?.rollupOptions?.cwd).toBe(repoRoot);
+    expect(config.worker?.rollupOptions?.cwd).toBe(repoRoot);
+  }
+);

@@ -2,9 +2,39 @@ import ts from 'typescript';
 import { resolve } from 'node:path';
 
 // Only the package builder needs the compiler. Gallery remains the authority for values and geometry.
-export function describeEditorTracks() {
-  const path = resolve('apps/extension/src/features/video/review/types.ts');
-  const program = ts.createProgram([path], {
+function extractReviewSpeedRates(program, checker, speedPath) {
+  const speedSource = program.getSourceFile(speedPath);
+  if (!speedSource) throw new Error('missing-speed-source');
+  const declaration = speedSource.statements.find(
+    (node) => ts.isTypeAliasDeclaration(node) && node.name.text === 'ReviewSpeedRate'
+  );
+  if (!declaration) throw new Error('missing-review-speed-rate');
+  const type = checker.getTypeAtLocation(declaration);
+  const members = type.isUnion() ? type.types : [type];
+  if (!members.length) throw new Error('invalid-review-speed-rates');
+  const values = members.map((member) => {
+    if (
+      !member.isNumberLiteral() ||
+      typeof member.value !== 'number' ||
+      !Number.isFinite(member.value) ||
+      member.value <= 0
+    ) {
+      throw new Error('invalid-review-speed-rates');
+    }
+    return member.value;
+  });
+  if (new Set(values).size !== values.length) throw new Error('duplicate-review-speed-rates');
+  values.sort((a, b) => a - b);
+  return {
+    type: values.join(' | '),
+    values,
+  };
+}
+
+export function describeEditorTracks({ typesPath, speedPath } = {}) {
+  const path = resolve(typesPath ?? 'apps/extension/src/features/video/review/types.ts');
+  const speedFile = resolve(speedPath ?? 'apps/extension/src/features/video/review/speed.ts');
+  const program = ts.createProgram([path, speedFile], {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     strict: true,
@@ -14,9 +44,11 @@ export function describeEditorTracks() {
   });
   const checker = program.getTypeChecker();
   const source = program.getSourceFile(path);
+  if (!source) throw new Error('missing-review-types-source');
   const declaration = source.statements.find(
     (node) => ts.isInterfaceDeclaration(node) && node.name.text === 'ReviewDocument'
   );
+  if (!declaration) throw new Error('missing-review-document-declaration');
   const types = [];
   const seen = new Map();
   function describe(input) {
@@ -64,5 +96,18 @@ export function describeEditorTracks() {
   const { advancedContent, ...timeline } = root.fields;
   root.fields = { ...types[advancedContent.ref].fields, ...timeline };
   delete root.fields.schemaVersion;
+  const speedRateEntry = extractReviewSpeedRates(program, checker, speedFile);
+  const editsItemsRef = types[root.fields.edits?.ref]?.items;
+  const editVariants = types[editsItemsRef]?.variants?.map((ref) => types[ref]) ?? [];
+  const speedVariants = editVariants.filter(
+    (variant) => types[variant.fields?.kind?.ref]?.type === '"speed"' && variant.fields?.rate
+  );
+  if (speedVariants.length !== 1) throw new Error('missing-speed-edit-rate');
+  const speedRateIndex = types.length;
+  types.push(speedRateEntry);
+  speedVariants[0].fields.rate = {
+    ...speedVariants[0].fields.rate,
+    ref: speedRateIndex,
+  };
   return types;
 }

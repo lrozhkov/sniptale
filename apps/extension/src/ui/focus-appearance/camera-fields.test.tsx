@@ -369,3 +369,93 @@ it('opens Lens for precise depth without stealing focus and focuses direct depth
   expect(strengthInput).not.toBeNull();
   expect(document.activeElement).toBe(strengthInput);
 });
+
+it(
+  'focuses the first visible input or button with an exact aria-label in DOM order ' +
+    'while skipping closed details',
+  () => {
+    const pose: CameraPerspective = {
+      ...DEFAULT_CAMERA_PERSPECTIVE,
+      enabled: true,
+      camera: defaultVirtualCamera(),
+    };
+    const strengthLabel = translate('gallery.videoReview.depthStrength');
+    const softnessLabel = translate('gallery.videoReview.depthSoftness');
+    const outsideButton = document.createElement('button');
+    outsideButton.type = 'button';
+    outsideButton.textContent = 'Outside';
+    document.body.append(outsideButton);
+    try {
+      const render = (
+        revealRequest: { field: 'depthStrength' | 'depthSoftness'; seq: number } | null,
+        nestedOpen: boolean
+      ) =>
+        act(() =>
+          root.render(
+            <CameraFields
+              layout="gallery"
+              value={pose}
+              preview={undefined}
+              keyed
+              revealRequest={revealRequest}
+              depthControls={
+                <>
+                  <div tabIndex={0} aria-label={strengthLabel} data-test-non-control />
+                  <input aria-label={`${strengthLabel} extra`} value="10" readOnly />
+                  <details open={nestedOpen}>
+                    <summary>Nested strength</summary>
+                    <input
+                      aria-label={strengthLabel}
+                      data-test-nested-strength
+                      value="20"
+                      readOnly
+                    />
+                  </details>
+                  <button type="button" aria-label={strengthLabel} data-test-visible-button>
+                    Toggle strength
+                  </button>
+                  <input aria-label={strengthLabel} data-test-later-input value="30" readOnly />
+                  <details open={nestedOpen}>
+                    <summary>Nested softness</summary>
+                    <input
+                      aria-label={softnessLabel}
+                      data-test-nested-softness
+                      value="40"
+                      readOnly
+                    />
+                  </details>
+                </>
+              }
+              onChange={vi.fn()}
+              onPreview={vi.fn()}
+            />
+          )
+        );
+
+      render(null, false);
+      act(() => outsideButton.focus());
+      expect(document.activeElement).toBe(outsideButton);
+
+      // Closed nested details, non-input/button div, and partial aria-label are skipped;
+      // the first visible button/input in DOM order wins.
+      render({ field: 'depthStrength', seq: 1 }, false);
+      const visibleButton = host.querySelector<HTMLButtonElement>('[data-test-visible-button]')!;
+      expect(document.activeElement).toBe(visibleButton);
+
+      // When the only matching control is inside a closed details, focus stays on the current element.
+      render({ field: 'depthSoftness', seq: 2 }, false);
+      expect(document.activeElement).toBe(visibleButton);
+
+      // Once the nested details opens, the matching input in DOM order becomes eligible and receives focus.
+      render({ field: 'depthStrength', seq: 3 }, true);
+      const nestedStrength = host.querySelector<HTMLInputElement>('[data-test-nested-strength]')!;
+      expect(document.activeElement).toBe(nestedStrength);
+
+      render({ field: 'depthSoftness', seq: 4 }, true);
+      const nestedSoftness = host.querySelector<HTMLInputElement>('[data-test-nested-softness]')!;
+      expect(document.activeElement).toBe(nestedSoftness);
+    } finally {
+      outsideButton.remove();
+    }
+  }
+);

@@ -21,7 +21,10 @@ import {
 } from '../../features/video/project/motion/spatial';
 import { translate } from '../../platform/i18n';
 import { SelectField } from '../compact-inspector-controls';
-import { InspectorDisclosureView } from '../compact-inspector-controls/disclosure';
+import {
+  findVisibleDisclosureControl,
+  InspectorDisclosureView,
+} from '../compact-inspector-controls/disclosure';
 import { PreviewNumericRow } from '../compact-inspector-controls/numeric-preview';
 import {
   formatCompactEditNumber,
@@ -293,17 +296,6 @@ function isDepthPreciseField(field: CameraPoseFieldId): boolean {
   return field === 'depthX' || field === 'depthY' || field === 'depthWidth';
 }
 
-function findCameraFieldControl(container: HTMLElement, label: string): HTMLElement | null {
-  for (const node of container.querySelectorAll<HTMLElement>(
-    'input[aria-label], button[aria-label]'
-  )) {
-    if (node.getAttribute('aria-label') !== label) continue;
-    if (node.closest('details:not([open])')) continue;
-    return node;
-  }
-  return null;
-}
-
 export function CameraFields(props: {
   value: CameraPerspective | undefined;
   preview: CameraPerspective | undefined;
@@ -418,7 +410,7 @@ export function CameraFields(props: {
           : true;
     if (!targetGroupOpen) return;
     const label = translate(FIELD_LABEL_KEYS[pendingFocus.field]);
-    const target = findCameraFieldControl(containerRef.current, label);
+    const target = findVisibleDisclosureControl(containerRef.current, label);
     if (target) {
       target.focus({ preventScroll: false });
       target.scrollIntoView?.({ block: 'nearest' });

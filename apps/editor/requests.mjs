@@ -525,10 +525,10 @@ const topics = new Map([
   [
     'timing',
     {
-      aliases: ['trim', 'retime', 'timeline'],
+      aliases: ['trim', 'retime', 'timeline', 'clips'],
       use: 'Change cuts and speed in one batch.',
       tools: { 'edit.batch': ['cut', 'speed', 'update', 'delete', 'duplicate'] },
-      fields: { special: ['edits', 'clips'] },
+      fields: { special: ['edits', 'sequence.tracks.clips'] },
       steps: [
         'Use tracks clips to read clip IDs. ' +
           'With more than one insertion, set clipId on each timeline item and use one clip per batch.',
@@ -592,12 +592,19 @@ function actionsOf(tools) {
   });
 }
 
-// The package builder extracts the literal union from Gallery's persisted speed type.
+// The package builder extracts the canonical ReviewSpeedRate union for edits.rate.
 export function describeRates(tools, types) {
-  const [{ values }] = describeFields(types, 'edits.rate');
-  if (!values?.length || !values.every(Number.isFinite)) throw new Error('missing-speed-rates');
+  const nodes = describeFields(types, 'edits.rate');
+  const values = nodes.length === 1 ? nodes[0]?.values : undefined;
+  if (
+    !Array.isArray(values) ||
+    !values.length ||
+    !values.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
+  ) {
+    throw new Error('missing-speed-rates');
+  }
   for (const entry of actionsOf(tools)) {
-    if (entry.action === 'speed') entry.schema.properties.rate.enum = values;
+    if (entry.action === 'speed') entry.schema.properties.rate.enum = [...values];
   }
   return tools;
 }

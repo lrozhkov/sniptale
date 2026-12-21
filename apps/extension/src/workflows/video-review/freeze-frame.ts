@@ -1,5 +1,5 @@
-import { originalSource, type ReviewOriginal } from './original-source';
-import { ALL_FORMATS, Input, VideoSampleSink } from 'mediabunny';
+import { withOriginalInput, type ReviewOriginal } from './original-source';
+import { VideoSampleSink } from 'mediabunny';
 
 /** Reads only original decoded frame timing. No preview pixels or encoded copy become project data. */
 export async function readReviewFreezeFrame(
@@ -12,10 +12,7 @@ export async function readReviewFreezeFrame(
   signal.throwIfAborted();
   if (!Number.isFinite(time) || time < 0 || time > duration)
     throw new Error('Invalid freeze position.');
-  const input = new Input({ source: originalSource(file), formats: ALL_FORMATS });
-  const dispose = () => input.dispose();
-  signal.addEventListener('abort', dispose, { once: true });
-  try {
+  return withOriginalInput(file, signal, async (input) => {
     const track = await input.getPrimaryVideoTrack();
     signal.throwIfAborted();
     if (!track || !(await track.canDecode())) throw new Error('Freeze source cannot be decoded.');
@@ -40,19 +37,12 @@ export async function readReviewFreezeFrame(
     } finally {
       sample.close();
     }
-  } finally {
-    signal.removeEventListener('abort', dispose);
-    input.dispose();
-  }
+  });
 }
 
 /** Inspect the encoded bytes before the temporary export file is released. */
 export async function probeReviewVideo(file: ReviewOriginal<Blob>, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const input = new Input({ source: originalSource(file), formats: ALL_FORMATS });
-  const dispose = () => input.dispose();
-  signal.addEventListener('abort', dispose, { once: true });
-  try {
+  return withOriginalInput(file, signal, async (input) => {
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error('missing-video');
     const duration = await input.computeDuration();
@@ -69,8 +59,5 @@ export async function probeReviewVideo(file: ReviewOriginal<Blob>, signal: Abort
       sample.close();
     }
     return { duration, audio, samples };
-  } finally {
-    signal.removeEventListener('abort', dispose);
-    input.dispose();
-  }
+  });
 }

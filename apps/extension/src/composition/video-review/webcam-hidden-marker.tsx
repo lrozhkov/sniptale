@@ -6,7 +6,12 @@ import { Scissors } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
-import { updateReviewRangeDrag, useReviewGestureCancellation } from './timeline-drag';
+import {
+  releaseCapturedPointerDrag,
+  releaseCapturedPointerDragOnPointerUp,
+  updateReviewRangeDrag,
+  useReviewGestureCancellation,
+} from './timeline-drag';
 import { reviewTrackMetrics } from './track-row';
 import type { useReviewWebcamEditor } from './webcam-editor';
 
@@ -49,8 +54,7 @@ export function ReviewWebcamHiddenMarker(props: {
     magnet.highlight(null);
     pending.current?.cancel();
     pending.current = null;
-    if (current?.node.hasPointerCapture(current.pointerId))
-      current.node.releasePointerCapture(current.pointerId);
+    releaseCapturedPointerDrag(current);
     setPreview(null);
   }, [magnet]);
   useReviewGestureCancellation(cancel);
@@ -73,8 +77,7 @@ export function ReviewWebcamHiddenMarker(props: {
       drag.current = null;
       pending.current?.cancel();
       pending.current = null;
-      if (current?.node.hasPointerCapture(current.pointerId))
-        current.node.releasePointerCapture(current.pointerId);
+      releaseCapturedPointerDrag(current);
     };
   }, [cancel]);
   const edgeBounds = (original: Range, edge: Edge) => {
@@ -209,13 +212,10 @@ export function ReviewWebcamHiddenMarker(props: {
             setPreview(current.next);
           }}
           onPointerUp={(event) => {
-            event.stopPropagation();
-            const current = drag.current;
-            if (!current || current.pointerId !== event.pointerId) return;
-            drag.current = null;
-            if (current.node.hasPointerCapture(current.pointerId))
-              current.node.releasePointerCapture(current.pointerId);
-            setPreview(null);
+            const current = releaseCapturedPointerDragOnPointerUp(drag, event, () =>
+              setPreview(null)
+            );
+            if (!current) return;
             if (!current.moved) {
               magnet.highlight(null);
               current.admission.cancel();

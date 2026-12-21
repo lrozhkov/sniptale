@@ -233,18 +233,23 @@ function VideoGroup({
     current && controls.active && advanced && (controls.focus.styleLane || !!selectedStyleId);
   const position = current && controls.active && controls.focus.positionId !== undefined;
   const activeLane = current ? controls.selectedLane : undefined;
-  const [expanded, setExpanded] = useState(!!nested && single && advanced);
+  const hasNested = !!nested;
+  const [expanded, setExpanded] = useState(hasNested && single && advanced);
+  const enteredAdvanced = useRef(advanced);
   const styleCount = track.styles.length;
   const previousCount = useRef(styleCount);
   useEffect(() => {
+    const firstAdvancedEntry = !enteredAdvanced.current && advanced;
+    if (firstAdvancedEntry) enteredAdvanced.current = true;
     if (
+      (firstAdvancedEntry && hasNested && single) ||
       styleCount > previousCount.current ||
       styleLane ||
       (activeLane && nested?.order.some((row) => row === activeLane && videoDetail(row)))
     )
       setExpanded(true);
     previousCount.current = styleCount;
-  }, [activeLane, styleLane, styleCount, nested?.order]);
+  }, [advanced, hasNested, single, activeLane, styleLane, styleCount, nested?.order]);
   const open = advanced && (expanded || !!controls.configuring);
   const label =
     track.name ??

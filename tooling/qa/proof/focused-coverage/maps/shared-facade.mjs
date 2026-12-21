@@ -40,6 +40,7 @@ export const SHARED_FACADE_OWNER_MAPPINGS = [
       history and mounted consumers. Existing history races prove that expanded codes retain
       the current publication and cancellation authority.`,
     testFiles: [
+      'apps/extension/src/background/ai/audio/voice-transcription.test.ts',
       'apps/extension/src/background/voice-input/capture-completion.test.ts',
       'apps/extension/src/background/voice-input/consumer-policy.test.ts',
       'apps/extension/src/background/voice-input/coordinator.boundaries.test.ts',

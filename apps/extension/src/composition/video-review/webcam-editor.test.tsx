@@ -1584,3 +1584,136 @@ it('publishes a memoized webcam position drag draft without reissuing resources 
     host.remove();
   }
 });
+
+it(
+  'releases capture on current.node before previewPosition(null) ' +
+    'and keeps select/commit/cancel order on webcam position marker',
+  () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const localRoot = createRoot(host);
+    const camera: QuickEditWebcam = {
+      ...createQuickEditWebcam('project-asset:cam-1', source, source),
+      positions: [
+        {
+          id: 'p1',
+          time: 2,
+          placement: { x: 0.72, y: 0.7, width: 0.24, height: 0.24 },
+          transition: { type: 'none', duration: 0 },
+        },
+      ],
+    };
+    const projection = createTrackProjection(12, []);
+    const order: string[] = [];
+    const select = vi.fn(() => {
+      order.push('select');
+    });
+    const previewPosition = vi.fn((time: number | null) => {
+      order.push(`preview:${time === null ? 'null' : time.toFixed(1)}`);
+    });
+    const movePosition = vi.fn((_id: string, time: number) => {
+      order.push(`commit:${time.toFixed(1)}`);
+      return time;
+    });
+    let pendingAdmit: (() => void) | undefined;
+    const admit = (action: () => void) => {
+      pendingAdmit = action;
+    };
+    const lanePointerUps = vi.fn();
+    let clockMs = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clockMs);
+    try {
+      act(() =>
+        localRoot.render(
+          <div
+            data-test-webcam-lane=""
+            style={{ width: '1200px', height: '32px' }}
+            onPointerUp={lanePointerUps}
+          >
+            <ReviewWebcamPositionMarker
+              camera={camera}
+              cameraDuration={12}
+              selected={false}
+              commands={{ select, navigate: vi.fn(), movePosition, previewPosition }}
+              index={0}
+              display={projection.display}
+              admit={admit}
+            />
+          </div>
+        )
+      );
+      const lane = host.querySelector<HTMLDivElement>('[data-test-webcam-lane]')!;
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 32));
+      const marker = host.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.webcamPosition"]'
+      )!;
+      let capturedId: number | null = null;
+      Object.assign(marker, {
+        setPointerCapture: (id: number) => {
+          capturedId = id;
+        },
+        hasPointerCapture: (id: number) => {
+          order.push(`has:${id}`);
+          return capturedId === id;
+        },
+        releasePointerCapture: (id: number) => {
+          order.push(`release:${id}`);
+          capturedId = null;
+        },
+      });
+      const dispatchPointer = (type: string, x: number, pointerId: number) =>
+        act(() => {
+          const event = new MouseEvent(type, {
+            bubbles: true,
+            button: 0,
+            clientX: x,
+            altKey: true,
+          });
+          Object.defineProperty(event, 'pointerId', { value: pointerId });
+          marker.dispatchEvent(event);
+        });
+
+      // Drag commit order: mismatch stops propagation without releasing; match releases
+      // before preview(null), then deferred commit.
+      dispatchPointer('pointerdown', 200, 5);
+      clockMs += 120;
+      dispatchPointer('pointermove', 400, 5);
+      order.length = 0;
+      dispatchPointer('pointerup', 400, 99);
+      expect(lanePointerUps).not.toHaveBeenCalled();
+      expect(order).toEqual([]);
+      expect(capturedId).toBe(5);
+
+      dispatchPointer('pointerup', 400, 5);
+      expect(lanePointerUps).not.toHaveBeenCalled();
+      expect(order).toEqual(['has:5', 'release:5', 'preview:null']);
+      act(() => pendingAdmit?.());
+      expect(order).toEqual(['has:5', 'release:5', 'preview:null', 'commit:4.0']);
+
+      // Click select order: release before preview(null), then deferred select.
+      order.length = 0;
+      pendingAdmit = undefined;
+      dispatchPointer('pointerdown', 200, 6);
+      dispatchPointer('pointerup', 200, 6);
+      expect(order).toEqual(['has:6', 'release:6', 'preview:null']);
+      act(() => pendingAdmit?.());
+      expect(order).toEqual(['has:6', 'release:6', 'preview:null', 'select']);
+
+      // Cancel order: release before preview(null), and deferred admission becomes a no-op.
+      order.length = 0;
+      pendingAdmit = undefined;
+      dispatchPointer('pointerdown', 200, 7);
+      clockMs += 120;
+      dispatchPointer('pointermove', 350, 7);
+      order.length = 0;
+      dispatchPointer('pointercancel', 350, 7);
+      expect(order).toEqual(['has:7', 'release:7', 'preview:null']);
+      act(() => pendingAdmit?.());
+      expect(order).toEqual(['has:7', 'release:7', 'preview:null']);
+    } finally {
+      now.mockRestore();
+      act(() => localRoot.unmount());
+      host.remove();
+    }
+  }
+);

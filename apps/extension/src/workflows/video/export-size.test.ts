@@ -4,10 +4,12 @@ const configured: VideoEncoderConfig[] = [];
 const encoded: VideoEncoderEncodeOptions[] = [];
 const close = vi.fn();
 const support = vi.fn(async (config: VideoEncoderConfig) => ({ supported: true, config }));
+let encoderInit: VideoEncoderInit | null = null;
 beforeEach(() => {
   configured.length = 0;
   encoded.length = 0;
   close.mockClear();
+  encoderInit = null;
   support.mockReset().mockImplementation(async (config) => ({ supported: true, config }));
   vi.stubGlobal(
     'EncodedVideoChunk',
@@ -39,7 +41,9 @@ beforeEach(() => {
       static isConfigSupported = support;
       state = 'unconfigured';
       encodeQueueSize = 0;
-      constructor(private init: VideoEncoderInit) {}
+      constructor(private init: VideoEncoderInit) {
+        encoderInit = init;
+      }
       configure(config: VideoEncoderConfig) {
         configured.push(config);
         this.state = 'configured';
@@ -160,4 +164,111 @@ it('rejects frames at the wrong size and closes its encoder', async () => {
     measureVideoExportSize({ ...args, profile: { ...args.profile, width: 4 } })
   ).rejects.toThrow('dimensions changed');
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('accepts frames at the 1e-6 start tolerance and rejects exact window end while closing its encoder', async () => {
+  const args = fixture();
+  const result = await measureVideoExportSize({
+    ...args,
+    windows: [{ start: 1, end: 2 }],
+    async render(encode) {
+      for (const timestamp of [999_999, 1_500_000]) {
+        const frame = new VideoFrame(new Uint8Array(16), {
+          format: 'RGBA',
+          codedWidth: 2,
+          codedHeight: 2,
+          timestamp,
+        });
+        try {
+          await encode(frame);
+        } finally {
+          frame.close();
+        }
+      }
+    },
+  });
+  expect(result.sampledSeconds).toBe(1);
+  expect(result.bytes).toBe(6136);
+  expect(close).toHaveBeenCalledTimes(1);
+
+  await expect(
+    measureVideoExportSize({
+      ...args,
+      windows: [{ start: 1, end: 2 }],
+      async render(encode) {
+        const frame = new VideoFrame(new Uint8Array(16), {
+          format: 'RGBA',
+          codedWidth: 2,
+          codedHeight: 2,
+          timestamp: 2_000_000,
+        });
+        try {
+          await encode(frame);
+        } finally {
+          frame.close();
+        }
+      },
+    })
+  ).rejects.toThrow('Sample outside export window');
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+it('preserves abort, encoder failure, dimension, and window check precedence', async () => {
+  const controller = new AbortController();
+  const abortReason = new Error('aborted first');
+  await expect(
+    measureVideoExportSize({
+      ...fixture(controller.signal),
+      profile: { ...fixture().profile, height: 4 },
+      async render(encode) {
+        controller.abort(abortReason);
+        await encode(
+          new VideoFrame(new Uint8Array(16), {
+            format: 'RGBA',
+            codedWidth: 2,
+            codedHeight: 2,
+            timestamp: 9_000_000,
+          })
+        );
+      },
+    })
+  ).rejects.toThrow('aborted first');
+  expect(close).toHaveBeenCalledTimes(1);
+
+  await expect(
+    measureVideoExportSize({
+      ...fixture(),
+      profile: { ...fixture().profile, height: 4 },
+      async render(encode) {
+        encoderInit?.error(new DOMException('encoder failed'));
+        await encode(
+          new VideoFrame(new Uint8Array(16), {
+            format: 'RGBA',
+            codedWidth: 2,
+            codedHeight: 2,
+            timestamp: 9_000_000,
+          })
+        );
+      },
+    })
+  ).rejects.toThrow('encoder failed');
+  expect(close).toHaveBeenCalledTimes(2);
+
+  await expect(
+    measureVideoExportSize({
+      ...fixture(),
+      profile: { ...fixture().profile, height: 4 },
+      async render(encode) {
+        await encode(
+          new VideoFrame(new Uint8Array(16), {
+            format: 'RGBA',
+            codedWidth: 2,
+            codedHeight: 2,
+            timestamp: 9_000_000,
+          })
+        );
+      },
+    })
+  ).rejects.toThrow('Sample dimensions changed');
+  expect(close).toHaveBeenCalledTimes(3);
 });

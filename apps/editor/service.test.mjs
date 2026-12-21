@@ -1369,3 +1369,120 @@ test('checks layout inputs before a sequence and preserves replay identity after
   await assert.rejects(dispatch(command), /closed/);
   assert.equal(calls, 1);
 });
+
+test('describeRates fails closed on invalid speed values and preserves CLI and schema validators', async () => {
+  const { describeRates } = await import('./requests.mjs');
+  const { editingToolSchemas, parseEditingRequest } =
+    await import('@sniptale/runtime-contracts/video/editing');
+  const { describeEditorTracks } = await import('../../tooling/release/package/editor-tracks.mjs');
+  const { default: Ajv } = await import('ajv/dist/2020.js');
+
+  const syntheticTypes = (rateNode) => [
+    { type: 'ReviewDocument', fields: { edits: { ref: 1, optional: false, description: '' } } },
+    { type: 'ReviewEdit[]', items: 2 },
+    { type: 'ReviewEdit', fields: { rate: { ref: 3, optional: false, description: '' } } },
+    rateNode,
+  ];
+
+  for (const badNode of [
+    { type: 'number' },
+    { type: 'never', values: [] },
+    { type: 'string | number', values: ['2', 4] },
+    { type: 'number', values: [Number.NaN, 2] },
+    { type: 'number', values: [Number.POSITIVE_INFINITY, 2] },
+    { type: 'number', values: [0, 2] },
+    { type: 'number', values: [-0.5, 2] },
+    { type: 'number', values: 'not-an-array' },
+  ]) {
+    assert.throws(
+      () => describeRates(editingToolSchemas(), syntheticTypes(badNode)),
+      /missing-speed-rates/
+    );
+  }
+
+  const types = describeEditorTracks();
+  const tools = describeRates(editingToolSchemas(), types);
+  const version = crypto.randomUUID();
+  const timelineSchema = tools.find((t) => t.name === 'timeline.edit').inputSchema;
+  const batchSchema = tools.find((t) => t.name === 'edit.batch').inputSchema;
+  const ajv = new Ajv({ strict: false, validateFormats: false });
+  const validateTimeline = ajv.compile(timelineSchema);
+  const validateBatch = ajv.compile(batchSchema);
+
+  const validEdit = { kind: 'speed', start: 0, end: 2, rate: 1.5, audio: 'speed' };
+  const nonEnumEdit = { kind: 'speed', start: 0, end: 2, rate: 1.3, audio: 'speed' };
+  const invalidZeroEdit = { kind: 'speed', start: 0, end: 2, rate: 0, audio: 'speed' };
+
+  assert.ok(validateTimeline({ version, edit: validEdit }));
+  assert.ok(!validateTimeline({ version, edit: nonEnumEdit }));
+  assert.ok(!validateTimeline({ version, edit: invalidZeroEdit }));
+
+  assert.ok(validateBatch({ version, timeline: [validEdit], operations: [] }));
+  assert.ok(!validateBatch({ version, timeline: [nonEnumEdit], operations: [] }));
+  assert.ok(!validateBatch({ version, timeline: [invalidZeroEdit], operations: [] }));
+
+  // Runtime contracts and CLI previewRequest keep continuous positive rate validation.
+  assert.equal(previewRequest({ type: 'timeline.edit', version, edit: validEdit }).edit.rate, 1.5);
+  assert.equal(
+    previewRequest({ type: 'timeline.edit', version, edit: nonEnumEdit }).edit.rate,
+    1.3
+  );
+  assert.throws(
+    () => previewRequest({ type: 'timeline.edit', version, edit: invalidZeroEdit }),
+    /edit\.rate/
+  );
+  assert.equal(
+    parseEditingRequest({
+      type: 'timeline.edit',
+      version,
+      requestId: crypto.randomUUID(),
+      edit: nonEnumEdit,
+    }).edit.rate,
+    1.3
+  );
+  assert.throws(
+    () =>
+      parseEditingRequest({
+        type: 'timeline.edit',
+        version,
+        requestId: crypto.randomUUID(),
+        edit: invalidZeroEdit,
+      }),
+    /invalid-request/
+  );
+});
+
+test('every declared guide field resolves in ReviewDocument and routes every root field', async () => {
+  const { actionHelp, describeFields } = await import('./requests.mjs');
+  const { editingToolSchemas } = await import('@sniptale/runtime-contracts/video/editing');
+  const { describeEditorTracks } = await import('../../tooling/release/package/editor-tracks.mjs');
+
+  const types = describeEditorTracks();
+  const tools = editingToolSchemas();
+  const index = actionHelp(tools, 'index');
+  const topics = index.find((item) => item.name === 'tracks.read').topics;
+  const roots = new Set(Object.keys(describeFields(types, '', true)[0].fields));
+
+  for (const topic of Object.keys(topics)) {
+    const route = actionHelp(tools, topic);
+    for (const field of Object.values(route.fields).flat()) {
+      const nodes = describeFields(types, field, true);
+      assert.ok(nodes.length > 0, topic + ' missing field ' + field);
+      roots.delete(field.split('.')[0]);
+    }
+  }
+  assert.deepEqual([...roots], [], 'Missing track routes: ' + [...roots].join(', '));
+
+  const timing = actionHelp(tools, 'timing');
+  assert.deepEqual(timing.fields.special, ['edits', 'sequence.tracks.clips']);
+  for (const query of ['edits', 'sequence', 'sequence.tracks.clips', 'clips']) {
+    assert.deepEqual(actionHelp(tools, query), timing, query);
+  }
+  assert.ok(describeFields(types, 'edits', true).length > 0);
+  const clipFields = describeFields(types, 'sequence.tracks.clips', true)[0].fields;
+  assert.ok(clipFields.id && clipFields.rate);
+  assert.throws(
+    () => describeFields(types, 'clips', true),
+    /unknown-field:clips available: .*sequence.*edits/
+  );
+});

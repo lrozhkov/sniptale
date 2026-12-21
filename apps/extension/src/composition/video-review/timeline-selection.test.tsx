@@ -2228,3 +2228,191 @@ it(
     expect(seek).not.toHaveBeenCalled();
   }
 );
+
+it(
+  'preserves freeze no-capture, edge timing, split drag, pointerId cancel filtering, ' +
+    'and capture/release/commit ordering across edit and style blocks',
+  async () => {
+    const order: string[] = [];
+    const onEdit = vi.fn((edit: ReviewEdit) => order.push(`select-edit:${edit.id}`));
+    const onChangeEdit = vi.fn((edit: ReviewEdit) => {
+      order.push(`commit-edit:${edit.id}`);
+    });
+    const onSelectSourceStyle = vi.fn((id: string) => order.push(`select-style:${id}`));
+    const onChangeSourceStyle = vi.fn((id: string) => {
+      order.push(`commit-style:${id}`);
+      return true;
+    });
+    const freezeEdit: ReviewEdit = {
+      kind: 'freeze',
+      id: 'f1',
+      start: 0.5,
+      end: 1.5,
+      requestedStart: 0.5,
+      requestedEnd: 0.5,
+      duration: 1,
+      frameTime: 0.46,
+      frameDuration: 0.04,
+    };
+    const cutEdit = cut(2, 4);
+    const transitionEdit: ReviewEdit = {
+      kind: 'transition',
+      id: 't1',
+      start: 4.5,
+      split: 5.5,
+      end: 6.5,
+      requestedStart: 4.5,
+      requestedEnd: 6.5,
+      effect: { type: 'dissolve' },
+    };
+    const edits: ReviewEdit[] = [freezeEdit, cutEdit, transitionEdit];
+    const display = createReviewDisplayMap(10, []);
+    const styleItem: QuickEditSourceStyle = createQuickEditSourceStyle({
+      id: 'style-1',
+      placement: anchorReviewVisualDisplay({ start: 7, end: 9 }, display),
+      appearance: createQuickEditAdvancedContent(),
+    })!;
+
+    act(() => {
+      root.render(
+        <ReviewTimelineResizeGuide
+          hover={null}
+          viewport={{ current: null }}
+          gutter={0}
+          width={1000}
+          duration={10}
+        >
+          <ReviewSourceLane
+            duration={10}
+            time={0}
+            selection={{ kind: 'point', time: 0 }}
+            annotations={[]}
+            edits={edits}
+            sourceStyles={[styleItem]}
+            sourceDisplay={display}
+            onEdit={onEdit}
+            onChangeEdit={onChangeEdit}
+            onSelectSourceStyle={onSelectSourceStyle}
+            onChangeSourceStyle={onChangeSourceStyle}
+            onSeek={vi.fn()}
+            onSelect={vi.fn()}
+            onComment={vi.fn()}
+          />
+        </ReviewTimelineResizeGuide>
+      );
+    });
+
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 88));
+    const attachCapture = (el: HTMLElement, label: string) => {
+      let capturedId: number | null = null;
+      const setPointerCapture = vi.fn((id: number) => {
+        capturedId = id;
+        order.push(`capture:${label}:${id}`);
+      });
+      const releasePointerCapture = vi.fn((id: number) => {
+        if (capturedId === id) capturedId = null;
+        order.push(`release:${label}:${id}`);
+      });
+      Object.assign(el, {
+        setPointerCapture,
+        hasPointerCapture: (id: number) => capturedId === id,
+        releasePointerCapture,
+      });
+      return { setPointerCapture, releasePointerCapture };
+    };
+    const send = async (
+      target: Element,
+      type: string,
+      x: number,
+      pointerId: number,
+      elapsedMs?: number
+    ) =>
+      act(async () => {
+        if (elapsedMs !== undefined) now += elapsedMs;
+        else if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        const ev = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+        Object.defineProperty(ev, 'pointerId', { value: pointerId });
+        target.dispatchEvent(ev);
+      });
+
+    const freezeBlock = lane.querySelector<HTMLElement>('[data-review-removal-key="edit:f1"]')!;
+    const cutBlock = lane.querySelector<HTMLElement>(
+      `[data-review-removal-key="edit:${cutEdit.id}"]`
+    )!;
+    const transBlock = lane.querySelector<HTMLElement>('[data-review-removal-key="edit:t1"]')!;
+    const styleBlock = lane.querySelector<HTMLElement>(
+      '[data-review-removal-key="source-style:style-1"]'
+    )!;
+    const freezeCap = attachCapture(freezeBlock, 'freeze');
+    attachCapture(cutBlock, 'cut');
+    attachCapture(transBlock, 'trans');
+    attachCapture(styleBlock, 'style');
+
+    // 1. Freeze body selects immediately without pointer capture; freeze end handle captures
+    // and sets drag-edge on pointerDown.
+    await send(freezeBlock, 'pointerdown', 100, 1);
+    expect(freezeCap.setPointerCapture).not.toHaveBeenCalled();
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(freezeEdit);
+    const freezeEnd = freezeBlock.querySelector<HTMLButtonElement>('[data-edge="end"]')!;
+    await send(freezeEnd, 'pointerdown', 150, 2);
+    expect(freezeCap.setPointerCapture).toHaveBeenCalledWith(2);
+    expect(freezeBlock.getAttribute('data-drag-edge')).toBe('end');
+    await send(freezeBlock, 'pointerup', 150, 2);
+    expect(freezeBlock.getAttribute('data-drag-edge')).toBeNull();
+
+    // 2. Cut move: drag-edge stays null on pointerDown & pre-intent, activates on hold+6px,
+    // ignores foreign pointerId cancel, and cancels on matching pointerId.
+    await send(cutBlock, 'pointerdown', 200, 10);
+    expect(cutBlock.getAttribute('data-drag-edge')).toBeNull();
+    await send(cutBlock, 'pointermove', 203, 10, 10);
+    expect(cutBlock.getAttribute('data-drag-edge')).toBeNull();
+    await send(cutBlock, 'pointermove', 250, 10, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(cutBlock.getAttribute('data-drag-edge')).toBe('move');
+    await send(cutBlock, 'pointercancel', 250, 99);
+    await send(cutBlock, 'lostpointercapture', 250, 99);
+    expect(cutBlock.getAttribute('data-drag-edge')).toBe('move');
+    await send(cutBlock, 'lostpointercapture', 250, 10);
+    expect(cutBlock.getAttribute('data-drag-edge')).toBeNull();
+    expect(cutBlock.style.left).toBe('20%');
+    expect(onChangeEdit).not.toHaveBeenCalled();
+
+    // 3. Transition split: unset on pointerDown, sets split after 4px resize intent,
+    // ignores foreign cancel, and cancels on matching pointercancel.
+    const splitHandle = transBlock.querySelector<HTMLButtonElement>('[data-edge="split"]')!;
+    await send(splitHandle, 'pointerdown', 550, 20);
+    expect(transBlock.getAttribute('data-drag-edge')).toBeNull();
+    await send(transBlock, 'pointermove', 580, 20, 0);
+    expect(transBlock.getAttribute('data-drag-edge')).toBe('split');
+    await send(transBlock, 'pointercancel', 580, 99);
+    expect(transBlock.getAttribute('data-drag-edge')).toBe('split');
+    await send(transBlock, 'pointercancel', 580, 20);
+    expect(transBlock.getAttribute('data-drag-edge')).toBeNull();
+    expect(onChangeEdit).not.toHaveBeenCalled();
+
+    // 4. Style block: resize edge on pointerDown, move edge only after drag-intent, pointerId cancel filtering, and capture->release->select/commit order.
+    const styleStart = styleBlock.querySelector<HTMLButtonElement>('[data-edge="start"]')!;
+    await send(styleStart, 'pointerdown', 700, 30);
+    expect(styleBlock.getAttribute('data-drag-edge')).toBe('start');
+    await send(styleBlock, 'pointerup', 700, 30);
+    expect(styleBlock.getAttribute('data-drag-edge')).toBeNull();
+
+    order.length = 0;
+    await send(styleBlock, 'pointerdown', 750, 31);
+    expect(styleBlock.getAttribute('data-drag-edge')).toBeNull();
+    await send(styleBlock, 'pointerup', 750, 31);
+    expect(order).toEqual(['capture:style:31', 'release:style:31', 'select-style:style-1']);
+
+    order.length = 0;
+    await send(styleBlock, 'pointerdown', 750, 32);
+    await send(styleBlock, 'pointermove', 753, 32, 10);
+    expect(styleBlock.getAttribute('data-drag-edge')).toBeNull();
+    await send(styleBlock, 'pointermove', 700, 32, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(styleBlock.getAttribute('data-drag-edge')).toBe('move');
+    await send(styleBlock, 'pointercancel', 700, 99);
+    await send(styleBlock, 'lostpointercapture', 700, 99);
+    expect(styleBlock.getAttribute('data-drag-edge')).toBe('move');
+    await send(styleBlock, 'pointerup', 700, 32);
+    expect(order).toEqual(['capture:style:32', 'release:style:32', 'commit-style:style-1']);
+  }
+);

@@ -3,7 +3,7 @@ import { ensureNativeEditingRootAvailable } from '../sync-transfer/editing-admis
 import { hasOnlyMissingReviewOriginals } from '../sync-transfer/native-residency';
 import { createReviewRecordingHistoryProject } from './recording-review';
 import { projectRecordingObservationClock } from '../../features/video/project/observation-clock';
-import { ALL_FORMATS, BlobSource, Input } from 'mediabunny';
+import { withOriginalInput } from './original-source';
 import { getMediaLibraryEntry } from '../../composition/persistence/media-library';
 import { getRecording } from '../../composition/persistence/recordings';
 import { getRecordingTelemetry } from '../../composition/persistence/recordings/telemetry';
@@ -138,11 +138,7 @@ export async function readReviewMediaOriginal(source: MediaAssetSource) {
 
 /** Inspects one immutable video source, releasing the decoder on cancellation and failure. */
 export async function inspectReviewVideo(file: File, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
-  const dispose = () => input.dispose();
-  signal.addEventListener('abort', dispose, { once: true });
-  try {
+  return withOriginalInput(file, signal, async (input) => {
     const track = await input.getPrimaryVideoTrack();
     signal.throwIfAborted();
     if (!track) throw new VideoReviewLoadError('metadata', 'missing-track');
@@ -173,10 +169,7 @@ export async function inspectReviewVideo(file: File, signal: AbortSignal) {
       hasAudio: audio !== null,
       provenance: parseReviewProvenance(metadata.comment),
     };
-  } finally {
-    signal.removeEventListener('abort', dispose);
-    input.dispose();
-  }
+  });
 }
 
 function sequenceDescriptor(
@@ -202,11 +195,7 @@ function sequenceDescriptor(
 }
 
 async function inspectMicrophone(file: File, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
-  const dispose = () => input.dispose();
-  signal.addEventListener('abort', dispose, { once: true });
-  try {
+  return withOriginalInput(file, signal, async (input) => {
     const [audio, video, mimeType, declared] = await Promise.all([
       input.getPrimaryAudioTrack(),
       input.getPrimaryVideoTrack(),
@@ -231,10 +220,7 @@ async function inspectMicrophone(file: File, signal: AbortSignal) {
     });
     if (!source) throw new VideoReviewLoadError('metadata', 'invalid-metadata');
     return { source, hasAudio: true };
-  } finally {
-    signal.removeEventListener('abort', dispose);
-    input.dispose();
-  }
+  });
 }
 
 /** Try normal recovery first. Only the absence of a retained file can allow a partial opening. */

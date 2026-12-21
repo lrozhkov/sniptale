@@ -2895,3 +2895,78 @@ it('formats timeline task marker hints for point, range, grouped, and multiline 
   act(() => pointMarker.click());
   expect(props.onComment).toHaveBeenNthCalledWith(2, annotations[1]);
 });
+
+it('exposes active, playing, and folded popover toolbar button states on the live DOM', () => {
+  const layout = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect());
+  const scrollWidth = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset['ui'] === 'gallery.videoReview.toolbar') {
+        return this.dataset['viewportFolded'] === 'true' ? 760 : 920;
+      }
+      return 0;
+    });
+  document.body.appendChild(environment.host!);
+  const navigationControls = (
+    <button
+      type="button"
+      className="review-command"
+      aria-label="gallery.videoReview.annotationMagnet"
+      aria-pressed="true"
+    >
+      <span className="review-command-content">
+        <svg aria-hidden="true" />
+      </span>
+    </button>
+  );
+  try {
+    const { host } = renderTimeline({
+      playing: false,
+      onOpenExport: vi.fn(),
+      exportActive: false,
+      navigationControls,
+    });
+    const playToggle = host.querySelector<HTMLButtonElement>(
+      '.review-timeline-toolbar button.review-play-toggle'
+    )!;
+    expect(playToggle.dataset['playing']).toBe('false');
+
+    const exportToggle = host.querySelector<HTMLButtonElement>(
+      '.review-timeline-toolbar [data-toolbar-utilities] ' +
+        'button.review-command[data-ui="gallery.videoReview.openExport"]'
+    )!;
+    expect(exportToggle.getAttribute('aria-pressed')).toBe('false');
+    expect(exportToggle.querySelector('svg')).not.toBeNull();
+
+    renderTimeline({
+      playing: true,
+      onOpenExport: vi.fn(),
+      exportActive: true,
+      navigationControls,
+    });
+    expect(playToggle.dataset['playing']).toBe('true');
+    expect(exportToggle.getAttribute('aria-pressed')).toBe('true');
+
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+    )!;
+    act(() => trigger.click());
+
+    const popoverActiveToggle = document.querySelector<HTMLButtonElement>(
+      ".review-viewport-popover-actions button.review-command[aria-pressed='true']"
+    );
+    expect(popoverActiveToggle).not.toBeNull();
+    expect(popoverActiveToggle?.querySelector('svg')).not.toBeNull();
+    expect(
+      host.querySelector(
+        ".review-timeline-toolbar [data-toolbar-viewport] button.review-command[aria-pressed='true']"
+      )
+    ).toBeNull();
+  } finally {
+    environment.host!.remove();
+    scrollWidth.mockRestore();
+    layout.mockRestore();
+  }
+});

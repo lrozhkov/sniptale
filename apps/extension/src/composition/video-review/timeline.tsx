@@ -105,16 +105,20 @@ export type ReviewTimelineZoomAnchor =
   | { result: number }
   | null;
 
+export type ReviewTimelinePreviewCallbacks = {
+  onHoverIntent?: ((starting: boolean) => void) | undefined;
+  onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
+  onResizePreviewTime?:
+    | ((time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => void)
+    | undefined;
+  onResizePreviewRelease?: ((time: number, resultTime?: number) => void) | undefined;
+  onKeyDropBegin?: (() => ReviewKeyDropHandle) | undefined;
+};
+
 type TimelineProps = ReviewCursorTimelineInteractions &
-  ReviewSourceLaneContentProps & {
-    onHoverIntent?: ((starting: boolean) => void) | undefined;
-    onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
-    onResizePreviewTime?:
-      | ((time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => void)
-      | undefined;
-    onResizePreviewRelease?: ((time: number, resultTime?: number) => void) | undefined;
+  ReviewSourceLaneContentProps &
+  ReviewTimelinePreviewCallbacks & {
     onResizeCommitScope?: ((active: boolean) => void) | undefined;
-    onKeyDropBegin?: (() => ReviewKeyDropHandle) | undefined;
     onHistoryRange?: ((range: { start: number; end: number }) => void) | undefined;
     cursorArchiveAvailable?: boolean | undefined;
     sourceId?: string | undefined;

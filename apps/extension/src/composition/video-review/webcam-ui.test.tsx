@@ -8,7 +8,7 @@ import {
 } from '../../features/video/review/advanced/webcam';
 import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 import type { useReviewWebcamEditor } from './webcam-editor';
-import { ReviewWebcamInspector } from './webcam-inspector';
+import { isWebcamTransitionType, ReviewWebcamInspector } from './webcam-inspector';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { ReviewWebcamTrack } from './webcam-track';
 import { ReviewTimelineMagnets } from './timeline-magnets';
@@ -325,12 +325,27 @@ it('edits an authored position and respects neighboring time bounds and transiti
   await enter(label('webcamPositionTime'), '9');
   expect(editor.selectedPosition).toMatchObject({ time: 7.999, transition: { duration: 2 } });
   expect(editor.camera!.positions[1]!.time).toBe(8);
+  await choose(label('webcamTransition'), 'videoEditor.sidebar.cameraTransitionShrink');
+  expect(editor.setPositionTransition).toHaveBeenLastCalledWith('first', {
+    type: 'shrink',
+    duration: 2,
+  });
+  expect(field(label('webcamTransitionDuration'))).not.toBeNull();
   await choose(label('webcamPosition'), '2 · 0:08.000');
   expect(editor.navigate).toHaveBeenLastCalledWith('second');
   await choose(label('webcamPosition'), label('webcamBasePosition'));
   expect(editor.navigate).toHaveBeenLastCalledWith(null);
   await choose(label('webcamTransition'), label('webcamInstant'));
+  expect(editor.setPositionTransition).toHaveBeenLastCalledWith('first', {
+    type: 'none',
+    duration: 2,
+  });
   expect(field(label('webcamTransitionDuration'))).toBeNull();
+  expect(isWebcamTransitionType('none')).toBe(true);
+  expect(isWebcamTransitionType('ease-in-out')).toBe(true);
+  expect(isWebcamTransitionType('shrink')).toBe(true);
+  expect(isWebcamTransitionType('linear')).toBe(false);
+  expect(isWebcamTransitionType('')).toBe(false);
   expect(field(label('webcamHideRange')).disabled).toBe(true);
   expect(field(label('webcamHideRange')).title).toBe(label('webcamSelectRange'));
   click('removeEdit');
@@ -1051,4 +1066,149 @@ it('snaps webcam hidden edge in display domain under freeze, clears highlight on
   expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
   dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697, true);
   expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+});
+
+it('preserves mounted pointer capture, mismatch rejection, cancel, and commit semantics on webcam markers', () => {
+  editor.camera!.hiddenRanges = [{ id: 'hidden', start: 2, end: 4 }];
+  editor.camera!.positions = [
+    {
+      id: 'p0',
+      time: 6,
+      placement: editor.camera!.placement,
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  const trackPointerUps = vi.fn();
+  render = () =>
+    root.render(
+      <div onPointerUp={trackPointerUps}>
+        <ReviewWebcamTrack editor={editor} projection={createTrackProjection(12, [])} />
+      </div>
+    );
+  act(render);
+
+  const dispatchWithId = (node: Element, type: string, x: number, pointerId: number) => {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: 12 });
+    Object.defineProperty(event, 'pointerId', { value: pointerId });
+    act(() => {
+      node.dispatchEvent(event);
+    });
+  };
+
+  const installCapture = (node: HTMLElement) => {
+    let activePointerId: number | null = null;
+    const setPointerCapture = vi.fn((id: number) => {
+      activePointerId = id;
+    });
+    const hasPointerCapture = vi.fn((id: number) => activePointerId === id);
+    const releasePointerCapture = vi.fn((id: number) => {
+      if (activePointerId !== id) return;
+      activePointerId = null;
+      // Mirror browsers that emit lostpointercapture synchronously during releasePointerCapture.
+      const lost = new MouseEvent('lostpointercapture', { bubbles: true });
+      Object.defineProperty(lost, 'pointerId', { value: id });
+      node.dispatchEvent(lost);
+    });
+    Object.assign(node, { setPointerCapture, hasPointerCapture, releasePointerCapture });
+    return { setPointerCapture, hasPointerCapture, releasePointerCapture };
+  };
+
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    // 1. Webcam hidden resize handle: mismatch stops propagation without releasing or committing;
+    //    matching pointerup clears drag before release so synchronous lostpointercapture cannot cancel commit.
+    const handle = hiddenHandle('end', 'hidden');
+    const hiddenMarker = handle.parentElement!;
+    const handleCapture = installCapture(handle);
+
+    dispatchWithId(handle, 'pointerdown', 400, 11);
+    expect(handleCapture.setPointerCapture).toHaveBeenCalledExactlyOnceWith(11);
+    dispatchWithId(handle, 'pointermove', 450, 11);
+    expect(hiddenMarker.getAttribute('data-review-dragging')).toBe('true');
+
+    dispatchWithId(handle, 'pointerup', 450, 99);
+    expect(trackPointerUps).not.toHaveBeenCalled();
+    expect(handleCapture.releasePointerCapture).not.toHaveBeenCalled();
+    expect(hiddenMarker.getAttribute('data-review-dragging')).toBe('true');
+    expect(editor.resizeHidden).not.toHaveBeenCalled();
+
+    dispatchWithId(handle, 'pointerup', 480, 11);
+    expect(trackPointerUps).not.toHaveBeenCalled();
+    expect(handleCapture.hasPointerCapture).toHaveBeenCalledWith(11);
+    expect(handleCapture.releasePointerCapture).toHaveBeenCalledExactlyOnceWith(11);
+    expect(hiddenMarker.getAttribute('data-review-dragging')).toBeNull();
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 2, end: 4.8 });
+
+    // Hidden cancel path: mismatched pointercancel is ignored; matching pointercancel releases and blocks commit.
+    vi.mocked(editor.resizeHidden).mockClear();
+    handleCapture.releasePointerCapture.mockClear();
+    dispatchWithId(handle, 'pointerdown', 480, 12);
+    dispatchWithId(handle, 'pointermove', 520, 12);
+    dispatchWithId(handle, 'pointercancel', 520, 99);
+    expect(handleCapture.releasePointerCapture).not.toHaveBeenCalled();
+    expect(hiddenMarker.getAttribute('data-review-dragging')).toBe('true');
+    dispatchWithId(handle, 'pointercancel', 520, 12);
+    expect(handleCapture.releasePointerCapture).toHaveBeenCalledExactlyOnceWith(12);
+    expect(hiddenMarker.getAttribute('data-review-dragging')).toBeNull();
+    dispatchWithId(handle, 'pointerup', 520, 12);
+    expect(editor.resizeHidden).not.toHaveBeenCalled();
+
+    // 2. Webcam position marker: mismatch stops propagation without releasing or committing;
+    //    matching pointerup clears drag before release so synchronous lostpointercapture cannot cancel move/select.
+    const posMarker = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.webcamPosition"]'
+    )!;
+    const posCapture = installCapture(posMarker);
+
+    dispatchWithId(posMarker, 'pointerdown', 600, 21);
+    expect(posCapture.setPointerCapture).toHaveBeenCalledExactlyOnceWith(21);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    dispatchWithId(posMarker, 'pointermove', 700, 21);
+    expect(posMarker.getAttribute('data-review-dragging')).toBe('true');
+
+    dispatchWithId(posMarker, 'pointerup', 700, 88);
+    expect(trackPointerUps).not.toHaveBeenCalled();
+    expect(posCapture.releasePointerCapture).not.toHaveBeenCalled();
+    expect(posMarker.getAttribute('data-review-dragging')).toBe('true');
+    expect(editor.movePosition).not.toHaveBeenCalled();
+    expect(editor.select).not.toHaveBeenCalled();
+
+    dispatchWithId(posMarker, 'pointerup', 700, 21);
+    expect(trackPointerUps).not.toHaveBeenCalled();
+    expect(posCapture.hasPointerCapture).toHaveBeenCalledWith(21);
+    expect(posCapture.releasePointerCapture).toHaveBeenCalledExactlyOnceWith(21);
+    expect(posMarker.getAttribute('data-review-dragging')).toBeNull();
+    expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('p0', 7);
+
+    // Position click-without-drag commits select after release even when release emits lostpointercapture.
+    vi.mocked(editor.movePosition).mockClear();
+    vi.mocked(editor.select).mockClear();
+    posCapture.releasePointerCapture.mockClear();
+    dispatchWithId(posMarker, 'pointerdown', 700, 22);
+    dispatchWithId(posMarker, 'pointerup', 700, 22);
+    expect(posCapture.releasePointerCapture).toHaveBeenCalledExactlyOnceWith(22);
+    expect(editor.movePosition).not.toHaveBeenCalled();
+    expect(editor.select).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'webcam-position', id: 'p0' },
+      undefined
+    );
+
+    // Position cancel releases capture, clears preview, and prevents subsequent pointerup commit.
+    vi.mocked(editor.movePosition).mockClear();
+    vi.mocked(editor.select).mockClear();
+    posCapture.releasePointerCapture.mockClear();
+    dispatchWithId(posMarker, 'pointerdown', 700, 23);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    dispatchWithId(posMarker, 'pointermove', 800, 23);
+    expect(posMarker.getAttribute('data-review-dragging')).toBe('true');
+    dispatchWithId(posMarker, 'pointercancel', 800, 23);
+    expect(posCapture.releasePointerCapture).toHaveBeenCalledExactlyOnceWith(23);
+    expect(posMarker.getAttribute('data-review-dragging')).toBeNull();
+    dispatchWithId(posMarker, 'pointerup', 800, 23);
+    expect(editor.movePosition).not.toHaveBeenCalled();
+    expect(editor.select).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
 });

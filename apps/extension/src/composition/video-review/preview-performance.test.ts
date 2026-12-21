@@ -2121,6 +2121,311 @@ it('records cadence experiment status from start and skip reasons while keeping 
   ]);
 });
 
+it(
+  'preserves exact cadence telemetry fields across phases and finalizes stage ' +
+    'before rejecting invalid switch',
+  async () => {
+    const f = fixture();
+    const { recorder } = f;
+
+    recorder.setPlayback(true, true);
+    recorder.start({ resultTime: 1, sourceTime: 1, sourceKind: 'video' });
+
+    // Invalid skipped reason, invalid experimentId, and invalid start are ignored.
+    recorder.cadenceExperiment({
+      phase: 'skipped',
+      reason: 'completed',
+      generation: 1,
+    });
+    recorder.cadenceExperiment({
+      experimentId: 0,
+      phase: 'start',
+      stage: 'prep30-show30',
+      prepFps: 30,
+      displayFps: 30,
+    });
+    recorder.cadenceExperiment({
+      experimentId: 1,
+      phase: 'start',
+      prepFps: 30,
+      displayFps: 30,
+    });
+
+    f.advance(50);
+    recorder.cadenceExperiment({
+      phase: 'skipped',
+      reason: 'no-position',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 3,
+      seekRevision: 4,
+      resultTime: 1.05,
+      readyFrames: 0,
+      gpuAdmissionMode: 'dual',
+      baselineSamples: 4,
+      baselineIntervalMs: 55.25,
+    });
+
+    f.advance(50);
+    recorder.cadenceExperiment({
+      experimentId: 1,
+      phase: 'start',
+      stage: 'prep30-show30',
+      previousPrepFps: 30,
+      previousDisplayFps: 30,
+      prepFps: 30,
+      displayFps: 30,
+      reason: 'sustained-degradation',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 3,
+      seekRevision: 4,
+      resultTime: 1.1,
+      readyFrames: 0,
+      gpuAdmissionMode: 'dual',
+      baselineSamples: 4,
+      baselineIntervalMs: 60.5,
+    });
+
+    // Mismatched experimentId is ignored without affecting active experiment.
+    recorder.cadenceExperiment({
+      experimentId: 99,
+      phase: 'switch',
+      previousStage: 'prep30-show30',
+      stage: 'prep60-show30',
+      prepFps: 60,
+      displayFps: 30,
+      reason: 'stage-complete',
+    });
+
+    f.advance(100);
+    recorder.publish({ width: 1280, height: 720, gpuAdmissionMode: 'dual' });
+
+    // Valid switch omits baseline fields and includes stageSummary.
+    recorder.cadenceExperiment({
+      experimentId: 1,
+      phase: 'switch',
+      previousStage: 'prep30-show30',
+      stage: 'prep60-show30',
+      previousPrepFps: 30,
+      previousDisplayFps: 30,
+      prepFps: 60,
+      displayFps: 30,
+      reason: 'stage-complete',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 3,
+      seekRevision: 4,
+      resultTime: 1.2,
+      readyFrames: 1,
+      gpuAdmissionMode: 'dual',
+      baselineSamples: 99,
+      baselineIntervalMs: 999,
+    });
+
+    f.advance(100);
+    recorder.publish({ width: 1280, height: 720, gpuAdmissionMode: 'dual' });
+
+    // Invalid switch (missing stage / non-positive fps) still finalizes the active stage before returning.
+    recorder.cadenceExperiment({
+      experimentId: 1,
+      phase: 'switch',
+      previousStage: 'prep60-show30',
+      prepFps: 0,
+      displayFps: 60,
+      reason: 'stage-complete',
+      resultTime: 1.3,
+    });
+
+    // Subsequent incomplete event sees the finalized stage pushed before the invalid switch was rejected.
+    f.advance(50);
+    recorder.cadenceExperiment({
+      experimentId: 1,
+      phase: 'incomplete',
+      previousStage: 'prep60-show30',
+      previousPrepFps: 60,
+      previousDisplayFps: 30,
+      prepFps: 30,
+      displayFps: 30,
+      reason: 'transport-changed',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 4,
+      seekRevision: 5,
+      resultTime: 1.35,
+      readyFrames: 0,
+      gpuAdmissionMode: 'dual',
+    });
+
+    // Stale follow-up for the already-reset experimentId is ignored.
+    recorder.cadenceExperiment({
+      experimentId: 1,
+      phase: 'complete',
+      previousStage: 'prep60-show30',
+      prepFps: 30,
+      displayFps: 30,
+      reason: 'completed',
+    });
+
+    // Context cadence fields were cleared on reset.
+    f.advance(100);
+    recorder.sample();
+
+    // sceneInvalidation keeps sanitized transport coordinates and drops invalid ones.
+    recorder.sceneInvalidation({
+      changeKind: 'seek',
+      previousGeneration: 2,
+      generation: 3,
+      adopted: false,
+      coalescing: false,
+      active: true,
+      playing: true,
+      interacting: false,
+      priming: false,
+      deferFrames: false,
+      activeGpuRenders: 0,
+      hasActiveGpuRenders: false,
+      hasBackgroundWork: false,
+      hasPreparedSources: false,
+      preparedSourceCount: 0,
+      retainedPreparedSource: false,
+      releasedPreparedSource: false,
+      retiringSourceCount: 0,
+      hasRetiringSources: false,
+      hasRenderedRange: false,
+      releasedRenderedRange: false,
+      rendererRecovered: false,
+      resultTime: 1.4,
+      epoch: 2,
+      mapRevision: -1,
+      seekRevision: 6,
+    });
+
+    await recorder.stop();
+    const report = f.save.mock.calls[0]![0];
+    const cadenceEvents = report.events.filter((entry) => entry.kind === 'cadenceExperiment');
+    expect(cadenceEvents.map((entry) => entry.phase)).toEqual([
+      'skipped',
+      'start',
+      'switch',
+      'incomplete',
+    ]);
+
+    expect(cadenceEvents[0]).toEqual({
+      kind: 'cadenceExperiment',
+      atMs: 50,
+      phase: 'skipped',
+      reason: 'no-position',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 3,
+      seekRevision: 4,
+      resultTime: 1.05,
+      readyFrames: 0,
+      gpuAdmissionMode: 'dual',
+      baselineSamples: 4,
+      baselineIntervalMs: 55.25,
+    });
+
+    expect(cadenceEvents[1]).toEqual({
+      kind: 'cadenceExperiment',
+      atMs: 100,
+      experimentId: 1,
+      phase: 'start',
+      stage: 'prep30-show30',
+      previousPrepFps: 30,
+      previousDisplayFps: 30,
+      prepFps: 30,
+      displayFps: 30,
+      reason: 'sustained-degradation',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 3,
+      seekRevision: 4,
+      resultTime: 1.1,
+      readyFrames: 0,
+      gpuAdmissionMode: 'dual',
+      baselineSamples: 4,
+      baselineIntervalMs: 60.5,
+    });
+
+    expect(cadenceEvents[2]).toEqual({
+      kind: 'cadenceExperiment',
+      atMs: 200,
+      experimentId: 1,
+      phase: 'switch',
+      previousStage: 'prep30-show30',
+      stage: 'prep60-show30',
+      previousPrepFps: 30,
+      previousDisplayFps: 30,
+      prepFps: 60,
+      displayFps: 30,
+      reason: 'stage-complete',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 3,
+      seekRevision: 4,
+      resultTime: 1.2,
+      readyFrames: 1,
+      gpuAdmissionMode: 'dual',
+      stageSummary: expect.objectContaining({
+        stage: 'prep30-show30',
+        publishedFrames: 1,
+        endResultTime: 1.2,
+      }),
+    });
+    expect(cadenceEvents[2]).not.toHaveProperty('baselineSamples');
+    expect(cadenceEvents[2]).not.toHaveProperty('baselineIntervalMs');
+
+    expect(cadenceEvents[3]).toEqual({
+      kind: 'cadenceExperiment',
+      atMs: 350,
+      experimentId: 1,
+      phase: 'incomplete',
+      previousStage: 'prep60-show30',
+      previousPrepFps: 60,
+      previousDisplayFps: 30,
+      prepFps: 30,
+      displayFps: 30,
+      reason: 'transport-changed',
+      generation: 2,
+      epoch: 1,
+      mapRevision: 4,
+      seekRevision: 5,
+      resultTime: 1.35,
+      readyFrames: 0,
+      gpuAdmissionMode: 'dual',
+      stageSummary: expect.objectContaining({
+        stage: 'prep60-show30',
+        endResultTime: 1.35,
+      }),
+      stages: [
+        expect.objectContaining({ stage: 'prep30-show30', endResultTime: 1.2 }),
+        expect.objectContaining({ stage: 'prep60-show30', endResultTime: 1.3 }),
+        expect.objectContaining({ stage: 'prep60-show30', endResultTime: 1.35 }),
+      ],
+      comparisonValid: false,
+      controlConditionsChanged: true,
+      invalidReasons: ['transport-changed', 'incomplete'],
+    });
+
+    const lastSample = report.samples.at(-1)!;
+    expect(lastSample.context.preparationFPS).toBeUndefined();
+    expect(lastSample.context.displayFPS).toBeUndefined();
+    expect(lastSample.context.cadenceExperimentStage).toBeUndefined();
+
+    const invalidationEvent = report.events.find((entry) => entry.kind === 'sceneInvalidation');
+    expect(invalidationEvent).toMatchObject({
+      kind: 'sceneInvalidation',
+      changeKind: 'seek',
+      resultTime: 1.4,
+      epoch: 2,
+      seekRevision: 6,
+    });
+    expect(invalidationEvent).not.toHaveProperty('mapRevision');
+  }
+);
+
 it('records paused playStart stages, correlates first advancing publication, and drops stale attempts', async () => {
   const f = fixture({ durationMs: 60_000, samples: 100, events: 10 });
   const { recorder } = f;

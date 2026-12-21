@@ -1,10 +1,4 @@
-import { createChromeMock } from '../test/harness/browser-mocks/browser-mocks.chrome';
-import { ChromeEvent } from '../test/harness/browser-mocks/browser-mocks.shared';
-import { attachHarnessStorageArea } from '../test/harness/browser-mocks/browser-mocks.storage';
-import {
-  DEFAULT_ACTIVE_TAB,
-  createHarnessApiBehavior,
-} from '../test/harness/browser-mocks/browser-mocks.types';
+import { installProdChromeShim } from './prod-chrome-shim';
 
 export const MAX_SEED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
@@ -295,64 +289,6 @@ export async function executeProdSeed(
   return { outcome: 'imported', selectedId: selected.id, targetUrl };
 }
 
-function installSeedChromeShim(manifest: Record<string, unknown> | null): void {
-  const existingChrome = (window as typeof window & { chrome?: typeof chrome }).chrome;
-  if (existingChrome?.runtime?.id && typeof existingChrome.runtime.getManifest === 'function') {
-    return;
-  }
-
-  const runtimeOnMessage = new ChromeEvent<[unknown, unknown?, ((response?: unknown) => void)?]>();
-  const tabsOnActivated = new ChromeEvent<[unknown]>();
-  const tabsOnUpdated = new ChromeEvent<[number, unknown, unknown]>();
-  const permissionsOnAdded = new ChromeEvent<[unknown]>();
-  const permissionsOnRemoved = new ChromeEvent<[unknown]>();
-  const apiBehavior = createHarnessApiBehavior({ runtimeFallback: 'typed-success' });
-  let nextTabId = 2;
-
-  const chromeMock = createChromeMock({
-    runtimeOnMessage,
-    tabsOnActivated,
-    tabsOnUpdated,
-    permissionsOnAdded,
-    permissionsOnRemoved,
-    controller: {
-      getActiveTab: () => ({ ...DEFAULT_ACTIVE_TAB }),
-      handleRuntimeSendMessage: async () => ({ success: true }),
-      handleTabCreate: async (createProperties: chrome.tabs.CreateProperties) =>
-        ({
-          id: nextTabId++,
-          url: createProperties.url ?? '',
-        }) as chrome.tabs.Tab,
-    },
-    getBehavior: () => apiBehavior,
-  });
-
-  if (manifest) {
-    Object.defineProperty(chromeMock.runtime, 'getManifest', {
-      configurable: true,
-      value: () => structuredClone(manifest),
-    });
-  }
-
-  attachHarnessStorageArea(chromeMock.storage.local, 'local', chromeMock.storage.onChanged);
-  attachHarnessStorageArea(chromeMock.storage.sync, 'sync', chromeMock.storage.onChanged);
-
-  if (!existingChrome) {
-    Object.defineProperty(window, 'chrome', {
-      configurable: true,
-      value: chromeMock,
-    });
-    return;
-  }
-
-  for (const [key, value] of Object.entries(chromeMock)) {
-    Object.defineProperty(existingChrome, key, {
-      configurable: true,
-      value,
-    });
-  }
-}
-
 function prepareAdapters(config: ProdSeedConfig): void {
   document.documentElement.lang = config.locale;
   const resolvedTheme =
@@ -363,7 +299,7 @@ function prepareAdapters(config: ProdSeedConfig): void {
       : config.theme;
   document.documentElement.dataset['theme'] = resolvedTheme;
   document.documentElement.style.colorScheme = resolvedTheme;
-  installSeedChromeShim(config.manifest);
+  installProdChromeShim({ manifest: config.manifest });
 }
 
 async function fetchArchive(url: string): Promise<Blob> {

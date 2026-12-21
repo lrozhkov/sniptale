@@ -729,6 +729,40 @@ export function reviewShapeMagnetTargets(
   return targets;
 }
 
+export type ReviewMagnetAxisLock = { target: number; anchor: number };
+
+const MAGNET_CAPTURE_CSS_PX = 6;
+const MAGNET_HOLD_CSS_PX = 10;
+
+/** Resolve one-axis magnet lock with strict <6 CSS px capture and <=10 CSS px hold hysteresis. */
+export function resolveReviewMagnetAxisLock(args: {
+  anchors: readonly number[];
+  targets: readonly number[];
+  previous?: ReviewMagnetAxisLock | undefined;
+  distance: (anchor: number, target: number) => number;
+}): ReviewMagnetAxisLock | undefined {
+  const { anchors, targets, previous, distance } = args;
+  if (
+    previous &&
+    anchors[previous.anchor] !== undefined &&
+    distance(anchors[previous.anchor]!, previous.target) <= MAGNET_HOLD_CSS_PX
+  ) {
+    return previous;
+  }
+  let best: ReviewMagnetAxisLock | undefined;
+  let nearest = MAGNET_CAPTURE_CSS_PX;
+  for (const target of targets) {
+    for (const [anchor, value] of anchors.entries()) {
+      const delta = distance(value, target);
+      if (delta < nearest) {
+        nearest = delta;
+        best = { target, anchor };
+      }
+    }
+  }
+  return best;
+}
+
 /** Snap a shape move in CSS pixels using the same 6px capture / 10px hold hysteresis as overlays. */
 export function snapReviewShapeMove(args: {
   clip: ReviewShapeClip;
@@ -738,11 +772,11 @@ export function snapReviewShapeMove(args: {
   geometry: ReviewAnnotationGeometry;
   size: Size;
   targets: { x: number[]; y: number[] };
-  locks: Partial<Record<'x' | 'y', { target: number; anchor: number }>>;
+  locks: Partial<Record<'x' | 'y', ReviewMagnetAxisLock>>;
   active: boolean;
 }) {
   const moved = applyReviewShapeMove(args.clip, args.at, args.dx, args.dy);
-  const locks: Partial<Record<'x' | 'y', { target: number; anchor: number }>> = {};
+  const locks: Partial<Record<'x' | 'y', ReviewMagnetAxisLock>> = {};
   const guides: { start: Point; end: Point }[] = [];
   if (!args.active || args.clip.fullFrame || !(args.size.width > 0 && args.size.height > 0))
     return { clip: moved, locks, guides };
@@ -754,25 +788,12 @@ export function snapReviewShapeMove(args: {
     const planeLength = axis === 'x' ? plane.width : plane.height;
     const cssScale = (axis === 'x' ? args.size.width : args.size.height) / planeLength;
     const distance = (anchor: number, target: number) => Math.abs(target - anchor) * cssScale;
-    let best: { target: number; anchor: number } | undefined;
-    const previous = args.locks[axis];
-    if (
-      previous &&
-      box[axis][previous.anchor] !== undefined &&
-      distance(box[axis][previous.anchor]!, previous.target) <= 10
-    )
-      best = previous;
-    if (!best) {
-      let nearest = 6;
-      for (const target of args.targets[axis])
-        for (const [anchor, value] of box[axis].entries()) {
-          const dist = distance(value, target);
-          if (dist < nearest) {
-            nearest = dist;
-            best = { target, anchor };
-          }
-        }
-    }
+    const best = resolveReviewMagnetAxisLock({
+      anchors: box[axis],
+      targets: args.targets[axis],
+      previous: args.locks[axis],
+      distance,
+    });
     if (!best) continue;
     const value = box[axis][best.anchor];
     if (value === undefined) continue;

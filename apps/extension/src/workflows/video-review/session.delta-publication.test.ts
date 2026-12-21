@@ -131,7 +131,12 @@ function deltaSteps(delta: VideoWorkspaceDeltaOperation): readonly VideoWorkspac
   return delta.kind === 'batch' ? delta.steps : [delta];
 }
 
-function note(id: string): ReviewOperation {
+type AnnotationReviewOperation = Extract<ReviewOperation, { target: 'annotation' }> & {
+  before: null;
+  after: ReviewAnnotation;
+};
+
+function note(id: string): AnnotationReviewOperation {
   return {
     id,
     at: 1,
@@ -1721,5 +1726,259 @@ it('retains the newer typing group and provenance when an older delta acknowledg
     f.release.resolve();
     await f.session.dispose();
     vi.useRealTimers();
+  }
+});
+
+it('invalidates document after competing writer during compacted acknowledgement', async () => {
+  // 1. Compacted ACK at the exact acknowledged revision preserves the unchanged document reference.
+  const sameRevisionBase = createFixture({ format6: true });
+  const initialSnapshot = sameRevisionBase.session.getSnapshot().snapshot;
+  await sameRevisionBase.session.dispose();
+
+  let storedSame: VideoWorkspaceSnapshot = structuredClone(initialSnapshot);
+  const sameSession = createVideoReviewSession(
+    withVideoWorkspaceStorageFormat(structuredClone(storedSame), 7),
+    {
+      acquireSyncCheckpointEdit: async () => ({ release: async () => undefined }),
+      readVideoWorkspace: async () =>
+        withVideoWorkspaceStorageFormat(structuredClone(storedSame), 7),
+      saveVideoWorkspaceSnapshot: vi.fn(async () => {
+        throw new Error('Unexpected full save');
+      }),
+      commitVideoWorkspace: vi.fn(async () => {
+        throw new Error('Unexpected commit');
+      }),
+      moveVideoWorkspaceHistory: vi.fn(async () => {
+        throw new Error('Unexpected history move');
+      }),
+      saveVideoWorkspaceAdvanced: vi.fn(async () => {
+        throw new Error('Unexpected advanced save');
+      }),
+      saveVideoWorkspaceDraft: vi.fn(async () => {
+        throw new Error('Unexpected draft save');
+      }),
+      publishVideoWorkspaceDelta: async (request) => {
+        const op = note('compacted-same');
+        storedSame = {
+          workspace: {
+            ...storedSame.workspace,
+            revision: request.expectedRevision + 1,
+            cursor: 0,
+            history: [],
+            baseline: {
+              annotations: [op.after],
+              edits: [],
+              canvasComments: [],
+              advancedContent: reviewAdvancedContentBaseline(storedSame.workspace.advanced),
+            },
+            updatedAt: storedSame.workspace.updatedAt + 1,
+          },
+          draft: null,
+        };
+        return {
+          aggregateId: request.aggregateId,
+          revision: storedSame.workspace.revision,
+          draftRevision: null,
+          cursor: 0,
+          historyLength: 0,
+          historyStart: 1,
+          updatedAt: storedSame.workspace.updatedAt,
+          requestToken: request.requestToken,
+        };
+      },
+    }
+  );
+  try {
+    sameSession.setAutosaveEnabled(false);
+    await sameSession.commit(note('compacted-same'));
+    const docBeforeCompacted = sameSession.getSnapshot().document;
+    await sameSession.saveBuffered();
+    expect(sameSession.getSnapshot().dirty).toBe(false);
+    expect(sameSession.getSnapshot().document).toBe(docBeforeCompacted);
+  } finally {
+    await sameSession.dispose();
+  }
+
+  // 2. Competing external writer advances revision before compacted ACK read completes -> invalidates reference
+  //    even when the resulting canonical document is structurally identical.
+  let storedCompeting: VideoWorkspaceSnapshot = structuredClone(initialSnapshot);
+  const readEntered = deferred();
+  const readRelease = deferred();
+  const competingSession = createVideoReviewSession(
+    withVideoWorkspaceStorageFormat(structuredClone(storedCompeting), 7),
+    {
+      acquireSyncCheckpointEdit: async () => ({ release: async () => undefined }),
+      readVideoWorkspace: async () => {
+        readEntered.resolve();
+        await readRelease.promise;
+        return withVideoWorkspaceStorageFormat(structuredClone(storedCompeting), 7);
+      },
+      saveVideoWorkspaceSnapshot: vi.fn(async () => {
+        throw new Error('Unexpected full save');
+      }),
+      commitVideoWorkspace: vi.fn(async () => {
+        throw new Error('Unexpected commit');
+      }),
+      moveVideoWorkspaceHistory: vi.fn(async () => {
+        throw new Error('Unexpected history move');
+      }),
+      saveVideoWorkspaceAdvanced: vi.fn(async () => {
+        throw new Error('Unexpected advanced save');
+      }),
+      saveVideoWorkspaceDraft: vi.fn(async () => {
+        throw new Error('Unexpected draft save');
+      }),
+      publishVideoWorkspaceDelta: async (request) => {
+        const op = note('compacted-competing');
+        storedCompeting = {
+          workspace: {
+            ...storedCompeting.workspace,
+            revision: request.expectedRevision + 1,
+            cursor: 0,
+            history: [],
+            baseline: {
+              annotations: [op.after],
+              edits: [],
+              canvasComments: [],
+              advancedContent: reviewAdvancedContentBaseline(storedCompeting.workspace.advanced),
+            },
+            updatedAt: storedCompeting.workspace.updatedAt + 1,
+          },
+          draft: null,
+        };
+        return {
+          aggregateId: request.aggregateId,
+          revision: storedCompeting.workspace.revision,
+          draftRevision: null,
+          cursor: 0,
+          historyLength: 0,
+          historyStart: 1,
+          updatedAt: storedCompeting.workspace.updatedAt,
+          requestToken: request.requestToken,
+        };
+      },
+    }
+  );
+  try {
+    competingSession.setAutosaveEnabled(false);
+    await competingSession.commit(note('compacted-competing'));
+    const docBeforeSave = competingSession.getSnapshot().document;
+    const save = competingSession.saveBuffered();
+    await readEntered.promise;
+    // External writer commits a newer revision while keeping the same visible document.
+    storedCompeting = {
+      ...storedCompeting,
+      workspace: {
+        ...storedCompeting.workspace,
+        revision: storedCompeting.workspace.revision + 1,
+        updatedAt: storedCompeting.workspace.updatedAt + 1,
+      },
+    };
+    readRelease.resolve();
+    await save;
+    expect(competingSession.getSnapshot().dirty).toBe(false);
+    expect(competingSession.getSnapshot().snapshot.workspace.revision).toBe(3);
+    expect(competingSession.getSnapshot().document).not.toBe(docBeforeSave);
+    expect(competingSession.getSnapshot().document).toEqual(docBeforeSave);
+  } finally {
+    readRelease.resolve();
+    await competingSession.dispose();
+  }
+});
+
+it('refuses delayed compacted acknowledgement after delete or restore', async () => {
+  for (const outcome of ['delete', 'restore'] as const) {
+    const base = createFixture({ format6: true });
+    const initialSnapshot = base.session.getSnapshot().snapshot;
+    await base.session.dispose();
+
+    let stored: VideoWorkspaceSnapshot | null = structuredClone(initialSnapshot);
+    const readEntered = deferred();
+    const readRelease = deferred();
+    const session = createVideoReviewSession(
+      withVideoWorkspaceStorageFormat(structuredClone(initialSnapshot), 7),
+      {
+        acquireSyncCheckpointEdit: async () => ({ release: async () => undefined }),
+        readVideoWorkspace: async () => {
+          readEntered.resolve();
+          await readRelease.promise;
+          return stored ? withVideoWorkspaceStorageFormat(structuredClone(stored), 7) : null;
+        },
+        saveVideoWorkspaceSnapshot: vi.fn(async () => {
+          throw new Error('Unexpected full save');
+        }),
+        commitVideoWorkspace: vi.fn(async () => {
+          throw new Error('Unexpected commit');
+        }),
+        moveVideoWorkspaceHistory: vi.fn(async () => {
+          throw new Error('Unexpected history move');
+        }),
+        saveVideoWorkspaceAdvanced: vi.fn(async () => {
+          throw new Error('Unexpected advanced save');
+        }),
+        saveVideoWorkspaceDraft: vi.fn(async () => {
+          throw new Error('Unexpected draft save');
+        }),
+        publishVideoWorkspaceDelta: async (request) => {
+          const op = note(`before-${outcome}`);
+          const nextStored: VideoWorkspaceSnapshot = {
+            workspace: {
+              ...initialSnapshot.workspace,
+              revision: request.expectedRevision + 1,
+              cursor: 0,
+              history: [],
+              baseline: {
+                annotations: [op.after],
+                edits: [],
+                canvasComments: [],
+                advancedContent: reviewAdvancedContentBaseline(initialSnapshot.workspace.advanced),
+              },
+              updatedAt: initialSnapshot.workspace.updatedAt + 1,
+            },
+            draft: null,
+          };
+          stored = nextStored;
+          return {
+            aggregateId: request.aggregateId,
+            revision: nextStored.workspace.revision,
+            draftRevision: null,
+            cursor: 0,
+            historyLength: 0,
+            historyStart: 1,
+            updatedAt: nextStored.workspace.updatedAt,
+            requestToken: request.requestToken,
+          };
+        },
+      }
+    );
+    try {
+      session.setAutosaveEnabled(false);
+      await session.commit(note(`before-${outcome}`));
+      const docBeforeSave = session.getSnapshot().document;
+      const save = session.saveBuffered();
+      await readEntered.promise;
+      if (outcome === 'delete') {
+        stored = null;
+      } else {
+        if (!stored) throw new Error('Expected stored snapshot before restore');
+        stored = {
+          ...stored,
+          workspace: {
+            ...stored.workspace,
+            generation: 'restored-generation',
+          },
+        };
+      }
+      readRelease.resolve();
+      await expect(save).rejects.toMatchObject({ code: 'conflict' });
+      expect(session.getSnapshot()).toMatchObject({ dirty: true, error: 'conflict' });
+      expect(session.getSnapshot().document).toBe(docBeforeSave);
+      expect(session.getSnapshot().snapshot.workspace.history.map((entry) => entry.id)).toEqual([
+        `before-${outcome}`,
+      ]);
+    } finally {
+      readRelease.resolve();
+      await session.dispose();
+    }
   }
 });

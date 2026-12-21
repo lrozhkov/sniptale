@@ -321,7 +321,7 @@ export function cloneReviewTimelineSelection(args: {
         segment.keys.sort((a, b) => a.time - b.time);
         break;
       }
-      default:
+      case 'annotation':
         return null;
     }
   }

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.policy-state-descriptor",
-  "findingCount": 323,
-  "findingDigest": "sha256:4076ad2849f205473eebf09b7da425d83be214037c95024e62cf330dd5a85077",
+  "findingCount": 335,
+  "findingDigest": "sha256:4d62b71623f74761e33889c7736d7bfad889f0bdd6002b3336b30b81a1b875f2",
   "rationales": [
     {
       "id": "noise.policy-state-descriptor.non-authority-signals",
@@ -414,6 +414,90 @@
       "id": "noise.policy-state-descriptor.packages.ui.floating-interactions.focus-owner",
       "owner": "packages/ui/src/floating-interactions/focus-owner.ts",
       "reason": "MODIFIER_KEYS is a private fixed keyboard modifier key catalog queried only with has(event.key) for pointer-vs-keyboard modality tracking. It is never mutated and holds no policy, permission, or capability state.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.annotation-effects-track",
+      "owner": "apps/extension/src/composition/video-review/annotation-effects-track.tsx",
+      "reason": "EMPTY_FOCUS_ROWS is a private immutable empty ReadonlyMap sentinel used only as the initial useRef value for row-packing equality checks. It is never mutated and holds no permissions, identities, tokens, or policy-state authority.",
+      "removalCondition": "Remove when this exact signal disappears, the map becomes mutable authority, or the detector distinguishes immutable empty sentinels.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.keyboard-context",
+      "owner": "apps/extension/src/composition/video-review/keyboard-context.ts",
+      "reason": "arrowLabels is a private immutable 4-entry Map translating ArrowLeft/ArrowRight/ArrowUp/ArrowDown tokens to display glyphs in formatReviewAriaKeyshortcuts. It is only queried with get() and holds no permissions, tokens, or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears, the map becomes mutable authority, or the detector distinguishes immutable lookup tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.preview-performance",
+      "owner": "apps/extension/src/composition/video-review/preview-performance.ts",
+      "reason": "clockKinds, clockReasons, performanceOutcomes, presentationModes, cadenceExperimentActivations, cadenceExperimentDisabledReasons, cadenceExperimentSkipReasons, playStartStages, playStartOutcomes, and playStartReasons are private fixed Sets of diagnostic enum strings queried only with has() for telemetry sanitization. They are never mutated and hold no authorization, identity, or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears, any set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.sequence-controls",
+      "owner": "apps/extension/src/composition/video-review/sequence-controls.tsx",
+      "reason": "emptyWaves is a private immutable empty ReadonlyMap sentinel passed as the stable fallback argument to useSequenceWaveforms for waveform rendering. It is never mutated and holds no permissions, identities, tokens, or policy-state authority.",
+      "removalCondition": "Remove when this exact signal disappears, the map becomes mutable authority, or the detector distinguishes immutable empty sentinels.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.sequence-posters",
+      "owner": "apps/extension/src/composition/video-review/sequence-posters.tsx",
+      "reason": "queues is a private GC-bound WeakMap keyed by ReviewSequenceExecution['media'] that serializes read-only thumbnail poster canvas decodes to one visible poster at a time per editor. It performs no document or persistence mutations and holds no permissions, tokens, or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears or this module acquires write, session, or policy-state authority.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.sequence-rows",
+      "owner": "apps/extension/src/composition/video-review/sequence-rows.tsx",
+      "reason": "PendingFocusOwners matches mutation-queue-name only on the Pending substring in a stateless React createContext descriptor carrying an optional read-only UI focus-owner override map. It owns no queue, mutable module state, or policy-state authority.",
+      "removalCondition": "Remove when this exact signal disappears, the module acquires mutable queue or policy-state authority, or the detector distinguishes React context declarations from mutation queues.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.use-advanced",
+      "owner": "apps/extension/src/composition/video-review/use-advanced.ts",
+      "reason": "ReviewUiBufferContext matches mutation-queue-name only on the Buffer substring in a stateless React createContext descriptor sharing component-local optimistic UI state before autosave. Autosave and persistence admission remain owned by the video-review session; this declaration holds no module-level queue or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears, the module acquires mutable queue or policy-state authority, or the detector distinguishes React context declarations from mutation queues.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.features.video.project.scene.source-styles",
+      "owner": "apps/extension/src/features/video/project/scene/source-styles.ts",
+      "reason": "fields is a private immutable Set of nine allowed VideoSourceStyle property names queried only with has() in validVideoSourceStyles. It is never mutated and holds no session, permission, or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.features.video.project.text.animated-title",
+      "owner": "apps/extension/src/features/video/project/text/animated-title.ts",
+      "reason": "fields is a private immutable Set of fourteen allowed AnimatedTitle property names queried only with has() in validAnimatedTitle. It is never mutated and holds no session, permission, or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.features.video.review.agent-objects",
+      "owner": "apps/extension/src/features/video/review/agent-objects.ts",
+      "reason": "protectedFields is a private immutable Set of ten structural/identity property names queried only with has() by pure object-edit helpers to reject edits to identity fields. It is never mutated and holds no runtime sessions, permissions, tokens, or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.features.video.review.annotation-effects.shape",
+      "owner": "apps/extension/src/features/video/review/annotation-effects/shape.ts",
+      "reason": "placement is a private immutable Set of eleven allowed ReviewShapeClip property names queried only with has() in parseReviewShape. It is never mutated and holds no session, permission, or capability authority.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.gallery.video-review.agent-media",
+      "owner": "apps/extension/src/gallery/video-review/agent-media.ts",
+      "reason": "timelineIssues is a private immutable Set of ten timeline validation error codes queried only with has() in timelineFailure to classify batch issues. It is never mutated and holds no runtime sessions, permissions, or capability authority.",
       "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
       "classification": "tool-noise"
     }
@@ -1152,6 +1236,48 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
+      "file": "apps/extension/src/composition/video-review/annotation-effects-track.tsx",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.annotation-effects-track"
+    },
+    {
+      "file": "apps/extension/src/composition/video-review/keyboard-context.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.keyboard-context"
+    },
+    {
+      "file": "apps/extension/src/composition/video-review/preview-performance.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.preview-performance"
+    },
+    {
+      "file": "apps/extension/src/composition/video-review/sequence-controls.tsx",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.sequence-controls"
+    },
+    {
+      "file": "apps/extension/src/composition/video-review/sequence-posters.tsx",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.sequence-posters"
+    },
+    {
+      "file": "apps/extension/src/composition/video-review/sequence-rows.tsx",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.sequence-rows"
+    },
+    {
+      "file": "apps/extension/src/composition/video-review/use-advanced.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.use-advanced"
+    },
+    {
       "file": "apps/extension/src/content/application/message-listener/ownership.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
@@ -1878,16 +2004,40 @@
       "noiseId": "noise.policy-state-descriptor.recording-event-json-field-membership"
     },
     {
+      "file": "apps/extension/src/features/video/project/scene/source-styles.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.features.video.project.scene.source-styles"
+    },
+    {
       "file": "apps/extension/src/features/video/project/source-interaction-documents.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.features.video.project.source-interaction-documents"
     },
     {
+      "file": "apps/extension/src/features/video/project/text/animated-title.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.features.video.project.text.animated-title"
+    },
+    {
       "file": "apps/extension/src/features/video/project/transition/gl-catalog.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.features.video.project.transition.gl-catalog"
+    },
+    {
+      "file": "apps/extension/src/features/video/review/agent-objects.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.features.video.review.agent-objects"
+    },
+    {
+      "file": "apps/extension/src/features/video/review/annotation-effects/shape.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.features.video.review.annotation-effects.shape"
     },
     {
       "file": "apps/extension/src/features/video/review/annotation-effects/timing.ts",
@@ -1966,6 +2116,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
+    },
+    {
+      "file": "apps/extension/src/gallery/video-review/agent-media.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.gallery.video-review.agent-media"
     },
     {
       "file": "apps/extension/src/offscreen/media-activity/lease.ts",

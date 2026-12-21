@@ -11,7 +11,11 @@ import {
 } from '../../workflows/video-review/scene-frame';
 import { ReviewWebcamShiftPreview } from './webcam-shift-preview';
 
-const decoder = vi.hoisted(() => ({ frame: vi.fn() }));
+const decoder = vi.hoisted(() => ({
+  frame: vi.fn(),
+  hasFrame: true,
+  status: 'ready' as 'ready' | 'loading' | 'unavailable' | 'failed',
+}));
 vi.mock('../../workflows/video-review/scene-frame', () => ({
   drawReviewSceneBackground: vi.fn(),
   drawReviewSceneFrame: vi.fn(),
@@ -21,8 +25,10 @@ vi.mock('./use-zoom-preview-source', () => ({
   useZoomPreviewFrame: (_loader: unknown, time: number) => {
     decoder.frame(time);
     return {
-      frame: { image: document.createElement('canvas'), width: 160, height: 90 },
-      status: 'ready',
+      frame: decoder.hasFrame
+        ? { image: document.createElement('canvas'), width: 160, height: 90 }
+        : null,
+      status: decoder.status,
       retry: vi.fn(),
     };
   },
@@ -36,6 +42,9 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  decoder.frame.mockClear();
+  decoder.hasFrame = true;
+  decoder.status = 'ready';
   vi.mocked(drawReviewSceneBackground).mockClear();
   vi.mocked(drawReviewSceneFrame).mockClear();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null);
@@ -285,4 +294,27 @@ it('paints the current source before the visible canvas can reach the browser pa
     { hidden: false, width: 160, backgroundWidth: 160 },
     { hidden: false, width: 320, backgroundWidth: 320 },
   ]);
+});
+
+it('paints the background without a decoded frame and exits before mutating the foreground canvas', () => {
+  const { clearRect } = mockCanvasContext();
+  decoder.hasFrame = false;
+  decoder.status = 'loading';
+  const { image } = mount({ scene: { width: 1001, height: 500 } });
+  const background = host.querySelector<HTMLCanvasElement>(
+    '[data-ui="gallery.videoReview.webcamShiftBackground"]'
+  )!;
+
+  expect(background.width).toBe(640);
+  expect(background.height).toBe(320);
+  expect(vi.mocked(drawReviewSceneBackground).mock.lastCall?.[1]).toMatchObject({
+    canvas: { width: 640, height: 320 },
+    background: { enabled: false },
+    currentTime: 1,
+  });
+  expect(image.hidden).toBe(true);
+  expect(image.width).toBe(300);
+  expect(image.height).toBe(150);
+  expect(clearRect).not.toHaveBeenCalled();
+  expect(drawReviewSceneFrame).not.toHaveBeenCalled();
 });

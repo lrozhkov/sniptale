@@ -178,8 +178,11 @@ function pointerSample(transaction: Transaction, point: Point, fine: boolean) {
     case 'rotation':
       sampleRotation(transaction, point, scale);
       break;
-    default:
+    case 'center':
+    case 'width':
+    case 'softness':
       sampleFocus(transaction, point, scale);
+      break;
   }
   transaction.previous = point;
 }
@@ -196,8 +199,10 @@ function keyboardSample(transaction: Transaction, direction: Point, fine: boolea
     case 'center':
       focusBy(transaction, { x: (direction.x * step) / 100, y: (direction.y * step) / 100 });
       break;
-    default:
+    case 'width':
+    case 'softness':
       focusBy(transaction, { [transaction.handle]: ((direction.x - direction.y) * step) / 100 });
+      break;
   }
 }
 

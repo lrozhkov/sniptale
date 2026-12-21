@@ -112,24 +112,6 @@
       }
     },
     {
-      "id": "0bf522ce8cf84eb4289132b15c164f034ec4dc23a8b75ec3fd9da2ef91973176",
-      "classification": "tool-noise",
-      "owner": "ui/compact-inspector-controls switch presentation",
-      "reason": "Checked-state selector repetition colors the switch track pseudo-element in one rule and translates its thumb descendant 16px in the other. These rules target different boxes and properties.",
-      "removalCondition": "Remove this finding if switch markup replaces the pseudo-element/descendant split.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 803,
-        "end": 810
-      },
-      "secondFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 830,
-        "end": 838
-      }
-    },
-    {
       "id": "0d73ba1bb2517e8e1d660e99657ee52a8245c95ca86f2d54cc3df6a097c5217f",
       "classification": "tool-noise",
       "owner": "apps/extension/src/design-system/previews/product-glass-controls",
@@ -148,6 +130,24 @@
       }
     },
     {
+      "id": "0dd670592a49e6e6ed65887bf1224ef036b5cc140cc425bb50f016ee48be952d",
+      "classification": "tool-noise",
+      "owner": "composition/video-review <-> scenario-editor/page-shell/tour",
+      "reason": "Independent speech profile state machines in separate product owners: text-voice-panel binds gallery-speech and unconditionally calls operation.changeProfile(next) and setProfile(next), whereas narration-ai binds scenario-speech and gates setProfile(next) on operation.resetUnacceptedPreviews(). The match starts mid-destructuring and stops mid-guard before the divergent profile transition.",
+      "removalCondition": "Remove when both surfaces share one accepted speech-profile state owner or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/text-voice-panel.tsx",
+        "start": 190,
+        "end": 196
+      },
+      "secondFile": {
+        "path": "apps/extension/src/scenario-editor/page-shell/tour/narration-ai.tsx",
+        "start": 63,
+        "end": 69
+      }
+    },
+    {
       "id": "0e0f94d50e65acf26f4b2adec3d3d1e5c993cfd727e83fa197626fab2d588b33",
       "classification": "tool-noise",
       "owner": "apps/extension/src/features/video/project/cursor-trajectory",
@@ -163,24 +163,6 @@
         "path": "apps/extension/src/features/video/project/recording-events/stream.ts",
         "start": 79,
         "end": 88
-      }
-    },
-    {
-      "id": "0ec75348b1a6bb2e43570d22c291bb282ca4b2322ea5d226e273a37fe92b280e",
-      "classification": "tool-noise",
-      "owner": "packages/ui toolbar indicator placement",
-      "reason": "Down-opening and right-opening menus share indicator corner offsets and indicator rotation 0deg. Their final chevron rotations are 0deg and -90deg. Merging the complete rules would erase menu-direction behavior.",
-      "removalCondition": "Remove this finding if indicator geometry uses one shared direction-independent declaration with a separate proven direction parameter.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "packages/ui/src/styles/toolbar-shell/button.css",
-        "start": 206,
-        "end": 212
-      },
-      "secondFile": {
-        "path": "packages/ui/src/styles/toolbar-shell/vertical.css",
-        "start": 233,
-        "end": 239
       }
     },
     {
@@ -238,24 +220,6 @@
       }
     },
     {
-      "id": "14e54a7975d93bfe5c7593a33e33e6308c057672890c930c7f18fe93a06281e0",
-      "classification": "tool-noise",
-      "owner": "ui/compact-inspector-controls switch accessibility",
-      "reason": "The base thumb rule positions and animates thumbs. The same thumb selector inside prefers-reduced-motion disables transition. Sharing selector tokens does not duplicate a motion policy.",
-      "removalCondition": "Remove this finding if switch animation disappears or the reduced-motion policy moves to an existing owner.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 813,
-        "end": 819
-      },
-      "secondFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 842,
-        "end": 848
-      }
-    },
-    {
       "id": "182e520eed83a4b1a934a1afb5610747f731b342dcb0be1a59b3184de3ae411a",
       "classification": "tool-noise",
       "owner": "scenario-editor page-shell workspace chrome",
@@ -274,21 +238,21 @@
       }
     },
     {
-      "id": "1949de06b640552741d60e8fc99aad0d6e01d49bc07704120bad0d94807f46a1",
+      "id": "18d1665f3d78fb5b89ea7e8734e87beadf2b6940e108d53a5e107e8bcd3d3222",
       "classification": "tool-noise",
-      "owner": "video composition preview sampling <-> video review export source planning",
-      "reason": "The match enumerates four rectangle corners before shared point projection. Preview returns null for an unavailable projection. Export throws when projection crosses the camera horizon. Both already share point projection and bound reduction. A common transform would change their failure contracts.",
-      "removalCondition": "Remove when this exact pair disappears or preview and export adopt one accepted projection failure contract.",
-      "reviewBy": "2027-05-15",
+      "owner": "apps/extension/src/features/video/project/validation",
+      "reason": "The shared prefix checks optional style and easing leaves. Complete presentation requires enabled, clickPreset, duration, offset, suppression interval, and showKeystrokes. Sparse override permits omissions and uses preset and optional point.",
+      "removalCondition": "Remove when this exact finding disappears or both validators acquire the same complete contract.",
+      "reviewBy": "2027-05-02",
       "firstFile": {
-        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-plan.ts",
-        "start": 911,
-        "end": 916
+        "path": "apps/extension/src/features/video/project/validation/interaction.ts",
+        "start": 269,
+        "end": 274
       },
       "secondFile": {
-        "path": "apps/extension/src/workflows/video-review/export-source-plan.ts",
-        "start": 91,
-        "end": 96
+        "path": "apps/extension/src/features/video/project/validation/interaction.ts",
+        "start": 286,
+        "end": 291
       }
     },
     {
@@ -382,6 +346,24 @@
       }
     },
     {
+      "id": "1f49c5add9b626820a53fa7ce1dab56352262dbc6307a382034cf9e213e47cce",
+      "classification": "tool-noise",
+      "owner": "offscreen-runtime-routing",
+      "reason": "The match repeats message case names in independent error-phase and acknowledgement policies. Start uses runtime/immediate acknowledgement, stop uses stop/deferred acknowledgement, and privacy erasure uses manual acknowledgement. The labels do not duplicate a handler.",
+      "removalCondition": "Remove when this exact finding disappears or an accepted common operation replaces the stated policy, mask, resource, or authority distinction. Reassess any change to those distinctions.",
+      "reviewBy": "2027-02-09",
+      "firstFile": {
+        "path": "apps/extension/src/offscreen/runtime/routing.ts",
+        "start": 122,
+        "end": 135
+      },
+      "secondFile": {
+        "path": "apps/extension/src/offscreen/runtime/routing.ts",
+        "start": 161,
+        "end": 174
+      }
+    },
+    {
       "id": "1fe2a00ee0be0a7fafd750ff25a7ebf1206077f308184cb575a382afc977d7dc",
       "classification": "tool-noise",
       "owner": "background/media/video/runtime/handlers/state/recording-state",
@@ -451,24 +433,6 @@
         "path": "packages/ui/src/styles/glass/input-controls.css",
         "start": 97,
         "end": 110
-      }
-    },
-    {
-      "id": "229b651abcc2e706563d9fb192a816333bae6c12bf047aed34a40e5b8ae188a2",
-      "classification": "tool-noise",
-      "owner": "packages/ui glass and content toolbar surfaces",
-      "reason": "Glass toolbar active buttons and content toolbar active states use the same 72% accent hover mix. Their selector families, disabled conditions, and base active-state text rules differ. The common token values do not identify one interaction owner.",
-      "removalCondition": "Remove this finding if these control families merge under one declared active-hover presentation.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "packages/ui/src/styles/glass/toolbar-form-layout.css",
-        "start": 98,
-        "end": 109
-      },
-      "secondFile": {
-        "path": "packages/ui/src/styles/toolbar-shell/button.css",
-        "start": 253,
-        "end": 264
       }
     },
     {
@@ -562,39 +526,21 @@
       }
     },
     {
-      "id": "28739702b8f6a8b1eb0cde339eb941b0428e4b22bd136f61cd483729014e6b6c",
+      "id": "2cf46cd0b49dc56e84c85a6fecde22bfefae45ccb5732f8175b8880ff9dc2688",
       "classification": "tool-noise",
-      "owner": "project and review camera adapters",
-      "reason": "The fragment publishes a success result and bounds a four-entry cache. Project and review adapters own different conflict records, keys, contexts, and observation inputs. A shared cache wrapper would not unify those contracts.",
-      "removalCondition": "Remove if this exact match disappears or an accepted common camera result and cache owner replaces both adapters.",
-      "reviewBy": "2027-06-10",
+      "owner": "features/video/project/motion and features/video/review/advanced",
+      "reason": "Project crop rejects zero width or height. Webcam placement requires width and height at least Number.EPSILON. Each validator builds a rectangle and checks normalized extents.",
+      "removalCondition": "Remove the exact pair when its endpoints change or disappear; reassess if both contracts acquire one accepted authority.",
+      "reviewBy": "2027-04-15",
       "firstFile": {
-        "path": "apps/extension/src/features/video/composition/motion/project-follow.ts",
-        "start": 712,
-        "end": 719
+        "path": "apps/extension/src/features/video/project/motion/spatial.ts",
+        "start": 428,
+        "end": 434
       },
       "secondFile": {
-        "path": "apps/extension/src/features/video/review/advanced/scene.ts",
-        "start": 413,
-        "end": 419
-      }
-    },
-    {
-      "id": "2fa914cd0dbb992c0a6f8d1b58aeb457ed8e55f19e7bff2c02cf0c4a355d7c09",
-      "classification": "tool-noise",
-      "owner": "offscreen-runtime-routing",
-      "reason": "The match repeats message case names in independent error-phase and acknowledgement policies. Start uses runtime/immediate acknowledgement, stop uses stop/deferred acknowledgement, and privacy erasure uses manual acknowledgement. The labels do not duplicate a handler.",
-      "removalCondition": "Remove when this exact finding disappears or an accepted common operation replaces the stated policy, mask, resource, or authority distinction. Reassess any change to those distinctions.",
-      "reviewBy": "2027-02-09",
-      "firstFile": {
-        "path": "apps/extension/src/offscreen/runtime/routing.ts",
-        "start": 123,
-        "end": 136
-      },
-      "secondFile": {
-        "path": "apps/extension/src/offscreen/runtime/routing.ts",
-        "start": 167,
-        "end": 180
+        "path": "apps/extension/src/features/video/review/advanced/webcam.ts",
+        "start": 63,
+        "end": 69
       }
     },
     {
@@ -613,6 +559,24 @@
         "path": "packages/ui/src/styles/design-tokens.css",
         "start": 212,
         "end": 219
+      }
+    },
+    {
+      "id": "31cad21844fa2a47bfb3c52841b25cb485e66a88f3b3a70397c7bf5cacf9b953",
+      "classification": "tool-noise",
+      "owner": "packages/ui content toolbar split-control styling",
+      "reason": "One matching hover/open/focus predicate paints the parent split-control surface. The second paints child command buttons transparent!important. These are complementary parent/child subjects, not repeated declarations on one subject.",
+      "removalCondition": "Remove this finding when the split-control DOM no longer needs separate container and child paint.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "packages/ui/src/styles/toolbar-shell/button.css",
+        "start": 535,
+        "end": 542
+      },
+      "secondFile": {
+        "path": "packages/ui/src/styles/toolbar-shell/button.css",
+        "start": 543,
+        "end": 550
       }
     },
     {
@@ -739,24 +703,6 @@
         "path": "apps/extension/src/composition/persistence/surface-style-presets/parser.ts",
         "start": 27,
         "end": 35
-      }
-    },
-    {
-      "id": "3bba5f4d95fd208dcbc912497777bf0d633ea4abb0487c797009b99197964333",
-      "classification": "tool-noise",
-      "owner": "workflows/video-review freeze frame timing <-> source metadata inspection",
-      "reason": "These decoder adapters use the same BlobSource setup and abort disposal. Freeze checks frame decodability and reads an original frame interval. Source inspection reads metadata and provenance and owns distinct load errors.",
-      "removalCondition": "Remove when this exact pair disappears or an accepted common decoder operation owns both lifetimes.",
-      "reviewBy": "2027-05-15",
-      "firstFile": {
-        "path": "apps/extension/src/workflows/video-review/freeze-frame.ts",
-        "start": 12,
-        "end": 19
-      },
-      "secondFile": {
-        "path": "apps/extension/src/workflows/video-review/source.ts",
-        "start": 122,
-        "end": 129
       }
     },
     {
@@ -958,24 +904,6 @@
       }
     },
     {
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/library/main-content/grid-cards.tsx",
-      "reason": "Existing card calls belong to absolute virtual rows and grouped members with distinct layout identities.",
-      "removalCondition": "Remove when rendering branches converge or exact pair disappears.",
-      "reviewBy": "2027-09-01",
-      "id": "4fb771d7d3501ebba7d9667994203b014113224bffc744414a9c69f63456163d",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/library/main-content/grid-cards.tsx",
-        "start": 586,
-        "end": 591
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/library/main-content/grid-cards.tsx",
-        "start": 662,
-        "end": 667
-      }
-    },
-    {
       "id": "50112f3693d52df4f247678b274cbec58e3921855ea8d2d1c99ac5a87196fe7e",
       "classification": "tool-noise",
       "owner": "apps/extension/src/contracts/ai/audio.ts",
@@ -991,6 +919,24 @@
         "path": "apps/extension/src/contracts/ai/audio.ts",
         "start": 331,
         "end": 338
+      }
+    },
+    {
+      "id": "51338bda68a1de98fa546eca929b5b9164de68154a9c6c2c3889fe8e5bb72228",
+      "classification": "tool-noise",
+      "owner": "project and review camera adapters",
+      "reason": "The fragment publishes a success result and bounds a four-entry cache. Project and review adapters own different conflict records, keys, contexts, and observation inputs. A shared cache wrapper would not unify those contracts.",
+      "removalCondition": "Remove if this exact match disappears or an accepted common camera result and cache owner replaces both adapters.",
+      "reviewBy": "2027-06-10",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/motion/project-follow.ts",
+        "start": 702,
+        "end": 709
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/review/advanced/scene.ts",
+        "start": 420,
+        "end": 426
       }
     },
     {
@@ -1066,6 +1012,42 @@
       }
     },
     {
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/library/main-content/grid-cards.tsx",
+      "reason": "Existing card calls belong to absolute virtual rows and grouped members with distinct layout identities.",
+      "removalCondition": "Remove when rendering branches converge or exact pair disappears.",
+      "reviewBy": "2027-09-01",
+      "id": "58fa32929ad2aca7907e09da09c45dd257a1bcba2d651b5dffb992cf053d7e83",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/library/main-content/grid-cards.tsx",
+        "start": 614,
+        "end": 619
+      },
+      "secondFile": {
+        "path": "apps/extension/src/gallery/library/main-content/grid-cards.tsx",
+        "start": 690,
+        "end": 695
+      }
+    },
+    {
+      "id": "598caa24ec6e4c09628ee684f2eb46332f587d94facc12741e932a2b2cf031bb",
+      "classification": "tool-noise",
+      "owner": "packages/ui glass popover and content toolbar active controls",
+      "reason": "Both active families consume 55% accent border tokens, but glass popover controls and content toolbar controls have different class/state contracts. The matching span also includes boundaries to subsequent hover selectors.",
+      "removalCondition": "Remove this finding if one canonical active-control contract replaces both selector families.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "packages/ui/src/styles/glass/popover-controls.css",
+        "start": 62,
+        "end": 73
+      },
+      "secondFile": {
+        "path": "packages/ui/src/styles/toolbar-shell/button.css",
+        "start": 243,
+        "end": 254
+      }
+    },
+    {
       "id": "5ae95bc84c12217b43f48441101a00745870b46194442fbf2e88f6e7c175b946",
       "classification": "tool-noise",
       "owner": "apps/extension/src/settings/sections/styles/annotations",
@@ -1135,24 +1117,6 @@
         "path": "apps/extension/src/settings/sections/styles/annotations/numbering/panel.tsx",
         "start": 139,
         "end": 163
-      }
-    },
-    {
-      "id": "617db21d37a5b0390187490e3b027e69a62ca30bf76fbcb2bbbfdccd762b9941",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
-      "reason": "A selectable preset card and a status alert share surface and text tokens. The card participates in grid selection and hover. The alert is a static message with its own padding and flex layout.",
-      "removalCondition": "Remove when a common card and alert surface rule owns these declarations or the exact pair disappears.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
-        "start": 285,
-        "end": 290
-      },
-      "secondFile": {
-        "path": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
-        "start": 890,
-        "end": 895
       }
     },
     {
@@ -1318,25 +1282,7 @@
       }
     },
     {
-      "id": "6a0c081451c7036ee00142a5e2f63a2e2c03076ff9c55994575aee3e1d8a58a2",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/composition/background-resources and composition/video-review",
-      "reason": "Exact configuration calls connect shared header/list views to different listing owners. Query state, status and cards already have common presentation operations; available views, retry, media admission and thumbnail lifetime remain owner-local. Another container would only forward a props bag.",
-      "removalCondition": "Remove when this exact pair disappears; reassess if executable acquisition, filtering, lifecycle or rendering is duplicated, or one owner legitimately owns both compositions.",
-      "reviewBy": "2027-09-01",
-      "firstFile": {
-        "path": "apps/extension/src/composition/background-resources/library.tsx",
-        "start": 128,
-        "end": 140
-      },
-      "secondFile": {
-        "path": "apps/extension/src/composition/video-review/presentation-library.tsx",
-        "start": 76,
-        "end": 88
-      }
-    },
-    {
-      "id": "700a94a9427a435f55af43d970ec5f00f8378a5968ed0932720fb9a90784a8fb",
+      "id": "6bee45225d058cb05913930c4bbb2b5d26a950ce04e405f1b397677bbfbabbb7",
       "classification": "tool-noise",
       "owner": "features/video/composition/motion",
       "reason": "The shared prefix validates finite coordinates/camera scale. Forward mapping applies projection; inverse mapping must invert it and fail for singular matrices. Scalar translations also run in opposite directions.",
@@ -1344,13 +1290,13 @@
       "reviewBy": "2027-04-15",
       "firstFile": {
         "path": "apps/extension/src/features/video/composition/motion/index.ts",
-        "start": 393,
-        "end": 405
+        "start": 468,
+        "end": 480
       },
       "secondFile": {
         "path": "apps/extension/src/features/video/composition/motion/index.ts",
-        "start": 428,
-        "end": 440
+        "start": 503,
+        "end": 515
       }
     },
     {
@@ -1570,6 +1516,24 @@
       }
     },
     {
+      "id": "7e4422fdc8a9eabd5c27b482965ab111c5eec1aff5575a174c0479d6eedbce51",
+      "classification": "tool-noise",
+      "owner": "composition/video-review",
+      "reason": "CSS selector-list repetition only with zero duplicated declarations: the first rule styles shared typography and box resets across both read-only .review-note-text and editable textarea.review-note-editor variants, while the second rule applies textarea-only sizing, scrolling, resize, and field-sizing declarations exclusively to textarea.review-note-editor.",
+      "removalCondition": "Remove when textarea.review-note-editor no longer needs separate specificity-matched typography and sizing rules or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/inspector.css",
+        "start": 244,
+        "end": 249
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/inspector.css",
+        "start": 267,
+        "end": 272
+      }
+    },
+    {
       "id": "8015e1eb1adf9f119998419579406005c8eb4b76bb6cc88db48f0a0d6378a036",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/foundation.css",
@@ -1786,6 +1750,24 @@
       }
     },
     {
+      "id": "92f052cdeb96aba597a234ce0d4ebbc9a381a9a4b18a0cedb4f6ce074a189c8b",
+      "classification": "tool-noise",
+      "owner": "composition/library-preview",
+      "reason": "Browser vendor pseudo-element separation for range slider thumbs (::-webkit-slider-thumb vs ::-moz-range-thumb). Combining unknown vendor pseudo-elements in one CSS selector list invalidates the entire rule across engines; WebKit also requires margin-top vertical centering and margin-top transition not used by Gecko.",
+      "removalCondition": "Remove when browsers support a single standard range-thumb pseudo-element without vendor prefixes or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/library-preview/video-timeline.css",
+        "start": 66,
+        "end": 72
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/library-preview/video-timeline.css",
+        "start": 80,
+        "end": 86
+      }
+    },
+    {
       "id": "93515c92082f31b716997e5b5449f5387d5967be2c1118e56070c4dae3c00903",
       "classification": "tool-noise",
       "owner": "tooling/design-reference example entry pages",
@@ -1858,6 +1840,24 @@
       }
     },
     {
+      "id": "967df3732d3a0826a785c06cbd77c4108d29c023dc9a71e0d5919d51301f7b8f",
+      "classification": "tool-noise",
+      "owner": "ui/compact-inspector-controls switch accessibility",
+      "reason": "The base thumb rule positions and animates thumbs. The same thumb selector inside prefers-reduced-motion disables transition. Sharing selector tokens does not duplicate a motion policy.",
+      "removalCondition": "Remove this finding if switch animation disappears or the reduced-motion policy moves to an existing owner.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 825,
+        "end": 831
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 854,
+        "end": 860
+      }
+    },
+    {
       "id": "981a4c545d670a7e4d7ea6b60f7d5a1bb0970f1c8cbe02af9020b3f2d066f5b8",
       "classification": "tool-noise",
       "owner": "apps/extension/src/offscreen/recording/encoding/live-video-encoder-pump.ts",
@@ -1873,6 +1873,24 @@
         "path": "apps/extension/src/offscreen/recording/stream/frame-pump.ts",
         "start": 8,
         "end": 21
+      }
+    },
+    {
+      "id": "988b307fa38f5f1ad814cc14fd6fe4352a5e30ba5606def4ed9522576109dd82",
+      "classification": "tool-noise",
+      "owner": "packages/ui toolbar indicator placement",
+      "reason": "Down-opening and right-opening menus share indicator corner offsets and indicator rotation 0deg. Their final chevron rotations are 0deg and -90deg. Merging the complete rules would erase menu-direction behavior.",
+      "removalCondition": "Remove this finding if indicator geometry uses one shared direction-independent declaration with a separate proven direction parameter.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "packages/ui/src/styles/toolbar-shell/button.css",
+        "start": 212,
+        "end": 218
+      },
+      "secondFile": {
+        "path": "packages/ui/src/styles/toolbar-shell/vertical.css",
+        "start": 233,
+        "end": 239
       }
     },
     {
@@ -2053,6 +2071,24 @@
         "path": "apps/extension/src/features/simplify/engine/media-components.mjs",
         "start": 333,
         "end": 340
+      }
+    },
+    {
+      "id": "a3b2e1885ea7cdf833d6a4e0f9e412c44c02cd3118c0c25045291cf8b890f738",
+      "classification": "tool-noise",
+      "owner": "ui/compact-inspector-controls switch presentation",
+      "reason": "Checked-state selector repetition colors the switch track pseudo-element in one rule and translates its thumb descendant 16px in the other. These rules target different boxes and properties.",
+      "removalCondition": "Remove this finding if switch markup replaces the pseudo-element/descendant split.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 815,
+        "end": 822
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 842,
+        "end": 850
       }
     },
     {
@@ -2290,6 +2326,24 @@
       }
     },
     {
+      "id": "afbb2ceda67389fc32ff6ca46804b25a98216baea971efce6dcbcb2d7239239c",
+      "classification": "tool-noise",
+      "owner": "composition/video-review",
+      "reason": "CSS selector repetition across different cascade layers, subject filters, and declarations: lines 67-82 live inside @layer utilities with :not(selected/dragging) setting color !important to match utility-layer !text-* precedence, whereas lines 155-177 are unlayered setting background-color and opacity on all muted items plus nested &:not(...) border-color !important and background-image: none.",
+      "removalCondition": "Remove when muted track item ink no longer requires a separate @layer utilities override or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/track-row.css",
+        "start": 155,
+        "end": 166
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/track-row.css",
+        "start": 67,
+        "end": 78
+      }
+    },
+    {
       "id": "b07219f2e5af149f429fb7410de2f9d0a3a0aad276c90a83a758646d13147236",
       "classification": "tool-noise",
       "owner": "tooling/design-reference example entry pages",
@@ -2398,6 +2452,24 @@
       }
     },
     {
+      "id": "b633aa7caedb5641bad63a4048e845b745a3b8eed0edf550638a7a5d88ca2e6d",
+      "classification": "tool-noise",
+      "owner": "packages/ui glass and content toolbar surfaces",
+      "reason": "Glass toolbar active buttons and content toolbar active states use the same 72% accent hover mix. Their selector families, disabled conditions, and base active-state text rules differ. The common token values do not identify one interaction owner.",
+      "removalCondition": "Remove this finding if these control families merge under one declared active-hover presentation.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "packages/ui/src/styles/glass/toolbar-form-layout.css",
+        "start": 98,
+        "end": 109
+      },
+      "secondFile": {
+        "path": "packages/ui/src/styles/toolbar-shell/button.css",
+        "start": 259,
+        "end": 270
+      }
+    },
+    {
       "id": "b6f9585a04cc3a3726fa07b4420851ef8220a176b0a142535e9e5fc15350141a",
       "classification": "tool-noise",
       "owner": "popup export preference adapters",
@@ -2413,24 +2485,6 @@
         "path": "apps/extension/src/popup/shell/export/ready/index.tsx",
         "start": 286,
         "end": 295
-      }
-    },
-    {
-      "id": "b83bd0198589bad1c6831ef7e6f5470ae81f654c7520ef9a4e04562291038059",
-      "classification": "tool-noise",
-      "owner": "packages/ui content toolbar split-control styling",
-      "reason": "One matching hover/open/focus predicate paints the parent split-control surface. The second paints child command buttons transparent!important. These are complementary parent/child subjects, not repeated declarations on one subject.",
-      "removalCondition": "Remove this finding when the split-control DOM no longer needs separate container and child paint.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "packages/ui/src/styles/toolbar-shell/button.css",
-        "start": 529,
-        "end": 536
-      },
-      "secondFile": {
-        "path": "packages/ui/src/styles/toolbar-shell/button.css",
-        "start": 537,
-        "end": 544
       }
     },
     {
@@ -2503,6 +2557,24 @@
         "path": "apps/extension/src/features/simplify/engine/structure.mjs",
         "start": 158,
         "end": 165
+      }
+    },
+    {
+      "id": "c07a4b66eee08f275fda2c03203645a6963422cc84e2b594f96f0d4d9ecff5f4",
+      "classification": "tool-noise",
+      "owner": "composition/video-review",
+      "reason": "Independent toolbar controls sharing three neutral !important hover tokens with rule-boundary bleed: [data-toolbar-utilities] button.review-command[aria-pressed=true]:enabled:hover styles pressed destination toggles (Notes/Export), while button.review-play-toggle:enabled:hover styles base hover of the circular Variant A Play/Pause transport button. Merging them would couple unrelated toolbar controls.",
+      "removalCondition": "Remove if Play/Pause transport hover and pressed destination toggle hover adopt one shared semantic control token or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
+        "start": 225,
+        "end": 230
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
+        "start": 365,
+        "end": 370
       }
     },
     {
@@ -2632,6 +2704,24 @@
       }
     },
     {
+      "id": "c6eb38da34200d743ede1601472cd6ae19290a10d09a41c40d40779cd65b12d0",
+      "classification": "tool-noise",
+      "owner": "gallery/library/main-content <-> gallery/library/preview",
+      "reason": "Declarative three-span project label/date markup across two distinct gallery UI surfaces: main-content/review-menu.tsx renders inside a portal ProductDropdownMenu MenuItem (min-w-0 flex-1 with title on the inner span), whereas preview/image-editor-actions.tsx renders inside an inline ReviewActionPair ProductActionButton (min-w-0 with title on the button). Formatting already delegates to shared reviewPlacementLabel and formatDate.",
+      "removalCondition": "Remove when both surfaces share an accepted project-row presentation component without cross-owner prop coupling or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/library/main-content/review-menu.tsx",
+        "start": 333,
+        "end": 338
+      },
+      "secondFile": {
+        "path": "apps/extension/src/gallery/library/preview/image-editor-actions.tsx",
+        "start": 112,
+        "end": 117
+      }
+    },
+    {
       "id": "c86e6f96b6d613cdb51310327a277ad2bbc6886f4d88a63f424d118771e0c26f",
       "classification": "tool-noise",
       "owner": "simplify-engine-components",
@@ -2722,6 +2812,24 @@
       }
     },
     {
+      "id": "cda8038a1718b704c2be3c33dd7bf43ecfaca3385e20e800fadf36c9cb939919",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
+      "reason": "A selectable preset card and a status alert share surface and text tokens. The card participates in grid selection and hover. The alert is a static message with its own padding and flex layout.",
+      "removalCondition": "Remove when a common card and alert surface rule owns these declarations or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
+        "start": 285,
+        "end": 290
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
+        "start": 905,
+        "end": 910
+      }
+    },
+    {
       "id": "d00ff96d3328a5a217cb05b39166042a53bca0472f3c45256af30ab56f1a7a79",
       "classification": "tool-noise",
       "owner": "composition/persistence/infrastructure/indexed-db/fixtures",
@@ -2791,24 +2899,6 @@
         "path": "packages/ui/src/styles/ai-modal-content/preview-spoilers.css",
         "start": 77,
         "end": 83
-      }
-    },
-    {
-      "id": "d56557725388ed977e4bb43469700c17d221bf37453120cc477ccd41ed12fa22",
-      "classification": "tool-noise",
-      "owner": "packages/ui glass popover and content toolbar active controls",
-      "reason": "Both active families consume 55% accent border tokens, but glass popover controls and content toolbar controls have different class/state contracts. The matching span also includes boundaries to subsequent hover selectors.",
-      "removalCondition": "Remove this finding if one canonical active-control contract replaces both selector families.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "packages/ui/src/styles/glass/popover-controls.css",
-        "start": 62,
-        "end": 73
-      },
-      "secondFile": {
-        "path": "packages/ui/src/styles/toolbar-shell/button.css",
-        "start": 237,
-        "end": 248
       }
     },
     {
@@ -2902,24 +2992,6 @@
       }
     },
     {
-      "id": "da685115db52a71975e79838b2f15ae39b565be2047df8a6ab908ef9b2d236d6",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/features/video/project/validation",
-      "reason": "The shared prefix checks optional style and easing leaves. Complete presentation requires enabled, clickPreset, duration, offset, suppression interval, and showKeystrokes. Sparse override permits omissions and uses preset and optional point.",
-      "removalCondition": "Remove when this exact finding disappears or both validators acquire the same complete contract.",
-      "reviewBy": "2027-05-02",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/project/validation/interaction.ts",
-        "start": 264,
-        "end": 269
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/project/validation/interaction.ts",
-        "start": 281,
-        "end": 286
-      }
-    },
-    {
       "id": "dc4c4676fdbed71d9c743d74111462ca7cc5cca84418632990a869075f180a41",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/overlays/ai-modal-overrides/actions.css",
@@ -2935,6 +3007,24 @@
         "path": "packages/ui/src/styles/overlays/ai-modal-overrides/actions.css",
         "start": 36,
         "end": 41
+      }
+    },
+    {
+      "id": "dd6956783be9fabe441c690fc20c7c57c837d14fc5d26df97ffc29aa6ffd2317",
+      "classification": "tool-noise",
+      "owner": "composition/video-review",
+      "reason": "CSS selector-prefix repetition across different cascade layers, subjects, and declarations: lines 85-97 live inside @layer utilities under .sniptale-compact-workspace setting grid-template-columns !important on .sniptale-boolean-parameter, whereas lines 112-138 are unlayered targeting child > .sniptale-parameter-name > span:first-child to allow label wrapping.",
+      "removalCondition": "Remove when compact boolean row grid overrides and label wrapping share one layer/subject contract or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/field-surfaces.css",
+        "start": 66,
+        "end": 74
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/field-surfaces.css",
+        "start": 93,
+        "end": 101
       }
     },
     {
@@ -2956,6 +3046,42 @@
       }
     },
     {
+      "id": "e11f5f19824556191c3bb7873a863454e43e791a4b20323448f4b6829ac894fd",
+      "classification": "tool-noise",
+      "owner": "composition/video-review <-> ui/compact-inspector-controls",
+      "reason": "Boundary-straddling false positive across independent stylesheets: the match spans only a preceding rule closing brace, an identical explanatory comment, and the opening @layer utilities { header, while the preceding rules and the rules inside each @layer utilities block target unrelated controls.",
+      "removalCondition": "Remove when either stylesheet changes its @layer utilities comment/header or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/inspector.css",
+        "start": 393,
+        "end": 398
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 259,
+        "end": 264
+      }
+    },
+    {
+      "id": "e19b6de7562cd4de7537f6605c2d242cdcf765b00361e07ee25d439e8234d4cc",
+      "classification": "tool-noise",
+      "owner": "composition/library-preview",
+      "reason": "Browser vendor pseudo-element separation for volume range slider thumbs (::-webkit-slider-thumb vs ::-moz-range-thumb). Combining unknown vendor pseudo-elements in one CSS selector list invalidates the entire rule across engines; WebKit also requires margin-top vertical centering not used by Gecko.",
+      "removalCondition": "Remove when browsers support a single standard range-thumb pseudo-element without vendor prefixes or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/library-preview/video-player.css",
+        "start": 144,
+        "end": 150
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/library-preview/video-player.css",
+        "start": 154,
+        "end": 160
+      }
+    },
+    {
       "id": "e4bd799e03db314c2a5f368ebea84cade965f27d8eea291c98d2305c56d2a598",
       "classification": "tool-noise",
       "owner": "tooling/design-reference example entry pages",
@@ -2971,6 +3097,24 @@
         "path": "tooling/design-reference/examples/properties/index.html",
         "start": 2,
         "end": 13
+      }
+    },
+    {
+      "id": "e6d43d5a38812d8b22d46358ac4da4d64927973f9212e1bf1bf0b310124d918d",
+      "classification": "tool-noise",
+      "owner": "workflows/video-review",
+      "reason": "TypeScript overload signature syntax for paintReviewCameraSplitScreen: the union overload (void | Promise<void>) must be declared separately before the non-callable implementation signature so callers passing a union callback type-check alongside the sync and async overloads. No executable code is duplicated.",
+      "removalCondition": "Remove when paintReviewCameraSplitScreen no longer needs sync/async/union TypeScript overloads or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/workflows/video-review/camera-split-screen.ts",
+        "start": 85,
+        "end": 93
+      },
+      "secondFile": {
+        "path": "apps/extension/src/workflows/video-review/camera-split-screen.ts",
+        "start": 93,
+        "end": 101
       }
     },
     {
@@ -3046,6 +3190,24 @@
       }
     },
     {
+      "id": "ee957d375aa4263a81c9918ec54e1bf9273567540b2adac93e02ad524ef50414",
+      "classification": "tool-noise",
+      "owner": "composition/video-review",
+      "reason": "Independent speech operation state machines: use-recognition.ts owns ASR proposals, applying state, registerSpeechFlush, void command execution, and recognition error codes, whereas use-text-voice.ts owns TTS preview arrays, unmount blob cleanup, count/propagate Promise commands, and voice error codes. The match covers only the state-reset tail and 250ms setInterval elapsed-second ticker.",
+      "removalCondition": "Remove when both speech operations share one accepted command-lifecycle owner or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/use-recognition.ts",
+        "start": 117,
+        "end": 127
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/use-text-voice.ts",
+        "start": 138,
+        "end": 148
+      }
+    },
+    {
       "id": "f22196b4e380bd5f0d185da4469a5e68bb77bacdc560a349b773e3e5ed414dbd",
       "classification": "tool-noise",
       "owner": "content/public/preparation-surface scrollbar effects",
@@ -3118,21 +3280,21 @@
       }
     },
     {
-      "id": "f5e71a948d38cd6675a38765105297820f4ad6214ae2441b7beb485bf11f74f2",
+      "id": "f6cc3e32ba6245ba4b81ff36552ae722b7a842f04dd67e9cc56e0acb08aab819",
       "classification": "tool-noise",
-      "owner": "features/video/project/motion and features/video/review/advanced",
-      "reason": "Project crop rejects zero width or height. Webcam placement requires width and height at least Number.EPSILON. Each validator builds a rectangle and checks normalized extents.",
-      "removalCondition": "Remove the exact pair when its endpoints change or disappear; reassess if both contracts acquire one accepted authority.",
-      "reviewBy": "2027-04-15",
+      "owner": "composition/video-review",
+      "reason": "CSS wrapper-exclusion selector repetition only (:first-child:not(:has(...)) across seven lane data-ui attributes) between mutually exclusive track states: muted tracks ([data-review-track-muted=true], excluding sourceLane in the sibling :is() and painting --review-muted-surface) versus selected unmuted tracks ([data-review-track-selected=true]:not([data-review-track-muted=true]), including sourceLane and painting --review-selected-track-surface plus start border-radius reset).",
+      "removalCondition": "Remove when muted and selected track lane-wrapper painting share a structural attribute instead of :has(...) lane lists or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
       "firstFile": {
-        "path": "apps/extension/src/features/video/project/motion/spatial.ts",
-        "start": 377,
-        "end": 383
+        "path": "apps/extension/src/composition/video-review/track-row.css",
+        "start": 131,
+        "end": 143
       },
       "secondFile": {
-        "path": "apps/extension/src/features/video/review/advanced/webcam.ts",
-        "start": 63,
-        "end": 69
+        "path": "apps/extension/src/composition/video-review/track-row.css",
+        "start": 359,
+        "end": 371
       }
     },
     {
@@ -3151,6 +3313,24 @@
         "path": "apps/extension/src/ui/surface-style-selector/layer-lifecycle.ts",
         "start": 73,
         "end": 84
+      }
+    },
+    {
+      "id": "fc028095aea659d5f59b9ec751d5237856808e9faaba8e7f78ee6dec3d5cb0d3",
+      "classification": "tool-noise",
+      "owner": "composition/video-review",
+      "reason": "Independent toolbar controls sharing three neutral !important active-surface tokens with rule-boundary bleed: [data-toolbar-viewport] button.review-command[aria-pressed=true] styles pressed viewport toggles (Magnet/Live seek), while button.review-play-toggle[data-playing=true] styles active playback of the circular Variant A Play/Pause transport button. Merging them would couple unrelated toolbar controls.",
+      "removalCondition": "Remove if Play/Pause transport active state and pressed viewport toggles adopt one shared semantic control token or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
+        "start": 196,
+        "end": 201
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
+        "start": 370,
+        "end": 375
       }
     },
     {

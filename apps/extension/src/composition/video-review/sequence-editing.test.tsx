@@ -114,6 +114,7 @@ function fixture(options: {
       timelineDuration: duration,
       activeSelection: { kind: 'none' },
       advancedState: { advanced, readCurrent: () => advanced, flush },
+      zoom: advanced.zoom,
       edits: [],
       exporter: { phase: 'idle' },
       busy: false,

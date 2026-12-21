@@ -27,6 +27,13 @@ const mocks = vi.hoisted(() => ({
   runMutation: vi.fn(),
   db: vi.fn(),
   createWriter: vi.fn(),
+  deletePreviewCacheProject: vi.fn(async () => ({ removedCount: 0 })),
+}));
+vi.mock('../../../../composition/persistence/video-preview-cache', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../../composition/persistence/video-preview-cache')
+  >()),
+  deleteVideoPreviewCacheProjectRecords: mocks.deletePreviewCacheProject,
 }));
 vi.mock('../../../../composition/persistence/infrastructure/indexed-db/core', async (original) => ({
   ...(await original<
@@ -580,6 +587,7 @@ it('restores the same default identity above its native purge fence', async () =
     basis: [initial?.operationId],
   });
   await deleteVideoWorkspaceProject(id, 20);
+  expect(mocks.deletePreviewCacheProject).toHaveBeenCalledWith(id);
   expect(data.table('video_workspaces').has(id)).toBe(false);
   expect(reviewCaptures()).toHaveLength(2);
   const tombstone = reviewCaptures()[1];
@@ -710,7 +718,10 @@ it.each([false, true])(
       const otherId = 'project-asset:quick-project:other';
       data.table('video_workspaces').set(otherId, { ...data.current(), aggregateId: otherId });
       await deleteVideoWorkspaceProject(data.projectId, 20);
+      expect(mocks.deletePreviewCacheProject).toHaveBeenCalledWith(data.projectId);
       expect(data.table('video_workspaces').has(data.projectId)).toBe(false);
+    } else {
+      expect(mocks.deletePreviewCacheProject).not.toHaveBeenCalled();
     }
     await mediaLibraryRootPublisher.publish(data.input);
     expect(data.current()).toMatchObject({ sourceAssetId: 'old-review-bytes', revision: 21 });

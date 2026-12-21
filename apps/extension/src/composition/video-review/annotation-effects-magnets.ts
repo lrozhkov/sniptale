@@ -2,14 +2,16 @@ import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-te
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
 import {
+  resolveReviewMagnetAxisLock,
   reviewAnnotationBodyGeometry,
   reviewAnnotationPlanePoint,
   type ReviewAnnotationGeometry,
+  type ReviewMagnetAxisLock,
 } from './annotation-effects-geometry';
 
 type Point = { x: number; y: number };
 type Axis = 'x' | 'y';
-type Lock = { target: number; anchor: number };
+type Lock = ReviewMagnetAxisLock;
 export type AnnotationMagnetLocks = Partial<Record<Axis, Lock>>;
 export type AnnotationMagnetGuide = { start: Point; end: Point };
 type Targets = Record<Axis, number[]>;
@@ -100,25 +102,12 @@ export function snapReviewAnnotation(
           )
         : Infinity;
     };
-    let best: Lock | undefined;
-    const previous = args.locks[axis];
-    if (
-      previous &&
-      box[axis][previous.anchor] !== undefined &&
-      distance(box[axis][previous.anchor]!, previous.target) <= 10
-    )
-      best = previous;
-    if (!best) {
-      let nearest = 6;
-      for (const target of targets[axis])
-        for (const [anchor, value] of box[axis].entries()) {
-          const delta = distance(value, target);
-          if (delta < nearest) {
-            nearest = delta;
-            best = { target, anchor };
-          }
-        }
-    }
+    const best = resolveReviewMagnetAxisLock({
+      anchors: box[axis],
+      targets: targets[axis],
+      previous: args.locks[axis],
+      distance,
+    });
     if (!best) continue;
     const value = box[axis][best.anchor];
     if (value === undefined) continue;

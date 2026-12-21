@@ -142,6 +142,7 @@ function copyDevExtensionFonts(): Plugin {
 
 function createRollupOptions(mode: string) {
   return {
+    cwd: BUILD_LAYOUT.repositoryRoot,
     input:
       mode === 'standalone'
         ? {
@@ -203,7 +204,10 @@ function buildHarnessPages(mode: string): Plugin {
             },
           },
         ],
-        worker: { format: 'iife' },
+        worker: {
+          format: 'iife',
+          rollupOptions: { cwd: BUILD_LAYOUT.repositoryRoot },
+        },
         build: {
           outDir: dir,
           emptyOutDir: false,
@@ -213,7 +217,11 @@ function buildHarnessPages(mode: string): Plugin {
           target: CHROME_BUILD_TARGET,
           chunkSizeWarningLimit: layoutPolicy.chunkSizeWarningLimitKb,
           sourcemap: shouldEmitBuildSourcemaps(mode),
-          rollupOptions: { input, output: { charset: 'utf8' } },
+          rollupOptions: {
+            cwd: BUILD_LAYOUT.repositoryRoot,
+            input,
+            output: { charset: 'utf8' },
+          },
         },
       });
     },
@@ -297,6 +305,7 @@ export default defineConfig(({ mode }) => ({
   },
   worker: {
     format: 'iife',
+    rollupOptions: { cwd: BUILD_LAYOUT.repositoryRoot },
   },
   resolve: {
     alias: BUILD_ALIASES,

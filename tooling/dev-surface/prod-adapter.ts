@@ -1,13 +1,6 @@
-import {
-  createChromeMock,
-  ensureMediaDevices,
-} from '../test/harness/browser-mocks/browser-mocks.chrome';
-import { ChromeEvent, setStoredItems } from '../test/harness/browser-mocks/browser-mocks.shared';
-import { attachHarnessStorageArea } from '../test/harness/browser-mocks/browser-mocks.storage';
-import {
-  DEFAULT_ACTIVE_TAB,
-  createHarnessApiBehavior,
-} from '../test/harness/browser-mocks/browser-mocks.types';
+import { ensureMediaDevices } from '../test/harness/browser-mocks/browser-mocks.chrome';
+import { createHarnessApiBehavior } from '../test/harness/browser-mocks/browser-mocks.types';
+import { installProdChromeShim } from './prod-chrome-shim';
 
 type ProdProfile = 'gallery-editor' | 'library';
 
@@ -122,71 +115,6 @@ function getKnownRuntimeResponse(message: unknown): unknown {
   return undefined;
 }
 
-function installChromeShim(
-  manifest: Record<string, unknown> | null,
-  storageSeed: Record<string, string>
-): void {
-  const existingChrome = (window as typeof window & { chrome?: typeof chrome }).chrome;
-  if (existingChrome?.runtime?.id && typeof existingChrome.runtime.getManifest === 'function') {
-    return;
-  }
-
-  const runtimeOnMessage = new ChromeEvent<[unknown, unknown?, ((response?: unknown) => void)?]>();
-  const tabsOnActivated = new ChromeEvent<[unknown]>();
-  const tabsOnUpdated = new ChromeEvent<[number, unknown, unknown]>();
-  const permissionsOnAdded = new ChromeEvent<[unknown]>();
-  const permissionsOnRemoved = new ChromeEvent<[unknown]>();
-  const apiBehavior = createHarnessApiBehavior({ runtimeFallback: 'typed-success' });
-  let nextTabId = 2;
-
-  const chromeMock = createChromeMock({
-    runtimeOnMessage,
-    tabsOnActivated,
-    tabsOnUpdated,
-    permissionsOnAdded,
-    permissionsOnRemoved,
-    controller: {
-      getActiveTab: () => ({ ...DEFAULT_ACTIVE_TAB }),
-      handleRuntimeSendMessage: async (message: unknown) => {
-        const known = getKnownRuntimeResponse(message);
-        return known !== undefined ? known : { success: true };
-      },
-      handleTabCreate: async (createProperties: chrome.tabs.CreateProperties) =>
-        ({
-          id: nextTabId++,
-          url: createProperties.url ?? '',
-        }) as chrome.tabs.Tab,
-    },
-    getBehavior: () => apiBehavior,
-  });
-
-  if (manifest) {
-    Object.defineProperty(chromeMock.runtime, 'getManifest', {
-      configurable: true,
-      value: () => structuredClone(manifest),
-    });
-  }
-
-  attachHarnessStorageArea(chromeMock.storage.local, 'local', chromeMock.storage.onChanged);
-  attachHarnessStorageArea(chromeMock.storage.sync, 'sync', chromeMock.storage.onChanged);
-  setStoredItems(storageSeed);
-
-  if (!existingChrome) {
-    Object.defineProperty(window, 'chrome', {
-      configurable: true,
-      value: chromeMock,
-    });
-    return;
-  }
-
-  for (const [key, value] of Object.entries(chromeMock)) {
-    Object.defineProperty(existingChrome, key, {
-      configurable: true,
-      value,
-    });
-  }
-}
-
 /** Establish minimal Chrome shims and locale/theme preferences without touching IndexedDB or native FS APIs. */
 export function installProdBrowserAdapters(config: ProdSurfaceConfig): void {
   const storageSeed: Record<string, string> = {
@@ -208,7 +136,11 @@ export function installProdBrowserAdapters(config: ProdSurfaceConfig): void {
   document.documentElement.style.colorScheme = resolvedTheme;
 
   ensureMediaDevices(() => createHarnessApiBehavior({ runtimeFallback: 'typed-success' }));
-  installChromeShim(config.manifest, storageSeed);
+  installProdChromeShim({
+    manifest: config.manifest,
+    resolveRuntimeResponse: getKnownRuntimeResponse,
+    storageSeed,
+  });
 }
 
 /** Align Gallery query parameters with the requested profile and consume one-shot launch selectors. */

@@ -110,9 +110,9 @@ it('keeps expected cancellation and known unavailable admission quiet', async ()
   }
 });
 
-it('identifies the prepared render route and unexpected external-audio preparation failure', async () => {
-  const { args, deps } = createReviewExportFixture();
-  const advanced = args.snapshot.workspace.advanced;
+function createExternalAudioRenderFixture() {
+  const fixture = createReviewExportFixture();
+  const advanced = fixture.args.snapshot.workspace.advanced;
   advanced.ui.mode = 'advanced';
   advanced.ui.tracks.audio = true;
   advanced.ui.tracks.zoom = true;
@@ -133,15 +133,62 @@ it('identifies the prepared render route and unexpected external-audio preparati
       fadeOut: 0,
     },
   ];
-  args.index.processedVideoCodec = 'vp8';
-  deps.readProjectAsset.mockRejectedValueOnce(new Error('private audio resource'));
+  fixture.args.index.processedVideoCodec = 'vp8';
+  return fixture;
+}
+
+it('identifies the prepared render route and unexpected external-audio preparation failure', async () => {
+  const { args, deps } = createExternalAudioRenderFixture();
+  const cause = new Error('private audio resource');
+  deps.readProjectAsset.mockRejectedValueOnce(cause);
   const observer = observe();
   try {
-    await expect(exportReviewedVideo(args, deps)).rejects.toThrow();
+    let thrown: unknown;
+    try {
+      await exportReviewedVideo(args, deps);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).cause).toBe(cause);
+    expect(observer.events).toHaveLength(1);
     expect(observer.events[0]?.message).toContain(
-      'route=render destination=gallery stage=audio-prepare'
+      'route=render destination=gallery stage=audio-prepare code=audio-prepare-failed'
     );
+    expect(JSON.stringify(observer.events)).not.toContain('private');
     expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+  } finally {
+    observer.stop();
+  }
+});
+
+it('keeps missing, unreadable, and aborted external-audio preparation quiet in diagnostics', async () => {
+  const observer = observe();
+  try {
+    const missing = createExternalAudioRenderFixture();
+    missing.deps.readProjectAsset.mockResolvedValueOnce(null);
+    await expect(exportReviewedVideo(missing.args, missing.deps)).rejects.toMatchObject({
+      name: 'QuickEditExportUnavailable',
+      reasons: ['asset-missing'],
+    });
+
+    const openFailed = createExternalAudioRenderFixture();
+    openFailed.deps.openAudioSource.mockRejectedValueOnce(new Error('decode failed'));
+    await expect(exportReviewedVideo(openFailed.args, openFailed.deps)).rejects.toMatchObject({
+      name: 'QuickEditExportUnavailable',
+      reasons: ['asset-missing'],
+    });
+
+    const aborted = createExternalAudioRenderFixture();
+    aborted.deps.readProjectAsset.mockImplementationOnce(async () => {
+      aborted.controller.abort(new DOMException('Cancelled', 'AbortError'));
+      throw new Error('storage read interrupted');
+    });
+    await expect(exportReviewedVideo(aborted.args, aborted.deps)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+
+    expect(observer.events).toEqual([]);
   } finally {
     observer.stop();
   }

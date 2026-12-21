@@ -244,7 +244,9 @@
 [data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
   .sniptale-select-option:hover,
 [data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
-  .sniptale-select-option-active {
+  .sniptale-select-option-active,
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option-selected {
   background: var(--sniptale-color-surface-hover);
   color: var(--sniptale-color-text-primary-strong);
 }
@@ -252,8 +254,6 @@
 [data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
   .sniptale-select-option-selected {
   border-color: transparent;
-  background: var(--sniptale-color-surface-hover);
-  color: var(--sniptale-color-text-primary-strong);
 }
 
 [data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu

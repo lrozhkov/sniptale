@@ -6,11 +6,18 @@ import { fileURLToPath } from 'node:url';
 import { createRuntimeParityReceipt } from './runtime-parity.mjs';
 
 const PATCHED_DEPENDENCIES = [
-  { name: 'brace-expansion', version: '5.0.12', consumer: 'minimatch' },
-  { name: 'undici', version: '6.29.1', consumer: 'node-gyp' },
-  { name: 'ip-address', version: '10.7.4', consumer: 'socks' },
-  { name: 'postcss-selector-parser', version: '7.1.6', consumer: '@npmcli/query' },
-  { name: 'http-cache-semantics', version: '4.3.0', consumer: 'make-fetch-happen' },
+  { name: 'brace-expansion', version: '5.0.12', consumers: ['minimatch'] },
+  { name: 'undici', version: '6.29.1', consumers: ['node-gyp'] },
+  { name: 'ip-address', version: '10.7.4', consumers: ['socks'] },
+  { name: 'postcss-selector-parser', version: '7.1.6', consumers: ['@npmcli/query'] },
+  { name: 'http-cache-semantics', version: '4.3.0', consumers: ['make-fetch-happen'] },
+  { name: 'semver', version: '7.8.6', consumers: ['@npmcli/arborist'] },
+  { name: 'glob', version: '14.0.9', consumers: ['npm-packlist', '@npmcli/map-workspaces'] },
+  {
+    name: 'minimatch',
+    version: '11.0.13',
+    consumers: ['glob', '@npmcli/map-workspaces', ['npm-packlist', 'ignore-walk']],
+  },
 ];
 
 // Published 4.3.0 is still vulnerable; canonical npm applies this reviewed local correction.
@@ -114,6 +121,14 @@ function preparedRuntime(root, lock) {
   return { directory, npmRoot, replacements };
 }
 
+function resolveConsumerRequire(npmRequire, consumer) {
+  let resolver = npmRequire;
+  for (const segment of Array.isArray(consumer) ? consumer : [consumer]) {
+    resolver = createRequire(resolver.resolve(segment));
+  }
+  return resolver;
+}
+
 export function validateNpmRuntime(root, lock) {
   const { directory, npmRoot, replacements } = preparedRuntime(root, lock);
   for (const dependency of replacements) {
@@ -126,8 +141,11 @@ export function validateNpmRuntime(root, lock) {
   const npmRequire = createRequire(path.join(npmRoot, 'package.json'));
   for (const dependency of replacements) {
     const expected = path.join(dependency.replacement, 'package.json');
-    const consumerRequire = createRequire(npmRequire.resolve(dependency.consumer));
-    for (const resolver of [npmRequire, consumerRequire]) {
+    const resolvers = [
+      npmRequire,
+      ...dependency.consumers.map((consumer) => resolveConsumerRequire(npmRequire, consumer)),
+    ];
+    for (const resolver of resolvers) {
       if (resolver.resolve(`${dependency.name}/package.json`) !== expected)
         throw new Error(`Canonical npm still resolves a bundled dependency: ${dependency.name}`);
     }

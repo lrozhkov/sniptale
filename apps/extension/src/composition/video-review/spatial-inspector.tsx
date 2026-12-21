@@ -3,7 +3,10 @@ import { Focus, RotateCw, Scan } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
-import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
+import {
+  findVisibleDisclosureControl,
+  InspectorDisclosureView,
+} from '../../ui/compact-inspector-controls/disclosure';
 import { depthLabels, SpatialNumericField } from '../../ui/focus-appearance/spatial';
 import { translate } from '../../platform/i18n';
 import {
@@ -33,17 +36,6 @@ type Props = {
   onChange(patch: QuickEditZoomRegionPatch): void;
   onPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
 };
-
-function findVisibleDepthControl(container: HTMLElement, label: string): HTMLElement | null {
-  for (const node of container.querySelectorAll<HTMLElement>(
-    'input[aria-label], button[aria-label]'
-  )) {
-    if (node.getAttribute('aria-label') !== label) continue;
-    if (node.closest('details:not([open])')) continue;
-    return node;
-  }
-  return null;
-}
 
 /** Exact fields follow the camera group or preview tool without enabling authored effects. */
 export function ReviewSpatialInspector(props: Props) {
@@ -90,7 +82,7 @@ export function ReviewSpatialInspector(props: Props) {
     }
     if (!preciseOpen || !containerRef.current) return;
     const label = translate(depthLabels[pendingFocus.field]);
-    const target = findVisibleDepthControl(containerRef.current, label);
+    const target = findVisibleDisclosureControl(containerRef.current, label);
     if (target) {
       target.focus({ preventScroll: false });
       target.scrollIntoView?.({ block: 'nearest' });

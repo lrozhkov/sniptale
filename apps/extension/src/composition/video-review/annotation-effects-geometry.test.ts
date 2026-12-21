@@ -47,6 +47,7 @@ import {
   reviewAnnotationSplitScreenTransform,
   reviewShapeBodyBounds,
   reviewShapeMagnetTargets,
+  resolveReviewMagnetAxisLock,
   snapReviewShapeMove,
   unprojectReviewAnnotationSplitPoint,
   convertReviewAnnotationAttachment,
@@ -630,4 +631,41 @@ it('projects, unprojects, and clips split-screen coordinates across split modes'
   expect(unprojectedMid.x).toBeCloseTo(canonicalPoint.x, 8);
   expect(unprojectedMid.y).toBeCloseTo(canonicalPoint.y, 8);
   expect(isPointInReviewAnnotationSplitClip(viewport, mid, { x: 1000, y: 360 })).toBe(false);
+});
+
+it('enforces strict <6 CSS px capture and <=10 CSS px hold in resolveReviewMagnetAxisLock', () => {
+  const distance = (anchor: number, target: number) => Math.abs(target - anchor);
+
+  expect(
+    resolveReviewMagnetAxisLock({
+      anchors: [94],
+      targets: [100],
+      distance,
+    })
+  ).toBeUndefined();
+
+  const captured = resolveReviewMagnetAxisLock({
+    anchors: [94.01],
+    targets: [100],
+    distance,
+  });
+  expect(captured).toEqual({ target: 100, anchor: 0 });
+
+  expect(
+    resolveReviewMagnetAxisLock({
+      anchors: [90],
+      targets: [100],
+      previous: captured,
+      distance,
+    })
+  ).toEqual(captured);
+
+  expect(
+    resolveReviewMagnetAxisLock({
+      anchors: [89.99],
+      targets: [100],
+      previous: captured,
+      distance,
+    })
+  ).toBeUndefined();
 });

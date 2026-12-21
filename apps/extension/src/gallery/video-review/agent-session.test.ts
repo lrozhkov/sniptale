@@ -1821,3 +1821,105 @@ it('keeps layout preview, lock checks, the final failure and undo on one Gallery
     await agent.session.dispose();
   }
 });
+
+it('preserves version across unchanged save and rejects real change', async () => {
+  const { parseVideoWorkspace } =
+    await import('../../composition/persistence/review-workspaces/parser');
+  const seed = open();
+  let stored = structuredClone(seed.session.getSnapshot().snapshot);
+  seed.close();
+  await seed.session.dispose();
+
+  let normalizeNextSave = false;
+  const session = createVideoReviewSession(structuredClone(stored), {
+    acquireSyncCheckpointEdit: async () => ({ release: async () => undefined }),
+    readVideoWorkspace: async () => structuredClone(stored),
+    saveVideoWorkspaceAdvanced: vi.fn(),
+    saveVideoWorkspaceDraft: vi.fn(),
+    commitVideoWorkspace: vi.fn(),
+    moveVideoWorkspaceHistory: vi.fn(),
+    saveVideoWorkspaceSnapshot: async (args) => {
+      const workspace = parseVideoWorkspace(args.workspace)!;
+      const history = normalizeNextSave
+        ? workspace.history.map((entry, index) => {
+            if (index !== workspace.history.length - 1 || entry.target !== 'advancedContent') {
+              return entry;
+            }
+            const effects = entry.after.annotationEffects;
+            if (!effects || !effects.textClips) return entry;
+            return {
+              ...entry,
+              after: {
+                ...entry.after,
+                annotationEffects: {
+                  ...effects,
+                  textClips: effects.textClips.map((clip) => ({
+                    ...clip,
+                    text: `${clip.text} (canonical)`,
+                  })),
+                },
+              },
+            };
+          })
+        : workspace.history;
+      normalizeNextSave = false;
+      stored = {
+        workspace: { ...workspace, revision: args.expectedRevision + 1, history },
+        draft: null,
+      };
+      return structuredClone(stored);
+    },
+  });
+  const agent = createGalleryAgentSession(session, () => true);
+  try {
+    const initial = await agent.execute({ type: 'project.inspect' });
+    const batch = await agent.execute({
+      type: 'edit.batch',
+      version: initial.version,
+      requestId: crypto.randomUUID(),
+      operations: [{ type: 'title.create', timeDomain: 'result', start: 1, end: 2, text: 'Hello' }],
+    });
+    expect(batch.version).not.toBe(initial.version);
+
+    // Unchanged full autosave completes before explicit project.save(batch.version).
+    await session.flush();
+    expect(session.getSnapshot().dirty).toBe(false);
+    await expect(
+      agent.execute({
+        type: 'project.save',
+        requestId: crypto.randomUUID(),
+        version: batch.version,
+      })
+    ).resolves.toMatchObject({ version: batch.version, dirty: false });
+
+    // A real canonical content change during save must invalidate the version.
+    const secondBatch = await agent.execute({
+      type: 'edit.batch',
+      version: batch.version,
+      requestId: crypto.randomUUID(),
+      operations: [{ type: 'title.create', timeDomain: 'result', start: 2, end: 3, text: 'World' }],
+    });
+    normalizeNextSave = true;
+    await session.flush();
+    await expect(
+      agent.execute({
+        type: 'project.save',
+        requestId: crypto.randomUUID(),
+        version: secondBatch.version,
+      })
+    ).rejects.toThrow('stale');
+
+    const refreshed = await agent.execute({ type: 'project.inspect' });
+    expect(refreshed.version).not.toBe(secondBatch.version);
+    await expect(
+      agent.execute({
+        type: 'project.save',
+        requestId: crypto.randomUUID(),
+        version: refreshed.version,
+      })
+    ).resolves.toMatchObject({ version: refreshed.version, dirty: false });
+  } finally {
+    agent.close();
+    await session.dispose();
+  }
+});

@@ -256,29 +256,35 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
       ),
       ...[...(incoming.textClips ?? []), ...(incoming.shapeClips ?? [])].flatMap<TimelineClip>(
         (clip) => {
+          if (!clip.visualAnchor && clip.start >= duration) return [];
           const attachment = 'text' in clip ? (clip.attachment ?? 'viewport') : 'viewport';
+          const overviewKeys =
+            'keys' in clip && clip.keys
+              ? projectReviewShapeOverviewKeys(clip, segments)
+              : undefined;
+          const graphic: TimelineClip['graphic'] =
+            'text' in clip ? 'text' : clip.sourceX !== undefined ? 'live' : 'shape';
+          const base = {
+            id: clip.id,
+            enabled: clip.enabled,
+            order: clip.order,
+            attachment,
+            text:
+              'text' in clip
+                ? clip.text
+                : clip.sourceX !== undefined
+                  ? translate('gallery.videoReview.liftRegion', locale)
+                  : graphicName(clip.kind),
+            graphic,
+            isText: true,
+            ...(overviewKeys?.length ? { overviewKeys } : {}),
+          };
           if (clip.visualAnchor) {
-            const overviewKeys =
-              'keys' in clip && clip.keys
-                ? projectReviewShapeOverviewKeys(clip, segments)
-                : undefined;
             return [
               {
-                id: clip.id,
-                enabled: clip.enabled,
-                order: clip.order,
-                attachment,
-                text:
-                  'text' in clip
-                    ? clip.text
-                    : clip.sourceX !== undefined
-                      ? translate('gallery.videoReview.liftRegion', locale)
-                      : graphicName(clip.kind),
-                graphic: 'text' in clip ? 'text' : clip.sourceX !== undefined ? 'live' : 'shape',
-                isText: true,
+                ...base,
                 visualAnchor: clip.visualAnchor,
                 authoredDuration: clip.end - clip.start,
-                ...(overviewKeys?.length ? { overviewKeys } : {}),
                 start: display ? displayReviewVisualAnchor(clip, display) : clip.start,
                 end: display
                   ? displayReviewVisualAnchor(clip, display, clip.end - clip.start)
@@ -286,28 +292,11 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
               },
             ];
           }
-          if (clip.start >= duration) return [];
-          const overviewKeys =
-            'keys' in clip && clip.keys
-              ? projectReviewShapeOverviewKeys(clip, segments)
-              : undefined;
           const end = Math.min(duration, clip.end);
           return [
             {
-              id: clip.id,
-              enabled: clip.enabled,
-              order: clip.order,
-              attachment,
-              text:
-                'text' in clip
-                  ? clip.text
-                  : clip.sourceX !== undefined
-                    ? translate('gallery.videoReview.liftRegion', locale)
-                    : graphicName(clip.kind),
-              graphic: 'text' in clip ? 'text' : clip.sourceX !== undefined ? 'live' : 'shape',
-              isText: true,
+              ...base,
               clipDuration: clip.end - clip.start,
-              ...(overviewKeys?.length ? { overviewKeys } : {}),
               ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
               start: display?.resultToDisplay(clip.start) ?? clip.start,
               end: display?.resultToDisplay(end, 'end') ?? end,
@@ -625,16 +614,19 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
 
   const metrics = reviewTrackMetrics(props.compact);
   const height = metrics.step;
+  const readSnapCandidates = (excludeId?: string) => [
+    0,
+    props.duration,
+    props.readTime(),
+    ...props.readSnapTimes(),
+    ...props.instances
+      .filter((item) => item.enabled && item.id !== excludeId)
+      .flatMap((item) => [item.start, item.end]),
+  ];
   const applyDrawMove = (current: Drag, clientX: number, bypass: boolean, commitUi = true) => {
     current.latestX = clientX;
     current.bypass = bypass;
-    const candidates = [
-      0,
-      props.duration,
-      props.readTime(),
-      ...props.readSnapTimes(),
-      ...props.instances.filter((item) => item.enabled).flatMap((item) => [item.start, item.end]),
-    ];
+    const candidates = readSnapCandidates();
     const rawEnd = Math.max(
       0,
       Math.min(
@@ -694,15 +686,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
       return;
     }
     current.moved = true;
-    const candidates = [
-      0,
-      props.duration,
-      props.readTime(),
-      ...props.readSnapTimes(),
-      ...props.instances
-        .filter((item) => item.id !== instance.id && item.enabled)
-        .flatMap((item) => [item.start, item.end]),
-    ];
+    const candidates = readSnapCandidates(instance.id);
     const threshold = (SNAP_THRESHOLD_PX / current.width) * props.duration;
     const visibleResultEnd = props.projection?.resultDuration ?? props.duration;
     const clippedTail = Boolean(
@@ -881,15 +865,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
           const width = Math.max(1, bounds.width);
-          const candidates = [
-            0,
-            props.duration,
-            props.readTime(),
-            ...props.readSnapTimes(),
-            ...props.instances
-              .filter((item) => item.enabled)
-              .flatMap((item) => [item.start, item.end]),
-          ];
+          const candidates = readSnapCandidates();
           const match = magnet.point({
             time: ((event.clientX - bounds.left) / width) * props.duration,
             candidates,

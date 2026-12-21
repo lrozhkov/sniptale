@@ -88,7 +88,12 @@ import { ReviewInspectorSectionNavigationVariantContext } from './inspector-sect
 import { SequenceControlsContext, type Controls } from './sequence-controls';
 import { pointNear, trackName, usePositionCommands } from './sequence-position';
 import { ReviewWebcamCropPreview } from './webcam-crop-preview';
-import { WebcamAppearance, WebcamCropFields, WebcamPlacement } from './webcam-inspector';
+import {
+  WebcamAppearance,
+  WebcamCropFields,
+  WebcamPlacement,
+  WebcamTransitionField,
+} from './webcam-inspector';
 
 type Target = { controls: Controls; track: SequenceTrack };
 type PositionProps = Target & {
@@ -799,19 +804,10 @@ function PositionInspector(
             unit="s"
             onChange={(time) => move(point.id, time)}
           />
-          <SelectField
-            className={reviewSelectFieldClassName}
+          <WebcamTransitionField
             label={translate('gallery.videoReview.sequenceVideoTransition')}
             value={point.transition.type}
-            options={[
-              { value: 'none', label: translate('gallery.videoReview.webcamInstant') },
-              { value: 'ease-in-out', label: translate('gallery.videoReview.webcamSmooth') },
-              { value: 'shrink', label: translate('videoEditor.sidebar.cameraTransitionShrink') },
-            ]}
-            onChange={(type) => {
-              if (type === 'none' || type === 'ease-in-out' || type === 'shrink')
-                change({ ...point, transition: { ...point.transition, type } });
-            }}
+            onChange={(type) => change({ ...point, transition: { ...point.transition, type } })}
           />
           {point.transition.type !== 'none' && (
             <NumberRow

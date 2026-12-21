@@ -1314,6 +1314,92 @@ it('resolves unanchored legacy title selection seek and source midpoint across C
   ).toBeNull();
 });
 
+it(
+  'prioritizes shapeClips over textClips and instances for annotation-effect ' +
+    'selection intervals and source clock',
+  async () => {
+    const { createReviewRectangle } =
+      await import('../../features/video/review/annotation-effects/shape');
+    const { createReviewAnnotationTextClip } =
+      await import('../../features/video/review/annotation-effects/text-animation');
+    const cut = {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 1,
+      end: 3,
+      requestedStart: 1,
+      requestedEnd: 3,
+    };
+    const sharedId = 'shared-effect';
+    const shapeClip = {
+      ...createReviewRectangle(4, 6, 0),
+      id: sharedId,
+      visualAnchor: anchorReviewVisualSource({ start: 4, end: 6 }),
+    };
+    const textClip = {
+      ...createReviewAnnotationTextClip(sharedId, 'Lower Priority Text', 7, 9, 1),
+      visualAnchor: anchorReviewVisualSource({ start: 7, end: 9 }),
+    };
+    const instance = {
+      id: sharedId,
+      snapshotId: 'effect:source',
+      enabled: true,
+      order: 2,
+      start: 8,
+      end: 10,
+      attachment: 'content' as const,
+      controls: {},
+      transform: { x: 0, y: 0, width: 1, height: 1, rotation: 0 },
+    };
+    const unanchoredShape = {
+      ...createReviewRectangle(2, 4, 3),
+      id: 'shape-result',
+    };
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.mode = 'advanced';
+    advanced.annotationEffects = {
+      enabled: true,
+      shapeClips: [shapeClip, unanchoredShape],
+      textClips: [textClip],
+      instances: [instance],
+    };
+    const doc: ReviewDocument = { ...document, edits: [cut], advancedContent: advanced };
+    const context = { document: doc, advanced, duration: 12, markers: [] };
+
+    // Shape clip wins over textClip and instance with the same id: source [4, 6] -> result [2, 4].
+    const sharedSelection: ReviewSelection = { kind: 'annotation-effect', id: sharedId };
+    expect(reviewSelectionExists(sharedSelection, doc, advanced)).toBe(true);
+    expect(reviewSelectionInterval([sharedSelection], context)).toEqual({
+      start: 4,
+      end: 6,
+      result: { start: 2, end: 4 },
+    });
+    expect(
+      reviewSelectionSeekTarget(sharedSelection, { ...context, sourceTime: 0, resultTime: 0 })
+    ).toEqual({ domain: 'result', time: 2 });
+    expect(reviewSelectionSourceTime(sharedSelection, doc, advanced, 12)).toBe(5);
+
+    // Unanchored shape clip uses result clock [2, 4] -> source [4, 6], midpoint 5.
+    const resultSelection: ReviewSelection = { kind: 'annotation-effect', id: 'shape-result' };
+    expect(reviewSelectionExists(resultSelection, doc, advanced)).toBe(true);
+    expect(reviewSelectionInterval([resultSelection], context)).toEqual({
+      start: 4,
+      end: 6,
+      result: { start: 2, end: 4 },
+    });
+    expect(reviewSelectionSourceTime(resultSelection, doc, advanced, 12)).toBe(5);
+
+    // Missing annotation-effect id returns false / null everywhere.
+    const missingSelection: ReviewSelection = { kind: 'annotation-effect', id: 'no-such-effect' };
+    expect(reviewSelectionExists(missingSelection, doc, advanced)).toBe(false);
+    expect(reviewSelectionInterval([missingSelection], context)).toBeNull();
+    expect(
+      reviewSelectionSeekTarget(missingSelection, { ...context, sourceTime: 0, resultTime: 0 })
+    ).toBeNull();
+    expect(reviewSelectionSourceTime(missingSelection, doc, advanced, 12)).toBeNull();
+  }
+);
+
 it('resolves missing, anchored, result-time and source-time graphic annotation selection across a Cut', () => {
   const edits: ReviewDocument['edits'] = [
     { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },

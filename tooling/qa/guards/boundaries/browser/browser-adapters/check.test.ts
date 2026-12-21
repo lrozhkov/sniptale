@@ -198,6 +198,38 @@ function runExtendedRuntimeRuleSuite() {
       )
     ).toEqual([]);
   });
+
+  it('allows only the exact prod dev-surface bootstrap owner for localStorage and history', () => {
+    const root = createTempRoot();
+    const prodAdapter = writeFile(
+      root,
+      'tooling/dev-surface/prod-adapter.ts',
+      [
+        'localStorage.setItem("sniptale-locale-preference", "en");',
+        'history.replaceState(history.state, "", "/apps/extension/src/gallery/index.html");',
+      ].join('\n')
+    );
+    const adjacentDevSurface = writeFile(
+      root,
+      'tooling/dev-surface/unreviewed.ts',
+      [
+        'localStorage.setItem("sniptale-locale-preference", "en");',
+        'history.replaceState(history.state, "", "/apps/extension/src/gallery/index.html");',
+      ].join('\n')
+    );
+
+    expect(collectBrowserAdapterViolations([prodAdapter], { root })).toEqual([]);
+    expect(collectBrowserAdapterViolations([adjacentDevSurface], { root })).toEqual([
+      expect.objectContaining({
+        rule: 'browser-local-storage-direct',
+        file: 'tooling/dev-surface/unreviewed.ts',
+      }),
+      expect.objectContaining({
+        rule: 'browser-history-direct',
+        file: 'tooling/dev-surface/unreviewed.ts',
+      }),
+    ]);
+  });
 }
 
 function runExtendedRuntimeAuditParitySuite() {

@@ -76,6 +76,39 @@ function scaledShiftBackground(
     : background;
 }
 
+function prepareShiftCanvas(
+  target: HTMLCanvasElement | null,
+  sceneWidth: number,
+  sceneHeight: number,
+  sourceLayout: QuickEditCameraSceneInput & QuickEditSourceAppearance
+) {
+  const context = target?.getContext('2d');
+  if (!target || !context) return null;
+  const scale = Math.min(1, 640 / Math.max(sceneWidth, sceneHeight));
+  const output = {
+    width: Math.max(1, Math.round(sceneWidth * scale)),
+    height: Math.max(1, Math.round(sceneHeight * scale)),
+  };
+  target.width = output.width;
+  target.height = output.height;
+  const layout = computeQuickEditSceneLayout({
+    ...sourceLayout,
+    output,
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  });
+  const sceneScale = output.width / sceneWidth;
+  return {
+    context,
+    scene: {
+      canvas: output,
+      layout,
+      background: scaledShiftBackground(sourceLayout.background, sceneScale),
+      image: null,
+    },
+    sceneScale,
+  };
+}
+
 /** Both framing controls use the same pane geometry as the Gallery renderer. */
 export function ReviewWebcamShiftPreview(props: ShiftPreviewProps) {
   const { sourceLayout, sourceStyles, segments } = props;
@@ -97,27 +130,10 @@ export function ReviewWebcamShiftPreview(props: ShiftPreviewProps) {
   }, [sourceLayout, sourceStyles, segments, resultTime]);
   const { width: sceneWidth, height: sceneHeight } = props.scene;
   useLayoutEffect(() => {
-    const target = backgroundCanvas.current;
-    const context = target?.getContext('2d');
-    if (!target || !context) return;
-    const scale = Math.min(1, 640 / Math.max(sceneWidth, sceneHeight));
-    const output = {
-      width: Math.max(1, Math.round(sceneWidth * scale)),
-      height: Math.max(1, Math.round(sceneHeight * scale)),
-    };
-    target.width = output.width;
-    target.height = output.height;
-    const sceneLayout = computeQuickEditSceneLayout({
-      ...layout,
-      output,
-      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
-    });
-    const sceneScale = output.width / sceneWidth;
-    drawReviewSceneBackground(context, {
-      canvas: output,
-      layout: sceneLayout,
-      background: scaledShiftBackground(layout.background, sceneScale),
-      image: null,
+    const prepared = prepareShiftCanvas(backgroundCanvas.current, sceneWidth, sceneHeight, layout);
+    if (!prepared) return;
+    drawReviewSceneBackground(prepared.context, {
+      ...prepared.scene,
       currentTime: resultTime,
     });
   }, [layout, resultTime, sceneHeight, sceneWidth]);
@@ -221,30 +237,14 @@ function ShiftSourcePane({
   }, [side, framing.ratio]);
   const { width: sceneWidth, height: sceneHeight } = scene;
   useLayoutEffect(() => {
-    const target = canvas.current;
-    const context = target?.getContext('2d');
-    if (!target || !context || !frame) return;
-    const scale = Math.min(1, 640 / Math.max(sceneWidth, sceneHeight));
-    const output = {
-      width: Math.max(1, Math.round(sceneWidth * scale)),
-      height: Math.max(1, Math.round(sceneHeight * scale)),
-    };
-    target.width = output.width;
-    target.height = output.height;
-    const layout = computeQuickEditSceneLayout({
-      ...sourceLayout,
-      output,
-      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
-    });
-    const sceneScale = output.width / sceneWidth;
-    context.clearRect(0, 0, output.width, output.height);
-    drawReviewSceneFrame(context, {
-      canvas: output,
-      layout,
-      background: scaledShiftBackground(sourceLayout.background, sceneScale),
-      sceneScale,
+    if (!frame) return;
+    const prepared = prepareShiftCanvas(canvas.current, sceneWidth, sceneHeight, sourceLayout);
+    if (!prepared) return;
+    prepared.context.clearRect(0, 0, prepared.scene.canvas.width, prepared.scene.canvas.height);
+    drawReviewSceneFrame(prepared.context, {
+      ...prepared.scene,
+      sceneScale: prepared.sceneScale,
       planeOnly: true,
-      image: null,
       sample: {
         draw(context, x, y, width, height) {
           context.drawImage(frame.image, x, y, width, height);

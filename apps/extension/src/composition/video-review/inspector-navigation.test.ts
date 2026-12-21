@@ -228,3 +228,110 @@ it('captures the list opener and scroll position only when openFromList is accep
     vi.unstubAllGlobals();
   }
 });
+
+it('guards openPreview with beforeAction, keeps preview on draft context reset, and yields to navigation', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let admitted = false;
+  let navigation!: ReturnType<typeof useReviewInspectorNavigation>;
+  let setContextKey!: (value: string) => void;
+  let setSelection!: (value: { kind: 'none' } | { kind: 'edit'; id: string }) => void;
+  let setSettingsAvailable!: (value: boolean) => void;
+  let setExportRequest!: (value: number) => void;
+
+  function Harness() {
+    const [contextKey, updateContextKey] = useState('comments:draft');
+    const [contextSelection, updateSelection] = useState<
+      { kind: 'none' } | { kind: 'edit'; id: string }
+    >({ kind: 'none' });
+    const [settingsAvailable, updateSettingsAvailable] = useState(true);
+    const [exportRequest, updateExportRequest] = useState(0);
+    setContextKey = updateContextKey;
+    setSelection = updateSelection;
+    setSettingsAvailable = updateSettingsAvailable;
+    setExportRequest = updateExportRequest;
+    navigation = useReviewInspectorNavigation({
+      beforeAction: (action) => {
+        if (admitted) action();
+      },
+      contextKey,
+      contextSelection,
+      selectionLabel: contextSelection.kind === 'edit' ? 'Edit' : undefined,
+      settingsAvailable,
+      exportAvailable: true,
+      exportRequest,
+    });
+    return createElement('button', { type: 'button', id: 'preview-trigger' }, 'Project');
+  }
+
+  try {
+    act(() => root.render(createElement(Harness)));
+    const trigger = host.querySelector<HTMLButtonElement>('#preview-trigger')!;
+    expect(navigation.shown).toBe('comments');
+
+    // Refused beforeAction keeps the current section and does not record a preview return target.
+    admitted = false;
+    act(() => navigation.openPreview(trigger));
+    expect(navigation.shown).toBe('comments');
+    act(() => navigation.closePreview());
+    expect(navigation.shown).toBe('comments');
+
+    // Recovery: admitted openPreview enters preview and survives the subsequent draft context reset.
+    admitted = true;
+    act(() => navigation.openPreview(trigger));
+    expect(navigation.shown).toBe('preview');
+    act(() => setContextKey('settings:none:'));
+    expect(navigation.shown).toBe('preview');
+
+    // closePreview still restores the previous section and focuses the trigger.
+    act(() => navigation.closePreview());
+    expect(navigation.shown).toBe('comments');
+    expect(document.activeElement).toBe(trigger);
+
+    // Re-open preview, then verify explicit section switch leaves preview and clears previewReturn.
+    act(() => navigation.openPreview(trigger));
+    expect(navigation.shown).toBe('preview');
+    act(() => navigation.setSection('track'));
+    expect(navigation.shown).toBe('track');
+    act(() => navigation.closePreview());
+    expect(navigation.shown).toBe('track');
+
+    // Re-open preview, then verify comment context entry leaves preview.
+    act(() => navigation.openPreview(trigger));
+    expect(navigation.shown).toBe('preview');
+    act(() => setContextKey('comments:note-1'));
+    expect(navigation.shown).toBe('comments');
+
+    // Re-open preview, then verify object selection leaves preview.
+    act(() => setContextKey('settings:none:'));
+    act(() => navigation.openPreview(trigger));
+    expect(navigation.shown).toBe('preview');
+    act(() => {
+      setSelection({ kind: 'edit', id: 'e1' });
+      setContextKey('edit:e1');
+    });
+    expect(navigation.shown).toBe('selected');
+
+    // Re-open preview, then verify export request leaves preview.
+    act(() => {
+      setSelection({ kind: 'none' });
+      setContextKey('settings:none:');
+    });
+    act(() => navigation.openPreview(trigger));
+    expect(navigation.shown).toBe('preview');
+    act(() => setExportRequest(1));
+    expect(navigation.shown).toBe('export');
+
+    // Re-open preview, then verify mode change leaves preview.
+    act(() => navigation.openPreview(trigger));
+    expect(navigation.shown).toBe('preview');
+    act(() => setSettingsAvailable(false));
+    expect(navigation.shown).toBe('project');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

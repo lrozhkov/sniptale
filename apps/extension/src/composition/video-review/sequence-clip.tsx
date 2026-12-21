@@ -76,6 +76,7 @@ import {
 
 type Target = { controls: Controls; track: SequenceTrack; clip: SequenceClip };
 type Edge = 'start' | 'end';
+const EDGE_STRETCH_SHORTCUTS = ['Shift+ArrowLeft', 'Shift+ArrowRight'].join(' ');
 
 /** Browser geometry is fractional. Retain snapped endpoints, otherwise use the video PTS unit. */
 export function gestureTime(track: SequenceTrack | undefined, time: number) {
@@ -1138,7 +1139,7 @@ export function ReviewSequenceClip(
             }
             tabIndex={selected ? 0 : -1}
             data-edge={edge}
-            aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
+            aria-keyshortcuts={EDGE_STRETCH_SHORTCUTS}
             title={translate('gallery.videoReview.sequenceStretchHint')}
             aria-label={translate(
               edge === 'start'

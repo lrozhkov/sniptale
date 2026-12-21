@@ -183,6 +183,70 @@ it.each([
   }
 );
 
+it.each([false, true])(
+  'preserves axis switch DOM structure, options, accessible names, and disabled state (contextual=%s)',
+  (contextual) => {
+    const view = mount();
+    const onTool = vi.fn();
+    const onAxis = vi.fn();
+    const onReset = vi.fn();
+    const render = (disabled: boolean) =>
+      view.render(
+        <ReviewSpatialToolbar
+          effect="3d"
+          tool="tilt"
+          axis="both"
+          disabled={disabled}
+          contextual={contextual}
+          onTool={onTool}
+          onAxis={onAxis}
+          onReset={onReset}
+        />
+      );
+
+    render(false);
+    const toolbar = view.host.querySelector<HTMLElement>('.review-spatial-toolbar')!;
+    const axisGroup = view.host.querySelector<HTMLElement>(
+      `[aria-label="${label('spatialAxis')}"]`
+    )!;
+    expect(axisGroup).not.toBeNull();
+    if (contextual) {
+      expect(toolbar.getAttribute('data-contextual')).toBe('true');
+      const contextBar = toolbar.querySelector<HTMLElement>('.review-spatial-context-bar')!;
+      const wrap = contextBar.firstElementChild as HTMLElement;
+      expect(wrap.className).toBe('review-spatial-axis-wrap');
+      expect(wrap.contains(axisGroup)).toBe(true);
+      expect(contextBar.children[1]?.classList.contains('review-spatial-context-reset')).toBe(true);
+    } else {
+      expect(toolbar.hasAttribute('data-contextual')).toBe(false);
+      expect(toolbar.querySelector('.review-spatial-axis-wrap')).toBeNull();
+      expect(toolbar.children[0]?.className).toBe('review-spatial-tools');
+      expect(toolbar.children[1]?.className).toBe('review-spatial-context');
+      expect(toolbar.children[1]?.firstElementChild).toBe(axisGroup);
+      expect(toolbar.children[2]?.className).toBe('review-spatial-reset');
+    }
+
+    const optionButtons = [...axisGroup.querySelectorAll<HTMLButtonElement>('button')];
+    expect(optionButtons.map((node) => node.textContent?.trim())).toEqual([
+      label('spatialAxisBoth'),
+      'X',
+      'Y',
+    ]);
+    expect(optionButtons.every((node) => !node.disabled)).toBe(true);
+
+    act(() => optionButtons[1]!.click());
+    act(() => optionButtons[2]!.click());
+    act(() => optionButtons[0]!.click());
+    expect(onAxis.mock.calls).toEqual([['x'], ['y'], ['both']]);
+
+    render(true);
+    const disabledButtons = [...axisGroup.querySelectorAll<HTMLButtonElement>('button')];
+    expect(disabledButtons.every((node) => node.disabled)).toBe(true);
+    disabledButtons.forEach((node) => act(() => node.click()));
+    expect(onAxis).toHaveBeenCalledTimes(3);
+  }
+);
+
 it('renders the actual projected sharp/soft contours and places width handles on those contours', () => {
   const strong = { ...region, perspective: { ...region.perspective, rotateX: -55, rotateY: 60 } };
   const input = geometry(strong);

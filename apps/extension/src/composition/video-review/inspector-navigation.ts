@@ -72,6 +72,8 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
   const [section, updateSection] = useState<Section>(
     props.selectionLabel ? contextSection : 'project'
   );
+  const currentSection = useRef<Section>(section);
+  currentSection.current = section;
   const explicitSection = useRef<Section | null>(null);
   const listOpenRef = useRef<ReviewInspectorListOpen | null>(null);
   const listOpenSeq = useRef(0);
@@ -81,10 +83,12 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     trigger?: HTMLElement;
   } | null>(null);
   const openPreview = (trigger?: HTMLElement) => {
-    if (!previewReturn.current)
-      previewReturn.current = { section, context, ...(trigger ? { trigger } : {}) };
-    explicitSection.current = 'preview';
-    updateSection('preview');
+    (props.beforeAction ?? ((action) => action()))(() => {
+      if (!previewReturn.current)
+        previewReturn.current = { section, context, ...(trigger ? { trigger } : {}) };
+      explicitSection.current = 'preview';
+      updateSection('preview');
+    });
   };
   const closePreview = () => {
     const previous = previewReturn.current;
@@ -184,15 +188,20 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     previousExportRequest.current = props.exportRequest ?? 0;
     const explicit = explicitSection.current;
     explicitSection.current = null;
-    if (previewReturn.current && !explicit) previewReturn.current = null;
-    const preserveExport =
+    const preserveContextless =
       !modeChanged &&
       props.contextSelection?.kind === 'none' &&
       !contextKey.startsWith('comments:');
+    const keepPreview =
+      !(exportRequested && exportAvailable) &&
+      currentSection.current === 'preview' &&
+      preserveContextless;
+    if (previewReturn.current && !explicit && !keepPreview) previewReturn.current = null;
     if (exportRequested && exportAvailable) updateContext('export');
     else if (!explicit)
       updateContext((current) =>
-        (preserveExport && current === 'export') ||
+        (preserveContextless && current === 'export') ||
+        keepPreview ||
         ((current === 'history' ||
           ((current === 'speech' || current === 'text') && !modeChanged)) &&
           props.contextSelection?.kind === 'none')
@@ -209,7 +218,7 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
           ((current === 'project' || current === 'track') &&
             props.contextSelection?.kind === 'none' &&
             !contextKey.startsWith('comments:')) ||
-          (preserveExport && current === 'export') ||
+          (preserveContextless && (current === 'export' || current === 'preview')) ||
           (current === 'editHistory' && (sameContext || props.contextSelection?.kind === 'none')) ||
           ((current === 'history' ||
             ((current === 'speech' || current === 'text') && !modeChanged)) &&

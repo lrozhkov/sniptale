@@ -13,12 +13,13 @@ import {
 } from './controls';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import {
+  advanceReviewRangeDrag,
+  cancelReviewRangeDrag,
   finishReviewRangeDrag,
   reviewRangeDragHandle,
   startReviewRangeDrag,
-  updateReviewRangeDrag,
   useReviewDragEscape,
-  type ReviewTimelineDragIntent,
+  type ReviewRangeDragState,
 } from './timeline-drag';
 import { reviewTimelineHint } from './timeline-hints';
 import { ReviewTimelineLabel } from './timeline-label';
@@ -68,19 +69,10 @@ export function reviewSourceRangeStyle(
   };
 }
 
-type StyleDrag = {
-  admission: ReturnType<typeof deferReviewGesture>;
-  x: number;
-  latestX: number;
-  bypass: boolean;
-  width: number;
-  edge: 'start' | 'end' | 'move';
-  range: { start: number; end: number };
-  moved: boolean;
-  dragIntent: ReviewTimelineDragIntent;
-  node: HTMLDivElement;
-  pointerId: number;
-};
+type StyleDrag = ReviewRangeDragState<
+  'start' | 'end' | 'move',
+  ReturnType<typeof deferReviewGesture>
+>;
 
 function snapStyleDragRange(args: {
   edge: 'start' | 'end' | 'move';
@@ -168,12 +160,14 @@ export function ReviewSourceStyleBlock(props: {
   const drag = useRef<StyleDrag | null>(null);
   const committing = useRef(false);
 
-  useReviewDragEscape(drag, () => {
+  const resetDragUi = () => {
     magnet.highlight(null);
-    setPreview(null);
     setDragEdge(null);
+    setPreview(null);
     onSnap(null);
-  });
+  };
+
+  useReviewDragEscape(drag, resetDragUi);
 
   const boundary = drag.current;
   const commitResize = useReviewResizeBoundary(
@@ -185,14 +179,8 @@ export function ReviewSourceStyleBlock(props: {
     boundary?.range
   );
 
-  const cancel = () => {
-    if (!drag.current) return;
-    magnet.highlight(null);
-    drag.current.admission.cancel();
-    drag.current = null;
-    setDragEdge(null);
-    setPreview(null);
-    onSnap(null);
+  const handleDragCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    cancelReviewRangeDrag(drag, event, resetDragUi);
   };
 
   const range = preview ?? { start: item.start, end: item.end };
@@ -295,31 +283,20 @@ export function ReviewSourceStyleBlock(props: {
         if (props.rangeEnabled === false || event.button !== 0 || committing.current) return;
         const edge = reviewRangeDragHandle(event);
         const gesture: StyleDrag['edge'] = edge === 'start' || edge === 'end' ? edge : 'move';
-        drag.current = {
+        startReviewRangeDrag(drag, event, {
+          range: item,
+          edge: gesture,
           admission: deferReviewGesture(
             props.beforeAction,
             () => props.onSelect?.(item.style.id),
             'click'
           ),
-          ...startReviewRangeDrag(event, item, gesture === 'move' ? 'move' : 'resize'),
-          edge: gesture,
-        };
-        if (gesture === 'start' || gesture === 'end') setDragEdge(gesture);
-        event.currentTarget.setPointerCapture(event.pointerId);
+          onResizeEdge: setDragEdge,
+        });
       }}
       onPointerMove={(event) => {
-        const current = drag.current;
-        if (!current || current.pointerId !== event.pointerId) return;
-        const wasMoved = current.moved;
-        if (
-          !updateReviewRangeDrag(
-            current,
-            event.clientX,
-            current.edge === 'move' ? 'move' : 'resize'
-          )
-        )
-          return;
-        if (!wasMoved) setDragEdge(current.edge);
+        const current = advanceReviewRangeDrag(drag, event, (active) => setDragEdge(active.edge));
+        if (!current) return;
         applyDragMove(current, event.clientX, event.altKey);
       }}
       onPointerUp={(event) => {
@@ -363,12 +340,8 @@ export function ReviewSourceStyleBlock(props: {
           }
         });
       }}
-      onPointerCancel={(event) => {
-        if (drag.current?.pointerId === event.pointerId) cancel();
-      }}
-      onLostPointerCapture={(event) => {
-        if (drag.current?.pointerId === event.pointerId) cancel();
-      }}
+      onPointerCancel={handleDragCancel}
+      onLostPointerCapture={handleDragCancel}
     >
       <button
         type="button"

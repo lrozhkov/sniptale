@@ -7123,11 +7123,60 @@ it.each([
       phase: 'start',
       reason: 'sustained-degradation',
       stage: 'prep30-show30',
+      previousPrepFps: 30,
+      previousDisplayFps: 30,
       prepFps: 30,
       displayFps: 30,
+      generation: 1,
+      epoch: 1,
+      mapRevision: 1,
       gpuAdmissionMode: 'dual',
       readyFrames: 0,
       baselineSamples: 4,
+    });
+    expect(cadenceEvents[1]).toMatchObject({
+      experimentId: cadenceEvents[0]!.experimentId,
+      phase: 'switch',
+      previousStage: 'prep30-show30',
+      stage: 'prep60-show30',
+      previousPrepFps: 30,
+      previousDisplayFps: 30,
+      prepFps: 60,
+      displayFps: 30,
+      reason: 'stage-complete',
+      generation: 1,
+      epoch: 1,
+      mapRevision: 1,
+      gpuAdmissionMode: 'dual',
+    });
+    expect(cadenceEvents[2]).toMatchObject({
+      experimentId: cadenceEvents[0]!.experimentId,
+      phase: 'switch',
+      previousStage: 'prep60-show30',
+      stage: 'prep60-show60',
+      previousPrepFps: 60,
+      previousDisplayFps: 30,
+      prepFps: 60,
+      displayFps: 60,
+      reason: 'stage-complete',
+      generation: 1,
+      epoch: 1,
+      mapRevision: 1,
+      gpuAdmissionMode: 'dual',
+    });
+    expect(cadenceEvents[3]).toMatchObject({
+      experimentId: cadenceEvents[0]!.experimentId,
+      phase: 'complete',
+      previousStage: 'prep60-show60',
+      previousPrepFps: 60,
+      previousDisplayFps: 60,
+      prepFps: 30,
+      displayFps: 30,
+      reason: 'completed',
+      generation: 1,
+      epoch: 1,
+      mapRevision: 1,
+      gpuAdmissionMode: 'dual',
     });
 
     // No single-slot probe perturbed the latched dual concurrency during comparison.
@@ -7369,6 +7418,65 @@ it('records exact guard skip reason when armed session hits pressure while recor
     mode: 'probing',
     reason: 'pressure',
     cadenceExperimentSkipReason: 'recorder-inactive',
+  });
+});
+
+it('records exact incomplete cadence telemetry when a mounted session is disposed mid-experiment', async () => {
+  const previousUrl = `${window.location.pathname}${window.location.search}`;
+  vi.stubEnv('MODE', 'test-e2e');
+  window.history.replaceState({}, '', '/?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=1');
+  cleanups.push(() => {
+    window.history.replaceState({}, '', previousUrl || '/');
+  });
+
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  cleanups.push(() => recorder.dispose());
+
+  const h = await createGpuAdmissionPlaybackHarness('cadence-experiment', recorder, 30);
+  h.input.seekRevision = 7;
+  recorder.setPlayback(true, true);
+  recorder.start({ resultTime: 1, sourceTime: 1, sourceKind: 'video' });
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(900);
+
+  // Disposing mid-experiment stops the active stage and emits incomplete telemetry while recording.
+  h.session.dispose();
+  await h.flushMicrotasks();
+  await recorder.stop();
+
+  const report = reports[0]!;
+  const cadenceEvents = report.events.filter((entry) => entry.kind === 'cadenceExperiment');
+  expect(cadenceEvents.map((entry) => entry.phase)).toEqual(['start', 'switch', 'incomplete']);
+  expect(cadenceEvents[0]).toMatchObject({
+    phase: 'start',
+    stage: 'prep30-show30',
+    seekRevision: 7,
+  });
+  const incomplete = cadenceEvents.at(-1)!;
+  expect(incomplete).toMatchObject({
+    experimentId: cadenceEvents[0]!.experimentId,
+    phase: 'incomplete',
+    previousStage: 'prep60-show30',
+    previousPrepFps: 60,
+    previousDisplayFps: 30,
+    prepFps: 30,
+    displayFps: 30,
+    reason: 'disposed',
+    generation: 1,
+    epoch: 1,
+    mapRevision: 1,
+    seekRevision: 7,
+    gpuAdmissionMode: 'dual',
+    comparisonValid: false,
+    invalidReasons: ['incomplete'],
   });
 });
 

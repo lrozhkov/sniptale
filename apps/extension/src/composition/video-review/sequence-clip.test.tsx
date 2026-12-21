@@ -383,6 +383,7 @@ it.each(['start', 'end'] as const)(
       const lane = test.host.querySelector<HTMLElement>('[data-lane]')!;
       vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
       const grip = test.button('[data-edge=' + edge + ']');
+      expect(grip.getAttribute('aria-keyshortcuts')).toBe('Shift+ArrowLeft Shift+ArrowRight');
       grip.setPointerCapture = vi.fn();
       const point = (type: string, clientX: number, shiftKey = true) =>
         act(async () => {

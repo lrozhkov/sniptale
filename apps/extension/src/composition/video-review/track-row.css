@@ -166,24 +166,14 @@
   ) {
   background-color: var(--review-muted-plate-surface);
   opacity: 1;
-}
-[data-review-track-muted='true']
-  [data-review-track-content]
-  :is(
-    .review-timeline-item:not(:has(.review-timeline-item)),
-    .review-interaction-item:not(:has(.review-timeline-item)),
-    button:not(.review-timeline-item):not(.review-task-marker):not(:has(.review-timeline-item)):not(
-        .review-timeline-item *
-      ),
-    [role='button']:not(.review-timeline-item):not(:has(.review-timeline-item)):not(
-        .review-timeline-item *
-      )
-  ):not(.review-timeline-item-selected):not([data-review-multi-selected='true']):not(
-    [data-review-dragging='true']
-  ):not([data-review-dragging='true'] *) {
-  border-color: var(--review-muted-plate-border) !important;
-  background-image: none;
-  color: var(--review-muted-foreground);
+
+  &:not(.review-timeline-item-selected):not([data-review-multi-selected='true']):not(
+      [data-review-dragging='true']
+    ):not([data-review-dragging='true'] *) {
+    border-color: var(--review-muted-plate-border) !important;
+    background-image: none;
+    color: var(--review-muted-foreground);
+  }
 }
 [data-review-track-muted='true']
   [data-review-track-content]

@@ -22,12 +22,14 @@ import { reviewTimeLabel } from './controls';
 import { SequenceControlsContext, ReviewVideoRows, ReviewSequenceClips } from './sequence-controls';
 import type { ReviewHoveredAnnotationSource } from './timeline-comment-markers';
 import {
+  advanceReviewRangeDrag,
+  cancelReviewRangeDrag,
   finishReviewRangeDrag,
   reviewRangeDragHandle,
   startReviewRangeDrag,
   updateReviewRangeDrag,
   useReviewDragEscape,
-  type ReviewTimelineDragIntent,
+  type ReviewRangeDragState,
 } from './timeline-drag';
 import { snapReviewEditDrag } from './timeline-edit-snap';
 import {
@@ -305,19 +307,11 @@ function packReviewSourceRows(
   return { rows, count: rowEnds.length };
 }
 
-type EditDrag = {
-  admission: ReturnType<typeof deferReviewGesture>;
-  x: number;
-  latestX: number;
-  bypass: boolean;
-  width: number;
-  edge: 'start' | 'end' | 'move' | 'split';
+type EditDrag = ReviewRangeDragState<
+  'start' | 'end' | 'move' | 'split',
+  ReturnType<typeof deferReviewGesture>
+> & {
   split?: number;
-  range: { start: number; end: number };
-  moved: boolean;
-  dragIntent: ReviewTimelineDragIntent;
-  node: HTMLDivElement;
-  pointerId: number;
 };
 
 function ReviewEditBlock(
@@ -337,7 +331,7 @@ function ReviewEditBlock(
   const [dragEdge, setDragEdge] = useState<EditDrag['edge'] | null>(null);
   const [splitPreview, setSplitPreview] = useState<number | null>(null);
   const drag = useRef<EditDrag | null>(null);
-  useReviewDragEscape(drag, () => {
+  const resetDragUi = () => {
     magnet.highlight(null);
     setPreview(null);
     onPreview?.(null);
@@ -345,7 +339,8 @@ function ReviewEditBlock(
     setDragEdge(null);
     onDragStateChange?.(false);
     onSnap(null);
-  });
+  };
+  useReviewDragEscape(drag, resetDragUi);
   const applyDragMove = (current: EditDrag, clientX: number, bypass: boolean, commitUi = true) => {
     if (current.edge === 'split') return;
     current.latestX = clientX;
@@ -410,17 +405,8 @@ function ReviewEditBlock(
     boundary?.range
   );
   const committing = useRef(false);
-  const cancel = () => {
-    if (!drag.current) return;
-    magnet.highlight(null);
-    drag.current.admission.cancel();
-    drag.current = null;
-    setDragEdge(null);
-    onDragStateChange?.(false);
-    setPreview(null);
-    onPreview?.(null);
-    setSplitPreview(null);
-    onSnap(null);
+  const handleDragCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    cancelReviewRangeDrag(drag, event, resetDragUi);
   };
   const range = preview ?? edit;
   const { name, value, caption, covered, position } = reviewEditPresentation(
@@ -478,30 +464,19 @@ function ReviewEditBlock(
           return;
         }
         const gesture = edge === 'start' || edge === 'end' || edge === 'split' ? edge : 'move';
-        drag.current = {
-          admission: deferReviewGesture(props.beforeAction, () => props.onEdit?.(edit), 'click'),
-          ...startReviewRangeDrag(event, edit, gesture === 'move' ? 'move' : 'resize'),
+        startReviewRangeDrag(drag, event, {
+          range: edit,
           edge: gesture,
-        };
-        if (gesture === 'start' || gesture === 'end') setDragEdge(gesture);
-        event.currentTarget.setPointerCapture(event.pointerId);
+          admission: deferReviewGesture(props.beforeAction, () => props.onEdit?.(edit), 'click'),
+          onResizeEdge: setDragEdge,
+        });
       }}
       onPointerMove={(event) => {
-        const current = drag.current;
-        if (!current || current.pointerId !== event.pointerId) return;
-        const wasMoved = current.moved;
-        if (
-          !updateReviewRangeDrag(
-            current,
-            event.clientX,
-            current.edge === 'move' ? 'move' : 'resize'
-          )
-        )
-          return;
-        if (!wasMoved) {
-          setDragEdge(current.edge);
+        const current = advanceReviewRangeDrag(drag, event, (active) => {
+          setDragEdge(active.edge);
           onDragStateChange?.(true);
-        }
+        });
+        if (!current) return;
         if (current.edge === 'split' && edit.kind === 'transition') {
           const next = changeSplit(
             edit.split + ((event.clientX - current.x) * duration) / current.width
@@ -574,12 +549,8 @@ function ReviewEditBlock(
           setSplitPreview(null);
         }
       }}
-      onPointerCancel={(event) => {
-        if (drag.current?.pointerId === event.pointerId) cancel();
-      }}
-      onLostPointerCapture={(event) => {
-        if (drag.current?.pointerId === event.pointerId) cancel();
-      }}
+      onPointerCancel={handleDragCancel}
+      onLostPointerCapture={handleDragCancel}
     >
       <button
         type="button"

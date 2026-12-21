@@ -141,3 +141,55 @@ it('cancels promptly on abort without producing a projected size', async () => {
   ).rejects.toThrow();
   expect(io.cancel).toHaveBeenCalled();
 });
+
+it('accepts frames at the 1e-6 start tolerance and rejects exact window end while cancelling the encoder', async () => {
+  const f = fixture();
+  const result = await measureReviewExportSize({
+    ...f,
+    async render(encode) {
+      await encode(f.frame(1 - 1e-6));
+      await encode(f.frame(1.5));
+      await encode(f.frame(3 - 1e-6));
+      await encode(f.frame(3.5));
+    },
+  });
+  expect(result.sampledSeconds).toBe(2);
+  expect(result.bytes).toBe(Math.ceil(((1000 * 0.6 + 100 * 1.4) * 10 + 160000) * 1.02 + 4096));
+
+  io.cancel.mockClear();
+  const fEnd = fixture();
+  await expect(
+    measureReviewExportSize({
+      ...fEnd,
+      async render(encode) {
+        await encode(fEnd.frame(1));
+        await encode(fEnd.frame(2));
+      },
+    })
+  ).rejects.toThrow('Sample outside export window');
+  expect(io.cancel).toHaveBeenCalledOnce();
+});
+
+it('preserves abort before dimension check and dimension check before window check', async () => {
+  const fAbort = fixture();
+  const reason = new Error('custom abort');
+  await expect(
+    measureReviewExportSize({
+      ...fAbort,
+      async render(encode) {
+        fAbort.controller.abort(reason);
+        await encode({ timestamp: 9 * 1e6, displayWidth: 162, displayHeight: 92 } as VideoFrame);
+      },
+    })
+  ).rejects.toThrow('custom abort');
+
+  const fDim = fixture();
+  await expect(
+    measureReviewExportSize({
+      ...fDim,
+      async render(encode) {
+        await encode({ timestamp: 9 * 1e6, displayWidth: 160, displayHeight: 92 } as VideoFrame);
+      },
+    })
+  ).rejects.toThrow('Sample dimensions changed');
+});

@@ -859,6 +859,32 @@ it('offers independent background timing only for a change in paint', async () =
       duration: 0.3,
     });
     expect(test.raw().composition!.points[0]?.transition).toEqual(value.points[0]?.transition);
+    const videoLabel = translate('gallery.videoReview.sequenceVideoTransition');
+    const durationSelector =
+      '[aria-label="' + translate('gallery.videoReview.webcamTransitionDuration') + '"]';
+    const initialDuration = test.raw().composition!.points[0]!.transition.duration;
+    await test.choose(videoLabel, translate('videoEditor.sidebar.cameraTransitionShrink'));
+    expect(test.raw().composition!.points[0]?.transition).toEqual({
+      type: 'shrink',
+      duration: initialDuration,
+    });
+    expect(test.host.querySelector(durationSelector)).not.toBeNull();
+    await test.choose(videoLabel, translate('gallery.videoReview.webcamInstant'));
+    expect(test.raw().composition!.points[0]?.transition).toEqual({
+      type: 'none',
+      duration: initialDuration,
+    });
+    expect(test.host.querySelector(durationSelector)).toBeNull();
+    await test.choose(videoLabel, translate('gallery.videoReview.webcamSmooth'));
+    expect(test.raw().composition!.points[0]?.transition).toEqual({
+      type: 'ease-in-out',
+      duration: initialDuration,
+    });
+    expect(test.host.querySelector(durationSelector)).not.toBeNull();
+    expect(test.raw().composition!.points[0]?.backgroundTransition).toEqual({
+      type: 'none',
+      duration: 0.3,
+    });
   } finally {
     await test.dispose();
   }

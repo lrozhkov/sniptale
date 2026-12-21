@@ -871,6 +871,15 @@ class VideoReviewSession {
     return current;
   }
 
+  private acknowledgedDocument(
+    candidate: ReviewSessionState['document'],
+    preserveIfUnchanged: boolean
+  ) {
+    return preserveIfUnchanged && sameReviewWorkspaceValue(candidate, this.state.document)
+      ? this.state.document
+      : candidate;
+  }
+
   private async reconcileCompactedDeltaAck(attempt: BufferAttempt, ack: VideoWorkspaceDeltaAck) {
     const read = await this.deps.readVideoWorkspace(attempt.basis.workspace.aggregateId);
     if (
@@ -900,13 +909,14 @@ class VideoReviewSession {
     this.trimPendingDeltaLog(attempt.capture.version);
     if (this.disposed) return;
     const current = this.bufferVersion === attempt.capture.version;
+    const preserveUnchanged = !attempt.tentative && canonical.workspace.revision === ack.revision;
     if (current) {
+      const nextDocument =
+        getAdmittedVideoWorkspaceDocument(canonical.workspace) ?? projectReviewWorkspace(canonical);
       this.state = {
         ...this.state,
         snapshot: canonical,
-        document:
-          getAdmittedVideoWorkspaceDocument(canonical.workspace) ??
-          projectReviewWorkspace(canonical),
+        document: this.acknowledgedDocument(nextDocument, preserveUnchanged),
         dirty: false,
         error: this.state.error === 'storage' ? null : this.state.error,
       };
@@ -914,11 +924,12 @@ class VideoReviewSession {
     }
     if (!hadFullOnlyAfter && this.pendingDeltaLog.length > 0) {
       const replayed = this.replayDeltaLogEntries(canonical, this.pendingDeltaLog);
+      const nextDocument =
+        getAdmittedVideoWorkspaceDocument(replayed.workspace) ?? projectReviewWorkspace(replayed);
       this.state = {
         ...this.state,
         snapshot: replayed,
-        document:
-          getAdmittedVideoWorkspaceDocument(replayed.workspace) ?? projectReviewWorkspace(replayed),
+        document: this.acknowledgedDocument(nextDocument, preserveUnchanged),
         dirty: true,
         error: this.state.error === 'storage' ? null : this.state.error,
       };
@@ -1060,6 +1071,12 @@ class VideoReviewSession {
     this.trimPendingDeltaLog(attempt.capture.version);
     if (this.disposed) return;
     const current = this.bufferVersion === attempt.capture.version;
+    const nextDocument = current
+      ? 'snapshot' in committed
+        ? committed.document
+        : (getAdmittedVideoWorkspaceDocument(snapshot.workspace) ??
+          projectReviewWorkspace(snapshot))
+      : this.state.document;
     this.state = {
       ...this.state,
       snapshot: current
@@ -1072,10 +1089,11 @@ class VideoReviewSession {
             },
           },
       document: current
-        ? 'snapshot' in committed
-          ? committed.document
-          : (getAdmittedVideoWorkspaceDocument(snapshot.workspace) ??
-            projectReviewWorkspace(snapshot))
+        ? this.acknowledgedDocument(
+            nextDocument,
+            !attempt.tentative &&
+              snapshot.workspace.revision === attempt.basis.workspace.revision + 1
+          )
         : this.state.document,
       dirty: !current,
       error: this.state.error === 'storage' ? null : this.state.error,

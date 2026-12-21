@@ -3,6 +3,7 @@ import type { VideoQuality } from '@sniptale/runtime-contracts/video/types/types
 import {
   normalizeVideoExportSample,
   projectVideoExportSize,
+  selectVideoExportSampleFrame,
   type VideoExportSampleWindow,
 } from '../../features/video/project/export/size-estimate';
 import { createReviewVideoSampleSource } from './media-output';
@@ -61,13 +62,7 @@ export async function measureReviewExportSize(args: {
   try {
     await args.render(async (frame) => {
       signal.throwIfAborted();
-      if (frame.displayWidth !== profile.width || frame.displayHeight !== profile.height)
-        throw new Error('Sample dimensions changed');
-      const time = frame.timestamp / 1e6;
-      const index = args.windows.findIndex(
-        (window) => time >= window.start - 1e-6 && time < window.end
-      );
-      if (index < 0) throw new Error('Sample outside export window');
+      const { index, time, window } = selectVideoExportSampleFrame(frame, profile, args.windows);
       const measurement = samples[index]!;
       const first = active?.index !== index;
       if (first) {
@@ -105,7 +100,7 @@ export async function measureReviewExportSize(args: {
       try {
         const localTime = time - owner.start;
         sample.setTimestamp(localTime);
-        measurement.seconds += Math.min(sample.duration, args.windows[index]!.end - time);
+        measurement.seconds += Math.min(sample.duration, window.end - time);
         const gop = Math.floor(localTime / 2);
         if (gop !== owner.lastGop) {
           measurement.forcedKeyFrames++;

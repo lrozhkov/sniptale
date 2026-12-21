@@ -194,15 +194,20 @@ it('binds the Dockerfile base and tool versions to the machine lock', () => {
   const npmPackage = JSON.parse(fs.readFileSync('tooling/configs/ci/npm/package.json', 'utf8'));
   expect(npmPackage.dependencies.npm).toBe(lock.node.npmVersion);
   expect(npmPackage.dependencies['brace-expansion']).toBe('5.0.12');
+  expect(npmPackage.dependencies.glob).toBe('14.0.9');
+  expect(npmPackage.dependencies.minimatch).toBe('11.0.13');
+  expect(npmPackage.dependencies.semver).toBe('7.8.6');
   expect(npmPackage.dependencies.undici).toBe('6.29.1');
   expect(npmPackage.dependencies['http-cache-semantics']).toBe('4.3.0');
+  expect(npmPackage.overrides).toEqual({ glob: '$glob', minimatch: '$minimatch' });
   const canonicalNpmLock = JSON.parse(npmLock.toString());
   expect(canonicalNpmLock.packages).not.toHaveProperty(
     'node_modules/npm/node_modules/brace-expansion'
   );
   expect(canonicalNpmLock.packages).not.toHaveProperty('node_modules/npm/node_modules/undici');
-  for (const name of ['ip-address', 'postcss-selector-parser'])
+  for (const name of ['ip-address', 'postcss-selector-parser', 'semver', 'glob', 'minimatch'])
     expect(canonicalNpmLock.packages).not.toHaveProperty(`node_modules/npm/node_modules/${name}`);
+  expect(canonicalNpmLock.packages).not.toHaveProperty('node_modules/glob/node_modules/minimatch');
   expect(canonicalNpmLock.packages).not.toHaveProperty(
     'node_modules/npm/node_modules/http-cache-semantics'
   );

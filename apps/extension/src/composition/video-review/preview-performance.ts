@@ -532,6 +532,74 @@ function nonNegativeFinite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+function sanitizeTransportCoordinates(raw: {
+  resultTime?: unknown;
+  epoch?: unknown;
+  mapRevision?: unknown;
+  seekRevision?: unknown;
+}): {
+  resultTime?: number;
+  epoch?: number;
+  mapRevision?: number;
+  seekRevision?: number;
+} {
+  const coordinates: {
+    resultTime?: number;
+    epoch?: number;
+    mapRevision?: number;
+    seekRevision?: number;
+  } = {};
+  const resultTime = finiteNumber(raw.resultTime);
+  const epoch = nonNegativeInt(raw.epoch);
+  const mapRevision = nonNegativeInt(raw.mapRevision);
+  const seekRevision = nonNegativeInt(raw.seekRevision);
+  if (resultTime !== undefined) coordinates.resultTime = resultTime;
+  if (epoch !== undefined) coordinates.epoch = epoch;
+  if (mapRevision !== undefined) coordinates.mapRevision = mapRevision;
+  if (seekRevision !== undefined) coordinates.seekRevision = seekRevision;
+  return coordinates;
+}
+
+function sanitizeCadenceTransitionFields(transition: PreviewCadenceExperimentTransition) {
+  const generation = nonNegativeInt(transition.generation);
+  const transport = sanitizeTransportCoordinates(transition);
+  const readyFrames = nonNegativeInt(transition.readyFrames);
+  const baselineSamples = nonNegativeInt(transition.baselineSamples);
+  const baselineIntervalMs = nonNegativeFinite(transition.baselineIntervalMs);
+  const commonFields: Pick<
+    PreviewCadenceExperimentTransition,
+    | 'generation'
+    | 'epoch'
+    | 'mapRevision'
+    | 'seekRevision'
+    | 'resultTime'
+    | 'readyFrames'
+    | 'gpuAdmissionMode'
+  > = {
+    ...(generation !== undefined ? { generation } : {}),
+    ...transport,
+    ...(readyFrames !== undefined ? { readyFrames } : {}),
+    ...(transition.gpuAdmissionMode !== undefined
+      ? { gpuAdmissionMode: transition.gpuAdmissionMode }
+      : {}),
+  };
+  const baselineFields: Pick<
+    PreviewCadenceExperimentTransition,
+    'baselineSamples' | 'baselineIntervalMs'
+  > = {
+    ...(baselineSamples !== undefined ? { baselineSamples } : {}),
+    ...(baselineIntervalMs !== undefined ? { baselineIntervalMs } : {}),
+  };
+  return {
+    generation,
+    epoch: transport.epoch,
+    mapRevision: transport.mapRevision,
+    resultTime: transport.resultTime,
+    commonFields,
+    baselineFields,
+  };
+}
+
 function sanitizeGpuFrameTransfers(
   raw: PreviewGpuFrameTransfers | undefined
 ): PreviewGpuFrameTransfers | undefined {
@@ -1149,6 +1217,36 @@ export function createReviewPreviewPerformance(options: {
       invalidReasons,
     };
   };
+  const activateCadenceStage = (
+    stage: PreviewCadenceExperimentStageId,
+    prepFps: number,
+    displayFps: number,
+    startResultTime: number | undefined,
+    generation: number | undefined,
+    gpuAdmissionMode: PreviewGpuAdmissionMode | undefined
+  ) => {
+    context.preparationFPS = prepFps;
+    context.displayFPS = displayFps;
+    context.cadenceExperimentStage = stage;
+    openCadenceStage({
+      stage,
+      prepFps,
+      displayFps,
+      startResultTime,
+      generation,
+      gpuAdmissionMode,
+    });
+  };
+  const resetCadenceExperimentState = () => {
+    cadenceStage = undefined;
+    cadenceExperimentId = undefined;
+    cadenceExperimentStages = [];
+    cadenceExperimentEpoch = undefined;
+    cadenceExperimentMapRevision = undefined;
+    delete context.preparationFPS;
+    delete context.displayFPS;
+    delete context.cadenceExperimentStage;
+  };
   const closeActiveCadenceExperiment = (reason: PreviewCadenceExperimentReason) => {
     if (!cadenceStage || cadenceExperimentId === undefined) return;
     const stageSummary = finalizeCadenceStage(context.resultTime);
@@ -1161,14 +1259,7 @@ export function createReviewPreviewPerformance(options: {
     const experimentId = cadenceExperimentId;
     const epoch = cadenceExperimentEpoch;
     const mapRevision = cadenceExperimentMapRevision;
-    cadenceStage = undefined;
-    cadenceExperimentId = undefined;
-    cadenceExperimentStages = [];
-    cadenceExperimentEpoch = undefined;
-    cadenceExperimentMapRevision = undefined;
-    delete context.preparationFPS;
-    delete context.displayFPS;
-    delete context.cadenceExperimentStage;
+    resetCadenceExperimentState();
     event({
       kind: 'cadenceExperiment',
       atMs: atMs(),
@@ -1973,10 +2064,6 @@ export function createReviewPreviewPerformance(options: {
       const activeGpuRenders = nonNegativeInt(invalidation.activeGpuRenders) ?? 0;
       const preparedSourceCount = nonNegativeInt(invalidation.preparedSourceCount) ?? 0;
       const retiringSourceCount = nonNegativeInt(invalidation.retiringSourceCount) ?? 0;
-      const resultTime = finiteNumber(invalidation.resultTime);
-      const epoch = nonNegativeInt(invalidation.epoch);
-      const mapRevision = nonNegativeInt(invalidation.mapRevision);
-      const seekRevision = nonNegativeInt(invalidation.seekRevision);
       if (cadenceStage) cadenceStage.generations.add(generation);
       event({
         kind: 'sceneInvalidation',
@@ -2003,10 +2090,7 @@ export function createReviewPreviewPerformance(options: {
         hasRenderedRange: Boolean(invalidation.hasRenderedRange),
         releasedRenderedRange: Boolean(invalidation.releasedRenderedRange),
         rendererRecovered: Boolean(invalidation.rendererRecovered),
-        ...(resultTime !== undefined ? { resultTime } : {}),
-        ...(epoch !== undefined ? { epoch } : {}),
-        ...(mapRevision !== undefined ? { mapRevision } : {}),
-        ...(seekRevision !== undefined ? { seekRevision } : {}),
+        ...sanitizeTransportCoordinates(invalidation),
       });
     },
     cadenceExperiment(transition: PreviewCadenceExperimentTransition) {
@@ -2018,30 +2102,14 @@ export function createReviewPreviewPerformance(options: {
             ? transition.reason
             : undefined;
         if (!reason) return;
-        const generation = nonNegativeInt(transition.generation);
-        const epoch = nonNegativeInt(transition.epoch);
-        const mapRevision = nonNegativeInt(transition.mapRevision);
-        const seekRevision = nonNegativeInt(transition.seekRevision);
-        const resultTime = finiteNumber(transition.resultTime);
-        const readyFrames = nonNegativeInt(transition.readyFrames);
-        const baselineSamples = nonNegativeInt(transition.baselineSamples);
-        const baselineIntervalMs = nonNegativeFinite(transition.baselineIntervalMs);
+        const { commonFields, baselineFields } = sanitizeCadenceTransitionFields(transition);
         event({
           kind: 'cadenceExperiment',
           atMs: atMs(),
           phase: 'skipped',
           reason,
-          ...(generation !== undefined ? { generation } : {}),
-          ...(epoch !== undefined ? { epoch } : {}),
-          ...(mapRevision !== undefined ? { mapRevision } : {}),
-          ...(seekRevision !== undefined ? { seekRevision } : {}),
-          ...(resultTime !== undefined ? { resultTime } : {}),
-          ...(readyFrames !== undefined ? { readyFrames } : {}),
-          ...(transition.gpuAdmissionMode !== undefined
-            ? { gpuAdmissionMode: transition.gpuAdmissionMode }
-            : {}),
-          ...(baselineSamples !== undefined ? { baselineSamples } : {}),
-          ...(baselineIntervalMs !== undefined ? { baselineIntervalMs } : {}),
+          ...commonFields,
+          ...baselineFields,
         });
         return;
       }
@@ -2052,53 +2120,38 @@ export function createReviewPreviewPerformance(options: {
       const previousDisplayFps = positiveInt(transition.previousDisplayFps);
       const prepFps = positiveInt(transition.prepFps);
       const displayFps = positiveInt(transition.displayFps);
-      const generation = nonNegativeInt(transition.generation);
-      const epoch = nonNegativeInt(transition.epoch);
-      const mapRevision = nonNegativeInt(transition.mapRevision);
-      const seekRevision = nonNegativeInt(transition.seekRevision);
-      const resultTime = finiteNumber(transition.resultTime);
-      const readyFrames = nonNegativeInt(transition.readyFrames);
-      const baselineSamples = nonNegativeInt(transition.baselineSamples);
-      const baselineIntervalMs = nonNegativeFinite(transition.baselineIntervalMs);
+      const { generation, epoch, mapRevision, resultTime, commonFields, baselineFields } =
+        sanitizeCadenceTransitionFields(transition);
+      const sharedFields = {
+        ...(previousPrepFps !== undefined ? { previousPrepFps } : {}),
+        ...(previousDisplayFps !== undefined ? { previousDisplayFps } : {}),
+        ...(transition.reason !== undefined ? { reason: transition.reason } : {}),
+        ...commonFields,
+      };
       if (transition.phase === 'start') {
         if (!transition.stage || prepFps === undefined || displayFps === undefined) return;
         cadenceExperimentId = experimentId;
         cadenceExperimentStages = [];
         cadenceExperimentEpoch = epoch;
         cadenceExperimentMapRevision = mapRevision;
-        context.preparationFPS = prepFps;
-        context.displayFPS = displayFps;
-        context.cadenceExperimentStage = transition.stage;
-        openCadenceStage({
-          stage: transition.stage,
+        activateCadenceStage(
+          transition.stage,
           prepFps,
           displayFps,
-          startResultTime: resultTime,
+          resultTime,
           generation,
-          gpuAdmissionMode: transition.gpuAdmissionMode,
-        });
+          transition.gpuAdmissionMode
+        );
         event({
           kind: 'cadenceExperiment',
           atMs: atMs(),
           experimentId,
           phase: 'start',
           stage: transition.stage,
-          ...(previousPrepFps !== undefined ? { previousPrepFps } : {}),
-          ...(previousDisplayFps !== undefined ? { previousDisplayFps } : {}),
           prepFps,
           displayFps,
-          ...(transition.reason !== undefined ? { reason: transition.reason } : {}),
-          ...(generation !== undefined ? { generation } : {}),
-          ...(epoch !== undefined ? { epoch } : {}),
-          ...(mapRevision !== undefined ? { mapRevision } : {}),
-          ...(seekRevision !== undefined ? { seekRevision } : {}),
-          ...(resultTime !== undefined ? { resultTime } : {}),
-          ...(readyFrames !== undefined ? { readyFrames } : {}),
-          ...(transition.gpuAdmissionMode !== undefined
-            ? { gpuAdmissionMode: transition.gpuAdmissionMode }
-            : {}),
-          ...(baselineSamples !== undefined ? { baselineSamples } : {}),
-          ...(baselineIntervalMs !== undefined ? { baselineIntervalMs } : {}),
+          ...sharedFields,
+          ...baselineFields,
         });
         return;
       }
@@ -2106,17 +2159,14 @@ export function createReviewPreviewPerformance(options: {
       if (stageSummary) cadenceExperimentStages.push(stageSummary);
       if (transition.phase === 'switch') {
         if (!transition.stage || prepFps === undefined || displayFps === undefined) return;
-        context.preparationFPS = prepFps;
-        context.displayFPS = displayFps;
-        context.cadenceExperimentStage = transition.stage;
-        openCadenceStage({
-          stage: transition.stage,
+        activateCadenceStage(
+          transition.stage,
           prepFps,
           displayFps,
-          startResultTime: resultTime,
+          resultTime,
           generation,
-          gpuAdmissionMode: transition.gpuAdmissionMode,
-        });
+          transition.gpuAdmissionMode
+        );
         event({
           kind: 'cadenceExperiment',
           atMs: atMs(),
@@ -2126,34 +2176,16 @@ export function createReviewPreviewPerformance(options: {
             ? { previousStage: transition.previousStage }
             : {}),
           stage: transition.stage,
-          ...(previousPrepFps !== undefined ? { previousPrepFps } : {}),
-          ...(previousDisplayFps !== undefined ? { previousDisplayFps } : {}),
           prepFps,
           displayFps,
-          ...(transition.reason !== undefined ? { reason: transition.reason } : {}),
-          ...(generation !== undefined ? { generation } : {}),
-          ...(epoch !== undefined ? { epoch } : {}),
-          ...(mapRevision !== undefined ? { mapRevision } : {}),
-          ...(seekRevision !== undefined ? { seekRevision } : {}),
-          ...(resultTime !== undefined ? { resultTime } : {}),
-          ...(readyFrames !== undefined ? { readyFrames } : {}),
-          ...(transition.gpuAdmissionMode !== undefined
-            ? { gpuAdmissionMode: transition.gpuAdmissionMode }
-            : {}),
+          ...sharedFields,
           ...(stageSummary ? { stageSummary } : {}),
         });
         return;
       }
       const stages = [...cadenceExperimentStages];
       const qualification = qualifyCadenceExperiment(stages, transition.phase, transition.reason);
-      cadenceStage = undefined;
-      cadenceExperimentId = undefined;
-      cadenceExperimentStages = [];
-      cadenceExperimentEpoch = undefined;
-      cadenceExperimentMapRevision = undefined;
-      delete context.preparationFPS;
-      delete context.displayFPS;
-      delete context.cadenceExperimentStage;
+      resetCadenceExperimentState();
       event({
         kind: 'cadenceExperiment',
         atMs: atMs(),
@@ -2162,20 +2194,9 @@ export function createReviewPreviewPerformance(options: {
         ...(transition.previousStage !== undefined
           ? { previousStage: transition.previousStage }
           : {}),
-        ...(previousPrepFps !== undefined ? { previousPrepFps } : {}),
-        ...(previousDisplayFps !== undefined ? { previousDisplayFps } : {}),
         ...(prepFps !== undefined ? { prepFps } : {}),
         ...(displayFps !== undefined ? { displayFps } : {}),
-        ...(transition.reason !== undefined ? { reason: transition.reason } : {}),
-        ...(generation !== undefined ? { generation } : {}),
-        ...(epoch !== undefined ? { epoch } : {}),
-        ...(mapRevision !== undefined ? { mapRevision } : {}),
-        ...(seekRevision !== undefined ? { seekRevision } : {}),
-        ...(resultTime !== undefined ? { resultTime } : {}),
-        ...(readyFrames !== undefined ? { readyFrames } : {}),
-        ...(transition.gpuAdmissionMode !== undefined
-          ? { gpuAdmissionMode: transition.gpuAdmissionMode }
-          : {}),
+        ...sharedFields,
         ...(stageSummary ? { stageSummary } : {}),
         stages,
         ...qualification,

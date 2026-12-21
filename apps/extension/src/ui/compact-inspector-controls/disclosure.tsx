@@ -83,3 +83,18 @@ export function InformationDisclosure(props: { label: string; children: ReactNod
     </InspectorDisclosureView>
   );
 }
+
+/** Finds the first input or button with an exact aria-label that is not inside a closed disclosure. */
+export function findVisibleDisclosureControl(
+  container: HTMLElement,
+  label: string
+): HTMLElement | null {
+  for (const node of container.querySelectorAll<HTMLElement>(
+    'input[aria-label], button[aria-label]'
+  )) {
+    if (node.getAttribute('aria-label') !== label) continue;
+    if (node.closest('details:not([open])')) continue;
+    return node;
+  }
+  return null;
+}

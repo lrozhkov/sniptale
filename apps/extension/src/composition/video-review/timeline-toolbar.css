@@ -208,14 +208,16 @@
     border-color: var(--sniptale-color-field-focus) !important;
     color: var(--sniptale-color-text-primary-strong) !important;
   }
-  /* Destination toggles (Notes / Export): neutral selected fill + border + weight 500. */
-  .review-timeline-toolbar [data-toolbar-utilities] button.review-command[aria-pressed='true'] {
+  /* Destination toggles (Notes / Export) and folded viewport toggles: neutral selected fill + border + weight 500. */
+  .review-timeline-toolbar [data-toolbar-utilities] button.review-command[aria-pressed='true'],
+  .review-viewport-popover-actions button.review-command[aria-pressed='true'] {
     background: var(--review-toolbar-surface-active) !important;
     border-color: var(--sniptale-color-border-soft) !important;
     color: var(--sniptale-color-text-primary-strong) !important;
     font-weight: var(--sniptale-control-font-weight-active) !important;
   }
-  .review-timeline-toolbar [data-toolbar-utilities] button.review-command[aria-pressed='true'] svg {
+  .review-timeline-toolbar [data-toolbar-utilities] button.review-command[aria-pressed='true'] svg,
+  .review-viewport-popover-actions button.review-command[aria-pressed='true'] svg {
     stroke-width: var(--sniptale-control-icon-stroke-active);
   }
   .review-timeline-toolbar
@@ -582,15 +584,6 @@
   .review-viewport-popover-actions button.review-command:enabled:hover {
     background: var(--sniptale-color-surface-hover) !important;
     color: var(--sniptale-color-text-primary-strong) !important;
-  }
-  .review-viewport-popover-actions button.review-command[aria-pressed='true'] {
-    background: var(--review-toolbar-surface-active) !important;
-    border-color: var(--sniptale-color-border-soft) !important;
-    color: var(--sniptale-color-text-primary-strong) !important;
-    font-weight: var(--sniptale-control-font-weight-active) !important;
-  }
-  .review-viewport-popover-actions button.review-command[aria-pressed='true'] svg {
-    stroke-width: var(--sniptale-control-icon-stroke-active);
   }
   .review-viewport-popover-actions button.review-command::after {
     content: attr(aria-label) / '';

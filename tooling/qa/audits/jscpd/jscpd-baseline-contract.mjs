@@ -238,10 +238,11 @@ export function collectJscpdBaselineAdvisories(findings, baseline) {
 export function formatJscpdBaselineSummary(familySummary, violations, advisories = []) {
   const cloneCount = familySummary.reduce((total, entry) => total + entry.count, 0);
   const lineCount = familySummary.reduce((total, entry) => total + entry.lines, 0);
-  return [
-    `Baseline: ${cloneCount} clone(s) / ${lineCount} duplicated lines across ${familySummary.length} families${advisories.length > 0 ? `; advisories=${advisories.length}` : ''}`,
-    violations.length > 0 ? `Baseline violations: ${violations.length}` : '',
-  ]
+  const advisorySuffix = advisories.length > 0 ? `; advisories=${advisories.length}` : '';
+  const summaryLine =
+    `Baseline: ${cloneCount} clone(s) / ${lineCount} duplicated lines ` +
+    `across ${familySummary.length} families${advisorySuffix}`;
+  return [summaryLine, violations.length > 0 ? `Baseline violations: ${violations.length}` : '']
     .filter(Boolean)
     .join('\n');
 }

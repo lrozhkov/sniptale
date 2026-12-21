@@ -3,6 +3,44 @@ export interface VideoExportSampleWindow {
   end: number;
 }
 
+interface VideoExportSampleFrame {
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly timestamp: number;
+}
+
+interface VideoExportSampleFrameSelection {
+  index: number;
+  time: number;
+  window: VideoExportSampleWindow;
+}
+
+const SAMPLE_WINDOW_START_TOLERANCE_SECONDS = 1e-6;
+
+export function findVideoExportSampleWindowIndex(
+  windows: readonly VideoExportSampleWindow[],
+  timeSeconds: number
+): number {
+  return windows.findIndex(
+    (window) =>
+      timeSeconds >= window.start - SAMPLE_WINDOW_START_TOLERANCE_SECONDS &&
+      timeSeconds < window.end
+  );
+}
+
+export function selectVideoExportSampleFrame(
+  frame: VideoExportSampleFrame,
+  dimensions: { readonly width: number; readonly height: number },
+  windows: readonly VideoExportSampleWindow[]
+): VideoExportSampleFrameSelection {
+  if (frame.displayWidth !== dimensions.width || frame.displayHeight !== dimensions.height)
+    throw new Error('Sample dimensions changed');
+  const time = frame.timestamp / 1e6;
+  const index = findVideoExportSampleWindowIndex(windows, time);
+  if (index < 0) throw new Error('Sample outside export window');
+  return { index, time, window: windows[index]! };
+}
+
 export interface VideoExportSizeEstimate {
   bytes: number;
   lowerBytes: number;

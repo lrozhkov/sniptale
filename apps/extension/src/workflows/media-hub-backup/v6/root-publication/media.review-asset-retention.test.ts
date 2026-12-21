@@ -31,7 +31,10 @@ vi.mock('../../../../composition/persistence/assets', async (importOriginal) => 
     type: 'physical-delete',
   }),
   completePhysicalDeleteOperation: mocks.completeDelete,
-  readAssetFile: vi.fn(),
+  readAssetFile: vi.fn(
+    async (ref: { mimeType: string; size: number }, filename: string) =>
+      new File([new Uint8Array(ref.size)], filename, { type: ref.mimeType })
+  ),
 }));
 vi.mock('../../../../composition/persistence/infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: mocks.runMutation,
@@ -108,19 +111,33 @@ function createTables(metadata: ReturnType<typeof portableMetadata>) {
     ['project_assets', new Map(oldReviewAssets.map((entry) => [entry.id, entry]))],
     [
       'asset_refs',
-      new Map(
-        oldReviewAssets.map((entry) => [
-          entry.assetId,
+      new Map([
+        [
+          'old-local',
           {
-            assetId: entry.assetId,
+            assetId: 'old-local',
             createdAt: 1,
-            location: { kind: 'opfs', objectKey: `objects/${entry.assetId}` },
-            mimeType: entry.mimeType,
+            location: { kind: 'opfs', objectKey: 'objects/old-local' },
+            mimeType: metadata.entry.mimeType,
             sha256: null,
-            size: entry.size,
+            size: metadata.entry.size,
           },
-        ])
-      ),
+        ],
+        ...oldReviewAssets.map(
+          (entry) =>
+            [
+              entry.assetId,
+              {
+                assetId: entry.assetId,
+                createdAt: 1,
+                location: { kind: 'opfs', objectKey: `objects/${entry.assetId}` },
+                mimeType: entry.mimeType,
+                sha256: null,
+                size: entry.size,
+              },
+            ] as const
+        ),
+      ]),
     ],
     [
       'asset_owners',

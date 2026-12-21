@@ -1246,3 +1246,85 @@ it('advances native playback seek fill and time readout on rAF without React com
   act(() => vi.advanceTimersByTime(64));
   expect(seek.valueAsNumber).toBe(21.5);
 });
+
+it('updates selected speed and scale menu options, supports keyboard navigation, and closes menus on Escape', () => {
+  const video = mount();
+  const speedButton = button('speed');
+  act(() => speedButton.click());
+  const speedMenu = document.querySelector<HTMLElement>(
+    '[data-floating-ui-root="true"].sniptale-select-menu.sniptale-video-select-menu'
+  )!;
+  expect(speedMenu).not.toBeNull();
+  const initialOptions = [...speedMenu.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+  const oneX = initialOptions.find((option) => option.textContent?.includes('1×'))!;
+  const onePointFiveX = initialOptions.find((option) => option.textContent?.includes('1.5×'))!;
+  expect(oneX.classList.contains('sniptale-select-option-selected')).toBe(true);
+  expect(oneX.getAttribute('aria-selected')).toBe('true');
+  expect(onePointFiveX.classList.contains('sniptale-select-option-selected')).toBe(false);
+
+  act(() => {
+    oneX.focus();
+    oneX.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+    );
+  });
+  expect(document.activeElement).not.toBe(oneX);
+
+  act(() => {
+    onePointFiveX.click();
+    video.dispatchEvent(new Event('ratechange'));
+  });
+  expect(video.playbackRate).toBe(1.5);
+
+  act(() => speedButton.click());
+  const reopenedOptions = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[data-floating-ui-root="true"].sniptale-video-select-menu [role="option"]'
+    ),
+  ];
+  const updatedOneX = reopenedOptions.find((option) => option.textContent?.includes('1×'))!;
+  const updatedOnePointFiveX = reopenedOptions.find((option) =>
+    option.textContent?.includes('1.5×')
+  )!;
+  expect(updatedOneX.classList.contains('sniptale-select-option-selected')).toBe(false);
+  expect(updatedOnePointFiveX.classList.contains('sniptale-select-option-selected')).toBe(true);
+  expect(updatedOnePointFiveX.querySelector('.sniptale-select-option-check')).not.toBeNull();
+  act(() => {
+    updatedOnePointFiveX.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+  expect(document.querySelector('[role="listbox"]')).toBeNull();
+
+  const scaleButton = button('scale');
+  act(() => scaleButton.click());
+  const scaleOptions = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[data-floating-ui-root="true"].sniptale-video-select-menu-scale [role="option"]'
+    ),
+  ];
+  const fitOption = scaleOptions.find((option) =>
+    option.textContent?.includes('gallery.preview.player.fit')
+  )!;
+  const originalOption = scaleOptions.find((option) =>
+    option.textContent?.includes('gallery.preview.player.original')
+  )!;
+  expect(fitOption.classList.contains('sniptale-select-option-selected')).toBe(true);
+  expect(originalOption.classList.contains('sniptale-select-option-selected')).toBe(false);
+  act(() => originalOption.click());
+  act(() => scaleButton.click());
+  const updatedScaleOptions = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[data-floating-ui-root="true"].sniptale-video-select-menu-scale [role="option"]'
+    ),
+  ];
+  const updatedOriginal = updatedScaleOptions.find((option) =>
+    option.textContent?.includes('gallery.preview.player.original')
+  )!;
+  expect(updatedOriginal.classList.contains('sniptale-select-option-selected')).toBe(true);
+  act(() => {
+    updatedOriginal.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+});
