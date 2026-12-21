@@ -73,3 +73,30 @@ it('limits reversed key generation to the ordered set and the next authored poin
   expect(carouselCard(solo, 'b', canvas)).toBeUndefined();
   expect(cardSpatial()).toBeUndefined();
 });
+
+it.each(['fan', 'orbit'] as const)(
+  'keeps %s velocity continuous through the centre and side slots',
+  (mode) => {
+    for (const count of [2, 3, 5, 7]) {
+      const group = { ...defaultCarousel(ids.slice(0, count), 'a'), mode };
+      const pose = (offset: number) => {
+        const { box, effect } = carouselCard(group, 'a', canvas, -offset)!;
+        return [box.x + box.width / 2, box.y + box.height / 2, box.width, effect.y / 90];
+      };
+      const h = 0.00001;
+      for (const offset of [-1, 0, 1]) {
+        const before = pose(offset - h),
+          at = pose(offset),
+          after = pose(offset + h);
+        // One-sided differences differ by O(h) even for a smooth arc.
+        for (const [i, value] of at.entries()) {
+          const incoming = (value - before[i]!) / h;
+          const outgoing = (after[i]! - value) / h;
+          expect(Math.abs(incoming - outgoing)).toBeLessThan(0.001);
+        }
+      }
+      const [x, y] = pose(h);
+      expect(Math.hypot(x! - 0.5, y! - 0.5) / h).toBeGreaterThan(0.1);
+    }
+  }
+);

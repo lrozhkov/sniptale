@@ -1,5 +1,12 @@
+import { evaluateCursorMotion } from '../../features/video/project/cursor-motion';
+import { visibleCursorPoint } from './cursor-visibility';
 import { SequenceWindowPlane } from './sequence-window';
-import { ReviewSequenceOverlay, selectedSequenceGeometry } from './sequence-overlay';
+import {
+  ReviewSequenceOverlay,
+  selectedSequenceGeometry,
+  sequenceCursorPlane,
+  canvasCursorPlane,
+} from './sequence-overlay';
 import { PreviewMonitorContext } from './preview-monitor';
 import { useSequenceExecution } from './use-sequence';
 import { ReviewCursorMotionOverlay } from './cursor-motion-overlay';
@@ -12,7 +19,7 @@ import {
   type ReviewPresentedGeometry,
 } from '../../workflows/video-review/gpu-preview-geometry';
 import { ReviewSceneVideo, ReviewRegionOverlay } from './stage-video';
-import { ReviewCursorPathOverlay } from './cursor-path-overlay';
+import { ReviewCursorPathOverlay, reviewCursorPathSegment } from './cursor-path-overlay';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import {
   presentationMainColorOpacity,
@@ -40,6 +47,7 @@ import { ReviewWatermarkOverlay } from './watermark-overlay';
 import { ReviewKeyOverlay } from './key-animation-overlay';
 import { ReviewStageBackground } from './background-blur-preview';
 import {
+  projectQuickEditPoint,
   quickEditPlaneProjection,
   quickEditProjectionCss,
   invertQuickEditProjection,
@@ -909,8 +917,23 @@ function ReviewStageGeometryLayers({
       if (drawingHandlers.current === plane) drawingHandlers.current = null;
     };
   }, [drawingHandlers, plane]);
-  return (
-    <>
+  const motionId = props.cursorPath?.authoredMotion && props.cursorPath.path.segments[0]?.id;
+  let cursorPlane =
+    execution && motionId
+      ? sequenceCursorPlane(execution, motionId, annotationGeometry, size, splitResultTime)
+      : undefined;
+  if (motionId && cursorPlane === undefined && annotationGeometry) {
+    const active = evaluateCursorMotion(props.cursorMotions, splitSourceTime, splitResultTime);
+    if (
+      active &&
+      active.motion.id.replace(/:slice:\d+$/, '') === motionId.replace(/:slice:\d+$/, '')
+    ) {
+      cursorPlane = canvasCursorPlane(annotationGeometry, size, active, active.motion.id);
+    }
+  }
+  const cursorControls = stageCursorControls(props, sceneLayout, size, projection, cursorPlane);
+  const layers = (
+    <div className="contents" inert={!!cursorControls}>
       {manual || !props.drawing ? (
         frame
       ) : (
@@ -1009,7 +1032,86 @@ function ReviewStageGeometryLayers({
           <SequenceWindowPlane {...content} time={presented?.resultTime} />
         </div>
       )}
+    </div>
+  );
+  return (
+    <>
+      {layers}
+      {cursorControls && (
+        <div className="pointer-events-none absolute inset-0 z-30">{cursorControls}</div>
+      )}
     </>
+  );
+}
+
+function stageCursorControls(
+  { cursorPath, source }: ReviewStageProps,
+  sceneLayout: ReturnType<typeof useReviewStageGeometry>['sceneLayout'],
+  size: { width: number; height: number },
+  projection: ReturnType<typeof useStageInteractionGeometry>['projection'],
+  cursorPlane: ReturnType<typeof sequenceCursorPlane>
+) {
+  if (!sceneLayout || !cursorPath) return null;
+  const video = sceneLayout.videoTransform;
+  if (cursorPath.authoredMotion) {
+    const segment = cursorPath.path.segments[0];
+    if (!cursorPlane || !segment) return null;
+    const { video, projection, visibility, owner } = cursorPlane;
+    const editable = segment.keys.some((key) => {
+      const point = projectQuickEditPoint(projection, {
+        x: key.x * video.width,
+        y: key.y * video.height,
+      });
+      return point && visibleCursorPoint(visibility, point);
+    });
+    if (!editable) return null;
+    return (
+      <ReviewCursorMotionOverlay
+        {...cursorPath}
+        output={size}
+        key={JSON.stringify([owner, segment.id])}
+        video={video}
+        projection={projection}
+        visibility={visibility}
+      />
+    );
+  }
+  const focus = reviewCursorPathSegment(cursorPath);
+  if (projection || !focus || cursorPath.time < focus.start || cursorPath.time > focus.end)
+    return null;
+  return (
+    <div
+      className="pointer-events-none absolute"
+      style={{
+        left: video.x,
+        top: video.y,
+        width: video.width,
+        height: video.height,
+        clipPath: sceneLayout.sourceCrop
+          ? `inset(${[
+              sceneLayout.sourceCrop.y,
+              1 - sceneLayout.sourceCrop.x - sceneLayout.sourceCrop.width,
+              1 - sceneLayout.sourceCrop.y - sceneLayout.sourceCrop.height,
+              sceneLayout.sourceCrop.x,
+            ]
+              .map((value) => `${value * 100}%`)
+              .join(' ')})`
+          : undefined,
+      }}
+    >
+      <ReviewCursorPathOverlay
+        {...cursorPath}
+        width={source.width}
+        height={source.height}
+        displayWidth={video.width}
+        bounds={{
+          left: -video.x / video.width,
+          top: -video.y / video.height,
+          right: (size.width - video.x) / video.width,
+          bottom: (size.height - video.y) / video.height,
+        }}
+      />
+    </div>
   );
 }
 
@@ -1273,52 +1375,8 @@ function ReviewStageContent({
             video={computeQuickEditSourceWindowTransform(sceneLayout)}
           />
         ) : null}
-        {props.cursorPath && !props.cursorPath.authoredMotion && sceneLayout && !projection ? (
-          <div
-            className="pointer-events-none absolute"
-            style={{
-              left: sceneLayout.videoTransform.x,
-              top: sceneLayout.videoTransform.y,
-              width: sceneLayout.videoTransform.width,
-              height: sceneLayout.videoTransform.height,
-              clipPath: sceneLayout.sourceCrop
-                ? `inset(${[
-                    sceneLayout.sourceCrop.y,
-                    1 - sceneLayout.sourceCrop.x - sceneLayout.sourceCrop.width,
-                    1 - sceneLayout.sourceCrop.y - sceneLayout.sourceCrop.height,
-                    sceneLayout.sourceCrop.x,
-                  ]
-                    .map((value) => `${value * 100}%`)
-                    .join(' ')})`
-                : undefined,
-            }}
-          >
-            <ReviewCursorPathOverlay
-              {...props.cursorPath}
-              width={props.source.width}
-              height={props.source.height}
-              displayWidth={sceneLayout.videoTransform.width}
-              bounds={{
-                left: -sceneLayout.videoTransform.x / sceneLayout.videoTransform.width,
-                top: -sceneLayout.videoTransform.y / sceneLayout.videoTransform.height,
-                right:
-                  (size.width - sceneLayout.videoTransform.x) / sceneLayout.videoTransform.width,
-                bottom:
-                  (size.height - sceneLayout.videoTransform.y) / sceneLayout.videoTransform.height,
-              }}
-            />
-          </div>
-        ) : null}
         {windowFocus || spatialFocus ? null : focus}
       </div>
-      {props.cursorPath?.authoredMotion && sceneLayout ? (
-        <ReviewCursorMotionOverlay
-          {...props.cursorPath}
-          output={size}
-          video={sceneLayout.videoTransform}
-          projection={projection}
-        />
-      ) : null}
       {windowFocus ? (
         <div
           className="pointer-events-none absolute inset-0"

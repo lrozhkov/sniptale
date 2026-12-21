@@ -243,7 +243,7 @@ export function ReviewShapeInspector({
   const modeGroup = useRef<HTMLDivElement>(null);
   const ratioGroup = useRef<HTMLDivElement>(null);
   const mode = useLiveTool(editor.liveTool, clip.id);
-  const picking = !mode.blocked && !mode.place;
+  const picking = !mode.place;
   const locked = (name: Field) =>
     visible.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity';
   const availableFields = useMemo(() => {
@@ -823,18 +823,13 @@ export function ReviewShapeInspector({
                 {
                   value: 'pick',
                   label: translate('gallery.videoReview.sourceRegion'),
-                  disabled: disabled || mode.blocked,
+                  disabled,
                 },
                 { value: 'place', label: translate('gallery.videoReview.regionBox'), disabled },
               ]}
               onChange={(value) => editor.liveTool.update(clip.id, { place: value === 'place' })}
             />
           </div>
-          {mode.blocked && (
-            <div role="status" className="text-xs">
-              {translate('gallery.videoReview.followProtected')}
-            </div>
-          )}
           {keyframePanel}
           {picking ? (
             <>

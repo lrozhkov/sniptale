@@ -1,3 +1,4 @@
+import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { createPortal } from 'react-dom';
 import { SequencePoster } from './sequence-posters';
 import type { useSourceNames } from './project-sources';
@@ -12,6 +13,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent,
@@ -718,6 +720,17 @@ export function ReviewSequenceClip(
     pending?.clip ??
     (actions.group && controls.offset ? { ...clip, start: clip.start + controls.offset } : clip);
   const end = clipEnd(display);
+  const resize = useMemo(() => {
+    if (!preview || preview.conflict || preview.edge === 'move') return;
+    return { trackId: target.track.id, clip: preview.clip, edge: preview.edge };
+  }, [preview, target.track.id]);
+  useReviewResizeBoundary(
+    drag.current,
+    resize ? (resize.edge === 'end' ? end : display.start) : null,
+    null,
+    null,
+    resize
+  );
   const hintAtEnd = preview?.edge === 'end';
   const number = target.track.clips.indexOf(clip) + 1;
   const source = controls.sequence.sources.find((source) => source.id === clip.sourceId);

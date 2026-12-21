@@ -269,7 +269,7 @@ it('returns the sampled paint through the strict MCP point schema', async () => 
   ).toMatchObject({ scene: { background: { solidColor: '#808080ff' } } });
 });
 
-it('validates source coordinates in the public result and reports protected intervals', async () => {
+it('keeps the sampled source available under a full frame graphic', async () => {
   const agent = open();
   agent.session.setAutosaveEnabled(false);
   const source = { x: 0.2, y: 0.4, width: 0.3, height: 0.1 };
@@ -303,12 +303,13 @@ it('validates source coordinates in the public result and reports protected inte
       contract.output.parse(await agent.execute({ type: 'project.inspect', at: time }));
     expect(await at(2)).toMatchObject({ scene: { layers: [{ source, shadow: 0.3 }] } });
     expect(await at(3)).toMatchObject({
-      scene: { layers: [{ source, unavailable: 'protected' }, { kind: 'rectangle' }] },
+      scene: { layers: [{ source }, { kind: 'rectangle' }] },
     });
+    expect(await at(3)).not.toHaveProperty('scene.layers.0.unavailable');
     expect(await at(4)).not.toHaveProperty('scene.layers.0.unavailable');
     await switchTracks(false, true);
     expect(await at(3)).toMatchObject({
-      scene: { layers: [{ source, unavailable: 'protected' }, { kind: 'rectangle' }] },
+      scene: { layers: [{ source }, { kind: 'rectangle' }] },
     });
     await switchTracks(true, false);
     expect(await at(3)).toMatchObject({ scene: { layers: [] } });
@@ -505,7 +506,7 @@ it('checks a short lifted region and reports its actual visibility without commi
     before = await agent.inspect();
     expect(await check([live, cover])).toMatchObject({
       applied: false,
-      checks: [{ at: 5.5, warnings: [{ code: 'protected', ids: [expect.any(String)] }] }],
+      checks: [{ at: 5.5, warnings: [] }],
     });
     expect(await check([crop, live], [6, 5.5])).toMatchObject({
       checks: [

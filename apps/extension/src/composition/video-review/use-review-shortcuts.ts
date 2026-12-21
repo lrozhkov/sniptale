@@ -1,3 +1,4 @@
+import { useFrameStep } from './use-frame-step';
 import type { ReviewBeforeAction } from './note-transitions';
 import { useEffect, useRef } from 'react';
 import type { ReviewAnnotation } from '../../features/video/review/types';
@@ -49,7 +50,7 @@ function useReviewKeys({
   sequenceSelected,
   selectionCommand,
 }: {
-  step(direction: -1 | 1, large: boolean): void;
+  step(event: KeyboardEvent): void;
   navigation: { start: number; end: number };
   seek(value: number, snap?: boolean): void;
   play(): void;
@@ -152,8 +153,7 @@ function useReviewKeys({
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         if (reviewOwnsNavigation(target)) return;
         event.preventDefault();
-        const direction = event.key === 'ArrowLeft' ? -1 : 1;
-        step(direction, event.shiftKey);
+        step(event);
       }
     };
     window.addEventListener('keydown', onPlaybackKeyDown, true);
@@ -198,22 +198,33 @@ export function useReviewEditorShortcuts(args: {
   const exportBlocked = args.exporterPhase !== 'idle';
   const pendingDraftBlocked = !!args.pendingKeyPress;
   const admit = args.beforeAction ?? ((action: () => void) => action());
+  const move = (direction: -1 | 1, seconds: number) => {
+    if (args.busy || exportBlocked) return;
+    const context = args.commands.capture();
+    if (!context) return;
+    args.commands.admit(context, (accepted) => {
+      const time = reviewCommandSourceTime(accepted);
+      if (time === null) return;
+      if (args.boundaries) {
+        const next =
+          direction > 0
+            ? args.boundaries.find((value) => value > time)
+            : [...args.boundaries].reverse().find((value) => value < time);
+        args.seek(next ?? time);
+      } else {
+        args.seek(time + direction * seconds, false);
+      }
+    });
+  };
+  const start = useFrameStep(
+    (direction, _elapsed, delta) => move(direction, delta),
+    args.busy || exportBlocked || !!args.boundaries
+  );
   useReviewKeys({
     sequenceSelected: !!args.sequenceSelected,
-    step: (direction, large) => {
-      if (args.busy || exportBlocked) return;
-      const context = args.commands.capture();
-      if (!context) return;
-      args.commands.admit(context, (accepted) => {
-        const time = reviewCommandSourceTime(accepted);
-        if (time === null) return;
-        const next = args.boundaries
-          ? direction > 0
-            ? args.boundaries.find((value) => value > time)
-            : [...args.boundaries].reverse().find((value) => value < time)
-          : time + direction * (large ? 1 : 0.1);
-        args.seek(next ?? time);
-      });
+    step: (event) => {
+      if (event.shiftKey || args.boundaries) move(event.key === 'ArrowLeft' ? -1 : 1, 1);
+      else start(event);
     },
     navigation: args.navigation,
     seek: (...values) => {

@@ -86,7 +86,7 @@ import {
   useReviewTimelineMagnetModifier,
   type ReviewMagnetHighlight,
 } from './timeline-magnets';
-import { useReviewGestureGuide } from './timeline-resize-guide';
+import { useReviewGestureGuide, useReviewResizeBoundary } from './timeline-resize-guide';
 import {
   advanceReviewTimelineDragIntent,
   createReviewTimelineDragIntent,
@@ -495,11 +495,16 @@ export function useReviewCursorMotions(args: {
     );
   };
   const pickPoint = (id: string, _time: number) => {
-    if (!selected || selectedPathInherited || !hasCursorMotionInteriorPoints(selected)) return;
-    if (!selected.points.some((point) => point.id === id)) return;
-    args.select({ kind: 'cursor-motion', id: selected.id, pointId: id }, undefined, {
-      kind: 'preserve',
-    });
+    if (!selected || selectedPathInherited) return;
+    if (selectedIsKeyed) {
+      selectPoint(selected.id, id);
+      return;
+    }
+    // A two-point path has no point selection in the inspector, but both ends are seekable.
+    const point = selected.points.find((item) => item.id === id);
+    if (!point) return;
+    const time = resolveCursorMotionPointPresentedTime(selected, point.at, segments);
+    if (time !== null) args.seek(time, false);
   };
   const selectedSlice = selected?.visualAnchor
     ? projectReviewCursorMotions([selected], args.segments)?.find(
@@ -705,7 +710,7 @@ export function useReviewCursorMotions(args: {
             },
             ...(selectedIsKeyed && pointId !== undefined ? { selectedKeyId: pointId } : {}),
             time: overlayTime,
-            ...(selectedIsKeyed ? { onSelect: pickPoint } : {}),
+            onSelect: pickPoint,
             onSeek: seekMotion,
             onChange: (
               path: import('../../features/video/project/cursor-focus-path/types').CursorFocusPath
@@ -994,6 +999,13 @@ function CursorMotionPill({
           end: display.resultToDisplay(draft.end, 'end'),
         }
     : { start: displayStart, end: displayEnd };
+  const resizing = draft ? drag.current : null;
+  useReviewResizeBoundary(
+    resizing,
+    resizing && resizing.edge !== 'move' ? range[resizing.edge] : null,
+    { start: displayStart, end: displayEnd },
+    range
+  );
   const limit = displayClock ? display.duration : editor.duration;
   const selected = editor.selectedId === m.id;
   const prevSelected = useRef(selected);

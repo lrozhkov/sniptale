@@ -573,6 +573,22 @@ it('withholds raw samples under crop, local filters, linked masks and graphic co
   await expect(read([4.5])).rejects.toThrow('protected-source:mask:ms:4500');
   state.document.edits.pop();
   advancedContent['zoom'] = { enabled: true, regions: [] };
+  for (const key of ['instances', 'textClips', 'shapeClips']) {
+    const canvasGraphics = { enabled: true, visible: true, locked: false };
+    advancedContent['annotationEffects'] = {
+      enabled: false,
+      canvasGraphics,
+      instances: [],
+      [key]: [{ ...span, enabled: true, graphicTrack: null }],
+    };
+    encode.mockClear();
+    await expect(read()).rejects.toThrow('protected-source:overlay:ms:2000');
+    await expect(read([1, 2], true)).rejects.toThrow('protected-source:overlay:ms:2000');
+    expect(encode).not.toHaveBeenCalled();
+    canvasGraphics.visible = false;
+    expect((await read()).frames).toHaveLength(1);
+  }
+  encode.mockClear();
   const cover = { enabled: true, ...span };
   advancedContent['annotationEffects'] = { enabled: true, instances: [], shapeClips: [cover] };
   await expect(read([1, 2], true)).rejects.toThrow('protected-source:overlay:ms:2000');

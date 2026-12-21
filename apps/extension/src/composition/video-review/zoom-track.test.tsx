@@ -1033,7 +1033,7 @@ it('ignores secondary pointers during a Focus keyframe drag and discards on owne
   const k2 = block.querySelector<HTMLElement>('[data-focus-key="k2"]')!;
 
   expect(k1.style.cursor).toBe('grab');
-  expect(k2.style.cursor).toBe('pointer');
+  expect(k2.style.cursor).toBe('grab');
   await dispatchPointer(k1, 'pointerdown', 200, 1);
   expect(k1.style.cursor).toBe('grab');
   await dispatchPointer(block, 'pointermove', 300, 1);

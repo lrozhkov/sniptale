@@ -16,6 +16,8 @@ import {
   withoutPartner,
 } from './placement';
 
+export const defaultCompositionDuration = { layout: 0.6, carousel: 1.5 } as const;
+
 export const defaultBackgroundTransition = { type: 'ease-in-out', duration: 0.3 } as const;
 
 function visualValues<T extends { id: string }>(values: readonly T[] | undefined) {

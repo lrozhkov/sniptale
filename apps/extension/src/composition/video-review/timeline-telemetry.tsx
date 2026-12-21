@@ -1,3 +1,4 @@
+import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { reviewTimelineHint } from './timeline-hints';
 import {
   createReviewTimelineDragIntent,
@@ -476,6 +477,13 @@ function ReviewHistoryItem({
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const range = draft ?? marker;
+  const resizing = draft ? drag.current : null;
+  useReviewResizeBoundary(
+    resizing,
+    resizing && resizing.edge !== 'move' ? range[resizing.edge] : null,
+    marker,
+    range
+  );
 
   const selected =
     props.selectedTelemetryRef !== undefined &&

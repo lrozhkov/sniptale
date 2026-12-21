@@ -1,7 +1,5 @@
 import {
   drawReviewGraphic,
-  needsLabelIsolation,
-  reviewRegionBlocked,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
@@ -1550,29 +1548,7 @@ async function drawPreparedCanvasFrame(
     lane?.enabled && (lane.textClips || lane.shapeClips)
       ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments, dimensions.canonical)
       : undefined;
-  const regionAllowed =
-    nativeGraphics?.some((c) => 'kind' in c && c.frame.sourceX !== undefined) &&
-    !reviewRegionBlocked(
-      nativeGraphics,
-      scene.zoomRegions,
-      annotationTextTime,
-      lane,
-      annotationSegments,
-      !frame.transition &&
-        !styleTransition &&
-        !frame.cameraTransform &&
-        !request.canonicalLayout.spatial &&
-        !scene.webcam &&
-        !scene.background.motion &&
-        !scene.sourceStyles?.length &&
-        !scene.sourceFilters
-        ? {
-            plane: dimensions.canonical,
-            source: scene.source,
-            video: request.canonicalLayout.videoTransform,
-          }
-        : undefined
-    );
+  const hasLiveRegion = nativeGraphics?.some((c) => 'kind' in c && c.frame.sourceX !== undefined);
   const finalAnnotationText =
     !deferStyleViewportAnnotations && transformMain
       ? reviewActiveAnnotationText(
@@ -2007,18 +1983,13 @@ async function drawPreparedCanvasFrame(
                 ? {
                     annotationText: {
                       clips: nativeGraphics,
-                      live: regionAllowed
+                      live: hasLiveRegion
                         ? {
                             sample,
                             width: scene.source.width,
                             height: scene.source.height,
                             time: frame.resultTime,
                             resources,
-                            isolateSample: needsLabelIsolation(
-                              nativeGraphics,
-                              annotationTextTime,
-                              annotationSegments
-                            ),
                             crop: request.layout.sourceCrop,
                             filters: effectiveSourceFilters,
                           }

@@ -1,3 +1,13 @@
+import { sequenceCursorMotions } from '../../workflows/video-review/sequence-cursor';
+import { evaluateCursorMotion } from '../../features/video/project/cursor-motion';
+import {
+  clipCursorWindow,
+  cursorRect,
+  cursorWindow,
+  projectCursorContour,
+  visibleCursorPoint,
+  type CursorVisibility,
+} from './cursor-visibility';
 import { translate } from '../../platform/i18n';
 import { videoItemOwner } from '../../features/video/review/montage/links';
 import { cardSpatial } from '../../features/video/review/montage/carousel';
@@ -32,6 +42,7 @@ import type {
 import { sequenceFocus } from '../../workflows/video-review/sequence-graphics';
 import {
   createReviewAnnotationGeometry,
+  projectedRoundedWindow,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
 import {
@@ -211,8 +222,11 @@ function sequenceOverlayPlane(
   const mirrored = framing ? decoration?.mirrored : camera?.mirrored;
   const stageMap = multiply(fit(stage, outer.viewport), outer.contentToViewport);
   const spatial = cardSpatial(layer.card);
+  const panelMap = spatial
+    ? multiply(stageMap, quickEditPlaneProjection(panel, panel, spatial))
+    : stageMap;
   const matrix = multiply(
-    spatial ? multiply(stageMap, quickEditPlaneProjection(panel, panel, spatial)) : stageMap,
+    panelMap,
     affine(
       ((mirrored ? -1 : 1) * image.width) / viewport.width,
       image.height / viewport.height,
@@ -220,11 +234,24 @@ function sequenceOverlayPlane(
       box.y + image.y
     )
   );
-  const inverse = invertQuickEditProjection(matrix);
-  if (!inverse) return;
+  // Move the camera projection into the shared layer transform. Content already
+  // includes that projection, so keep only its raster-local mapping inside the layer.
+  const projection = local.clip.projection;
+  const unproject = invertQuickEditProjection(projection);
+  const projected = multiply(matrix, projection);
+  const inverse = invertQuickEditProjection(projected);
+  if (!inverse || !unproject) return;
   const geometry: ReviewAnnotationGeometry = {
     ...local,
-    layer: { stage: { width: stage.width, height: stage.height }, matrix, inverse },
+    contentToViewport: multiply(unproject, local.contentToViewport),
+    viewportToContent: multiply(local.viewportToContent, projection),
+    clip: { ...local.clip, projection: affine(1, 1) },
+    layer: {
+      outer,
+      stage: { width: stage.width, height: stage.height },
+      matrix: projected,
+      inverse,
+    },
   };
   const size = {
     width: (image.width * stage.width) / output.width,
@@ -233,8 +260,18 @@ function sequenceOverlayPlane(
   const clip = layer.placement.clip;
   return {
     geometry,
+    box,
+    panel,
+    opaqueBackground: background.enabled,
+    panelMap,
+    raw,
     size,
     transform: quickEditProjectionCss(multiply(matrix, fit(viewport, size))),
+    cameraTransform: pose.spatial
+      ? quickEditProjectionCss(
+          multiply(fit(size, viewport), multiply(projection, fit(viewport, size)))
+        )
+      : undefined,
     mask: camera
       ? cameraClip(box, image, camera, size)
       : framing && decoration
@@ -319,6 +356,142 @@ function layersAt(execution: ReviewSequenceExecution, time: number) {
   );
 }
 
+function layerCursorWindow(
+  plane: NonNullable<ReturnType<typeof sequenceOverlayPlane>>,
+  layer: Layer,
+  output: Size,
+  foreground = false
+) {
+  const { geometry, box, panel, panelMap, raw } = plane;
+  const style = layer.decoration?.appearance;
+  const filled = foreground && plane.opaqueBackground && !style;
+  let window: CursorVisibility['window'] = filled
+    ? projectCursorContour(cursorRect(panel), panelMap)
+    : cursorWindow(geometry, geometry.layer!.matrix);
+  if (style && style.shape !== 'rounded') {
+    const contour = cameraSilhouette(box.width, box.height, style).map((point) => ({
+      x: box.x + point.x,
+      y: box.y + point.y,
+    }));
+    window = clipCursorWindow(window, projectCursorContour(contour, panelMap));
+  } else if (!filled && (raw || style)) {
+    const radius = (Math.min(box.width, box.height) * (style?.roundness ?? 0)) / 200;
+    window = clipCursorWindow(window, projectedRoundedWindow(box, radius, panelMap));
+  }
+  const clip = layer.placement.clip;
+  if (!clip) return window;
+  const bounds = cursorRect({
+    x: clip.x * output.width,
+    y: clip.y * output.height,
+    width: clip.width * output.width,
+    height: clip.height * output.height,
+  });
+  return clipCursorWindow(window, projectCursorContour(bounds, panelMap));
+}
+
+function visibleMotionPlane(
+  geometry: ReviewAnnotationGeometry,
+  matrix: QuickEditHomography,
+  visibility: CursorVisibility,
+  point: { x: number; y: number },
+  owner: string
+) {
+  const video = { x: 0, y: 0, ...geometry.content };
+  const projection = multiply(matrix, geometry.contentToViewport);
+  const hotspot = projectQuickEditPoint(projection, {
+    x: point.x * video.width,
+    y: point.y * video.height,
+  });
+  if (!hotspot || !visibleCursorPoint(visibility, hotspot)) return null;
+  return { video, projection, visibility, owner };
+}
+
+export function canvasCursorPlane(
+  outer: ReviewAnnotationGeometry,
+  stage: Size,
+  point: { x: number; y: number },
+  owner: string
+) {
+  const matrix = fit(stage, outer.viewport);
+  const visibility = { window: cursorWindow(outer, matrix), covers: [] };
+  return visibleMotionPlane(outer, matrix, visibility, point, owner);
+}
+
+/** Undefined delegates to canvas motions. Null means the bound cursor is invisible. */
+export function sequenceCursorPlane(
+  execution: ReviewSequenceExecution,
+  id: string,
+  outer: ReviewAnnotationGeometry | null,
+  stage: Size,
+  time: number
+) {
+  const context = execution.layerContext;
+  if (!context) return undefined;
+  const itemId = id.replace(/:slice:\d+$/, '');
+  const { sequence, projection } = execution;
+  if (sequence.unplaced?.some((link) => link.kind === 'cursor' && link.itemId === itemId))
+    return null;
+  const bound = sequence.tracks.some((track) =>
+    [track, ...track.clips].some((entry) =>
+      entry.bindings?.some(
+        (link) => link.kind === 'cursor' && link.itemId === itemId && link.position === 'layer'
+      )
+    )
+  );
+  if (!bound) return undefined;
+  const { content, ui } = context;
+  if (
+    !outer ||
+    time < 0 ||
+    time >= projection.duration ||
+    content?.cursorMotionEnabled === false ||
+    (ui && (ui.mode !== 'advanced' || ui.tracks.cursorMotion === false))
+  )
+    return null;
+  const frame = layersAt(execution, time);
+  const layer = frame.layers.find((entry) =>
+    entry.bindings.some(({ binding }) => binding.kind === 'cursor' && binding.itemId === itemId)
+  );
+  if (!layer || layer.opacity <= 0 || layer.hiddenLanes?.includes('cursorMotion')) return null;
+  const motions = sequenceCursorMotions(layer, frame.time, context);
+  const active = evaluateCursorMotion(motions, frame.time);
+  if (!active || active.motion.id !== itemId) return null;
+  if (context.eventsOnly) return canvasCursorPlane(outer, stage, active, layer.clip.id);
+  const local = sequenceOverlayPlane(execution, frame, layer, outer, stage);
+  if (!local?.geometry.layer) return null;
+  const window = clipCursorWindow(
+    layerCursorWindow(local, layer, execution.canvas),
+    cursorWindow(outer, fit(stage, outer.viewport))
+  );
+  const covers = frame.layers.slice(frame.layers.indexOf(layer) + 1).flatMap((above) => {
+    if (above.opacity < 1) return [];
+    const plane = sequenceOverlayPlane(execution, frame, above, outer, stage);
+    return plane ? [layerCursorWindow(plane, above, execution.canvas, true)] : [];
+  });
+  return visibleMotionPlane(
+    local.geometry,
+    local.geometry.layer.matrix,
+    { window, covers },
+    active,
+    layer.clip.id
+  );
+}
+
+/** Resolve both planes against the same result frame in output pixels. */
+export function graphicPlane(
+  execution: ReviewSequenceExecution,
+  time: number,
+  outer: ReviewAnnotationGeometry,
+  track: string | null
+) {
+  if (track === null) return outer;
+  const frame = layersAt(execution, time);
+  const layer = frame.layers.find((item) => item.trackId === track);
+  if (!layer || layer.hiddenLanes?.includes('annotationEffects')) return;
+  if (!execution.layerContext || execution.layerContext.eventsOnly) return outer;
+  return sequenceOverlayPlane(execution, frame, layer, outer, outer.viewport)?.geometry;
+}
+
 export function selectedSequenceGeometry(
   execution: ReviewSequenceExecution | undefined,
   binding: ReviewAnnotationEditing | undefined,
@@ -397,11 +570,16 @@ export function ReviewSequenceOverlay({ time, ...props }: Props & { time: number
                 clipPath: plane.mask,
               }}
             >
-              <Tools
-                binding={planeBinding(binding, local, plane.geometry)}
-                geometry={plane.geometry}
-                size={plane.size}
-              />
+              <div
+                className="absolute inset-0 overflow-hidden"
+                style={{ transformOrigin: '0 0', transform: plane.cameraTransform }}
+              >
+                <Tools
+                  binding={planeBinding(binding, local, plane.geometry)}
+                  geometry={plane.geometry}
+                  size={plane.size}
+                />
+              </div>
             </div>
           </div>
         );

@@ -1618,7 +1618,6 @@ export function createReviewGpuPreview(args: {
         image: currentImage,
         resultTime: geometry.resultTime,
         omitAnnotationText: deferStyleViewportAnnotations || finalAnnotationText.length > 0,
-        flatSample: !input.transition && !styleTransition && !input.cameraOverride && !splitScreen,
         primitives,
         cameraOverride: input.cameraOverride,
         fps: input.fps,

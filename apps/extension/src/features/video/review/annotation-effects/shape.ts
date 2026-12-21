@@ -83,6 +83,7 @@ const placement = new Set([
   'order',
   'visualAnchor',
   'binding',
+  'graphicTrack',
   'fullFrame',
   'strokeWidth',
   'keys',
@@ -159,6 +160,14 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     !rules.radius.accepts(radius)
   )
     return null;
+  const graphicTrack = raw['graphicTrack'];
+  if (
+    graphicTrack !== undefined &&
+    graphicTrack !== null &&
+    (!isPropertyKeyId(graphicTrack) ||
+      ['__proto__', 'prototype', 'constructor'].includes(graphicTrack))
+  )
+    return null;
   const binding = raw['binding'];
   if (binding !== undefined && binding !== 'recording' && binding !== 'timeline') return null;
   if (binding === 'timeline' && raw['visualAnchor'] !== undefined) return null;
@@ -185,6 +194,7 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     opacity,
     fill,
     ...live,
+    ...(graphicTrack !== undefined ? { graphicTrack } : {}),
     ...(binding ? { binding } : {}),
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(keys ? { keys } : {}),

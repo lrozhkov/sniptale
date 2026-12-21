@@ -87,7 +87,7 @@ import {
   type QuickEditZoomTransition,
 } from './types';
 import { parseQuickEditCanvas } from './canvas';
-import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
+import { parseWindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 import { parseQuickEditWebcam } from './webcam';
 import { createQuickEditAdvancedState } from './defaults';
 import { migrateQuickEditAdvancedV1 } from './migration';
@@ -109,7 +109,7 @@ function parseStoredWindowHeader(value: unknown) {
         !/[\uD800-\uDFFF]/u.test(value['url'])))
   )
     return undefined;
-  return parseWindowHeader(value);
+  return parseWindowHeaderPresentation(value);
 }
 
 /** Renderer-consistent camera magnification bounds, matching video project scale limits. */

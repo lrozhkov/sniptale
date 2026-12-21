@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('ReviewKeyframeMarkers', () => {
-  it('aligns boundary, interior, and secondary markers on one top-[4px] rail without top overhang', () => {
+  it('aligns boundary, interior, and secondary markers on one top-0 rail without top overhang', () => {
     const onSelect = vi.fn();
     const container = mount(
       <ReviewKeyframeMarkers
@@ -96,14 +96,17 @@ describe('ReviewKeyframeMarkers', () => {
 
     for (const button of buttons) {
       const tokens = button.className.split(/\s+/);
-      expect(tokens).toContain('top-[4px]');
-      expect(tokens).toContain('h-[5px]');
-      expect(tokens).not.toContain('top-0');
+      expect(tokens).toContain('top-0');
+      expect(tokens).toContain('h-4');
+      expect(tokens).toContain('w-5');
       expect(tokens).not.toContain('-translate-y-1/2');
       expect(tokens).not.toContain('bottom-0');
       expect(tokens).not.toContain('translate-y-1/2');
     }
 
+    expect(interiorBtn.querySelector('span')?.classList.contains('size-2.5')).toBe(true);
+    expect(secondaryBtn.querySelector('span')?.classList.contains('size-2')).toBe(true);
+    expect(startBtn.classList.contains('max-h-[50%]')).toBe(true);
     expect(startBtn.style.left).toBe('0%');
     expect(secondaryBtn.style.left).toBe('40%');
     expect(interiorBtn.style.left).toBe('85%');
@@ -119,16 +122,16 @@ describe('ReviewKeyframeMarkers', () => {
     expect(endBtn.dataset['focusBoundaryMark']).toBe('end');
     expect(secondaryBtn.dataset['keyframeSecondary']).toBe('true');
 
-    expect(startBtn.style.cursor).toBe('pointer');
-    expect(secondaryBtn.style.cursor).toBe('pointer');
-    expect(interiorBtn.style.cursor).toBe('pointer');
-    expect(endBtn.style.cursor).toBe('pointer');
+    expect(startBtn.style.cursor).toBe('grab');
+    expect(secondaryBtn.style.cursor).toBe('grab');
+    expect(interiorBtn.style.cursor).toBe('grab');
+    expect(endBtn.style.cursor).toBe('grab');
 
-    // Only the end-edge marker splits to the symmetric bottom-[4px] rail on ultra-narrow pills.
-    expect(endBtn.className.split(/\s+/)).toContain('@max-[12px]/keyframes:top-auto');
-    expect(endBtn.className.split(/\s+/)).toContain('@max-[12px]/keyframes:bottom-[4px]');
+    // Only the end-edge marker splits to the symmetric bottom-0 rail on ultra-narrow pills.
+    expect(endBtn.className.split(/\s+/)).toContain('@max-[20px]/keyframes:top-auto');
+    expect(endBtn.className.split(/\s+/)).toContain('@max-[20px]/keyframes:bottom-0');
     for (const button of [startBtn, secondaryBtn, interiorBtn]) {
-      expect(button.className).not.toContain('@max-[12px]/keyframes:bottom-[4px]');
+      expect(button.className).not.toContain('@max-[20px]/keyframes:bottom-0');
     }
   });
 
@@ -168,13 +171,13 @@ describe('ReviewKeyframeMarkers', () => {
       container.querySelectorAll<HTMLButtonElement>('[data-property-key]')
     ) as [HTMLButtonElement, HTMLButtonElement];
 
-    expect(hoverStart.className.split(/\s+/)).toContain('top-[4px]');
+    expect(hoverStart.className.split(/\s+/)).toContain('top-0');
     expect(hoverStart.className.split(/\s+/)).toContain('group-hover/pill:opacity-100');
-    expect(hoverStart.className).not.toContain('@max-[12px]/keyframes:bottom-[4px]');
+    expect(hoverStart.className).not.toContain('@max-[20px]/keyframes:bottom-0');
 
-    expect(hoverEnd.className.split(/\s+/)).toContain('top-[4px]');
-    expect(hoverEnd.className.split(/\s+/)).toContain('@max-[12px]/keyframes:top-auto');
-    expect(hoverEnd.className.split(/\s+/)).toContain('@max-[12px]/keyframes:bottom-[4px]');
+    expect(hoverEnd.className.split(/\s+/)).toContain('top-0');
+    expect(hoverEnd.className.split(/\s+/)).toContain('@max-[20px]/keyframes:top-auto');
+    expect(hoverEnd.className.split(/\s+/)).toContain('@max-[20px]/keyframes:bottom-0');
   });
 
   it('preserves pointerdown drag isolation, click suppression, and keyboard navigation', () => {
@@ -334,11 +337,11 @@ describe('ReviewKeyframeMarkers', () => {
 
     // Implicitly non-draggable boundary and explicitly non-draggable interior stop pointerdown.
     expect(boundaryDefaultBtn.dataset['focusBoundaryMark']).toBe('start');
-    expect(boundaryDefaultBtn.style.cursor).toBe('pointer');
+    expect(boundaryDefaultBtn.style.cursor).toBe('grab');
     expect(boundaryDefaultBtn.className.split(/\s+/)).toContain('z-30');
 
     expect(interiorLockedBtn.dataset['focusBoundaryMark']).toBeUndefined();
-    expect(interiorLockedBtn.style.cursor).toBe('pointer');
+    expect(interiorLockedBtn.style.cursor).toBe('grab');
     expect(interiorLockedBtn.className.split(/\s+/)).toContain('z-20');
 
     act(() => {
@@ -349,7 +352,7 @@ describe('ReviewKeyframeMarkers', () => {
 
     // The endpoint remains fixed even when a caller supplies a move handler.
     expect(boundaryDraggableBtn.dataset['focusBoundaryMark']).toBe('end');
-    expect(boundaryDraggableBtn.style.cursor).toBe('pointer');
+    expect(boundaryDraggableBtn.style.cursor).toBe('grab');
     expect(boundaryDraggableBtn.className.split(/\s+/)).toContain('z-30');
 
     act(() => {

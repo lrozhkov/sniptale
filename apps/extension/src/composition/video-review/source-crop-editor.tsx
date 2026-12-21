@@ -1,3 +1,5 @@
+import { CANVAS_SELECTION_METRICS } from '../../ui/drawing-tools/selection-chrome';
+import { ReviewFocusFrame, type FocusCorner } from './focus-area-frame';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -44,12 +46,13 @@ export function ReviewSourceCropEditor(props: {
     };
   };
   const visibleCrop = sizePreview === null ? draft : resize(draft, sizePreview / 100);
+  const [activeGrip, setActiveGrip] = useState<FocusCorner | null>(null);
   const drag = useRef<{
     id: number;
     x: number;
     y: number;
     crop: QuickEditRect;
-    resize: boolean;
+    resize: FocusCorner | null;
   } | null>(null);
   const cancel = props.onCancel;
   useEffect(() => {
@@ -66,7 +69,14 @@ export function ReviewSourceCropEditor(props: {
         return;
       event.preventDefault();
       event.stopPropagation();
-      cancel();
+      const current = drag.current;
+      if (current) {
+        setDraft(current.crop);
+        drag.current = null;
+        setActiveGrip(null);
+        if (canvas.current?.hasPointerCapture(current.id))
+          canvas.current.releasePointerCapture(current.id);
+      } else cancel();
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
@@ -86,11 +96,6 @@ export function ReviewSourceCropEditor(props: {
     context.fillRect(0, y + height, target.width, target.height - y - height);
     context.fillRect(0, y, x, height);
     context.fillRect(x + width, y, target.width - x - width, height);
-    context.strokeStyle = '#ffffff';
-    context.lineWidth = 2;
-    context.strokeRect(x, y, width, height);
-    context.fillStyle = '#ffffff';
-    context.fillRect(x + width - 4, y + height - 4, 8, 8);
   }, [frame, visibleCrop]);
   const point = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -98,6 +103,19 @@ export function ReviewSourceCropEditor(props: {
       x: (event.clientX - bounds.left) / bounds.width,
       y: (event.clientY - bounds.top) / bounds.height,
     };
+  };
+  const gripAt = (at: { x: number; y: number }, bounds: DOMRect): FocusCorner | null => {
+    const right = at.x > draft.x + draft.width / 2;
+    const bottom = at.y > draft.y + draft.height / 2;
+    const x = draft.x + (right ? draft.width : 0);
+    const y = draft.y + (bottom ? draft.height : 0);
+    const radius = CANVAS_SELECTION_METRICS.hit / 2;
+    if (
+      Math.abs(at.x - x) * bounds.width > Math.min(radius, (draft.width * bounds.width) / 3) ||
+      Math.abs(at.y - y) * bounds.height > Math.min(radius, (draft.height * bounds.height) / 3)
+    )
+      return null;
+    return bottom ? (right ? 'se' : 'sw') : right ? 'ne' : 'nw';
   };
   const minimum = Math.max(
     1 / props.source.width / maximum.width,
@@ -144,9 +162,7 @@ export function ReviewSourceCropEditor(props: {
               if (event.button !== 0 || !frame || drag.current) return;
               const at = point(event),
                 bounds = event.currentTarget.getBoundingClientRect();
-              const resizing =
-                Math.abs(at.x - draft.x - draft.width) * bounds.width < 12 &&
-                Math.abs(at.y - draft.y - draft.height) * bounds.height < 12;
+              const resizing = gripAt(at, bounds);
               if (
                 !resizing &&
                 (at.x < draft.x ||
@@ -157,21 +173,45 @@ export function ReviewSourceCropEditor(props: {
                 return;
               event.preventDefault();
               event.currentTarget.focus();
+              setActiveGrip(resizing);
               drag.current = { ...at, id: event.pointerId, crop: draft, resize: resizing };
               event.currentTarget.setPointerCapture(event.pointerId);
             }}
             onPointerMove={(event) => {
               const active = drag.current;
+              const at = point(event);
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const grip = active ? active.resize : gripAt(at, bounds);
+              event.currentTarget.style.cursor = grip
+                ? grip === 'nw' || grip === 'se'
+                  ? 'nwse-resize'
+                  : 'nesw-resize'
+                : active
+                  ? 'grabbing'
+                  : at.x >= draft.x &&
+                      at.x <= draft.x + draft.width &&
+                      at.y >= draft.y &&
+                      at.y <= draft.y + draft.height
+                    ? 'grab'
+                    : 'default';
               if (!active || active.id !== event.pointerId) return;
-              const at = point(event),
-                crop = active.crop;
+              const crop = active.crop;
               if (active.resize) {
+                const right = active.resize.endsWith('e');
+                const bottom = active.resize.startsWith('s');
+                const x = right ? crop.x : crop.x + crop.width;
+                const y = bottom ? crop.y : crop.y + crop.height;
+                const dx = (at.x - active.x) * (right ? 1 : -1);
+                const dy = (at.y - active.y) * (bottom ? 1 : -1);
                 const ratio = crop.width / crop.height;
+                const delta =
+                  Math.abs(dx * bounds.width) >= Math.abs(dy * bounds.height) ? dx : dy * ratio;
                 const width = Math.max(
                   maximum.width * minimum,
-                  Math.min(1 - crop.x, (1 - crop.y) * ratio, crop.width + at.x - active.x)
+                  Math.min(right ? 1 - x : x, (bottom ? 1 - y : y) * ratio, crop.width + delta)
                 );
-                setDraft({ ...crop, width, height: width / ratio });
+                const height = width / ratio;
+                setDraft({ x: right ? x : x - width, y: bottom ? y : y - height, width, height });
               } else
                 setDraft({
                   ...crop,
@@ -181,19 +221,35 @@ export function ReviewSourceCropEditor(props: {
             }}
             onPointerUp={(event) => {
               if (drag.current?.id !== event.pointerId) return;
+              if (!drag.current.resize) event.currentTarget.style.cursor = 'grab';
               drag.current = null;
+              setActiveGrip(null);
               if (event.currentTarget.hasPointerCapture(event.pointerId))
                 event.currentTarget.releasePointerCapture(event.pointerId);
             }}
             onLostPointerCapture={() => {
               if (drag.current) setDraft(drag.current.crop);
               drag.current = null;
+              setActiveGrip(null);
             }}
             onPointerCancel={() => {
               if (drag.current) setDraft(drag.current.crop);
               drag.current = null;
+              setActiveGrip(null);
             }}
           />
+          {frame && (
+            <div className="review-crop-guides pointer-events-none absolute inset-0" aria-hidden>
+              <ReviewFocusFrame
+                area={visibleCrop}
+                output={{ width: 1, height: 1 }}
+                visible
+                pointerInteraction
+                borderWidth={1}
+                activeGrip={activeGrip}
+              />
+            </div>
+          )}
           <PreviewLoadingOverlay
             active={status === 'loading'}
             label={translate('gallery.videoReview.previewLoading')}

@@ -234,7 +234,9 @@ function ReviewAnnotationTextPlacement({
   disabled,
 }: Pick<Props, 'editor' | 'clip' | 'time' | 'segments'> & { disabled: boolean }) {
   const geometry = useSyncExternalStore(editor.geometry.subscribe, editor.geometry.read);
-  const shapes = editor.previewLane?.shapeClips;
+  const shapes = editor.previewLane?.shapeClips?.filter(
+    (shape) => (shape.graphicTrack === null) === (authored.graphicTrack === null)
+  );
   const placed = reviewTitlePlacement(authored, shapes, time, segments, geometry?.viewport);
   const clip = placed ?? authored;
   const active = !!resolveReviewAnnotationTextTime(clip, time, segments);
@@ -282,7 +284,7 @@ function ReviewAnnotationTextPlacement({
           {
             value: 'content',
             label: translate('gallery.videoReview.annotationContentAttachment'),
-            disabled: attachment !== 'content' && !converted,
+            disabled: clip.graphicTrack === null || (attachment !== 'content' && !converted),
           },
           {
             value: 'viewport',

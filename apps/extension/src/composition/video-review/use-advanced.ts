@@ -370,6 +370,7 @@ function projectTrackControlRequests(
     if (
       !('outputVisible' in control) ||
       track === 'audio' ||
+      track === 'canvasGraphics' ||
       track === 'composition' ||
       track === 'style'
     )

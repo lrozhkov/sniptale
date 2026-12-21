@@ -20,7 +20,7 @@ import {
   type RectangleValues,
 } from '../../features/video/project/motion/rectangle';
 
-const initial = { id: '', place: false, free: false, blocked: false };
+const initial = { id: '', place: false, free: false };
 export function createLiveTool() {
   let state = initial;
   const listeners = new Set<() => void>();
@@ -34,13 +34,7 @@ export function createLiveTool() {
     },
     update(id: string, patch: Partial<Omit<typeof initial, 'id'>>) {
       const next = { ...(state.id === id ? state : initial), id, ...patch };
-      if (
-        state.id === id &&
-        next.free === state.free &&
-        next.place === state.place &&
-        next.blocked === state.blocked
-      )
-        return;
+      if (state.id === id && next.free === state.free && next.place === state.place) return;
       state = next;
       for (const fn of listeners) fn();
     },

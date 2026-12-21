@@ -589,6 +589,8 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     {
       commands,
       session: base.session,
+      selectedGraphic:
+        base.activeSelection.kind === 'annotation-effect' ? base.activeSelection.id : undefined,
       lane: base.advanced.annotationEffects,
       readLane: () => {
         const { sequence, advancedContent } = base.session.getSnapshot().document;

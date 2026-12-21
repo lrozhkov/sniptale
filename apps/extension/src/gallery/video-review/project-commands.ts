@@ -1,3 +1,4 @@
+import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { attachProjectAudio, audioCommand, type AudioAction } from './project-audio';
 import { reviewCommand, type projectReview } from './project-review';
 import {
@@ -56,6 +57,7 @@ const tracks = {
   zoom: true,
   text: true,
   annotationEffects: true,
+  canvasGraphics: true,
   webcam: true,
   originalAudio: true,
   voiceover: true,
@@ -321,6 +323,13 @@ const schema = z.discriminatedUnion('kind', [
     attachment: z.enum(['content', 'viewport']).optional(),
     plane: z.strictObject({ width: z.number().positive(), height: z.number().positive() }),
   }),
+  z.strictObject({
+    kind: z.literal('project-cover'),
+    url: z
+      .string()
+      .max(512 * 1024)
+      .regex(/^data:image\/(webp|png);base64,[A-Za-z0-9+/]+=*$/),
+  }),
   z.strictObject({ kind: z.literal('rename'), name: z.string().trim().min(1).max(256) }),
   z.strictObject({ kind: z.literal('reset'), sourceId: id.optional() }),
   z.strictObject({ kind: z.literal('save') }),
@@ -337,6 +346,7 @@ export type EditorAction =
   | ReviewEditorChange
   | { kind: 'advanced'; advanced: unknown }
   | { kind: 'tracks'; changes: Parameters<Session['setTrackControls']>[0] }
+  | { kind: 'project-cover'; url: string }
   | { kind: 'rename'; name: string }
   | { kind: 'autosave'; enabled: boolean }
   | { kind: 'save' | 'flush' };
@@ -575,6 +585,17 @@ export function projectCommands(
             if (!available()) throw Error('stale');
           },
         });
+        break;
+      }
+      case 'project-cover': {
+        const cover = await dataUrlToBlob(change.url);
+        const bitmap = await createImageBitmap(cover);
+        try {
+          if (bitmap.width !== 320 || bitmap.height !== 180 || !available()) throw Error('invalid');
+        } finally {
+          bitmap.close();
+        }
+        accepted = await session.setProjectCover(cover);
         break;
       }
       case 'rename':

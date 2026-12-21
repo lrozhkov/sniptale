@@ -249,6 +249,36 @@ const sequenceStorageMappings = [
 ];
 
 export const VIDEO_EDITOR_ARCHITECTURE_OWNER_MAPPINGS = [
+  {
+    owner: 'video-review-cursor-visibility',
+    productionFile: 'apps/extension/src/composition/video-review/cursor-visibility.ts',
+    reason: 'The stage and sequence overlays clip editable cursor paths to the visible video.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/cursor-motion-overlay.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-overlay.test.tsx',
+      'apps/extension/src/composition/video-review/stage.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-preview-selection',
+    productionFile: 'apps/extension/src/composition/video-review/preview-selection.tsx',
+    reason: 'Preview handles serve annotation transforms, focus frames and stage selection.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/preview-transform.test.ts',
+      'apps/extension/src/composition/video-review/annotation-effects-overlay.test.tsx',
+      'apps/extension/src/composition/video-review/focus-area-frame.test.tsx',
+      'apps/extension/src/composition/video-review/stage.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-use-frame-step',
+    productionFile: 'apps/extension/src/composition/video-review/use-frame-step.ts',
+    reason: 'The ruler and editor shortcuts share frame stepping and held key playback.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/ruler-range.test.tsx',
+      'apps/extension/src/composition/video-review/use-review-shortcuts.test.tsx',
+    ],
+  },
   ...sequenceStorageMappings,
   ...sequenceOwnerMappings,
   {

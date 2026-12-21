@@ -62,6 +62,8 @@ export function drawReviewSceneOverlays(args: {
   sourceWidth: number;
   windowRaster?: ReviewWindowRaster | null | undefined;
   clicks?: readonly ReviewClickCue[] | undefined;
+  /** A track viewport is part of the projected material. The final canvas is not. */
+  projectTrackGraphics?: boolean;
   annotationFrames?: readonly Parameters<typeof drawReviewAnnotationFrame>[1][];
   annotationText?: {
     clips: readonly ReviewGraphic[];
@@ -169,17 +171,18 @@ export function drawReviewSceneOverlays(args: {
     'content',
     text?.segments
   );
-  const paintViewport = () => {
-    const layers = reviewAnnotationLayers(
-      annotationFrames.filter((frame) => frame.instance.attachment === 'viewport'),
-      text?.includeViewport ? text.clips : [],
-      text?.resultTime ?? args.globalResultTime,
-      'viewport',
-      text?.segments
-    );
-    for (const layer of layers) {
+  const viewportLayers = reviewAnnotationLayers(
+    annotationFrames.filter((frame) => frame.instance.attachment === 'viewport'),
+    text?.includeViewport ? text.clips : [],
+    text?.resultTime ?? args.globalResultTime,
+    'viewport',
+    text?.segments
+  );
+  const projectViewport = spatial && args.projectTrackGraphics && viewportLayers.length > 0;
+  const paintViewport = (target: CanvasRenderingContext2D) => {
+    for (const layer of viewportLayers) {
       if (layer.kind === 'package')
-        drawReviewAnnotationFrame(context, layer.frame, {
+        drawReviewAnnotationFrame(target, layer.frame, {
           x: 0,
           y: 0,
           width: canvas.width,
@@ -187,7 +190,7 @@ export function drawReviewSceneOverlays(args: {
         });
       else if (text)
         drawReviewGraphic(
-          context,
+          target,
           layer.clip,
           text.resultTime,
           text.viewport,
@@ -203,6 +206,7 @@ export function drawReviewSceneOverlays(args: {
     !clicks.length &&
     !hasContentComment &&
     !cursor &&
+    !projectViewport &&
     !contentLayers.length
   ) {
     drawReviewSceneComments(context, {
@@ -210,7 +214,7 @@ export function drawReviewSceneOverlays(args: {
       comments: burned.filter((comment) => comment.attachment === 'viewport'),
       cameraScale: 1,
     });
-    paintViewport();
+    paintViewport(context);
     return;
   }
   const overlayDensity = args.exportSampling ? args.exportSampling.plan.overlayDensity : 1;
@@ -330,6 +334,7 @@ export function drawReviewSceneOverlays(args: {
         overlayContext.restore();
       }
     }
+    if (projectViewport) paintViewport(overlayContext);
     drawReviewSceneComments(overlayContext, {
       ...scene,
       canvas: overlayCanvas,
@@ -361,5 +366,5 @@ export function drawReviewSceneOverlays(args: {
       cameraScale: 1,
     });
   }
-  paintViewport();
+  if (!projectViewport) paintViewport(context);
 }

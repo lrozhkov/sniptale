@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { ReviewSequenceContext } from './use-sequence';
 import { createReviewLiveSeekQueue } from './use-live-seek';
 
 function deferred<T>() {
@@ -245,6 +248,60 @@ function hookFixture() {
   };
   return { state, resource };
 }
+
+it('requests the draft edge past the saved end only when live preview is enabled', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const renderer = { renderAdvisoryAtTime: vi.fn(async () => frame()), dispose: vi.fn() };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  const raster = { width: 64, height: 36 };
+  const sequence = sequenceFixture(10);
+  const montage = prepareSequenceExecution(sequence, raster, { read: vi.fn() });
+  const track = sequence.tracks[0]!;
+  const draft = {
+    trackId: track.id,
+    clip: { ...track.clips[0]!, rate: 0.5 },
+    edge: 'end' as const,
+  };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  function Harness({ enabled }: { enabled: boolean }) {
+    hook = useReviewLiveSeek(resource, state, DEFAULT_QUICK_PREVIEW_PREFERENCES, raster, false, {
+      enabled,
+      onChange: vi.fn(),
+    });
+    return <div ref={hook.host} />;
+  }
+  try {
+    for (const enabled of [false, true]) {
+      await act(async () =>
+        root.render(
+          <ReviewSequenceContext.Provider value={montage}>
+            <Harness enabled={enabled} />
+          </ReviewSequenceContext.Provider>
+        )
+      );
+      await act(async () => {
+        hook.resizePreview(10, 10, draft);
+        await settle();
+      });
+      if (!enabled) expect(renderer.renderAdvisoryAtTime).not.toHaveBeenCalled();
+      else
+        expect(renderer.renderAdvisoryAtTime).toHaveBeenCalledExactlyOnceWith(
+          20 - 1e-6,
+          expect.any(AbortSignal),
+          expect.any(Function),
+          { clipResize: draft }
+        );
+      await act(async () => hook.resizePreview(null));
+      expect(hook.visible).toBe(false);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    io.open.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('retains the accepted presentation canvas without copying pixels or rerendering the editor', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

@@ -100,6 +100,10 @@ function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachmen
       changeShape: vi.fn(),
       splitShape: vi.fn(),
       copyGroup: vi.fn(),
+      canvasActive: false,
+      selectCanvas: vi.fn(),
+      updateCanvas: vi.fn(),
+      transfer: vi.fn(),
       reorderLayers: vi.fn(),
       orderShape: vi.fn(),
       liveTool: createLiveTool(),
@@ -869,7 +873,7 @@ it('omits hit targets for full-frame, out-of-interval, disabled, or active live-
 
   // Active live-region source picker hides shape hit targets so source picking is unobstructed.
   binding.time = 1;
-  binding.liveView = { source: true, blocked: false };
+  binding.liveView = { source: true };
   render(binding);
   expect(host.querySelector(`[data-shape-id="${clip.id}"]`)).toBeNull();
 });

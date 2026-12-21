@@ -299,7 +299,6 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           sourceTime: frame.sourceTime,
           annotationTextTime: frame.resultTime,
           includeAnnotationText: !frame.omitAnnotationText,
-          flatSample: frame.flatSample === true,
           preparedWindow: true,
           fps: frame.fps ?? 30,
           original: window,

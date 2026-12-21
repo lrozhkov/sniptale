@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
-import { ReviewProjectInfo } from './project-info';
+import { captureProjectCover, ReviewProjectInfo } from './project-info';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 vi.mock('../persistence/media-library', () => ({
@@ -131,5 +131,70 @@ it('cancels a stale metadata read and permits an explicit recovery attempt after
     expect(host.textContent).toContain('recovered.webm');
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it('keeps the previous cover after refusal and replaces it on explicit retry', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const old = new Blob(['old']);
+  const chosen = new Blob(['chosen']);
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static override createObjectURL(blob: Blob | MediaSource) {
+        return blob === chosen ? 'blob:chosen' : 'blob:old';
+      }
+      static override revokeObjectURL() {}
+    }
+  );
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const save = vi.fn().mockRejectedValueOnce(Error('busy')).mockResolvedValueOnce(chosen);
+  try {
+    await act(async () =>
+      root.render(<ReviewProjectInfo {...base} readCover={async () => old} onSetCover={save} />)
+    );
+    const button = host.querySelector('button')!;
+    expect(host.querySelector('img')?.src).toBe('blob:old');
+    await act(async () => button.click());
+    expect(host.querySelector('img')?.src).toBe('blob:old');
+    await act(async () => button.click());
+    expect(host.querySelector('img')?.src).toBe('blob:chosen');
+    expect(save).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+  }
+});
+
+it('captures only the published composition, ignoring hidden canvases and controls', async () => {
+  const stage = document.createElement('div');
+  stage.dataset['ui'] = 'gallery.videoReview.stage';
+  const video = document.createElement('video');
+  const output = document.createElement('div');
+  output.dataset['ui'] = 'gallery.videoReview.manualPreview';
+  const front = document.createElement('canvas');
+  front.dataset['previewFront'] = 'true';
+  stage.append(video, output);
+  output.append(document.createElement('canvas'), front, document.createElement('button'));
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage,
+    fillRect: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    scale: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) =>
+    callback(new Blob(['frame']))
+  );
+  try {
+    await captureProjectCover(video);
+    expect(drawImage).toHaveBeenCalledWith(front, 0, 0);
+    front.remove();
+    expect(() => captureProjectCover(video)).toThrow('frame-unavailable');
+  } finally {
+    vi.restoreAllMocks();
   }
 });

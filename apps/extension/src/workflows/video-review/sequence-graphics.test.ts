@@ -14,12 +14,7 @@ import type { ReviewSequence, SequenceBinding } from '../../features/video/revie
 import { createSequenceProjection } from '../../features/video/review/montage/projection';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import * as packages from './annotation-renderer';
-import {
-  createSequenceAnnotations,
-  sequenceCanvasMasked,
-  sequenceFocus,
-  sequenceGraphics,
-} from './sequence-graphics';
+import { createSequenceAnnotations, sequenceFocus, sequenceGraphics } from './sequence-graphics';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -191,32 +186,6 @@ it('refuses a missing verified catalogue snapshot before painting', async () => 
     /snapshot/
   );
   owner.dispose();
-});
-
-it('respects the independent project mask and never moves a local mask onto another source', () => {
-  const local = createReviewRectangle(0, 5, 0);
-  const global = createReviewRectangle(2, 4, 1);
-  const sequence = {
-    ...original,
-    tracks: [
-      { ...track, clips: [{ ...clip, bindings: [link('shape', local.id)], syncOffset: 0.1 }] },
-    ],
-  };
-  const context = {
-    media,
-    sequence,
-    content: {
-      ...createQuickEditAdvancedContent(),
-      annotationEffects: { enabled: true, instances: [], shapeClips: [local, global] },
-    },
-  };
-  expect([1, 2, 3, 4, 5].map((time) => sequenceCanvasMasked(context, time))).toEqual([
-    false,
-    true,
-    true,
-    false,
-    false,
-  ]);
 });
 
 it('does not delay a ready frame or retain stale bitmaps when an earlier request is cancelled', async () => {

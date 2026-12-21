@@ -193,6 +193,45 @@ it('dismisses open Canvas menus before cancelling the crop', async () => {
   }
 });
 
+it.each(['browser', 'application'] as const)(
+  'sets the %s header scale independently',
+  async (kind) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const header = { ...DEFAULT_WINDOW_HEADER, kind, title: 'Source' };
+    const changed = vi.fn();
+    const field = () =>
+      host.querySelector<HTMLButtonElement>(`[aria-label="${translate('windowHeader.scale')}"]`);
+    try {
+      await act(async () => root.render(<ReviewWindowHeaderSettings header={undefined} />));
+      expect(field()).toBeNull();
+      await act(async () =>
+        root.render(<ReviewWindowHeaderSettings header={header} onChange={changed} />)
+      );
+      expect(field()?.textContent).toContain(translate('windowHeader.scaleAuto'));
+      await act(async () => field()!.click());
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+        (item) => item.textContent === translate('windowHeader.scaleOriginal')
+      );
+      await act(async () => option!.click());
+      expect(changed).toHaveBeenCalledExactlyOnceWith({ ...header, scaleMode: 'original' });
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
 it('edits browser title and address independently and bounds Unicode text safely', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

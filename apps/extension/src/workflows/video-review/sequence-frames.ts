@@ -1,9 +1,11 @@
 import type { QuickEditUiState } from '../../features/video/review/advanced/types';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
+import { retainValidJoins } from '../../features/video/review/montage/appearance';
+import { changeSpeed, retainEmptyGaps } from '../../features/video/review/montage/clips';
 import { clipEnd, previousInstant } from '../../features/video/review/montage/clock';
 import { needsSequenceEventProjection } from '../../features/video/review/montage/events';
 import { requiresLayerComposition } from '../../features/video/review/montage/materials';
-import type { ReviewSequence } from '../../features/video/review/montage/model';
+import type { ReviewSequence, SequenceClip } from '../../features/video/review/montage/model';
 import { createSequenceProjection } from '../../features/video/review/montage/projection';
 import type { ReviewDocument } from '../../features/video/review/types';
 import type {
@@ -53,6 +55,55 @@ export function prepareSequenceExecution(
       ? { layerContext: { sequence, media, content, snapshots, ui, eventsOnly: !visuals } }
       : {}),
   };
+}
+
+export type ClipResizePreview = {
+  trackId: string;
+  clip: SequenceClip;
+  edge: 'start' | 'end';
+};
+
+/** Stay one microsecond inside the exclusive end on the frame provider's clock. */
+export function clipResizeTime({ clip, edge }: ClipResizePreview) {
+  return edge === 'start' ? clip.start : Math.max(clip.start, clipEnd(clip) - 1e-6);
+}
+
+/** Resolve only the requested advisory frame against the temporary trim or stretch. */
+export function previewClipResize(base: ReviewSequenceExecution, draft: ClipResizePreview) {
+  const { clip, trackId, edge } = draft;
+  const sequence = {
+    ...base.sequence,
+    tracks: base.sequence.tracks.map((track) => {
+      if (track.id !== trackId) return track;
+      const original = track.clips.find((item) => item.id === clip.id);
+      if (!original || original.sourceId !== clip.sourceId) throw new RangeError('missing-clip');
+      const updated =
+        clip.rate === original.rate
+          ? { ...track, clips: track.clips.map((item) => (item === original ? clip : item)) }
+          : changeSpeed(
+              track,
+              { start: original.start, end: clipEnd(original) },
+              clip.rate,
+              // Stretching the whole clip cannot require a split.
+              () => {
+                throw new RangeError('unexpected-split');
+              },
+              undefined,
+              edge === 'start'
+            );
+      return retainValidJoins(retainEmptyGaps(updated));
+    }),
+  };
+  const layer = base.layerContext;
+  const execution = prepareSequenceExecution(
+    sequence,
+    base.canvas,
+    base.media,
+    layer?.content,
+    layer?.snapshots,
+    layer?.ui
+  );
+  return { execution: { ...execution, live: true }, time: clipResizeTime(draft) };
 }
 
 /** File time is local to the insertion. Endpoint requests never choose the successor at a seam. */

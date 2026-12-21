@@ -609,7 +609,7 @@ export function ReviewClickPositionOverlay(props: ReviewClickPositionOverlayProp
             y1={guide.start.y}
             x2={guide.end.x}
             y2={guide.end.y}
-            stroke="var(--sniptale-color-accent)"
+            stroke="var(--sniptale-color-canvas-selection)"
             strokeWidth={1}
             strokeDasharray="4 4"
             className="pointer-events-none"
@@ -701,7 +701,9 @@ export function ReviewClickPositionOverlay(props: ReviewClickPositionOverlayProp
                 r={selected ? 11 : 9}
                 fill="none"
                 stroke={
-                  selected ? 'var(--sniptale-color-accent)' : 'var(--sniptale-color-text-primary)'
+                  selected
+                    ? 'var(--sniptale-color-canvas-selection)'
+                    : 'var(--sniptale-color-text-primary)'
                 }
                 strokeWidth={selected ? 2.5 : 1.5}
                 strokeDasharray={selected ? undefined : '3 2'}
@@ -712,7 +714,11 @@ export function ReviewClickPositionOverlay(props: ReviewClickPositionOverlayProp
                 cx={stagePoint.x}
                 cy={stagePoint.y}
                 r={selected ? 3.5 : 2.5}
-                fill={selected ? 'var(--sniptale-color-accent)' : 'var(--sniptale-color-surface)'}
+                fill={
+                  selected
+                    ? 'var(--sniptale-color-canvas-selection)'
+                    : 'var(--sniptale-color-surface)'
+                }
                 stroke={
                   selected ? 'var(--sniptale-color-surface)' : 'var(--sniptale-color-text-primary)'
                 }

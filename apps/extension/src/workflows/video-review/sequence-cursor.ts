@@ -75,6 +75,21 @@ function atEndpoint(cue: ReviewClickCue, delta: number): ReviewClickCue {
   };
 }
 
+/** Rendering and editing must agree on the active interval after cuts and rate changes. */
+export function sequenceCursorMotions(
+  sample: SequenceLayerSample,
+  time: number,
+  context: SequenceLayerContext
+) {
+  return sample.bindings.flatMap(({ binding, elapsed, duration }) => {
+    if (binding.kind !== 'cursor') return [];
+    const motion = context.content?.cursorMotions?.find((item) => item.id === binding.itemId);
+    if (!motion) return [];
+    const start = time - elapsed;
+    return [{ ...motion, start, end: start + duration, timeDomain: 'result' as const }];
+  });
+}
+
 /** The layer owns the transform, so points stay in the coordinate space of this source. */
 export async function sequenceCursorOverlays(
   sample: SequenceLayerSample,
@@ -87,15 +102,7 @@ export async function sequenceCursorOverlays(
   const { content } = context;
   const lane = sample.laneSample ?? sample;
   const { source, address } = lane;
-  const cursorMotions = active?.cursor
-    ? sample.bindings.flatMap(({ binding, elapsed, duration }) => {
-        if (binding.kind !== 'cursor') return [];
-        const motion = content?.cursorMotions?.find((item) => item.id === binding.itemId);
-        if (!motion) return [];
-        const start = time - elapsed;
-        return [{ ...motion, start, end: start + duration, timeDomain: 'result' as const }];
-      })
-    : undefined;
+  const cursorMotions = active?.cursor ? sequenceCursorMotions(sample, time, context) : undefined;
   const styles = active?.styles ?? [];
   const cursorAppearance = active?.appearance;
   const cursor = Boolean(

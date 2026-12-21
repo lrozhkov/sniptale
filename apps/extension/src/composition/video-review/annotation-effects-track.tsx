@@ -1,3 +1,4 @@
+import { GraphicsRowContext } from './sequence-rows';
 import { sequenceRanges } from './graphic-lane-layout';
 import { useSequenceExecution } from './use-sequence';
 import { GraphicsPicker, type GraphicsPoint } from './graphics-picker';
@@ -48,7 +49,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, EyeOff, Sticker, Scan, Type, Shapes } from 'lucide-react';
+import { Eye, EyeOff, Layers, Sticker, Scan, Type, Shapes } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewAnnotationEffect,
@@ -1305,7 +1306,7 @@ function AnnotationTrackFrame(
       track="annotationEffects"
       muted={!props.enabled}
       label={translate('gallery.videoReview.annotationEffects')}
-      icon={Sticker}
+      icon={useContext(GraphicsRowContext)?.global ? Layers : Sticker}
       controls={
         <ReviewTrackVisibilityButton
           track={'annotationEffects'}

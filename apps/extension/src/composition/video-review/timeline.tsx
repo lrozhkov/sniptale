@@ -26,7 +26,7 @@ import { ReviewTrackVisibilityButton } from './track-row';
 import { ReviewTimelinePanes } from './timeline-panes';
 import {
   ReviewTimelineResizeGuide,
-  type ReviewKeyDragDraft,
+  type ReviewBoundaryDraft,
   type ReviewKeyDropHandle,
   type ReviewResizeCommitHandle,
 } from './timeline-resize-guide';
@@ -109,7 +109,7 @@ export type ReviewTimelinePreviewCallbacks = {
   onHoverIntent?: ((starting: boolean) => void) | undefined;
   onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
   onResizePreviewTime?:
-    | ((time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => void)
+    | ((time: number | null, resultTime?: number, draft?: ReviewBoundaryDraft) => void)
     | undefined;
   onResizePreviewRelease?: ((time: number, resultTime?: number) => void) | undefined;
   onKeyDropBegin?: (() => ReviewKeyDropHandle) | undefined;
@@ -176,6 +176,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     stylePinned?: boolean;
     textTrack?: ReactNode;
     annotationEffectsTrack?: ReactNode;
+    canvasGraphicsTrack?: ReactNode;
     boundaries?: readonly number[];
     snapTimes?: readonly number[] | undefined;
     onRangeCommit?(range: ReviewAnchor): void;
@@ -419,7 +420,7 @@ function ReviewTimelineSurface(
     applyRelease(approved.sample);
   }, [props.busy, applyRelease]);
   const handleResizeBoundaryTime = useCallback(
-    (time: number | null, draft?: ReviewKeyDragDraft) => {
+    (time: number | null, draft?: ReviewBoundaryDraft) => {
       if (draft) latestOnResizePreviewTime.current?.(time, undefined, draft);
       else latestOnResizePreviewTime.current?.(time);
     },
@@ -580,7 +581,7 @@ function ReviewTimelineSurface(
               aria-valuemax={props.duration}
               aria-valuenow={props.time}
               aria-valuetext={reviewTimeLabel(props.time)}
-              className={`group/plane relative pb-2 outline-none focus-visible:ring-1
+              className={`relative pb-2 outline-none focus-visible:ring-1
             focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)]
             ${extended ? '' : 'overflow-clip'}`}
               style={
@@ -629,6 +630,14 @@ function ReviewTimelineSurface(
                 else hover.clear();
               }}
               onPointerMove={plane.onPointerMove}
+              onKeyDown={(event) => {
+                if (
+                  event.target === event.currentTarget &&
+                  !event.shiftKey &&
+                  (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+                )
+                  ruler.interaction.onKeyDown?.(event);
+              }}
               onKeyDownCapture={() => {
                 timelinePointer?.clear();
               }}
@@ -782,6 +791,10 @@ function ReviewTimelineSurface(
                 <div inert={props.busy} className="flex flex-col">
                   {order.map((track) => {
                     if (sequence && videoDetail(track)) return null;
+                    if (track === 'canvasGraphics')
+                      return sequence ? (
+                        <Fragment key={track}>{props.canvasGraphicsTrack}</Fragment>
+                      ) : null;
                     if (track === 'composition')
                       return sequence ? (
                         <ReviewCompositionRow key={track} compact={props.sourceCompact} />
@@ -1287,7 +1300,7 @@ export function ReviewTimeline(props: TimelineProps) {
   );
   const onResizePreviewTime = props.onResizePreviewTime;
   const previewResize = useCallback(
-    (value: number | null, _resultTime?: number, draft?: ReviewKeyDragDraft) => {
+    (value: number | null, _resultTime?: number, draft?: ReviewBoundaryDraft) => {
       if (value === null) {
         onResizePreviewTime?.(null);
         return;

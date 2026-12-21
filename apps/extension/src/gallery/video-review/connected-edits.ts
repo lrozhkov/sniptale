@@ -1,3 +1,4 @@
+import { blobToDataUrl } from '../../platform/media-utils/data-url';
 import type {
   AutosaveCapture,
   AutosaveKey,
@@ -240,6 +241,9 @@ export function connectedEdits(
     },
     history(direction) {
       return command({ kind: 'history', direction });
+    },
+    async setProjectCover(cover) {
+      return command({ kind: 'project-cover', url: await blobToDataUrl(cover) });
     },
     rename(name) {
       return command({ kind: 'rename', name });

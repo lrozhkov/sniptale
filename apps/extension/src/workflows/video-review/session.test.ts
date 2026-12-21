@@ -1352,3 +1352,75 @@ it(
     await session.dispose();
   }
 );
+
+it.each([
+  { dirty: false, code: 'storage' },
+  { dirty: true, code: 'storage' },
+  { dirty: false, code: 'conflict' },
+  { dirty: false, code: 'invalid' },
+])(
+  'rolls back a refused first cover without losing edits ($code, dirty $dirty)',
+  async ({ dirty, code }) => {
+    const snapshot = initial();
+    const automatic = new Blob(['initial']);
+    const rejected = new Blob(['rejected']);
+    const replacement = new Blob(['replacement']);
+    const write = vi.fn(async () => snapshot);
+    const save = vi.fn(async ({ workspace }: { workspace: unknown }) => ({
+      workspace: { ...(workspace as VideoWorkspace), revision: 2 },
+      draft: null,
+    }));
+    save.mockRejectedValueOnce({ code });
+    const session = createVideoReviewSession(
+      snapshot,
+      {
+        readVideoWorkspace: vi.fn(async () => null),
+        commitVideoWorkspace: write,
+        moveVideoWorkspaceHistory: write,
+        saveVideoWorkspaceAdvanced: write,
+        saveVideoWorkspaceDraft: write,
+        saveVideoWorkspaceSnapshot: save,
+      },
+      { mediaId: 'original', createdAt: 1, generation: null },
+      Promise.resolve(automatic)
+    );
+    session.setAutosaveEnabled(false);
+    try {
+      if (dirty)
+        await session.commit({
+          id: 'note',
+          at: 1,
+          target: 'annotation',
+          before: null,
+          after: annotation,
+        });
+      const observed = vi.fn();
+      const unsubscribe = session.subscribe(() => observed(session.getSnapshot()));
+      await expect(session.setProjectCover(rejected)).rejects.toMatchObject({ code });
+      unsubscribe();
+      expect(observed).toHaveBeenLastCalledWith(session.getSnapshot());
+      expect(session.getSnapshot()).toMatchObject({
+        error: code === 'storage' ? null : code,
+        dirty,
+        saving: false,
+        pending: 0,
+      });
+      expect(session.hasPendingOriginal()).toBe(true);
+      expect(await session.readProjectCover()).toBe(automatic);
+      if (code !== 'storage') return;
+      if (dirty) await session.saveBuffered();
+      else await session.setProjectCover(replacement);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          initialCover: dirty ? automatic : replacement,
+          explicitCover: !dirty,
+        })
+      );
+      expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(dirty ? 1 : 0);
+      expect(session.hasPendingOriginal()).toBe(false);
+    } finally {
+      await session.dispose();
+    }
+  }
+);

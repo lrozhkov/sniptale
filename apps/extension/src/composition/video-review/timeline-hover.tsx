@@ -435,7 +435,11 @@ export function ReviewTimelineHoverGuide(props: {
       data-snapped={active && hover?.snapped ? 'true' : undefined}
       className="pointer-events-none absolute bottom-2 top-0 z-[41] w-px
         bg-[color:color-mix(in_srgb,var(--sniptale-color-text-primary)_60%,transparent)]"
-      style={{ left: current.left, visibility: active ? undefined : 'hidden' }}
+      style={{
+        left: current.left,
+        visibility: active ? undefined : 'hidden',
+        backgroundColor: props.resizing ? 'white' : undefined,
+      }}
     >
       <span
         ref={label}

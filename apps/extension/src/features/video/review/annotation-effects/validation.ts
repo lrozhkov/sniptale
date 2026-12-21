@@ -147,6 +147,9 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   if (
     !isRecord(raw) ||
     !identity(raw['id']) ||
+    (raw['graphicTrack'] !== undefined &&
+      raw['graphicTrack'] !== null &&
+      !identity(raw['graphicTrack'])) ||
     !identity(raw['snapshotId']) ||
     typeof raw['enabled'] !== 'boolean' ||
     (raw['timeDomain'] !== undefined && raw['timeDomain'] !== 'result') ||
@@ -167,6 +170,7 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   if (!transform || !controls || anchors === null || phaseTempo === null) return null;
   return {
     id: raw['id'],
+    ...(raw['graphicTrack'] !== undefined ? { graphicTrack: raw['graphicTrack'] } : {}),
     snapshotId: raw['snapshotId'],
     enabled: raw['enabled'],
     ...(raw['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
@@ -229,6 +233,9 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   if (
     !isRecord(raw) ||
     !identity(raw['id']) ||
+    (raw['graphicTrack'] !== undefined &&
+      raw['graphicTrack'] !== null &&
+      !identity(raw['graphicTrack'])) ||
     typeof raw['enabled'] !== 'boolean' ||
     typeof raw['text'] !== 'string' ||
     raw['text'].length > 4096 ||
@@ -270,6 +277,7 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   if (!transform || !entrance || !exit || !loop || appearance === null) return null;
   return {
     id: raw['id'],
+    ...(raw['graphicTrack'] !== undefined ? { graphicTrack: raw['graphicTrack'] } : {}),
     enabled: raw['enabled'],
     text: raw['text'],
     ...(raw['phaseIn'] !== undefined ? { phaseIn: raw['phaseIn'] } : {}),
@@ -755,7 +763,17 @@ export function parseReviewAnnotationEffects(
       : !textWorkFitsUnanchored(textClips)
   )
     return null;
+  const canvas = raw['canvasGraphics'];
+  let canvasGraphics;
+  if (canvas !== undefined) {
+    if (!isRecord(canvas)) return null;
+    const { enabled, visible, locked } = canvas;
+    if (typeof enabled !== 'boolean' || typeof visible !== 'boolean' || typeof locked !== 'boolean')
+      return null;
+    canvasGraphics = { enabled, visible, locked };
+  }
   return {
+    ...(canvasGraphics ? { canvasGraphics } : {}),
     enabled: raw['enabled'],
     instances: instances.sort((a, b) => a.order - b.order),
     ...(shapeClips.length ? { shapeClips: shapeClips.sort((a, b) => a.order - b.order) } : {}),

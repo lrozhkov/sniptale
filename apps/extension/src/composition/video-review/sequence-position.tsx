@@ -10,6 +10,7 @@ import type {
 import {
   compositionOf,
   compositionTrack,
+  defaultCompositionDuration,
   updateCompositionPosition,
   validateComposition,
 } from '../../features/video/review/montage/composition';
@@ -206,7 +207,12 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
       ...source,
       time,
       id: crypto.randomUUID(),
-      transition: { type: 'ease-in-out', duration: scene.carousel?.ids.length ? 0.8 : 0.3 },
+      transition: {
+        type: 'ease-in-out',
+        duration: scene.carousel?.ids.length
+          ? defaultCompositionDuration.carousel
+          : defaultCompositionDuration.layout,
+      },
     });
   }
   return {

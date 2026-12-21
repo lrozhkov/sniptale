@@ -171,7 +171,7 @@ const project: ReviewSequence = {
       ...held.tracks[0]!,
       appearance: {
         background: { enabled: false, rememberedImage: { assetId: 'image', imageFit: 'cover' } },
-        windowHeader: DEFAULT_WINDOW_HEADER,
+        windowHeader: { ...DEFAULT_WINDOW_HEADER, scaleMode: 'original' },
       },
       decoration: {
         mirrored: false,

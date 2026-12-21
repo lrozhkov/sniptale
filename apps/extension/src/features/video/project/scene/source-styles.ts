@@ -1,5 +1,5 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
+import { parseWindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 import { parseSourceImageFilterStack } from '../../../image-filters/contract';
 import { parseQuickEditSourceStyleTransition } from '../../review/advanced/source-style-transitions';
 import type { VideoSourceStyle } from '../types/model';
@@ -42,7 +42,7 @@ export function validVideoSourceStyles(
       style['start'] < previous - 1e-7 ||
       style['end'] <= style['start'] ||
       (style['disabled'] !== undefined && style['disabled'] !== true) ||
-      (style['windowHeader'] != null && !parseWindowHeader(style['windowHeader'])) ||
+      (style['windowHeader'] != null && !parseWindowHeaderPresentation(style['windowHeader'])) ||
       (style['sourceFilters'] != null && !parseSourceImageFilterStack(style['sourceFilters'])) ||
       (style['enter'] !== undefined && !parseQuickEditSourceStyleTransition(style['enter'])) ||
       (style['exit'] !== undefined && !parseQuickEditSourceStyleTransition(style['exit']))

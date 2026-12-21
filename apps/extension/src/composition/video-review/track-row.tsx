@@ -1,4 +1,9 @@
-import { VideoOutputBlockedContext, VideoOwnerContext, useVideoHeaderDrag } from './sequence-rows';
+import {
+  GraphicsRowContext,
+  VideoOutputBlockedContext,
+  VideoOwnerContext,
+  useVideoHeaderDrag,
+} from './sequence-rows';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import { createPortal } from 'react-dom';
 import { useReviewTrackHeader } from './timeline-panes';
@@ -102,7 +107,12 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
     }),
   };
   const describe = (key: ReviewTimelineTrack): LaneControls | null => {
-    const track = key === 'style' || key === 'composition' ? 'source' : key;
+    const track =
+      key === 'canvasGraphics'
+        ? 'annotationEffects'
+        : key === 'style' || key === 'composition'
+          ? 'source'
+          : key;
     return current
       ? {
           locked: track !== 'actions' && current.ui.lockedTracks?.[key] === true,
@@ -223,7 +233,8 @@ type TrackVisibilityProps = {
 /** Visibility actions cannot bypass an off lane master; commands use committed receivers. */
 export function ReviewTrackVisibilityButton({ track, onToggle, ...props }: TrackVisibilityProps) {
   const controls = useTrackControls(track);
-  const unavailable = controls && (!controls.enabled || controls.unavailable);
+  const global = useContext(GraphicsRowContext)?.global;
+  const unavailable = !global && controls && (!controls.enabled || controls.unavailable);
   const output = useContext(VideoOwnerContext)?.output;
   const blocked = useContext(VideoOutputBlockedContext);
   const action = props.enabled && output ? output.toggle : onToggle;
@@ -316,9 +327,14 @@ export function ReviewTrackRow(props: TrackRowProps) {
   const composition = props.track === 'composition';
   const track = props.track === 'composition' ? 'source' : props.track;
   const scope = useContext(VideoOwnerContext);
-  const key = scope?.detail === 'style' ? 'style' : props.track;
+  const graphics = useContext(GraphicsRowContext);
+  const key = graphics?.global
+    ? 'canvasGraphics'
+    : scope?.detail === 'style'
+      ? 'style'
+      : props.track;
   const shared = useTrackControls(key);
-  const controls = useMemo(
+  const localControls = useMemo(
     () =>
       shared && props.videoTrack
         ? {
@@ -343,6 +359,33 @@ export function ReviewTrackRow(props: TrackRowProps) {
           : shared,
     [shared, props.videoTrack, scope, key]
   );
+  const controls = useMemo((): LaneControls | null => {
+    if (!localControls || !graphics || track !== 'annotationEffects') return localControls;
+    const { editor, global } = graphics;
+    const canvas = graphics.canvas;
+    const base = localControls;
+    return {
+      ...base,
+      ...(global
+        ? {
+            enabled: !!canvas?.enabled,
+            selectable: !!canvas?.enabled,
+            locked: !!canvas?.locked,
+            setLocked: (_track, locked) => void graphics.updateCanvas({ locked }),
+            setEnabled: (_track, enabled) => void graphics.updateCanvas({ enabled }),
+          }
+        : {}),
+      selectedTrack: editor.canvasActive === global ? base.selectedTrack : null,
+      selectTrack: (lane) => {
+        editor.selectCanvas(global);
+        base.selectTrack?.(lane);
+      },
+      focusItemTrack: (lane) => {
+        editor.selectCanvas(global);
+        base.focusItemTrack?.(lane);
+      },
+    };
+  }, [graphics, localControls, track]);
   const unavailable = !!(track && controls?.unavailable);
   const enabled = !!(track && controls?.enabled) && !unavailable && !props.placeholder;
   const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
@@ -373,9 +416,9 @@ export function ReviewTrackRow(props: TrackRowProps) {
   return (
     <div
       ref={placement.body}
-      data-review-owner={scope?.id}
+      data-review-owner={graphics?.global ? 'canvas' : scope?.id}
       data-review-detail={scope?.detail}
-      data-review-track={props.track}
+      data-review-track={graphics?.global ? 'canvasGraphics' : props.track}
       data-review-track-pinned={
         controls?.pinned && (!scope || scope.detail === 'style' || (scope.single && !scope.detail))
           ? ''
@@ -458,12 +501,18 @@ function ReviewTrackHeader({
 }) {
   const track = props.track === 'composition' ? 'source' : props.track;
   const owner = useContext(VideoOwnerContext);
+  const global = useContext(GraphicsRowContext)?.global;
+  const controlTrack = global
+    ? 'canvasGraphics'
+    : owner?.detail === 'style'
+      ? 'style'
+      : props.track;
   return (
     <div
       data-review-header-ruler={props.ruler ? '' : undefined}
       data-review-header-owner={owner?.id}
       data-review-header-detail={owner?.detail}
-      data-review-header-track={owner?.detail === 'style' ? 'style' : props.track}
+      data-review-header-track={controlTrack}
       data-review-header-hidden={controls?.hidden ? '' : undefined}
       data-review-header-selected={!!track && controls?.selectedTrack === track ? 'true' : 'false'}
       data-review-header-muted={props.muted ? 'true' : 'false'}
@@ -480,7 +529,7 @@ function ReviewTrackHeader({
           <ReviewTrackHeaderIdentity
             track={track}
             styleToggle={props.styleToggle}
-            controlTrack={owner?.detail === 'style' ? 'style' : props.track}
+            controlTrack={controlTrack}
             label={props.label}
             icon={props.icon}
             muted={props.muted}

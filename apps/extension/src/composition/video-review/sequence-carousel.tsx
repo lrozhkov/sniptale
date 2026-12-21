@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, DiamondPlus } from 'lucide-react';
 import type { Carousel, SequenceComposition } from '../../features/video/review/montage/model';
+import { defaultCompositionDuration } from '../../features/video/review/montage/composition';
 import { carouselSequence } from '../../features/video/review/montage/carousel';
 import { translate } from '../../platform/i18n';
 import { SelectField, ToggleField, ToggleGrid } from '../../ui/compact-inspector-controls';
@@ -238,7 +239,7 @@ export function CarouselGenerator({
 }) {
   const [interval, setIntervalSeconds] = useState(3);
   const [cycles, setCycles] = useState(1);
-  const [transition, setTransition] = useState(0.8);
+  const [transition, setTransition] = useState<number>(defaultCompositionDuration.carousel);
   const [reverse, setReverse] = useState(value.direction === 'backward');
   if (value.ids.length < 2) return null;
   const keys = carouselSequence(

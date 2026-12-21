@@ -181,7 +181,7 @@ export function ReviewWebcamPositionMarker(props: {
       data-review-hint={reviewTimelineHint(title, shownTime)}
       aria-pressed={selected}
       className={
-        'review-keyframe-marker absolute inset-y-0 z-20 flex w-7 -translate-x-1/2 items-center justify-center ' +
+        'review-keyframe-marker absolute inset-y-0 z-20 flex w-8 -translate-x-1/2 items-center justify-center ' +
         'rounded-sm border ' +
         'outline-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-accent)] ' +
         'hover:bg-[var(--sniptale-color-surface-hover)] ' +
@@ -190,7 +190,7 @@ export function ReviewWebcamPositionMarker(props: {
           : 'border-transparent text-[var(--sniptale-color-text-secondary)]')
       }
       style={{
-        cursor: keyframeCursor(selected, !props.locked, preview !== null),
+        cursor: keyframeCursor(!props.locked && preview !== null),
         left: `${(shownTime / duration) * 100}%`,
         touchAction: 'none',
       }}
@@ -311,7 +311,7 @@ export function ReviewWebcamPositionMarker(props: {
       }}
     >
       <Diamond
-        size={18}
+        size={20}
         strokeWidth={1.5}
         className="fill-[var(--sniptale-color-surface-panel)]"
         aria-hidden

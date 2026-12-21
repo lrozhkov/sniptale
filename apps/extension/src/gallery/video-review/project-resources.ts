@@ -21,6 +21,7 @@ import { projectSequenceResources } from './project-sequence';
 
 const id = z.string().min(1).max(512);
 const query = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('project-cover') }),
   z.strictObject({ kind: z.literal('sequence-original'), id }),
   z.strictObject({ kind: z.literal('presentation-library'), sequence: z.literal(true).optional() }),
   z.strictObject({
@@ -42,7 +43,8 @@ type Query = z.infer<typeof query>;
 type Session = Pick<
   LoadedReview['session'],
   'getSnapshot' | 'readAnnotationResource' | 'subscribe'
->;
+> &
+  Partial<Pick<LoadedReview['session'], 'readProjectCover'>>;
 
 function summary(item: EffectBundleCatalogListItem): EffectBundleCatalogListItem {
   if (item.status !== 'ready') return item;
@@ -131,6 +133,12 @@ export function projectResources(
       controller.signal.throwIfAborted();
       const request = query.parse(input);
       switch (request.kind) {
+        case 'project-cover': {
+          const blob = await session.readProjectCover?.();
+          if (!blob || blob.size > 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(blob.type))
+            return { value: null };
+          return { value: await blobToDataUrl(blob) };
+        }
         case 'sequence-original':
           return sequence?.read(request.id) ?? null;
         case 'presentation-thumbnail': {

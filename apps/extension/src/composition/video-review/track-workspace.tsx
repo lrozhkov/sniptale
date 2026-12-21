@@ -61,21 +61,25 @@ export function ReviewTrackRevealSlot({ track }: { track: QuickEditTrack }) {
 }
 
 export function ReviewTrackReveal({
+  canvasGraphics,
   layout,
   ui,
 }: {
+  canvasGraphics?: boolean | undefined;
   layout: ReturnType<typeof import('./track-order').useReviewTrackOrder>;
   ui?: QuickEditUiState | undefined;
 }) {
   const slot = useContext(RevealTarget);
+  const global = slot?.track === 'annotationEffects' && canvasGraphics;
+  const track = global ? 'canvasGraphics' : slot?.track;
   if (
     !slot ||
-    (ui && !reviewTrackEnabled(ui, slot.track)) ||
-    !layout.order.includes(slot.track) ||
-    layout.visible.includes(slot.track)
+    !track ||
+    (!global && ui && !reviewTrackEnabled(ui, slot.track)) ||
+    !layout.order.includes(track) ||
+    layout.visible.includes(track)
   )
     return null;
-  const track = slot.track;
   return createPortal(
     <ReviewButton
       label={translate('gallery.videoReview.showTimelineRow')}

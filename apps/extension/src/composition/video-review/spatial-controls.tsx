@@ -1,3 +1,4 @@
+import { CANVAS_ROTATE_DOT_PATH } from '../../ui/drawing-tools/selection-chrome';
 import { createContext, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Focus, Move, RotateCw, Scan } from 'lucide-react';
@@ -302,7 +303,19 @@ function SpatialRotationHandles({
       aria-label={translate('gallery.videoReview.spatialDragRotation')}
       title={translate('gallery.videoReview.spatialDragRotation')}
     >
-      <RotateCw size={14} aria-hidden />
+      <svg
+        width={24}
+        height={24}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <path d={CANVAS_ROTATE_DOT_PATH} />
+      </svg>
     </button>
   );
 }

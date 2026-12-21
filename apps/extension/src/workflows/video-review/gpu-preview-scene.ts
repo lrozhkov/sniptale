@@ -289,7 +289,6 @@ export async function buildReviewGpuScene(args: {
   image: ImageBitmap | null;
   resultTime: number;
   omitAnnotationText: boolean;
-  flatSample?: boolean;
   primitives: ReviewGpuPrimitives;
   cameraOverride?: QuickEditCameraTransform | undefined;
   fps?: number | undefined;
@@ -562,7 +561,6 @@ export async function buildReviewGpuScene(args: {
     geometry: currentGeometry,
     annotationTextTime: resultTime,
     includeAnnotationText: !args.omitAnnotationText,
-    flatSample: args.flatSample === true,
     prepareViewportText: args.prepareViewportText === true,
     sourceTime,
     fps: fps ?? 30,

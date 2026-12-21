@@ -1,12 +1,5 @@
-import { clearOfLabel, type FlatSource } from '../../project/motion/live-region';
 import { attachedTitle } from '../../project/text/animated-title';
 import { drawLiveRegion, type CanvasRegionSource } from './live-region';
-import type { QuickEditZoomRegion } from '../../review/advanced/types';
-import {
-  projectReviewAnnotationEffect,
-  activeReviewAnnotationSlice,
-  resolveReviewAnnotationTextTime,
-} from '../../review/annotation-effects/timing';
 import { drawReviewAnnotationText } from './annotation-text';
 import { rectangleTransform, type RectangleValues } from '../../project/motion/rectangle';
 import type {
@@ -123,91 +116,6 @@ export function reviewGraphicsAt(
     if ('kind' in clip || !clip.parent) return clip;
     const owner = frames.get(clip.parent.id);
     return owner ? (attachedTitle(clip, owner, plane) ?? []) : [];
-  });
-}
-
-function activeTitle(c: ReviewGraphic, at: number, segments?: readonly ReviewTimeSegment[]) {
-  return (
-    'text' in c &&
-    c.enabled &&
-    !!c.text.trim() &&
-    !!resolveReviewAnnotationTextTime(c, at, segments)
-  );
-}
-
-export function needsLabelIsolation(
-  graphics: readonly ReviewGraphic[],
-  at: number,
-  segments?: readonly ReviewTimeSegment[]
-) {
-  return graphics.some(
-    (c) => 'text' in c && (c.parent || c.clipToBox) && activeTitle(c, at, segments)
-  );
-}
-
-export function reviewRegionBlocked(
-  graphics: readonly ReviewGraphic[],
-  regions: readonly QuickEditZoomRegion[],
-  at: number,
-  lane?: ReviewAnnotationEffects,
-  segments?: readonly ReviewTimeSegment[],
-  flat?: FlatSource
-) {
-  if (!graphics.some((c) => 'kind' in c && c.frame.sourceX !== undefined)) return false;
-  if (flat && needsLabelIsolation(graphics, at, segments)) {
-    const lifts = graphics.filter((c) => 'kind' in c && c.frame.sourceX !== undefined);
-    const lift = lifts[0];
-    if (
-      lifts.length === 1 &&
-      lift &&
-      'kind' in lift &&
-      !regions.some((r) => {
-        if (r.dormant || r.start > at) return false;
-        if (at < r.end) return true;
-        if (!r.linkTo) return false;
-        const target = regions.find((t) => t.id === r.linkTo);
-        return !target || at < target.start;
-      })
-    ) {
-      graphics = graphics.filter(
-        (c) =>
-          !(
-            'text' in c &&
-            (c.clipToBox || c.parent?.id === lift.id) &&
-            c.attachment !== 'content' &&
-            clearOfLabel(lift.frame, c.transform, flat)
-          )
-      );
-    }
-  }
-  return reviewRegionMasked(graphics, regions, at, lane, segments);
-}
-
-/** The picker must respect masks even when the lifted layer itself is transparent. */
-export function reviewRegionMasked(
-  graphics: readonly ReviewGraphic[],
-  regions: readonly QuickEditZoomRegion[],
-  at: number,
-  lane?: ReviewAnnotationEffects,
-  segments?: readonly ReviewTimeSegment[]
-) {
-  if (
-    graphics.some((c) =>
-      'kind' in c ? c.frame.sourceX === undefined : activeTitle(c, at, segments)
-    )
-  )
-    return true;
-  if (
-    lane?.instances.some(
-      (c) =>
-        c.enabled &&
-        activeReviewAnnotationSlice(projectReviewAnnotationEffect(c, segments ?? []), at)
-    )
-  )
-    return true;
-  return regions.some((r) => {
-    if (!r.spotlight || r.spotlight.effect === 'magnify' || r.dormant || at < r.start) return false;
-    return at < r.end || (!!r.linkTo && regions.some((t) => t.id === r.linkTo && at < t.start));
   });
 }
 

@@ -1,3 +1,4 @@
+import type { ClipResizePreview } from '../../workflows/video-review/sequence-frames';
 import {
   createContext,
   useCallback,
@@ -15,6 +16,8 @@ import { ReviewTimelineHoverGuide } from './timeline-hover';
 
 /** Short-lived pure patch over current authored state for advisory key-drag preview only. */
 export type ReviewKeyDragDraft = (advanced: QuickEditAdvancedState) => QuickEditAdvancedState;
+
+export type ReviewBoundaryDraft = ReviewKeyDragDraft | ClipResizePreview;
 
 /** One key-drop continuity receipt; instruments report exact acceptance or rejection. */
 export type ReviewKeyDropHandle = {
@@ -51,14 +54,14 @@ type Boundary = {
   time: number;
   kind: BoundaryKind;
   durations?: Durations | undefined;
-  draft?: ReviewKeyDragDraft | undefined;
+  draft?: ReviewBoundaryDraft | undefined;
 };
 type PublishBoundary = (
   gesture: object,
   time: number | null,
   durations?: Durations,
   kind?: BoundaryKind,
-  draft?: ReviewKeyDragDraft
+  draft?: ReviewBoundaryDraft
 ) => void;
 type CommitResizeBoundary = <T extends ResizeCommitOutcome = void>(
   gesture: object | null,
@@ -75,7 +78,7 @@ export function ReviewTimelineResizeGuide(
   props: Parameters<typeof ReviewTimelineHoverGuide>[0] & {
     duration: number;
     plane?: RefObject<HTMLDivElement | null> | undefined;
-    onBoundaryTime?: ((time: number | null, draft?: ReviewKeyDragDraft) => void) | undefined;
+    onBoundaryTime?: ((time: number | null, draft?: ReviewBoundaryDraft) => void) | undefined;
     onResizeBoundaryActive?: ((active: boolean) => void) | undefined;
     onResizeCommit?: (() => void) | undefined;
     onResizeCommitPending?: ((onCancel: () => void) => ReviewResizeCommitHandle | null) | undefined;
@@ -143,9 +146,9 @@ export function ReviewTimelineResizeGuide(
   const latestOnKeyDropBegin = useRef(onKeyDropBegin);
   latestOnKeyDropBegin.current = onKeyDropBegin;
   const reported = useRef<{
-    callback: ((time: number | null, draft?: ReviewKeyDragDraft) => void) | undefined;
+    callback: ((time: number | null, draft?: ReviewBoundaryDraft) => void) | undefined;
     time: number | null;
-    draft: ReviewKeyDragDraft | undefined;
+    draft: ReviewBoundaryDraft | undefined;
   }>({ callback: undefined, time: null, draft: undefined });
   const flushDeferredBoundaryClear = useCallback(() => {
     if (boundaryRef.current !== null || reported.current.time === null) return;
@@ -281,7 +284,7 @@ export function ReviewTimelineResizeGuide(
       ? planeWidth - guideProps.gutter
       : guideProps.width;
   const boundaryRatio = boundary
-    ? Math.max(0, Math.min(1, boundary.time / Math.max(0.001, guideProps.duration)))
+    ? Math.max(0, boundary.time / Math.max(0.001, guideProps.duration))
     : 0;
   return (
     <KeyDropContext value={beginKeyDrop}>
@@ -316,7 +319,8 @@ export function useReviewResizeBoundary(
   gesture: object | null,
   time: number | null,
   original?: Range | null,
-  current?: Range | null
+  current?: Range | null,
+  draft?: ReviewBoundaryDraft
 ) {
   const before = original ? original.end - original.start : undefined;
   const after = current ? current.end - current.start : undefined;
@@ -327,10 +331,12 @@ export function useReviewResizeBoundary(
     publish(
       gesture,
       time,
-      before !== undefined && after !== undefined ? { before, after } : undefined
+      before !== undefined && after !== undefined ? { before, after } : undefined,
+      'resize',
+      draft
     );
     return () => publish(gesture, null);
-  }, [gesture, time, before, after, publish]);
+  }, [gesture, time, before, after, draft, publish]);
   return commit;
 }
 

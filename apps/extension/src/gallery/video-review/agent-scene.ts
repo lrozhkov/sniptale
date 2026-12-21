@@ -6,10 +6,7 @@ import { projectReviewFocusGroups } from '../../features/video/review/focus-edit
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { address } from '../../features/video/review/agent-objects';
 import { liveSourceRect } from '../../features/video/project/motion/live-region';
-import {
-  reviewGraphicsAt,
-  reviewRegionBlocked,
-} from '../../features/video/composition/draw/annotation-graphics';
+import { reviewGraphicsAt } from '../../features/video/composition/draw/annotation-graphics';
 import { sampleQuickEditWindow } from '../../features/video/review/advanced/scene';
 import { backgroundValues } from '../../features/video/project/scene/background-keys';
 import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
@@ -138,23 +135,6 @@ function overlays(
       ? [{ id: clip.id, text: clip.text }]
       : []
   );
-  const blocked =
-    annotations?.shapeClips?.some((c) => c.sourceX !== undefined) &&
-    reviewRegionBlocked(
-      graphics,
-      effective.zoomRegions,
-      at,
-      annotations,
-      fullMap,
-      geometry &&
-        !layout.spatial &&
-        !effective.webcam &&
-        !effective.background.motion &&
-        !effective.sourceStyles?.length &&
-        !effective.sourceFilters
-        ? { plane: geometry.viewport, source: geometry.content, video: layout.videoTransform }
-        : undefined
-    );
   const shapes = (annotations?.shapeClips ?? []).flatMap((clip) => {
     const frame = reviewShapeAt(clip, at, fullMap);
     if (!frame) return [];
@@ -178,11 +158,9 @@ function overlays(
                 height: frame.sourceHeight,
               },
               shadow: frame.shadow,
-              ...(blocked
-                ? { unavailable: 'protected' }
-                : !geometry || !liveSourceRect(frame, geometry.content, layout.sourceCrop)
-                  ? { unavailable: 'outside-crop' }
-                  : {}),
+              ...(!geometry || !liveSourceRect(frame, geometry.content, layout.sourceCrop)
+                ? { unavailable: 'outside-crop' }
+                : {}),
             }),
         radius,
       },

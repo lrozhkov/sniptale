@@ -1,8 +1,4 @@
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
-import {
-  needsLabelIsolation,
-  reviewRegionBlocked,
-} from '../../features/video/composition/draw/annotation-graphics';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
@@ -19,12 +15,7 @@ import { drawReviewSceneFrame } from './scene-frame';
 import { hasSequenceCursorOverlays, sequenceCursorOverlays } from './sequence-cursor';
 import { createSequenceEvents, sequenceEventClock } from './sequence-events';
 import type { SequenceLayerContext, SequenceLayerSample } from './sequence-frame-types';
-import {
-  createSequenceAnnotations,
-  sequenceCanvasMasked,
-  sequenceFocus,
-  sequenceGraphics,
-} from './sequence-graphics';
+import { createSequenceAnnotations, sequenceFocus, sequenceGraphics } from './sequence-graphics';
 import { createReviewSpatialSession } from './spatial-render-session';
 
 type Drawable = Pick<VideoCompositionFrameSource, 'draw'>;
@@ -171,23 +162,7 @@ export function createSequenceLayers(
     const { lane, clips } = context.eventsOnly
       ? { lane: { enabled: true, instances: [] }, clips: [] }
       : sequenceGraphics(sample, size);
-    const live =
-      clips.some((item) => 'kind' in item && item.frame.sourceX !== undefined) &&
-      !sequenceCanvasMasked(context, time) &&
-      !reviewRegionBlocked(
-        clips,
-        regions.map((region) => ({
-          ...region,
-          start: region.start - time,
-          end: region.end - time,
-        })),
-        0,
-        lane,
-        undefined,
-        layout.spatial || regions.length || sample.appearance.sourceFilters
-          ? undefined
-          : { plane: size, source, video: layout.videoTransform }
-      );
+    const live = clips.some((item) => 'kind' in item && item.frame.sourceX !== undefined);
     const batch = lane.instances.length
       ? await annotations.acquire(
           lane.instances,
@@ -247,6 +222,7 @@ export function createSequenceLayers(
               : motionBlur,
             drawOverlays: (windowRaster) =>
               drawReviewSceneOverlays({
+                projectTrackGraphics: true,
                 scene,
                 context: target,
                 canvas,
@@ -273,7 +249,6 @@ export function createSequenceLayers(
                           height: source.height,
                           resources,
                           time,
-                          isolateSample: needsLabelIsolation(clips, 0),
                         },
                       }
                     : {}),

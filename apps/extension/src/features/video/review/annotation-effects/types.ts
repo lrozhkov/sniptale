@@ -24,8 +24,19 @@ export interface ReviewAnnotationPhaseTempo {
   exit?: number | undefined;
 }
 
+interface GraphicPlacement extends ReviewVisualPlacement {
+  /** null pins the graphic to the output. A changed video id requests a new sequence binding. */
+  graphicTrack?: string | null;
+}
+
+interface CanvasGraphics {
+  enabled: boolean;
+  visible: boolean;
+  locked: boolean;
+}
+
 /** Source-time annotation independent from the catalog and disposable timeline rows. */
-export interface ReviewAnnotationEffect extends ReviewVisualPlacement {
+export interface ReviewAnnotationEffect extends GraphicPlacement {
   id: string;
   snapshotId: string;
   enabled: boolean;
@@ -121,7 +132,7 @@ export interface ReviewTextLoop {
 }
 
 /** Native text on the result clock, optionally anchored to source frames across edits. */
-export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
+export interface ReviewAnnotationTextClip extends GraphicPlacement {
   binding?: 'timeline' | 'recording';
   /** Seconds outside this piece retained for the original entrance, loop and exit. */
   phaseIn?: number;
@@ -145,7 +156,7 @@ export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
   exit: ReviewTextTransition;
 }
 
-export interface ReviewShapeClip extends ReviewVisualPlacement, RectangleValues, RectangleMotion {
+export interface ReviewShapeClip extends GraphicPlacement, RectangleValues, RectangleMotion {
   binding?: 'timeline' | 'recording';
   id: string;
   enabled: boolean;
@@ -159,6 +170,7 @@ export const MAX_TOTAL_TEXT_ANCHOR_SPANS = 16_384;
 
 /** Authored lane; disabled content remains editable and retained by history. */
 export interface ReviewAnnotationEffects {
+  canvasGraphics?: CanvasGraphics;
   enabled: boolean;
   instances: ReviewAnnotationEffect[];
   textClips?: ReviewAnnotationTextClip[];

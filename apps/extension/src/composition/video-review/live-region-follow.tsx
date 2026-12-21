@@ -22,10 +22,6 @@ function reason(message: string) {
     return translate('gallery.videoReview.liveCrop');
   if (message.startsWith('protected-source:filter:'))
     return translate('gallery.videoReview.followFilter');
-  if (message.startsWith('protected-source:mask:'))
-    return translate('gallery.videoReview.followMask');
-  if (message.startsWith('protected-source:overlay:'))
-    return translate('gallery.videoReview.followProtected');
   if (message === 'tracking-freeze') return translate('gallery.videoReview.followFreeze');
   if (message === 'tracking-key') return translate('gallery.videoReview.followKey');
   if (message === 'tracking-end') return translate('gallery.videoReview.followEnd');

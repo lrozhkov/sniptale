@@ -67,7 +67,7 @@ export function ReviewWebcamCropPreview(props: {
         aria-label={translate('videoEditor.sidebar.cameraCropPreview')}
         disabled={!ready}
         className="relative mx-auto block w-full touch-none overflow-hidden rounded-sm outline-none
-          focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-accent)]
+          focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-canvas-selection)]
           bg-[var(--sniptale-color-surface-muted)]"
         style={{
           aspectRatio: `${props.width} / ${props.height}`,

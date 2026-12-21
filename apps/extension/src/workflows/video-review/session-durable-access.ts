@@ -2,7 +2,15 @@ import { prepareReviewAnnotationAppend } from '../../features/video/review/annot
 import { createSyncProductClient } from '../../platform/runtime-messaging/sync-product-client';
 import { acquireSyncCheckpointEdit } from '../../composition/persistence/sync-capture/checkpoint-publication';
 import { publishMediaHubLibraryChanged } from '../../features/media-hub/events';
-import { renameVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-commands';
+import { createVideoThumbnailBlob } from '../../platform/media-utils/video-thumbnails';
+import {
+  getMediaAssetBlob,
+  getMediaThumbnail,
+} from '../../composition/persistence/media-library/index.library';
+import {
+  renameVideoWorkspaceProject,
+  setVideoWorkspaceCover,
+} from '../../composition/persistence/review-workspaces/project-commands';
 import {
   createVideoWorkspaceProject,
   saveVideoWorkspaceSnapshot,
@@ -40,6 +48,31 @@ import { getAdmittedVideoWorkspaceDocument } from '../../composition/persistence
 import { collectSequenceReferences } from '../../features/video/review/montage/references';
 import type { ReviewSpeechTarget } from '../../contracts/ai/audio';
 
+/** Prepare once, without blocking project opening or holding a storage transaction during decode. */
+export async function prepareInitialCover(id: string, file?: Blob, signal?: AbortSignal) {
+  try {
+    const cached = await getMediaThumbnail(id).catch(() => undefined);
+    signal?.throwIfAborted();
+    if (
+      cached?.blob.size &&
+      cached.blob.size <= 1024 * 1024 &&
+      /^image\/(png|webp|jpeg)$/.test(cached.blob.type)
+    )
+      return cached.blob;
+    const source = file ?? (await getMediaAssetBlob(id));
+    if (!source) return undefined;
+    const timeout = AbortSignal.timeout(8000);
+    return await createVideoThumbnailBlob(
+      source,
+      320,
+      180,
+      signal ? AbortSignal.any([signal, timeout]) : timeout
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 /** Default persistence adapter; the session factory still accepts an explicit injected adapter. */
 export const reviewSessionPersistence = {
   acquireSyncCheckpointEdit,
@@ -60,12 +93,23 @@ export const reviewSessionPersistence = {
       workspace.aggregateId,
     ]);
   },
+  async readProjectCover(id: string) {
+    return (await getMediaThumbnail(id))?.blob;
+  },
+  async setVideoWorkspaceCover(...args: Parameters<typeof setVideoWorkspaceCover>) {
+    await setVideoWorkspaceCover(...args);
+    publishMediaHubLibraryChanged('update', [args[0]]);
+  },
   async renameVideoWorkspaceProject(...args: Parameters<typeof renameVideoWorkspaceProject>) {
     await renameVideoWorkspaceProject(...args);
     publishMediaHubLibraryChanged('update', [args[0]]);
   },
   async createVideoWorkspaceProject(args: Parameters<typeof createVideoWorkspaceProject>[0]) {
-    const created = await createVideoWorkspaceProject(args);
+    const cover = args.coverSourceId ? await prepareInitialCover(args.coverSourceId) : undefined;
+    const created = await createVideoWorkspaceProject({
+      ...args,
+      ...(cover ? { initialCover: cover } : {}),
+    });
     publishMediaHubLibraryChanged('update', [args.aggregateId, created.workspace.aggregateId]);
     return created;
   },

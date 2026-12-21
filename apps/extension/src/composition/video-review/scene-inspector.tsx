@@ -2,6 +2,7 @@ import { useAudioPresets } from '../audio-preset-resources/use-audio-presets';
 import { ReviewAudioPresetControls } from './audio-preset-drawer';
 import { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
+import { WindowHeaderScaleField } from '../../workflows/browser-frame/scale-field';
 import { WindowHeaderSettings } from '../../workflows/browser-frame/settings';
 import { AudioMixModeRow } from '../../ui/audio/take-fields';
 import { useEffect, useRef, useState } from 'react';
@@ -257,6 +258,19 @@ export function ReviewWindowHeaderSettings(props: {
         key={props.identity}
         header={props.header}
         onChange={(header) => props.onChange?.(header)}
+        renderGroup={(group, fields) => {
+          const header = props.header;
+          if (group !== 'appearance' || !header) return fields;
+          return (
+            <>
+              {fields}
+              <WindowHeaderScaleField
+                value={header.scaleMode}
+                onChange={(scaleMode) => props.onChange?.({ ...header, scaleMode })}
+              />
+            </>
+          );
+        }}
       />
     </section>
   );

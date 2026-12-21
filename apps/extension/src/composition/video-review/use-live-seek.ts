@@ -1,3 +1,4 @@
+import { clipResizeTime } from '../../workflows/video-review/sequence-frames';
 import { useSequenceExecution } from './use-sequence';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -23,7 +24,11 @@ import { resolveReviewOutputProfile } from '../../workflows/video-review/render-
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import type { LoadedReview } from './use-session';
 import type { useReviewEditorState } from './use-editor-state';
-import type { ReviewKeyDragDraft, ReviewKeyDropHandle } from './timeline-resize-guide';
+import type {
+  ReviewBoundaryDraft,
+  ReviewKeyDragDraft,
+  ReviewKeyDropHandle,
+} from './timeline-resize-guide';
 import type { ReviewPresentedFrameReceipt, ReviewPresentedStatus } from './stage';
 import {
   createReviewPreviewPresentation,
@@ -911,6 +916,10 @@ export function useReviewLiveSeek(
   const requestSample = useCallback(
     (time: number | null, resultTime?: number, override?: ReviewAdvisorySceneOverride) => {
       hoverAnchor.current = time === null ? null : { value: latest.current.anchor };
+      if (time !== null && override?.clipResize && latest.current.input?.montage) {
+        queue.current?.request(clipResizeTime(override.clipResize), override);
+        return;
+      }
       const result = time === null ? null : (resultTime ?? map.sourceToTimeline(time));
       const end = map.getDuration();
       if (result === null) {
@@ -941,7 +950,7 @@ export function useReviewLiveSeek(
     [requestSample]
   );
   const resizePreview = useCallback(
-    (time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => {
+    (time: number | null, resultTime?: number, draft?: ReviewBoundaryDraft) => {
       if (time === null) {
         if (!resizeActive.current) return;
         resizeActive.current = false;
@@ -960,7 +969,8 @@ export function useReviewLiveSeek(
         handoff.current = null;
         syncVisibility();
       }
-      const override = draft ? resolveDraftOverride(draft) : undefined;
+      const override =
+        typeof draft === 'function' ? resolveDraftOverride(draft) : draft && { clipResize: draft };
       requestSample(time, resultTime, override);
     },
     [dismiss, requestSample, resolveDraftOverride, syncVisibility]

@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import { ReviewTimelineResizeGuide, type ReviewKeyDragDraft } from './timeline-resize-guide';
+import {
+  ReviewTimelineResizeGuide,
+  type ReviewBoundaryDraft,
+  type ReviewKeyDragDraft,
+} from './timeline-resize-guide';
 import { ReviewTimelineMagnets } from './timeline-magnets';
 import { act, Suspense, startTransition } from 'react';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
@@ -64,7 +68,7 @@ afterEach(async () => {
 
 function render(
   overrides: Partial<Parameters<typeof ReviewAnnotationEffectsTrack>[0]> & {
-    onBoundaryTime?: (time: number | null, draft?: ReviewKeyDragDraft) => void;
+    onBoundaryTime?: (time: number | null, draft?: ReviewBoundaryDraft) => void;
   } = {}
 ) {
   const { onBoundaryTime, ...trackOverrides } = overrides;
@@ -954,7 +958,7 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   expect(
     marker.closest('[data-annotation-effect-id]')?.getAttribute('data-annotation-effect-id')
   ).toBe('first');
-  expect(marker.className).toContain('top-[4px]');
+  expect(marker.className).toContain('top-0');
   expect(marker.style.left).toContain('33.333');
   expect(marker.getAttribute('aria-label')).toBe('Opacity · 1.0');
   marker.click();
@@ -1976,7 +1980,7 @@ it('reveals grouped hover-only overview markers on unselected keyed shapes with 
     expect(marker.className).toContain('group-hover/pill:pointer-events-auto');
     expect(marker.className).toContain('group-focus-within/pill:opacity-100');
     expect(marker.className).toContain('group-focus-within/pill:pointer-events-auto');
-    expect(marker.style.cursor).toBe('pointer');
+    expect(marker.style.cursor).toBe('grab');
   }
 
   // Hovering the unselected plate has no selection, seek, or drag side effects.
@@ -2245,11 +2249,11 @@ it(
 
     // Authored duration is 4s while displayed width is 2s: at=3s must stay an interior draggable key.
     expect(startBtn.dataset['focusBoundaryMark']).toBe('start');
-    expect(startBtn.style.cursor).toBe('pointer');
+    expect(startBtn.style.cursor).toBe('grab');
     expect(startBtn.className.split(/\s+/)).toContain('z-30');
 
     expect(lockedBtn.dataset['focusBoundaryMark']).toBeUndefined();
-    expect(lockedBtn.style.cursor).toBe('pointer');
+    expect(lockedBtn.style.cursor).toBe('grab');
     expect(lockedBtn.className.split(/\s+/)).toContain('z-20');
 
     expect(interiorBtn.dataset['focusBoundaryMark']).toBeUndefined();
@@ -2258,7 +2262,7 @@ it(
     expect(Number.parseFloat(interiorBtn.style.left)).toBeCloseTo(75, 4);
 
     expect(endBtn.dataset['focusBoundaryMark']).toBe('end');
-    expect(endBtn.style.cursor).toBe('pointer');
+    expect(endBtn.style.cursor).toBe('grab');
     expect(endBtn.className.split(/\s+/)).toContain('z-30');
 
     const attachCapture = (button: HTMLButtonElement) => {

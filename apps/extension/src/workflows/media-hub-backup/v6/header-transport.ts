@@ -1,4 +1,4 @@
-import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
+import { parseWindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 import type { ArchiveRootDescriptor } from '../../../composition/archive-transfer';
 import type { JsonValue } from './contracts';
 import { MediaBackupFailure } from './errors';
@@ -128,7 +128,7 @@ export function encodeBackupHeader(
   header: { [key: string]: JsonValue },
   addPng: (dataUrl: string) => string
 ): JsonValue {
-  const parsed = parseWindowHeader(header);
+  const parsed = parseWindowHeaderPresentation(header);
   if (!parsed || 'faviconObjectId' in header)
     throw new MediaBackupFailure('resource-invalid', 'encode', {}, undefined, 'favicon');
   const { faviconDataUrl, faviconSource, ...rest } = parsed;
@@ -153,7 +153,10 @@ export function decodeBackupHeader(
     typeof faviconObjectId === 'string' ? images.get(faviconObjectId) : undefined;
   if (faviconObjectId !== undefined && !faviconDataUrl)
     throw new MediaBackupFailure('resource-invalid', 'read', {}, undefined, 'favicon');
-  const parsed = parseWindowHeader({ ...rest, ...(faviconDataUrl ? { faviconDataUrl } : {}) });
+  const parsed = parseWindowHeaderPresentation({
+    ...rest,
+    ...(faviconDataUrl ? { faviconDataUrl } : {}),
+  });
   if (!parsed) throw new MediaBackupFailure('resource-invalid', 'read', {}, undefined, 'favicon');
   const { faviconDataUrl: icon, faviconSource, ...fields } = parsed;
   return {

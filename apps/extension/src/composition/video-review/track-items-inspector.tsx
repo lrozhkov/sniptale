@@ -44,6 +44,7 @@ export function ReviewTrackItemsInspector(props: {
   track: QuickEditTrack;
   reorderLayers?: ReorderLayers | undefined;
   styleLane?: boolean;
+  canvasGraphics?: boolean;
   document: ReviewDocument;
   advanced: QuickEditAdvancedState;
   selection: ReviewSelection;
@@ -69,13 +70,15 @@ export function ReviewTrackItemsInspector(props: {
   const list = useRef<HTMLUListElement>(null);
   // Resolve overlap only among regions owned by the inspected video.
   const saved = document.sequence;
+  const global = track === 'annotationEffects' && !!props.canvasGraphics;
   const content = useMemo(() => {
+    if (global) return { ...advanced, zoom: { ...advanced.zoom, regions: [] } };
     if (!saved || !video || (track !== 'zoom' && track !== 'annotationEffects')) return advanced;
     const regions = advanced.zoom.regions.filter(
       (region) => videoItemOwner(saved, 'focus', region.id, pendingOwners) === video
     );
     return { ...advanced, zoom: { ...advanced.zoom, regions } };
-  }, [advanced, saved, video, track, pendingOwners]);
+  }, [advanced, saved, video, track, pendingOwners, global]);
   const rows = useMemo<ReviewTrackItem[]>(
     () =>
       styles
@@ -106,8 +109,16 @@ export function ReviewTrackItemsInspector(props: {
             locale,
           }).filter((row) => {
             if (sequence && row.id === 'source' && !row.removable) return false;
-            if (!document.sequence || !video) return true;
             const graphics = advanced.annotationEffects;
+            if (row.selection.kind === 'annotation-effect') {
+              const item =
+                graphics?.shapeClips?.find((item) => item.id === row.id) ??
+                graphics?.textClips?.find((item) => item.id === row.id) ??
+                graphics?.instances.find((item) => item.id === row.id);
+              if (global || item?.graphicTrack === null)
+                return global && item?.graphicTrack === null;
+            }
+            if (!document.sequence || !video) return true;
             const kind =
               row.selection.kind === 'cursor-motion'
                 ? 'cursor'
@@ -122,6 +133,7 @@ export function ReviewTrackItemsInspector(props: {
           }),
     [
       styles,
+      global,
       content,
       video,
       sequence,
@@ -141,7 +153,9 @@ export function ReviewTrackItemsInspector(props: {
       track === 'zoom' || track === 'annotationEffects' ? row.timelineKey! : row.id,
     [track]
   );
-  const locked = !!advanced.ui.lockedTracks?.[track];
+  const locked = global
+    ? !!advanced.annotationEffects?.canvasGraphics?.locked
+    : !!advanced.ui.lockedTracks?.[track];
   const available = useMemo(
     () => new Set(rows.filter((row) => row.removable).map(keyOf)),
     [rows, keyOf]
@@ -361,7 +375,7 @@ export function ReviewTrackItemsInspector(props: {
         key={video}
         rows={rows}
         disabled={disabled}
-        locked={locked || !!controls?.track?.locked}
+        locked={locked || (!global && !!controls?.track?.locked)}
         onOpen={openRow}
         onReorder={props.reorderLayers}
       />

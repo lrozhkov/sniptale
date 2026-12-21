@@ -36,6 +36,7 @@ export async function applyReviewAnnotationCatalogDocument(
     documentId: string;
     /** Captured UI command identity also identifies a locally admitted instance after Save failure. */
     instanceId?: string;
+    canvasGraphic?: boolean;
     start: number;
     end?: number;
     endMax?: number;
@@ -141,7 +142,8 @@ export async function applyReviewAnnotationCatalogDocument(
     ...(args.timeDomain === 'result' ? { timeDomain: 'result' as const } : {}),
     start: args.start,
     end,
-    attachment: args.attachment ?? 'content',
+    ...(args.canvasGraphic ? { graphicTrack: null } : {}),
+    attachment: args.canvasGraphic ? 'viewport' : (args.attachment ?? 'content'),
     transform,
     controls,
     ...(anchors ? { anchors } : {}),

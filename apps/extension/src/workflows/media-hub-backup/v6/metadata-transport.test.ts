@@ -55,7 +55,9 @@ const header = {
 };
 
 it('transports only sequence header slots including both history sides and saved cut styles', () => {
-  const decorated = () => ({ appearance: { windowHeader: header } });
+  const decorated = () => ({
+    appearance: { windowHeader: { ...header, scaleMode: 'original' } },
+  });
   const style = () => ({ ...decorated(), id: 'style' });
   const clip = () => ({ ...decorated(), cut: { saved: { styles: [style()] } } });
   const track = () => ({ ...decorated(), clips: [clip()], styles: [style()] });

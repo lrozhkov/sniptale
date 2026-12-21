@@ -161,6 +161,7 @@ function effectiveFeatures(
     webcamApplied: advanced && !!state.webcam?.enabled && state.ui.tracks.webcam !== false,
     annotationEffectsTrackVisible: advanced && state.ui.tracks.annotationEffects !== false,
     annotationEffectsApplied:
+      (advanced && !!lane?.canvasGraphics?.enabled && lane.canvasGraphics.visible) ||
       !!lane?.shapeClips?.some(
         (clip) => clip.enabled && (clip.sourceX === undefined ? graphics : liveGraphics)
       ) ||
@@ -241,6 +242,27 @@ export function visibleReviewGraphics(
 ): QuickEditAdvancedState['annotationEffects'] {
   if (!lane) return undefined;
   const show = annotations && lane.enabled;
+  const canvas = lane.canvasGraphics;
+  if (canvas) {
+    const visible = (item: { graphicTrack?: string | null }, local: boolean) =>
+      item.graphicTrack === null ? canvas.enabled && canvas.visible : local;
+    if (!show && !previousView && !(canvas.enabled && canvas.visible)) return undefined;
+    return {
+      ...lane,
+      enabled: true,
+      instances: lane.instances.filter((item) => visible(item, show)),
+      ...(lane.textClips
+        ? { textClips: lane.textClips.filter((item) => visible(item, show)) }
+        : {}),
+      ...(lane.shapeClips
+        ? {
+            shapeClips: lane.shapeClips.filter((item) =>
+              visible(item, item.sourceX === undefined ? show : (previousView ?? show))
+            ),
+          }
+        : {}),
+    };
+  }
   if (previousView === undefined || previousView === show) return show ? lane : undefined;
   const shapes = lane.shapeClips?.filter((clip) => (clip.sourceX !== undefined) === previousView);
   if (!show)

@@ -1,7 +1,7 @@
 .review-focus-frame {
   position: absolute;
   pointer-events: auto;
-  cursor: move;
+  cursor: grab;
   outline: none;
   border-style: solid;
   border-color: transparent;
@@ -14,32 +14,52 @@
 [data-review-camera-area]:focus-visible
   ~ [data-focus-plane]
   .review-focus-frame[data-pointer-interaction='false'] {
-  border-color: var(--sniptale-color-accent);
+  border-color: var(--sniptale-color-canvas-selection);
+}
+.review-focus-frame:active {
+  cursor: grabbing;
 }
 .review-focus-grip {
   position: absolute;
-  width: min(12px, 50%);
-  height: min(12px, 50%);
-  box-shadow: inset 0 0 0 1px white;
-  border-radius: 2px;
-  background: var(--sniptale-color-accent);
+  width: min(22px, 60%);
+  height: min(22px, 60%);
+  display: grid;
+  place-items: center;
+  translate: var(--grip-x) var(--grip-y);
+}
+.review-focus-frame > .review-focus-grip {
   opacity: 0;
+}
+.review-focus-grip::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 1.5px;
+  background: white;
+  box-shadow: inset 0 0 0 1.25px var(--sniptale-color-canvas-selection);
+}
+.review-focus-grip:is(:active, [data-active='true'])::before {
+  background: var(--sniptale-color-canvas-selection);
 }
 .review-focus-grip[data-resize='nw'],
 .review-focus-grip[data-resize='ne'] {
-  top: 0;
+  top: -1px;
+  --grip-y: -50%;
 }
 .review-focus-grip[data-resize='sw'],
 .review-focus-grip[data-resize='se'] {
-  bottom: 0;
+  bottom: -1px;
+  --grip-y: 50%;
 }
 .review-focus-grip[data-resize='nw'],
 .review-focus-grip[data-resize='sw'] {
-  left: 0;
+  left: -1px;
+  --grip-x: -50%;
 }
 .review-focus-grip[data-resize='ne'],
 .review-focus-grip[data-resize='se'] {
-  right: 0;
+  right: -1px;
+  --grip-x: 50%;
 }
 .review-focus-grip[data-resize='nw'],
 .review-focus-grip[data-resize='se'] {
@@ -56,7 +76,7 @@
   transform: translate(-50%, -50%);
   border-radius: 50%;
   pointer-events: none;
-  background: var(--sniptale-color-accent);
+  background: var(--sniptale-color-canvas-selection);
   opacity: 0;
 }
 .review-focus-frame[data-controls-visible='true'] > span,
@@ -65,5 +85,16 @@
   ~ [data-focus-plane]
   .review-focus-frame[data-pointer-interaction='false']
   > span {
+  opacity: 1;
+}
+
+.review-crop-guides .review-focus-frame {
+  pointer-events: none;
+}
+
+.review-focus-frame:hover {
+  border-color: var(--sniptale-color-canvas-selection);
+}
+.review-focus-frame:hover > span {
   opacity: 1;
 }

@@ -164,9 +164,49 @@ it('keeps keyboard anchor through reversal and suppresses the window shortcut', 
     key(ruler, 'keydown', 'End');
     expect(options.onSeek).toHaveBeenLastCalledWith(9, false);
     key(ruler, 'keydown', 'ArrowRight');
-    expect(options.onSeek).toHaveBeenLastCalledWith(3.1, false);
+    expect(options.onSeek).toHaveBeenLastCalledWith(3 + 1 / 30, false);
   } finally {
     window.removeEventListener('keydown', global);
+  }
+});
+it('steps one frame and accelerates independently of native repeats until release or blur', () => {
+  vi.useFakeTimers();
+  try {
+    const onSeek = vi.fn<(time: number, snap?: boolean) => void>();
+    const { ruler } = mount({ onSeek });
+    key(ruler, 'keydown', 'ArrowLeft');
+    expect(onSeek).toHaveBeenCalledExactlyOnceWith(3 - 1 / 30, false);
+    act(() => {
+      ruler.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: true, bubbles: true })
+      );
+      vi.advanceTimersByTime(180);
+    });
+    expect(onSeek).toHaveBeenCalledTimes(1);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    const atSpeed = onSeek.mock.calls.at(-1)![0];
+    expect(atSpeed).toBeGreaterThan(2);
+    expect(atSpeed).toBeLessThan(2.5);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(Math.abs(onSeek.mock.calls.at(-1)![0] - (atSpeed - 1))).toBeLessThan(0.04);
+    key(ruler, 'keyup', 'ArrowLeft');
+    onSeek.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(onSeek).not.toHaveBeenCalled();
+    key(ruler, 'keydown', 'ArrowRight');
+    act(() => window.dispatchEvent(new Event('blur')));
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(onSeek).toHaveBeenCalledExactlyOnceWith(3 + 1 / 30, false);
+  } finally {
+    vi.useRealTimers();
   }
 });
 it('cancels keyboard drafts on blur or zero span and admits Enter; busy gestures do nothing', () => {

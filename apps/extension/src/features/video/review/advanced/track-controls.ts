@@ -233,14 +233,8 @@ function laneContent(content: QuickEditAdvancedContent, track: QuickEditTrack) {
         content.cursorFocusPath,
       ];
     case 'annotationEffects': {
-      const {
-        enabled: _enabled,
-        instances = [],
-        ...authoredEffects
-      } = content.annotationEffects ?? {};
       return [
-        instances,
-        authoredEffects,
+        graphicItems(content, false),
         content.zoom.regions.filter((region) => reviewFocusTrack(region) === 'annotationEffects'),
       ];
     }
@@ -299,6 +293,17 @@ function laneContent(content: QuickEditAdvancedContent, track: QuickEditTrack) {
   }
 }
 
+function graphicItems(content: QuickEditAdvancedContent, global: boolean) {
+  const lane = content.annotationEffects;
+  const belongs = (item: { graphicTrack?: string | null }) =>
+    (item.graphicTrack === null) === global;
+  return [
+    lane?.instances.filter(belongs) ?? [],
+    lane?.shapeClips?.filter(belongs) ?? [],
+    lane?.textClips?.filter(belongs) ?? [],
+  ];
+}
+
 /** Compare authored values only. Projected placement and display/mute toggles are excluded. */
 export function lockedReviewChange(
   ui: QuickEditUiState,
@@ -306,7 +311,13 @@ export function lockedReviewChange(
   after: QuickEditAdvancedContent,
   _nextUi = ui
 ) {
-  if (!ui.lockedTracks || before === after) return;
+  if (before === after) return;
+  if (
+    before.annotationEffects?.canvasGraphics?.locked &&
+    JSON.stringify(graphicItems(before, true)) !== JSON.stringify(graphicItems(after, true))
+  )
+    return 'annotationEffects';
+  if (!ui.lockedTracks) return;
   for (const track of reviewLockableTracks) {
     if (!ui.lockedTracks[track]) continue;
     if (JSON.stringify(laneContent(before, track)) !== JSON.stringify(laneContent(after, track)))

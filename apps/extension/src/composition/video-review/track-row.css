@@ -409,6 +409,29 @@
   cursor: inherit;
 }
 
+/* Keep the timestamp and pointer target fixed while the diamond grows. */
+.review-keyframe-marker > :is(span, svg) {
+  transform-origin: center;
+  transition:
+    scale 100ms ease-out,
+    opacity 100ms ease-out;
+}
+
+.review-keyframe-marker:enabled:not([data-keyframe-unreachable]):not([data-keyframe-dragging]):is(
+    :hover,
+    :focus-visible
+  )
+  > :is(span, svg) {
+  scale: 1.15;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-keyframe-marker > :is(span, svg) {
+    transition: none;
+  }
+}
+
 /* Consistent grab/grabbing affordance for movable timeline plates and keys across all lanes. */
 [data-review-draggable='true']:not(:disabled):not([aria-disabled='true']) {
   cursor: grab;

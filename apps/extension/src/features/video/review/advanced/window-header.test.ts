@@ -83,6 +83,33 @@ describe('decorated original video', () => {
       loadQuickEditAdvancedContentState(JSON.parse(JSON.stringify(content)))?.windowHeader
     ).toEqual(header);
   });
+  it.each(['auto', 'original'] as const)(
+    'retains %s sizing through replay and layout',
+    (scaleMode) => {
+      const header = { ...windowHeader, scaleMode };
+      const state = { ...createQuickEditAdvancedState(), windowHeader: header };
+      state.ui.mode = 'advanced';
+      const restored = loadQuickEditAdvancedState(JSON.parse(JSON.stringify(state)))!;
+      const content = loadQuickEditAdvancedContentState(reviewAdvancedContentBaseline(restored))!;
+      expect(content.windowHeader).toEqual(header);
+      const effective = resolveQuickEditEffectiveState(restored);
+      expect(effective.windowHeader).toEqual(header);
+      const settings = {
+        source,
+        background: { enabled: false } as const,
+        windowHeader: effective.windowHeader,
+      };
+      const output = computeQuickEditSceneSize(settings);
+      expect(output.headerHeight).toBe(scaleMode === 'original' ? 86 : 104);
+      const layout = computeQuickEditSceneLayout({ ...settings, output, camera: identity });
+      expect(layout.videoRect.y).toBe(output.headerHeight);
+      const small = computeQuickEditSceneSize({
+        ...settings,
+        source: { width: 640, height: 360 },
+      });
+      expect(small.headerHeight).toBe(scaleMode === 'original' ? 86 : 36);
+    }
+  );
   it('rounds narrow-video header rows and preserves the source size', () => {
     const small = { width: 160, height: 90 };
     expect(
@@ -108,6 +135,7 @@ describe('decorated original video', () => {
       { kind: 'os', title: '' },
       { ...DEFAULT_WINDOW_HEADER, kind: 'browser' as const, title: 1 },
       { ...DEFAULT_WINDOW_HEADER, kind: 'browser' as const, title: 'x'.repeat(513) },
+      { ...windowHeader, scaleMode: 'unknown' },
       { ...windowHeader, url: 1 },
       { ...windowHeader, url: 'x'.repeat(2049) },
       { ...windowHeader, url: '\uD800' },

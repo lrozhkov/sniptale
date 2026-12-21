@@ -399,7 +399,7 @@ function AnnotationParameters(
             className={reviewSelectFieldClassName}
             label={translate('gallery.videoReview.annotationAttachment')}
             value={instance.attachment}
-            disabled={disabled}
+            disabled={disabled || instance.graphicTrack === null}
             options={[
               {
                 value: 'content',

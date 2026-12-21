@@ -1,3 +1,4 @@
+import { GraphicsRowContext } from './sequence-rows';
 import { ReviewTrackReveal } from './track-workspace';
 import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import { appliedReviewMotion } from '../../features/video/review/advanced/effective';
@@ -50,6 +51,7 @@ import { translate, useAppLocale } from '../../platform/i18n';
 import type { ReviewPlaybackRange } from './playback-range';
 import type { ReviewBeforeAction } from './note-transitions';
 import {
+  useLayoutEffect,
   useSyncExternalStore,
   useCallback,
   useEffect,
@@ -71,6 +73,7 @@ import {
   Music,
   Snowflake,
   Sticker,
+  Layers,
   Volume2,
   type LucideIcon,
 } from 'lucide-react';
@@ -300,6 +303,7 @@ function ReviewTimelineToolsBinding(
       className="contents"
     >
       <ReviewTimelineToolbar
+        canvasGraphics={!!props.annotationEffects?.canvasActive}
         selectedTrack={props.selectedTrack}
         trackHasActions={props.trackHasActions}
         trackTools={
@@ -593,26 +597,47 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
       ),
     [props.advanced.zoom.regions]
   );
-  const graphics =
-    features.mode === 'advanced' && props.annotationEffects ? (
-      <ReviewAnnotationLane
-        motion={hasGraphicMotion ? motionLane(true) : null}
-        sourceId={props.annotationSourceId}
-        tool={annotation.tool.value}
-        editor={props.annotationEffects}
-        advanced={props.advanced}
-        snapshots={props.effectSnapshots ?? []}
-        duration={props.source.duration}
-        time={props.time}
-        busy={blocked}
-        compact={compact}
-        projection={projection}
-        selectedId={props.selectedAnnotationEffectId ?? null}
-        snapTimes={annotationSnapTimes}
-        beforeAction={props.beforeAction}
-        onSelect={props.onSelectAnnotationEffect}
-        onSeekResult={props.onSeekResult}
-      />
+  const updateCanvas = useRef(props.annotationEffects?.updateCanvas);
+  useLayoutEffect(() => {
+    updateCanvas.current = props.annotationEffects?.updateCanvas;
+  }, [props.annotationEffects?.updateCanvas]);
+  const canvas = props.annotationEffects?.lane?.canvasGraphics;
+  const canvasActive = props.annotationEffects?.canvasActive;
+  const selectCanvas = props.annotationEffects?.selectCanvas;
+  const graphicRows = useMemo(() => {
+    if (!selectCanvas || canvasActive === undefined) return null;
+    const controls = {
+      editor: { canvasActive, selectCanvas },
+      updateCanvas: (patch: Partial<NonNullable<typeof canvas>>) =>
+        void updateCanvas.current?.(patch),
+    };
+    return {
+      local: { ...controls, global: false, canvas: undefined },
+      global: { ...controls, global: true, canvas },
+    };
+  }, [canvas, canvasActive, selectCanvas]);
+  const graphics = (global: boolean) =>
+    features.mode === 'advanced' && props.annotationEffects && graphicRows ? (
+      <GraphicsRowContext.Provider value={global ? graphicRows.global : graphicRows.local}>
+        <ReviewAnnotationLane
+          motion={!global && hasGraphicMotion ? motionLane(true) : null}
+          sourceId={props.annotationSourceId}
+          tool={annotation.tool.value}
+          editor={props.annotationEffects}
+          advanced={props.advanced}
+          snapshots={props.effectSnapshots ?? []}
+          duration={props.source.duration}
+          time={props.time}
+          busy={blocked || (global && !!props.advanced.annotationEffects?.canvasGraphics?.locked)}
+          compact={compact}
+          projection={projection}
+          selectedId={props.selectedAnnotationEffectId ?? null}
+          snapTimes={annotationSnapTimes}
+          beforeAction={props.beforeAction}
+          onSelect={props.onSelectAnnotationEffect}
+          onSeekResult={props.onSeekResult}
+        />
+      </GraphicsRowContext.Provider>
     ) : null;
   const creationContext = reviewResultInsertionContext({
     time: props.time,
@@ -643,7 +668,11 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
       enabled={features.mode !== 'advanced' || props.advanced.ui.annotationMagnetEnabled !== false}
     >
       {features.mode === 'advanced' ? (
-        <ReviewTrackReveal layout={trackOrder} ui={props.advanced.ui} />
+        <ReviewTrackReveal
+          layout={trackOrder}
+          ui={props.advanced.ui}
+          canvasGraphics={props.annotationEffects?.canvasActive}
+        />
       ) : null}
       <ReviewTrackControlsProvider
         value={{
@@ -705,7 +734,12 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             sourceId={props.annotationSourceId}
             snapTimes={loopSnapTimes}
             annotationTool={annotation.tool.active}
-            annotationEffectsTrack={graphics}
+            annotationEffectsTrack={graphics(false)}
+            canvasGraphicsTrack={
+              configurationVisible || props.advanced.annotationEffects?.canvasGraphics?.enabled
+                ? graphics(true)
+                : null
+            }
             textTrack={
               <ReviewTextLane
                 compact={compact}
@@ -875,7 +909,8 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 }}
                 props={props}
                 trackOrder={trackOrder.order.filter(
-                  (track): track is QuickEditTrack => track !== 'style' && track !== 'composition'
+                  (track): track is QuickEditTrack =>
+                    track !== 'style' && track !== 'composition' && track !== 'canvasGraphics'
                 )}
                 webcamVisible={features.webcamTrackVisible}
                 density={{ compact, onToggle: () => setCompact((value) => !value) }}
@@ -1005,7 +1040,9 @@ function reviewSelectableTracks(
     mouse: selectable('mouse'),
     zoom: selectable('zoom'),
     originalAudio: selectable('originalAudio'),
-    annotationEffects: selectable('annotationEffects'),
+    annotationEffects:
+      selectable('annotationEffects') ||
+      (advanced && !!props.advanced.annotationEffects?.canvasGraphics?.enabled),
     text: selectable('text'),
     voiceover: selectable('voiceover'),
     music: selectable('music'),
@@ -1025,7 +1062,8 @@ const GALLERY_BUILTIN_STANDALONE_IDS: readonly string[] = [
 function useAnnotationPlacement(props: TimelineBindingProps) {
   const locale = useAppLocale();
   const catalog = useReviewAnnotationCatalog(
-    resolveQuickEditEffectiveFeatures(props.advanced).annotationEffectsTrackVisible
+    resolveQuickEditEffectiveFeatures(props.advanced).annotationEffectsTrackVisible ||
+      !!props.advanced.annotationEffects?.canvasGraphics?.enabled
   );
   const choices = useMemo(
     () =>
@@ -1141,7 +1179,9 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
         endMax,
         ...(target.end === undefined ? {} : { end: target.end }),
         locale,
-        plane: { width, height },
+        plane: props.annotationEffects?.canvasActive
+          ? (props.annotationEffects.geometry.read()?.viewport ?? { width, height })
+          : { width, height },
       },
       target.context
     );
@@ -1398,6 +1438,18 @@ function ReviewTimelineTrackControls({
 }) {
   useAppLocale();
   const excludedTracks: TrackMenuCommand[] = [];
+  const editor = props.annotationEffects;
+  if (props.sequence && editor && !editor.lane?.canvasGraphics?.enabled) {
+    excludedTracks.push({
+      label: translate('gallery.videoReview.annotationEffects'),
+      icon: Layers,
+      run: (settled) => {
+        const action = editor.updateCanvas({ enabled: true });
+        settings.layout.setVisible('canvasGraphics', true);
+        settled?.(action);
+      },
+    });
+  }
   for (const track of trackOrder) {
     if (track === 'source' || track === 'actions') continue;
     if (reviewTrackEnabled(props.advanced.ui, track)) continue;

@@ -1,3 +1,4 @@
+import { prepareInitialCover } from '../../workflows/video-review/session-durable-access';
 import type { ReviewTextVoicePreview } from '../../workflows/video-review/text-voice';
 import type {
   ReviewRecognitionJob,
@@ -235,7 +236,14 @@ export function useLoadedReview(
           });
           return;
         }
-        const session = createVideoReviewSession(loaded.snapshot, undefined, loaded.original);
+        const session = createVideoReviewSession(
+          loaded.snapshot,
+          undefined,
+          loaded.original,
+          loaded.original
+            ? prepareInitialCover(loaded.original.mediaId, loaded.file, controller.signal)
+            : undefined
+        );
         ownedSession = session;
         url = URL.createObjectURL(loaded.file);
         if (loaded.sequenceSource)

@@ -1,3 +1,4 @@
+import { visibleReviewGraphics } from '../../features/video/review/advanced/effective';
 import {
   projectReviewAnnotationEffect,
   projectReviewAnnotationTextClip,
@@ -57,11 +58,18 @@ export function checkSourceAccess(
   const styles = projectQuickEditSourceStyles(content.sourceStyles, segments, content);
   if (styles.some((slice) => obscures(slice.appearance.sourceFilters) && intersects(slice)))
     refuse('filter');
+  // Internal tracking reads a cropped video frame before any overlays. External
+  // frame requests still require admission against the entire visible scene.
+  if (trackingId) return;
   if (masks.some(intersects)) refuse('mask');
   // During a switch, protect a lifted source in either the old or the new visible state.
-  const lane = content.annotationEffects;
+  const lane = visibleReviewGraphics(
+    content.annotationEffects,
+    true,
+    content.zoom.enabled || !!content.annotationEffects?.enabled
+  );
   if (!lane) return;
-  for (const clip of lane.enabled ? lane.instances : []) {
+  for (const clip of lane.instances) {
     if (clip.enabled && projectReviewAnnotationEffect(clip, segments).slices.some(intersects))
       refuse('overlay');
   }
@@ -69,11 +77,7 @@ export function checkSourceAccess(
     if (
       clips?.some(
         (clip) =>
-          !(trackingId && clip.id === trackingId && 'kind' in clip && clip.sourceX !== undefined) &&
-          (lane.enabled ||
-            (content.zoom.enabled && 'kind' in clip && clip.sourceX !== undefined)) &&
-          clip.enabled &&
-          projectReviewAnnotationTextClip(clip, segments).slices.some(intersects)
+          clip.enabled && projectReviewAnnotationTextClip(clip, segments).slices.some(intersects)
       )
     )
       refuse('overlay');

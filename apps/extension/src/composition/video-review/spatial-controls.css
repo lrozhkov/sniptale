@@ -103,26 +103,26 @@
   width: 100%;
   height: 100%;
   fill: none;
-  stroke: var(--sniptale-color-text-primary);
+  stroke: var(--sniptale-color-canvas-selection);
   opacity: 0.65;
 }
 .review-spatial-guides circle,
 .review-spatial-guides polyline {
   vector-effect: non-scaling-stroke;
-  stroke-width: 1;
+  stroke-width: 1.25;
 }
 .review-spatial-soft-guide {
   stroke-dasharray: 3 3;
   opacity: 0.65;
 }
 .review-spatial-controls[data-active] .review-spatial-guides {
-  opacity: 0.2;
+  opacity: 0.55;
 }
 .review-spatial-handle,
 .review-spatial-tilt {
   pointer-events: auto;
   touch-action: none;
-  color: var(--sniptale-color-text-primary);
+  color: var(--sniptale-color-canvas-selection);
   cursor: grab;
 }
 .review-spatial-handle {
@@ -137,29 +137,28 @@
   border: 0;
   border-radius: var(--sniptale-radius-sm);
 }
-.review-spatial-handle svg,
-.review-spatial-boundary-handle span {
-  background: var(--sniptale-color-surface-panel);
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-sm);
-}
 .review-spatial-handle svg {
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.review-spatial-handle[data-spatial-handle='center'] svg,
+.review-spatial-boundary-handle span {
   box-sizing: content-box;
+  background: white;
+  border: 1.25px solid var(--sniptale-color-canvas-selection);
+  border-radius: 50%;
   padding: 2px;
 }
 .review-spatial-boundary-handle span {
-  background: var(--sniptale-color-text-primary);
-  border-color: var(--sniptale-color-surface-panel);
-  width: 8px;
-  height: 8px;
+  width: 5px;
+  height: 5px;
 }
-.review-spatial-handle:hover,
-.review-spatial-handle:focus-visible {
-  color: var(--sniptale-color-accent);
+.review-spatial-boundary-handle:active span {
+  background: var(--sniptale-color-canvas-selection);
 }
 .review-spatial-handle:focus-visible,
 .review-spatial-tilt:focus-visible {
-  outline: 1px solid var(--sniptale-color-accent);
+  outline: 1px solid var(--sniptale-color-canvas-selection);
   outline-offset: -2px;
 }
 .review-spatial-tilt {

@@ -323,16 +323,19 @@ for (const size of viewports) {
       await expect(help).toContainText(/1[–-]9/);
       await expect(help).toContainText(/Ctrl\s*\+\s*D/i);
       if (size.height === 560) {
-        const bounds = await help.evaluate((node) => {
+        expect((await help.boundingBox())!.height).toBeLessThanOrEqual(size.height - 40);
+        const commands = help.locator('[data-ui="gallery.videoReview.keyboardCommands"]');
+        const top = await commands.evaluate((node) => {
           node.scrollTop = node.scrollHeight;
-          return {
-            client: node.clientHeight,
-            scroll: node.scrollHeight,
-            top: node.scrollTop,
-          };
+          return node.scrollTop;
         });
-        expect(bounds.client).toBeLessThanOrEqual(size.height - 40);
-        if (bounds.scroll > bounds.client) expect(bounds.top).toBeGreaterThan(0);
+        expect(top).toBeGreaterThan(0);
+        await expect(
+          help.getByRole('button', { name: label('gallery.preview.copy'), exact: true })
+        ).toBeInViewport();
+        await expect(
+          help.getByRole('button', { name: label('common.actions.close'), exact: true })
+        ).toBeInViewport();
       }
       await page.screenshot({ path: info.outputPath('lane-shortcut-help.png'), fullPage: false });
       await help.getByRole('button', { name: label('common.actions.close'), exact: true }).click();

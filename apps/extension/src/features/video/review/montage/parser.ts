@@ -1,6 +1,6 @@
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
+import { parseWindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 import { z } from 'zod';
 import { parseSourceImageFilterStack } from '../../../image-filters/contract';
 import { MAX_AUDIO_FADE_SECONDS } from '../../audio/fades';
@@ -109,7 +109,7 @@ const sources = z
   .refine(distinct);
 
 const background = stored(parseBackgroundSettings, true);
-const header = stored(parseWindowHeader);
+const header = stored(parseWindowHeaderPresentation);
 const filters = stored(parseSourceImageFilterStack);
 const appearance = z.strictObject({
   background,

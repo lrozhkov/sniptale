@@ -378,18 +378,24 @@ it('keeps advisory time visible across gaps without offering a focus insertion c
   expect(host.querySelector('[data-ui="gallery.videoReview.hoverTime"]')).not.toBeNull();
 });
 
-it('leaves selection, seeking and pointer capture untouched when a gesture starts in a row gap', () => {
+it('seeks in a row gap without selecting a track or starting a range', () => {
   const onClearSelection = vi.fn();
   const onRangeCommit = vi.fn();
   const { host, props } = renderTimeline({ onClearSelection, onRangeCommit });
   const plane = planeWithMetrics(host);
   const gap = host.querySelector('[data-ui="gallery.videoReview.sourceLane"]')?.parentElement;
+  dispatchPlane(gap as HTMLElement, [
+    { type: 'pointerdown', x: 140 },
+    { type: 'pointercancel', x: 140 },
+    { type: 'pointerup', x: 140 },
+  ]);
+  expect(props.onSeek).not.toHaveBeenCalled();
   dispatchPlane(gap as HTMLElement, [{ type: 'pointerdown', x: 180 }]);
   dispatchPlane(plane, [
     { type: 'pointermove', x: 240 },
     { type: 'pointerup', x: 240 },
   ]);
-  expect(props.onSeek).not.toHaveBeenCalled();
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(1.8, false);
   expect(props.onSelect).not.toHaveBeenCalled();
   expect(onClearSelection).not.toHaveBeenCalled();
   expect(onRangeCommit).not.toHaveBeenCalled();

@@ -277,7 +277,7 @@ export function CompositionTargets({ controls }: { controls: Controls }) {
             aria-pressed={selected}
             className={
               'group/cell pointer-events-auto absolute overflow-hidden border-0 ' +
-              'bg-transparent p-0 text-[var(--sniptale-color-accent)]'
+              'bg-transparent p-0 text-[var(--sniptale-color-canvas-selection)]'
             }
             style={{
               clipPath,
@@ -311,7 +311,7 @@ export function CompositionTargets({ controls }: { controls: Controls }) {
               preserveAspectRatio="none"
               fill="none"
               stroke="currentColor"
-              strokeWidth={selected ? 4 : 2}
+              strokeWidth={selected ? 2.5 : 2}
             >
               {contour ? (
                 <polygon

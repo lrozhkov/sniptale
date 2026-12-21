@@ -9,6 +9,7 @@ import {
 } from '../../features/video/review/advanced/scene';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as graphics from '../../features/video/composition/draw/annotation-graphics';
 import * as spatial from '../../features/video/composition/canvas/spatial-renderer';
 import * as spotlight from '../../features/video/composition/draw/spotlight';
 import * as border from '../../features/video/composition/draw/border';
@@ -160,15 +161,15 @@ it.each(['spotlight', 'lens'] as const)(
   }
 );
 
-it('respects content and viewport attachment and blocks a live region while a mask is active', async () => {
+it('keeps both attachments and samples raw video under shapes, titles and spotlight', async () => {
   const live = createReviewRectangle(0, 6, 2, true);
-  const mask = createReviewRectangle(1, 3, 3);
+  const shape = createReviewRectangle(1, 5, 3);
   const title = createReviewAnnotationTextClip('title', 'Author', 1, 3, 0);
   const overlay = vi.spyOn(overlays, 'drawReviewSceneOverlays').mockImplementation(() => {});
-  const owner = setup([], {
+  const owner = setup([{ ...zoom, spotlight: createQuickEditSpotlight() }], {
     enabled: true,
     instances: [],
-    shapeClips: [live, mask],
+    shapeClips: [live, shape],
     textClips: [
       { ...title, attachment: 'content' },
       { ...title, id: 'caption', order: 1, attachment: 'viewport' },
@@ -182,7 +183,7 @@ it('respects content and viewport attachment and blocks a live region while a ma
     'viewport',
     'viewport',
   ]);
-  expect(first.live).toBeUndefined();
+  expect(first.live?.sample).toBe(source);
   await owner.draw(4);
   expect(overlay.mock.calls[1]![0].annotationText!.live?.sample).toBe(source);
   owner.dispose();
@@ -229,3 +230,30 @@ it.each(['cover', 'contain'] as const)(
     expect(Math.abs(matrix[1])).toBeGreaterThan(0.001);
   }
 );
+
+it('paints layer graphics into the projected overlay before drawing the camera plane', async () => {
+  const draw = vi.fn();
+  const overlay = surface(camera);
+  vi.spyOn(spatial, 'createReviewSpatialRenderer').mockImplementation(() => ({
+    allocations: [],
+    resourceCounters: { managedBytes: 0, peakManagedBytes: 0, canvasCount: 0, peakCanvasCount: 0 },
+    draw,
+    dispose: vi.fn(),
+    validateSizes: vi.fn(),
+    surface: (kind, width, height) => (kind === 'overlay' ? overlay : surface({ width, height })),
+  }));
+  const graphic = vi.spyOn(graphics, 'drawReviewGraphic').mockImplementation(() => {});
+  const owner = setup([orbit], {
+    enabled: true,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 6, 0)],
+  });
+  try {
+    await owner.draw(2);
+    expect(graphic).toHaveBeenCalledOnce();
+    expect(graphic.mock.calls[0]?.[0]).toBe(overlay.context);
+    expect(draw.mock.calls.at(-1)?.[1]).toMatchObject({ source: overlay.canvas, sharp: true });
+  } finally {
+    owner.dispose();
+  }
+});

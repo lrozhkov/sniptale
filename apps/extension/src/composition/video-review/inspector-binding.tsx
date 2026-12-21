@@ -1,3 +1,4 @@
+import { GraphicTransfer } from './graphic-transfer';
 import { VideoTrackActions } from './sequence-clip';
 import { videoItemOwner } from './sequence-rows';
 import { SequenceControlsContext } from './sequence-controls';
@@ -318,6 +319,7 @@ type ReviewInspectorBindingProps = {
   audio: ReviewInspectorAudio;
   onBack(): void;
   onClose(): void;
+  onSetProjectCover?: () => Promise<Blob>;
   onRenameProject?: ((name: string) => Promise<void>) | undefined;
   onConfirmExit?: (save: () => void) => void;
 };
@@ -332,6 +334,7 @@ function normalizePresetDrawerSelection(selection: ReviewSelection) {
 
 export function ReviewInspectorBinding({
   onRenameProject,
+  onSetProjectCover,
   onConfirmExit,
   inspectorTrack = 'source',
   projectView,
@@ -440,6 +443,9 @@ export function ReviewInspectorBinding({
       name={model.workspace.project?.name ?? resource.filename}
       busy={busy}
       onRename={onRenameProject}
+      readCover={resource.session.readProjectCover}
+      onSetCover={onSetProjectCover}
+      projectId={model.workspace.aggregateId}
       index={output.index}
       camera={state.editors.webcam.camera}
       cameraPending={state.editors.webcam.pending}
@@ -503,6 +509,7 @@ export function ReviewInspectorBinding({
     <ReviewTrackItemsInspector
       key={styleLane ? 'style:' + sequenceControls?.track?.id : key}
       styleLane={styleLane}
+      canvasGraphics={state.editors.annotationEffects.canvasActive}
       reorderLayers={layers ? state.editors.annotationEffects.reorderLayers : undefined}
       track={inspectorTrack}
       document={state.model.document}
@@ -1400,38 +1407,52 @@ function ReviewSelectionBinding({
     );
   if (state.model.activeSelection.kind === 'annotation-effect') {
     const selection = state.model.activeSelection;
+    const target = (
+      <GraphicTransfer
+        editor={state.editors.annotationEffects}
+        id={selection.id}
+        time={position.resultTime}
+        busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
+      />
+    );
     const shape = state.editors.annotationEffects.lane?.shapeClips?.find(
       (item) => item.id === selection.id
     );
     if (shape)
       return (
-        <ReviewShapeInspector
-          key={shape.id}
-          advanced={state.model.advanced}
-          layout={liveLayout(resource.source, state.model.scene.canvas)}
-          resource={resource}
-          clip={shape}
-          editor={state.editors.annotationEffects}
-          busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
-          time={position.resultTime}
-          segments={state.model.segments}
-          seek={state.media.seekResult}
-        />
+        <>
+          {target}
+          <ReviewShapeInspector
+            key={shape.id}
+            advanced={state.model.advanced}
+            layout={liveLayout(resource.source, state.model.scene.canvas)}
+            resource={resource}
+            clip={shape}
+            editor={state.editors.annotationEffects}
+            busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
+            time={position.resultTime}
+            segments={state.model.segments}
+            seek={state.media.seekResult}
+          />
+        </>
       );
     const clip = state.editors.annotationEffects.lane?.textClips?.find(
       (item) => item.id === selection.id
     );
     if (clip)
       return (
-        <ReviewAnnotationTextInspector
-          time={position.resultTime}
-          segments={state.model.segments}
-          key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
-          clip={clip}
-          editor={state.editors.annotationEffects}
-          history={state.session.getSnapshot().snapshot.workspace}
-          busy={state.model.busy || state.output.phase !== 'idle'}
-        />
+        <>
+          {target}
+          <ReviewAnnotationTextInspector
+            time={position.resultTime}
+            segments={state.model.segments}
+            key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
+            clip={clip}
+            editor={state.editors.annotationEffects}
+            history={state.session.getSnapshot().snapshot.workspace}
+            busy={state.model.busy || state.output.phase !== 'idle'}
+          />
+        </>
       );
     const instance = state.editors.annotationEffects.lane?.instances.find(
       (item) => item.id === selection.id
@@ -1440,19 +1461,24 @@ function ReviewSelectionBinding({
       (item) => item.id === instance?.snapshotId
     );
     return (
-      <ReviewAnnotationInspector
-        key={`${state.model.workspace.sourceAssetId}:${state.model.activeSelection.id}`}
-        editor={state.editors.annotationEffects}
-        id={state.model.activeSelection.id}
-        source={snapshot?.source}
-        sourceDigest={snapshot?.sha256}
-        snapshot={snapshot}
-        history={state.session.getSnapshot().snapshot.workspace}
-        duration={
-          instance?.timeDomain === 'result' ? state.model.resultDuration : resource.source.duration
-        }
-        busy={state.model.busy || state.output.phase !== 'idle'}
-      />
+      <>
+        {target}
+        <ReviewAnnotationInspector
+          key={`${state.model.workspace.sourceAssetId}:${state.model.activeSelection.id}`}
+          editor={state.editors.annotationEffects}
+          id={state.model.activeSelection.id}
+          source={snapshot?.source}
+          sourceDigest={snapshot?.sha256}
+          snapshot={snapshot}
+          history={state.session.getSnapshot().snapshot.workspace}
+          duration={
+            instance?.timeDomain === 'result'
+              ? state.model.resultDuration
+              : resource.source.duration
+          }
+          busy={state.model.busy || state.output.phase !== 'idle'}
+        />
+      </>
     );
   }
   if (state.model.activeSelection.kind === 'text')

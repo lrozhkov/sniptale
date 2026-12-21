@@ -2,21 +2,29 @@ import { sequenceCanvasContent } from '../advanced/source-style';
 import { projectSpeech } from './material-time';
 import type { QuickEditAdvancedContent } from '../advanced/types';
 
-import type { ReviewVisualPlacement } from '../visual-anchor';
+import { VISUAL_EDGE_TOLERANCE, type ReviewVisualPlacement } from '../visual-anchor';
 import { bindingKey, indexSequenceOwners, projectBinding } from './anchors';
 import { spanSegments } from './clock';
-import { linkSequenceContent, unchangedClock, type VisualItem, type VisualKind } from './links';
-import type { ReviewSequence } from './model';
+import {
+  followsLayerAcrossGaps,
+  linkSequenceContent,
+  unchangedClock,
+  type VisualItem,
+  type VisualKind,
+} from './links';
+import type { ReviewSequence, SequenceBinding, SequenceRange } from './model';
 
 type Spans = NonNullable<ReviewVisualPlacement['visualAnchor']>;
 
 /** A derived view for existing Review lanes. Keep the saved authoring clock intact. */
-function projectedSpans(sequence: ReviewSequence, content: QuickEditAdvancedContent) {
+function projectedSpans(
+  tracks: ReviewSequence['tracks'],
+  find: ReturnType<typeof indexSequenceOwners>,
+  unplaced: ReviewSequence['unplaced'] = []
+) {
   const clocks = new Map<string, Spans>();
-  const find = indexSequenceOwners(content);
-  for (const target of sequence.unplaced ?? [])
-    clocks.set(bindingKey(target.kind, target.itemId), []);
-  for (const track of sequence.tracks) {
+  for (const target of unplaced) clocks.set(bindingKey(target.kind, target.itemId), []);
+  for (const track of tracks) {
     for (const clip of track.clips) {
       if (!clip.bindings) continue;
       const segments = spanSegments(clip);
@@ -40,6 +48,77 @@ function projectedSpans(sequence: ReviewSequence, content: QuickEditAdvancedCont
   }
   for (const spans of clocks.values()) spans.sort((a, b) => a.start - b.start);
   return clocks;
+}
+
+// A background cut removes pixels but leaves project time intact. Only switch
+// clocks when every surviving phase already agrees with the authored interval.
+function matchesProjectClock(spans: Spans, item: ReviewVisualPlacement) {
+  let edge = item.start;
+  for (const span of spans) {
+    if (
+      Math.abs(span.start - edge) > VISUAL_EDGE_TOLERANCE ||
+      Math.abs(span.start - item.start - span.offset) > VISUAL_EDGE_TOLERANCE ||
+      span.rate !== 1
+    )
+      return false;
+    edge = span.end;
+  }
+  return Math.abs(edge - item.end) <= VISUAL_EDGE_TOLERANCE;
+}
+
+/** Preserve intact layer gestures across a new gap without reviving previously trimmed material. */
+export function preserveGapVisuals(
+  sequence: ReviewSequence,
+  content: QuickEditAdvancedContent,
+  trackId: string,
+  range: SequenceRange
+): ReviewSequence {
+  const track = sequence.tracks.find((entry) => entry.id === trackId);
+  if (!track?.clips.some((clip) => clip.bindings?.length)) return sequence;
+  const find = indexSequenceOwners(content);
+  const clocks = projectedSpans([track], find);
+  const shared = new Map<string, SequenceBinding>();
+  for (const clip of track.clips) {
+    for (const link of clip.bindings ?? []) {
+      if (
+        link.position !== 'layer' ||
+        link.positionTrackId ||
+        !link.anchor ||
+        !followsLayerAcrossGaps(link.kind)
+      )
+        continue;
+      const key = bindingKey(link.kind, link.itemId);
+      const item = find(link);
+      if (!item || item.start >= range.end || item.end <= range.start || shared.has(key)) continue;
+      const spans = clocks.get(key);
+      if (!spans?.length || !matchesProjectClock(spans, item)) continue;
+      const { id, kind, itemId } = link;
+      shared.set(key, { id, kind, itemId, time: 'project', position: 'layer' });
+    }
+  }
+  // A split occurrence can have a second owner after moving one half to another track.
+  for (const other of sequence.tracks) {
+    if (other === track || !shared.size) continue;
+    for (const clip of other.clips)
+      for (const link of clip.bindings ?? []) shared.delete(bindingKey(link.kind, link.itemId));
+  }
+  if (!shared.size) return sequence;
+  const clips = track.clips.map((clip) => {
+    if (!clip.bindings) return clip;
+    const bindings = clip.bindings.filter(
+      (link) => !shared.has(bindingKey(link.kind, link.itemId))
+    );
+    if (bindings.length === clip.bindings.length) return clip;
+    const next = { ...clip };
+    if (bindings.length) next.bindings = bindings;
+    else delete next.bindings;
+    return next;
+  });
+  const updated = { ...track, clips, bindings: [...(track.bindings ?? []), ...shared.values()] };
+  return {
+    ...sequence,
+    tracks: sequence.tracks.map((entry) => (entry === track ? updated : entry)),
+  };
 }
 
 type Mutation = (content: QuickEditAdvancedContent) => QuickEditAdvancedContent;
@@ -154,7 +233,7 @@ export function projectSequenceVisuals(
       text: { ...content.text, fragments: content.text.fragments.map(projectSpeech(sequence)) },
     };
   }
-  const clocks = projectedSpans(sequence, content);
+  const clocks = projectedSpans(sequence.tracks, indexSequenceOwners(content), sequence.unplaced);
   if (!clocks.size) return content;
   return mapVisuals(content, (kind, list) => {
     let dirty = false;
@@ -200,6 +279,21 @@ function restoreAnchor<T extends VisualItem>(raw: ReviewVisualPlacement, item: T
   return saved;
 }
 
+/** Flattening both onto the canvas would detach local graphics from their camera. */
+function hasCameraAndGraphics(track: ReviewSequence['tracks'][number]) {
+  let camera = false;
+  let graphics = false;
+  for (const owner of [track, ...track.clips]) {
+    for (const link of owner.bindings ?? []) {
+      if (link.position !== 'layer') continue;
+      if (link.kind === 'focus') camera = true;
+      if (link.kind === 'shape' || link.kind === 'label' || link.kind === 'effect') graphics = true;
+      if (camera && graphics) return true;
+    }
+  }
+  return false;
+}
+
 /** Preserve the usual interactive renderer while the source fills the project without a transform. */
 export function requiresLayerComposition(sequence: ReviewSequence) {
   const track = sequence.tracks[0];
@@ -221,6 +315,7 @@ export function requiresLayerComposition(sequence: ReviewSequence) {
     track.appearance.background.enabled ||
     track.appearance.windowHeader ||
     track.appearance.sourceFilters ||
+    hasCameraAndGraphics(track) ||
     track.clips.some(
       (clip) => clip.appearance || clip.syncOffset || clip.cut?.mode === 'background'
     )

@@ -7,6 +7,7 @@ import {
   acquireSequenceFrame,
   planSequenceFrame,
   prepareSequenceExecution,
+  previewClipResize,
 } from './sequence-frames';
 import type { ReviewSequenceMaterial } from './sequence-media';
 import { resolvePreviewSourceRequest, type PreviewSourceLease } from '../video/preview-source';
@@ -25,6 +26,21 @@ const sequence = editSequence(
 const media = {
   read: async (sourceId: string) => ({ url: 'blob:' + sourceId }) as ReviewSequenceMaterial,
 };
+
+it('previews the outgoing clip at a stretched seam without changing the saved frame', async () => {
+  const execution = prepareSequenceExecution(sequence, a, media);
+  const track = sequence.tracks[0]!;
+  const original = track.clips[0]!;
+  const clip = { ...original, rate: 2 };
+  const draft = previewClipResize(execution, { trackId: track.id, clip, edge: 'end' });
+  const { frame } = await planSequenceFrame(draft.execution, draft.time, signal);
+  expect(frame.layers[0]?.address.sourceTime).toBeCloseTo(6, 4);
+  expect(execution.projection.frameAt(3).layers[0]?.address.sourceTime).toBeCloseTo(3);
+  const seam = previewClipResize(execution, { trackId: track.id, clip: original, edge: 'end' });
+  const outgoing = await planSequenceFrame(seam.execution, seam.time, signal);
+  expect(outgoing.frame.layers[0]?.source.id).toBe('A');
+  expect(execution.projection.frameAt(6).layers[0]?.source.id).toBe('B');
+});
 
 it('keeps the normal scene as sole graphics owner until a layer composition is required', () => {
   const original = {

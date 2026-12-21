@@ -145,7 +145,7 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
                   'overflow-hidden rounded-sm border bg-[var(--sniptale-color-surface-hover)] ' +
                   'group-focus-visible:ring-1 group-hover:border-[var(--sniptale-color-text-secondary)] ' +
                   (over === id || (!pair && active === id)
-                    ? 'border-[var(--sniptale-color-accent)]'
+                    ? 'border-[var(--sniptale-color-canvas-selection)]'
                     : 'border-transparent')
                 }
               >

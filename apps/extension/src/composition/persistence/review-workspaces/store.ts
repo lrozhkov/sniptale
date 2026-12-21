@@ -52,13 +52,18 @@ import {
   promoteReviewPrimarySourceLifecycles,
   type ReviewReadySources,
 } from './new-reference-admission';
-import { STORE_NAME, PROJECT_ASSETS_STORE } from '../infrastructure/indexed-db/core.stores';
+import { projectCoverEntry } from './project-commands';
+import {
+  STORE_NAME,
+  PROJECT_ASSETS_STORE,
+  THUMBNAILS_STORE,
+} from '../infrastructure/indexed-db/core.stores';
 import {
   initDB,
   MEDIA_LIBRARY_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
 } from '../infrastructure/indexed-db/core';
-import { parseMediaLibraryEntry } from '../media-library/read-guards';
+import { parseMediaLibraryEntry, parseMediaThumbnailEntry } from '../media-library/read-guards';
 import {
   applyReviewOperation,
   CANONICAL_REVIEW_EDIT_FLAGS,
@@ -591,6 +596,8 @@ export async function createVideoWorkspaceProject(args: {
   expectedGeneration: string | undefined;
   newProjectId: string;
   sequenceSourceId?: string;
+  coverSourceId?: string;
+  initialCover?: Blob;
 }): Promise<VideoWorkspaceProjectCreationAcknowledgement> {
   if (
     !args.newProjectId ||
@@ -684,6 +691,12 @@ export async function createVideoWorkspaceProject(args: {
         mode: 'cursor',
         usageReferenceKeys: reviewWorkspaceUsageKeys(retained),
       });
+      await initializeProjectCover(
+        tx,
+        workspace.aggregateId,
+        media.id,
+        args.coverSourceId === media.id ? args.initialCover : undefined
+      );
       newProjectCheckpointReceipt = await captureCheckpointReceiptInTransaction(
         tx,
         { rootKind: 'video-review', rootId: workspace.aggregateId },
@@ -1319,7 +1332,30 @@ export async function saveVideoWorkspaceDraft(args: {
   });
 }
 
+async function initializeProjectCover(
+  tx: WriteTransaction,
+  id: string,
+  mediaId: string,
+  cover?: Blob
+) {
+  const store = tx.objectStore(THUMBNAILS_STORE);
+  if (cover) {
+    await store.put(projectCoverEntry(id, cover, Date.now()));
+    return;
+  }
+  const source = parseMediaThumbnailEntry(await store.get(mediaId));
+  if (
+    source &&
+    source.assetId === mediaId &&
+    source.blob.size <= 1024 * 1024 &&
+    /^image\/(webp|jpeg|png)$/.test(source.blob.type)
+  )
+    await store.put({ ...source, assetId: id });
+}
+
 type SaveVideoWorkspaceSnapshotArgs = {
+  initialCover?: Blob;
+  explicitCover?: boolean;
   aggregateId: string;
   expectedRevision: number;
   expectedDraftRevision: number | null;
@@ -1372,7 +1408,9 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
         if (
           captured.sourceMediaId !== original.mediaId ||
           !captured.generation ||
-          (!captured.history.length && args.draft === null)
+          (!captured.history.length &&
+            args.draft === null &&
+            !(args.explicitCover && args.initialCover))
         )
           throw new VideoWorkspaceError('invalid');
         await assertUnusedVideoReviewIdentity(tx, args.aggregateId);
@@ -1466,6 +1504,8 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
         : null;
       if (draft) await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).put(draft);
       else await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).delete(args.aggregateId);
+      if (original)
+        await initializeProjectCover(tx, args.aggregateId, original.mediaId, args.initialCover);
       if (original && media?.lifecycle?.storageClass === 'temporary') {
         const catalog = tx.objectStore(MEDIA_LIBRARY_STORE);
         const promoted = parseMediaLibraryEntry(await catalog.get(media.id));

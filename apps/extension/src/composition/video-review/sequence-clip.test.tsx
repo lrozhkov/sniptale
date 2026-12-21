@@ -12,6 +12,7 @@ import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { ReviewToolbar } from './timeline-chrome';
 import { ReviewTimelineMagnets } from './timeline-magnets';
 import { ReviewSelectionActionsSurface } from './selection-actions';
+import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { ReviewSequenceClipInspector, sequenceInspectorItem } from './sequence-clip-inspector';
 import {
   ReviewSequenceClips,
@@ -69,6 +70,7 @@ async function mount() {
     document: session.getSnapshot().document,
   }));
   const interval = vi.fn();
+  const boundary = vi.fn();
   let controls: Controls;
   function Timeline() {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -102,7 +104,15 @@ async function mount() {
           />
           <ReviewTimelineMagnets display={createReviewDisplayMap(duration, [])}>
             <div data-lane data-ui="gallery.videoReview.timePlane">
-              <ReviewSequenceClips />
+              <ReviewTimelineResizeGuide
+                duration={duration}
+                viewport={{ current: null }}
+                gutter={0}
+                width={1200}
+                onBoundaryTime={boundary}
+              >
+                <ReviewSequenceClips />
+              </ReviewTimelineResizeGuide>
             </div>
           </ReviewTimelineMagnets>
           <ReviewSequenceClipInspector />
@@ -128,6 +138,7 @@ async function mount() {
     clips,
     history,
     interval,
+    boundary,
     click,
     button,
     selected,
@@ -396,6 +407,11 @@ it.each(['start', 'end'] as const)(
       const original = test.clips()[0]!;
       await point('pointerdown', origin);
       await point('pointermove', end);
+      expect(test.host.querySelector('[data-resizing="true"]')).not.toBeNull();
+      expect(test.boundary).toHaveBeenLastCalledWith(
+        end / 100,
+        expect.objectContaining({ edge, clip: expect.objectContaining({ rate: 4 / 3 }) })
+      );
       expect(test.host.querySelector('output')?.textContent).toContain('1.333');
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' }));
@@ -407,6 +423,8 @@ it.each(['start', 'end'] as const)(
       expect(test.host.querySelector('output')?.textContent).toContain('1.333');
       expect(test.history()).toHaveLength(0);
       await point('pointerup', end);
+      expect(test.host.querySelector('[data-resizing="true"]')).toBeNull();
+      expect(test.boundary).toHaveBeenLastCalledWith(null);
       expect(test.clips()).toEqual([{ ...original, start: edge === 'start' ? 3 : 0, rate: 4 / 3 }]);
       expect(test.history()).toHaveLength(1);
       await act(async () => {

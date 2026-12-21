@@ -463,7 +463,7 @@ it('keeps occupied gain commands disabled and recovers from a playback failure',
       await fixture.click('originalAudioRange');
       expect(fixture.button('originalAudioRange').disabled).toBe(true);
       expect(fixture.button('originalAudioRange').title).toBe(
-        'gallery.videoReview.originalAudioRange'
+        'gallery.videoReview.placement_occupied'
       );
       expect(timeline.textContent).not.toContain('gallery.videoReview.originalAudioOverlap');
       expect(timeline.querySelector('[data-ui="gallery.videoReview.sourceRange"]')).toBeNull();

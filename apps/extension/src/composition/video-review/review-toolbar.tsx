@@ -135,6 +135,7 @@ type ToolbarProps = {
   trackTools?: ReactNode;
   beforeAction?: ReviewBeforeAction | undefined;
   sourceStyleTool?: ReviewSourceStyleTool | undefined;
+  canvasGraphics?: boolean;
   annotationTool?: ReviewAnnotationTool;
   focusTool?: {
     active: boolean;
@@ -226,7 +227,11 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
         className="flex min-w-max flex-1 flex-nowrap items-center justify-center gap-0.5 px-2"
         data-ui="gallery.videoReview.editingTools"
       >
-        {track && track !== 'actions' && advanced.ui.lockedTracks?.[track] ? (
+        {track &&
+        track !== 'actions' &&
+        (track === 'annotationEffects' && props.canvasGraphics
+          ? advanced.annotationEffects?.canvasGraphics?.locked
+          : advanced.ui.lockedTracks?.[track]) ? (
           <span className="px-1 text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate('gallery.videoReview.trackEditBlocked')}
           </span>
@@ -326,10 +331,10 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
               <ReviewSequencePositionButton controls={sequence} blocked={busy} />
             ) : null}
             {track === 'annotationEffects' &&
-            features.annotationEffectsTrackVisible &&
+            (props.canvasGraphics || features.annotationEffectsTrackVisible) &&
             props.annotationTool ? (
               <ReviewAnnotationToolControl
-                focus={props.focusTool}
+                focus={props.canvasGraphics ? undefined : props.focusTool}
                 tool={props.annotationTool}
                 busy={busy}
                 admit={admit}
@@ -1041,12 +1046,14 @@ function ReviewOriginalAudioTool({
   const sourceAudioReady = controls
     ? !!editor.sequenceAudio && !editor.sequenceAudio.track.locked
     : !!props.editing.exporter.index?.audioCodec;
+  const audioRange = props.originalInsertionRange ?? props.rulerRange;
   const volumeIssue =
-    props.originalInsertionRange && editor
+    audioRange && editor
       ? reviewOriginalAudioPlacementIssue({
-          range: props.originalInsertionRange,
+          range: audioRange,
           edits: props.edits,
-          available: editor.canAddOriginal(props.originalInsertionRange),
+          available:
+            !!props.originalInsertionRange && editor.canAddOriginal(props.originalInsertionRange),
           ranges: props.advanced.audio.original.ranges,
         })
       : null;

@@ -330,14 +330,25 @@ const REACHABLE_HIDDEN_MARKER_CLASS = [
 const SECONDARY_MARKER_TONE_CLASS = [
   'border-[var(--sniptale-color-text-muted)]',
   'bg-[var(--sniptale-color-surface-panel)]',
-  'opacity-70 hover:opacity-100',
+  'opacity-70',
 ].join(' ');
 
 // A held pointer becomes a drag only after the timeline gesture threshold.
-export function keyframeCursor(selected: boolean, movable: boolean, dragging: boolean) {
-  if (!movable) return 'pointer';
-  if (dragging) return 'grabbing';
-  return selected ? 'grab' : 'pointer';
+export function keyframeCursor(dragging: boolean) {
+  return dragging ? 'grabbing' : 'grab';
+}
+
+// Limit overlapping hit areas in timeline space without measuring the DOM during a drag.
+function markerSpacing(markers: readonly ReviewKeyframeMarkerItem[]) {
+  const positions = [...new Set(markers.map((item) => clampPercent(item.positionPercent)))];
+  positions.sort((a, b) => a - b);
+  return new Map(
+    positions.map((position, index) => {
+      const before = positions[index - 1] ?? -Infinity;
+      const after = positions[index + 1] ?? Infinity;
+      return [position, Math.min(position - before, after - position)] as const;
+    })
+  );
 }
 
 /**
@@ -365,6 +376,7 @@ export function ReviewKeyframeMarkers({
 }) {
   if (!markers.length) return null;
   const property = dataAttr === 'property-key';
+  const spacing = markerSpacing(markers);
   return (
     <div className="pointer-events-none absolute inset-y-0 -inset-x-px z-20 @container/keyframes">
       {markers.map((marker) => {
@@ -388,34 +400,23 @@ export function ReviewKeyframeMarkers({
         const cursor =
           disabled || marker.unreachable
             ? 'default'
-            : keyframeCursor(marker.selected, isDraggable, draggingId === marker.id);
+            : keyframeCursor(isDraggable && draggingId === marker.id);
         const dataProps = property
           ? { 'data-property-key': marker.id }
           : dataAttr === 'focus-key'
             ? { 'data-focus-key': marker.id }
             : { 'data-motion-point': marker.id };
-        const useSeparateGlyph = isBoundary || verticalBand === 'top';
-        const buttonGeometry =
-          verticalBand === 'top'
-            ? [
-                'top-[4px] flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0',
-                isBoundary ? 'z-30' : 'z-20',
-                isEndEdge
-                  ? '@max-[12px]/keyframes:top-auto @max-[12px]/keyframes:bottom-[4px]'
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : isBoundary
-              ? [
-                  'top-1/2 z-30 flex h-[5px] w-3 -translate-x-1/2 -translate-y-1/2',
-                  'items-center justify-center bg-transparent p-0',
-                ].join(' ')
-              : [
-                  'top-1/2 z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
-                  marker.unreachable ? 'border-dashed' : '',
-                  tone,
-                ].join(' ');
+        const gap = spacing.get(positionPercent);
+        const buttonGeometry = [
+          'flex h-4 w-5 -translate-x-1/2 items-center justify-center bg-transparent p-0',
+          isBoundary ? 'z-30' : 'z-20',
+          verticalBand === 'top' ? 'top-0 @max-[20px]/keyframes:h-2.5' : 'top-1/2 -translate-y-1/2',
+          // Leave the middle of each trim handle available, including on compact lanes.
+          verticalBand === 'top' && (positionPercent === 0 || isEndEdge) ? 'max-h-[50%]' : '',
+          verticalBand === 'top' && isEndEdge
+            ? '@max-[20px]/keyframes:top-auto @max-[20px]/keyframes:bottom-0'
+            : '',
+        ].join(' ');
         return (
           <button
             key={marker.id}
@@ -440,6 +441,7 @@ export function ReviewKeyframeMarkers({
             ].join(' ')}
             style={{
               cursor,
+              maxWidth: gap && Number.isFinite(gap) ? `max(4px, ${gap}%)` : undefined,
               left: `${positionPercent}%`,
             }}
             onPointerDown={(event) => {
@@ -476,19 +478,19 @@ export function ReviewKeyframeMarkers({
               onSelect(marker.id);
             }}
           >
-            {useSeparateGlyph ? (
-              <span
-                aria-hidden="true"
-                className={[
-                  'block shrink-0 rotate-45 border',
-                  marker.secondary
-                    ? 'h-1.5 w-1.5 @max-[12px]/keyframes:h-1 @max-[12px]/keyframes:w-1'
-                    : 'h-2 w-2 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5',
-                  marker.unreachable ? 'border-dashed' : '',
-                  tone,
-                ].join(' ')}
-              />
-            ) : null}
+            <span
+              aria-hidden="true"
+              className={[
+                'block shrink-0 rotate-45 border',
+                marker.secondary
+                  ? 'size-2 @max-[20px]/keyframes:size-1.5'
+                  : verticalBand === 'top' || isBoundary
+                    ? 'size-2.5 @max-[20px]/keyframes:size-2'
+                    : 'size-3',
+                marker.unreachable ? 'border-dashed' : '',
+                tone,
+              ].join(' ')}
+            />
           </button>
         );
       })}

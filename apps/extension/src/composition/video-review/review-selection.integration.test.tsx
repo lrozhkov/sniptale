@@ -2631,7 +2631,7 @@ it('retains timeline pointer across async speech guard for Speed and Freeze with
 
     // 7. Newer press under waiting gate supersedes the earlier held gesture without leaking stale 2.5s.
     await seekRuler(0);
-    const newerX = (1.5 / totalDuration) * 400;
+    const newerX = (0.5 / totalDuration) * 400;
     speechPending = true;
     await act(async () => {
       speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 7));
@@ -2643,6 +2643,9 @@ it('retains timeline pointer across async speech guard for Speed and Freeze with
     });
     await act(async () => {
       plane.dispatchEvent(pointerEvent('pointerup', newerX, 8));
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+    await act(async () => {
       speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 7));
       speedButton.click();
     });

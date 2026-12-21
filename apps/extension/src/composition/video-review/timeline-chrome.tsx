@@ -77,8 +77,7 @@ export function ReviewRuler({
       data-ui="gallery.videoReview.ruler"
       aria-hidden={interaction ? undefined : true}
       {...interaction}
-      className="relative h-7 select-none overflow-hidden outline-none focus-visible:ring-1
-        focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)] touch-none"
+      className="relative h-7 select-none overflow-hidden outline-none touch-none"
     >
       <ReviewPlaybackRangeOverlay
         ruler
@@ -383,7 +382,7 @@ export function ReviewPlayhead(props: {
       ref={node}
       data-ui={props.ruler ? 'gallery.videoReview.rulerPlayhead' : 'gallery.videoReview.playhead'}
       className={`pointer-events-none absolute ${props.ruler ? 'bottom-0' : 'bottom-2'} top-0 z-20
-        bg-[var(--sniptale-color-accent-emphasis)] group-focus-visible/plane:brightness-125`}
+        bg-[var(--sniptale-color-accent-emphasis)]`}
       style={{
         left: 0,
         transform: `translateX(${position(clock?.isPlaying() ? clock.read() : props.time)}px)`,

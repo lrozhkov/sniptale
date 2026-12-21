@@ -108,10 +108,10 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
         latestAdvanced.current = { ...latestAdvanced.current, cursorMotionEnabled };
         change((old) => ({ ...old, cursorMotionEnabled }));
       },
-      select: (value) => {
+      select: (value, _context, intent) => {
         select(value);
         selectionChange(value);
-        const target = reviewSelectionSeekTarget(value, {
+        const navigation = {
           document: {
             edits: [],
             annotations: [],
@@ -123,7 +123,8 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
           markers: [],
           sourceTime: time,
           resultTime: time,
-        });
+        };
+        const target = reviewSelectionSeekTarget(value, navigation, intent);
         if (target) seek(target.time);
       },
       seek,
@@ -176,11 +177,21 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
       ...host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row'),
     ];
     const endpoints = editor.selected!.points;
+    act(() => editor.overlay!.onSelect!(endpoints[1]!.id, 3));
+    expect(editor.time).toBeCloseTo(3 - 1e-6, 8);
+    expect(editor.pointId).toBeUndefined();
+    act(() => editor.overlay!.onSelect!(endpoints[0]!.id, 0));
+    expect(editor.time).toBe(0);
+    act(() => setTime(1));
     click('cursorMotionAddPoint');
     expect(editor.selected?.points).toHaveLength(3);
     const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
     expect(drawer()).not.toBeNull();
     const key = editor.pointId!;
+    act(() => setTime(2));
+    act(() => editor.overlay!.onSelect!(key, 1));
+    expect(editor.time).toBeCloseTo(1);
+    expect(editor.pointId).toBe(key);
     act(() => editor.addPoint());
     expect(editor.selected?.points).toHaveLength(3);
     const path = editor.overlay!.path;
@@ -234,7 +245,7 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
       drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
     ).toBeNull();
     act(() => pointRows()[2]!.click());
-    expect(editor.time).toBeLessThan(3);
+    expect(editor.time).toBeCloseTo(3 - 1e-6, 8);
     expect(
       drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
     ).toBeNull();
@@ -1166,7 +1177,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     const p2 = pill.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="end"]')!;
 
     // First click on interior point of an unselected pill with real capture retargeting (pointerup + click on pill).
-    expect(p1.style.cursor).toBe('pointer');
+    expect(p1.style.cursor).toBe('grab');
     dispatchPointer(p1, 'pointerdown', 300, 1);
     expect(setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
     dispatchPointer(pill, 'pointerup', 300, 1);
@@ -1188,7 +1199,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     expect(selectSpy.mock.calls).toEqual([[{ kind: 'cursor-motion', id: 'm1', pointId: 'p0' }]]);
     expect(currentSelection).toEqual({ kind: 'cursor-motion', id: 'm1', pointId: 'p0' });
     expect(editor.pointId).toBe('p0');
-    expect(p0.style.cursor).toBe('pointer');
+    expect(p0.style.cursor).toBe('grab');
     expect(setPointerCapture).not.toHaveBeenCalled();
     expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).not.toBeNull();
 
@@ -1237,7 +1248,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     dispatchPointer(p0Glyph, 'click', 100, 6);
     expect(selectSpy.mock.calls).toEqual([[{ kind: 'cursor-motion', id: 'm1', pointId: 'p0' }]]);
     expect(editor.pointId).toBe('p0');
-    expect(p0.style.cursor).toBe('pointer');
+    expect(p0.style.cursor).toBe('grab');
     expect(setPointerCapture).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());

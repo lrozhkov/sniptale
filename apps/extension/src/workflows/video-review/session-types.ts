@@ -8,7 +8,10 @@ import type { replayReviewHistory } from '../../features/video/review/document';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import type { VideoWorkspaceTypingChange } from '../../composition/persistence/review-workspaces/typing';
 import type { createVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/store';
-import type { renameVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-commands';
+import type {
+  renameVideoWorkspaceProject,
+  setVideoWorkspaceCover,
+} from '../../composition/persistence/review-workspaces/project-commands';
 import type { SyncProductResult } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import type * as persistence from '../../composition/persistence/review-workspaces/store';
 import type {
@@ -91,6 +94,8 @@ export type ReviewSessionPersistence = Pick<
   onFirstSave?: (snapshot: VideoWorkspaceSnapshot) => void;
   acquireSyncCheckpointEdit?: typeof acquireSyncCheckpointEdit;
   wakeCheckpoints?: () => Promise<Extract<SyncProductResult, { kind: 'checkpoint-woken' }>>;
+  readProjectCover?: (id: string) => Promise<Blob | undefined>;
+  setVideoWorkspaceCover?: typeof setVideoWorkspaceCover;
   renameVideoWorkspaceProject?: typeof renameVideoWorkspaceProject;
   createVideoWorkspaceProject?: typeof createVideoWorkspaceProject;
 } & Partial<

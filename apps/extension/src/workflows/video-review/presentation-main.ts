@@ -1,7 +1,12 @@
 import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
 import { canvasCursorMotions } from '../../features/video/review/montage/events';
 import { createSequenceDrawing } from './sequence-draw';
-import { acquireSequenceFrame, type ReviewSequenceExecution } from './sequence-frames';
+import {
+  acquireSequenceFrame,
+  previewClipResize,
+  type ClipResizePreview,
+  type ReviewSequenceExecution,
+} from './sequence-frames';
 import { originalSource, type ReviewOriginal } from './original-source';
 import type { ReviewRecordingRenderSource } from './recording-render';
 import { createPresentationDecoder } from './presentation-decoder';
@@ -48,7 +53,7 @@ type RenderPrepared<Output extends RenderOutput> = (
 type Scene = Parameters<Renderer['prepare']>[0];
 export type ReviewAdvisorySceneOverride = Partial<
   Pick<Scene, 'zoomRegions' | 'annotationEffects' | 'cursorMotions' | 'webcam'>
->;
+> & { clipResize?: ClipResizePreview };
 type Frame = Parameters<Renderer['render']>[1];
 type SampleSink = ReturnType<typeof createReviewDecodedSampleSink>;
 type Camera = Awaited<ReturnType<typeof createReviewWebcamRenderer>>;
@@ -572,21 +577,22 @@ class PresentationMain {
     return this.mapTime(localTime);
   }
 
+  private montageTime(resultTime: number, localTime = resultTime - this.args.fragmentOffset) {
+    return {
+      sampleTime: resultTime,
+      sourceTime: resultTime,
+      sourceTimeGrid: undefined,
+      resultTime,
+      localTime,
+    };
+  }
+
   private mapTime(localTime: number) {
     const segment = this.segments.find(
       (part) => localTime >= part.resultStart && localTime < part.resultEnd
     );
     if (!Number.isFinite(localTime) || !segment) throw new Error('Invalid main source clock');
-    if (this.args.montage) {
-      const resultTime = this.args.fragmentOffset + localTime;
-      return {
-        sampleTime: resultTime,
-        sourceTime: resultTime,
-        sourceTimeGrid: undefined,
-        resultTime,
-        localTime,
-      };
-    }
+    if (this.args.montage) return this.montageTime(this.args.fragmentOffset + localTime, localTime);
     if (segment.kind === 'freeze') {
       const sourceTime = reviewSegmentSourceTime(segment, localTime);
       return {
@@ -751,8 +757,13 @@ class PresentationMain {
     sceneOverride?: ReviewAdvisorySceneOverride
   ) {
     this.liveOutput = true;
+    // The draft can extend past the saved timeline. Sample video and overlays at the same edge.
+    const resize =
+      this.args.montage && sceneOverride?.clipResize
+        ? previewClipResize(this.args.montage, sceneOverride.clipResize)
+        : undefined;
     return this.renderFrame(
-      this.mapTime(localTime),
+      resize ? this.montageTime(resize.time) : this.mapTime(localTime),
       ++this.frameGeneration,
       (prepared, frame, interest) =>
         this.renderer.renderPresentation(prepared, frame, interest, (size, backend) => {
@@ -775,7 +786,8 @@ class PresentationMain {
       true,
       signal,
       false,
-      sceneOverride
+      sceneOverride,
+      resize?.execution
     );
   }
 
@@ -905,7 +917,8 @@ class PresentationMain {
     useCameraSchedule = true,
     requestSignal?: AbortSignal,
     directGpuOutput = false,
-    sceneOverride?: ReviewAdvisorySceneOverride
+    sceneOverride?: ReviewAdvisorySceneOverride,
+    montage = this.args.montage
   ) {
     const signal = requestSignal
       ? AbortSignal.any([this.controller.signal, requestSignal])
@@ -1004,7 +1017,7 @@ class PresentationMain {
       }
       const jobScene = excludeLayerVisuals(
         this.applyAdvisorySceneOverride(nextScene, sceneOverride),
-        this.args.montage?.sequence
+        montage?.sequence
       );
       const styleTransition = Boolean(
         resolveReviewPreviewStyleTransitionAtTime(jobScene, resultTime)
@@ -1050,9 +1063,9 @@ class PresentationMain {
         signal.throwIfAborted();
       }
       const readPrimary = async (): Promise<PrimaryCapture> => {
-        const lease = this.args.montage
+        const lease = montage
           ? await acquireSequenceFrame(
-              this.args.montage,
+              montage,
               this.drawing!,
               this.advisoryProvider!,
               resultTime,

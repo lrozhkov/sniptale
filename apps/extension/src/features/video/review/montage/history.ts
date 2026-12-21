@@ -1,3 +1,5 @@
+import type { QuickEditAdvancedContent } from '../advanced/types';
+import { preserveGapVisuals } from './materials';
 import { differenceOfSequence, replaySequenceChange, type SequenceChange } from './change';
 export { differenceOfSequence, type SequenceChange } from './change';
 import { editSequence, validateSequence, type SequenceCommand } from './commands';
@@ -20,9 +22,14 @@ export function planSequenceEdit(
   sequence: ReviewSequence,
   command: SequenceCommand,
   ids: SequenceIds,
-  lockedAudio?: ReadonlySet<SequenceSound['lane']>
+  lockedAudio?: ReadonlySet<SequenceSound['lane']>,
+  content?: QuickEditAdvancedContent
 ) {
-  const after = editSequence(sequence, command, ids, lockedAudio);
+  const basis =
+    content && command.kind === 'cut' && command.discard && command.mode === 'background'
+      ? preserveGapVisuals(sequence, content, command.trackId, command.range)
+      : sequence;
+  const after = editSequence(basis, command, ids, lockedAudio);
   if (after === sequence) return null;
   return { after, change: differenceOfSequence(sequence, after) };
 }

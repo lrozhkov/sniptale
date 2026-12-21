@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { cursorRect } from './cursor-visibility';
 import { ReviewCursorMotionOverlay } from './cursor-motion-overlay';
 import { cursorMotionSegment, type CursorMotion } from '../../features/video/project/cursor-motion';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
@@ -101,6 +102,33 @@ it('commits projected point dragging once, clamps edges and discards cancelled g
     pointer(point, 'pointerdown');
     pointer(svg, 'pointerup');
     expect(change).toHaveBeenCalledTimes(2);
+    // A quarter-turn puts A at (66, 26) and B behind the foreground video at (26, 66).
+    act(() =>
+      root.render(
+        <ReviewCursorMotionOverlay
+          path={path}
+          onChange={change}
+          output={{ width: 100, height: 100 }}
+          video={{ x: 10, y: 10, width: 80, height: 80 }}
+          projection={[0, -1, 100, 1, 0, 0, 0, 0, 1]}
+          visibility={{
+            window: cursorRect({ x: 10, y: 10, width: 80, height: 80 }),
+            covers: [cursorRect({ x: 10, y: 50, width: 50, height: 40 })],
+          }}
+        />
+      )
+    );
+    const rotated = host.querySelector('[data-cursor-motion-point="a"]')!;
+    expect(rotated.getAttribute('cx')).toBe('66');
+    expect(rotated.getAttribute('cy')).toBe('26');
+    expect(host.querySelector('[data-cursor-motion-point="b"]')).toBeNull();
+    expect(host.querySelectorAll('[role="button"]')).toHaveLength(1);
+    pointer(rotated, 'pointerdown');
+    pointer(svg, 'pointermove', 30);
+    pointer(svg, 'pointermove', 55);
+    pointer(svg, 'pointermove', 95);
+    pointer(svg, 'pointerup');
+    expect(change.mock.calls.at(-1)![0].segments[0].keys[0]).toMatchObject({ x: 0.25, y: 0.75 });
     render({ ...path, segments: [] });
     expect(host.querySelector('svg')).toBeNull();
   } finally {

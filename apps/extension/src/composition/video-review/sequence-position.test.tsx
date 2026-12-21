@@ -250,7 +250,9 @@ it('creates and selects a point from the toolbar without opening a tool first', 
   const test = await mount();
   try {
     await test.button('sequencePosition');
-    expect(test.tracks()[0]!.positions).toMatchObject([{ time: 5 }]);
+    expect(test.tracks()[0]!.positions).toMatchObject([
+      { time: 5, transition: { type: 'ease-in-out', duration: 0.6 } },
+    ]);
     expect(
       test.host
         .querySelector('[data-ui="gallery.videoReview.webcamPosition"]')
@@ -939,6 +941,21 @@ it('selects one timeline range containing two clips and undoes the assignment', 
   }
 });
 
+it('uses the longer transition when adding a carousel key manually', async () => {
+  const test = await mount(true);
+  try {
+    await test.click('[data-base=screen]');
+    await test.layout(translate('gallery.videoReview.carousel'));
+    await test.button('sequencePosition');
+    expect(test.raw().composition!.points[0]?.transition).toEqual({
+      type: 'ease-in-out',
+      duration: 1.5,
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
 it('generates carousel keys for the chosen presentation and undoes them as a group', async () => {
   const test = await mount(true);
   try {
@@ -954,6 +971,8 @@ it('generates carousel keys for the chosen presentation and undoes them as a gro
     expect(points.length).toBeGreaterThan(1);
     expect(points[0]?.time).toBe(3);
     expect(points.every((key) => key.carousel?.mode === 'orbit')).toBe(true);
+    for (const point of points)
+      expect(point.transition).toEqual({ type: 'ease-in-out', duration: 1.5 });
     await act(async () => {
       await test.session.history('undo');
     });

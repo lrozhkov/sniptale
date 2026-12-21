@@ -71,6 +71,8 @@ export function ReviewFocusArea(props: FocusAreaProps) {
         area={areaRect(gesture.area, props.video)}
         output={props.output}
         borderWidth={1}
+        rotation={props.rotation}
+        activeGrip={gesture.activeGrip}
         visible={props.alwaysVisible || gesture.visible}
         pointerInteraction={gesture.pointerInteraction}
         role="group"
@@ -206,7 +208,8 @@ function useSpotlightAreaGesture(props: FocusAreaProps) {
     host,
     frame,
     area: areaValue,
-    visible: hovered && !draft,
+    visible: hovered || !!draft,
+    activeGrip: drag.current?.resize,
     pointerInteraction,
     planeHandlers: {
       onPointerMove,
