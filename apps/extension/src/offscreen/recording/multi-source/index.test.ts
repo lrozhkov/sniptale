@@ -85,9 +85,6 @@ vi.mock(
     >()),
     readVideoRecordingCompletionOutbox: vi.fn(async () => completionOutboxState.result),
     removeVideoRecordingCompletionOutbox: vi.fn().mockResolvedValue(true),
-    updateVideoRecordingCompletionOutbox: vi.fn(async (result: unknown) => {
-      completionOutboxState.result = result;
-    }),
   })
 );
 
@@ -106,6 +103,10 @@ import {
   stopMultiSourceRecording,
   updateMultiSourceRecordingSettings,
 } from '.';
+import {
+  retryPendingPostRecordResult,
+  PostRecordPublicationError,
+} from '../post-record-publication';
 import { setActiveMultiSourceSession } from './state';
 import { allowRecordingBegin, cancelRecordingBegin } from '../start/gate';
 
@@ -409,30 +410,49 @@ it('starts all prepared source recorders and finalizes video plus separate micro
       recordingId: 'rec',
     }
   );
-  expect(saveVideoProjectMock).toHaveBeenCalledOnce();
-  expect(saveVideoProjectMock).toHaveBeenCalledWith(
-    expect.objectContaining({
-      assets: expect.arrayContaining([
-        expect.objectContaining({
-          metadata: expect.objectContaining({ height: 720, width: 1280 }),
-          name: expect.stringContaining('window-1.webm'),
-        }),
-        expect.objectContaining({
-          metadata: expect.objectContaining({ hasAudio: true, mimeType: 'audio/webm' }),
-          name: expect.stringContaining('microphone.webm'),
-          type: 'AUDIO',
-        }),
-      ]),
-    }),
-    { baseRevision: null }
-  );
-  expect(sendRuntimeMessageMock).toHaveBeenCalledWith(
-    expect.objectContaining({
-      primaryRecordingId: 'rec-window-1',
-      projectId: expect.any(String),
-      recordingId: 'rec',
-    })
-  );
+  expect(saveVideoProjectMock).not.toHaveBeenCalled();
+  const [inputs] = saveRecordingSafelyMock.mock.calls[0]!;
+  expect(inputs).toMatchObject([
+    {
+      id: 'rec-window-1',
+      recordingGroup: { role: 'display', dimensions: { width: 1280, height: 720 } },
+    },
+    {
+      id: 'rec-window-2',
+      recordingGroup: { role: 'display', dimensions: { width: 1024, height: 768 } },
+    },
+    { id: 'rec-window-1000', recordingGroup: { role: 'microphone' } },
+  ]);
+  expect(findRuntimeMessages('VIDEO_SAVED_TO_IDB').map(([message]) => message)).toEqual([
+    { type: 'VIDEO_SAVED_TO_IDB', primaryRecordingId: 'rec-window-1', recordingId: 'rec' },
+  ]);
+});
+
+it('retries the saved group notification without saving media or creating a project twice', async () => {
+  const recordingId = 'retry-notification';
+  await startMultiSourceRecording({ recordingId, settings: createSettings() });
+  const primaryRecordingId = recordingId + '-window-1';
+  const notice = { type: 'VIDEO_SAVED_TO_IDB', primaryRecordingId, recordingId };
+  let refused = false;
+  sendRuntimeMessageMock.mockImplementation(async (message) => {
+    if (message.type === notice.type && !refused) {
+      refused = true;
+      return { success: false, error: 'unacknowledged' };
+    }
+    return { success: true, result: 'accepted' };
+  });
+  await expect(stopMultiSourceRecording()).rejects.toBeInstanceOf(PostRecordPublicationError);
+  expect(completionOutboxState.result).toEqual({
+    recordingId,
+    primaryRecordingId,
+    projectId: null,
+  });
+  await expect(
+    retryPendingPostRecordResult(recordingId, { sendRuntimeMessage: sendRuntimeMessageMock })
+  ).resolves.toBe(true);
+  expect(saveRecordingSafelyMock).toHaveBeenCalledOnce();
+  expect(saveVideoProjectMock).not.toHaveBeenCalled();
+  expect(findRuntimeMessages(notice.type).map(([message]) => message)).toEqual([notice, notice]);
 });
 
 it('rejects a second start while a multi-source session is active', async () => {
@@ -605,7 +625,7 @@ it('updates live microphone and webcam track state on the active session', async
   await stopMultiSourceRecording(true);
 });
 
-it('creates a grouped project for later post-record editing when auto-open is disabled', async () => {
+it('saves the entire group without a project when auto-open is disabled', async () => {
   await startMultiSourceRecording({
     recordingId: 'no-editor',
     settings: {
@@ -632,14 +652,14 @@ it('creates a grouped project for later post-record editing when auto-open is di
       recordingId: 'no-editor',
     }
   );
-  expect(saveVideoProjectMock).toHaveBeenCalledOnce();
-  expect(sendRuntimeMessageMock).toHaveBeenCalledWith(
-    expect.objectContaining({
+  expect(saveVideoProjectMock).not.toHaveBeenCalled();
+  expect(findRuntimeMessages('VIDEO_SAVED_TO_IDB').map(([message]) => message)).toEqual([
+    {
+      type: 'VIDEO_SAVED_TO_IDB',
       primaryRecordingId: 'no-editor-window-1',
-      projectId: expect.any(String),
       recordingId: 'no-editor',
-    })
-  );
+    },
+  ]);
 });
 
 it('resolves stop requests when there is no active multi-source session', async () => {

@@ -1144,3 +1144,133 @@ it('admits the authorized hold PTS only during its visible interval in a mixed f
   const retained = frame(3.1);
   expect(endpoint(1.55, retained)).toBe(retained);
 });
+
+it('interpolates transparent dissolve endpoints in premultiplied alpha while keeping opaque fast path', () => {
+  type Pixel = [number, number, number, number];
+  const surfaces = new WeakMap<HTMLCanvasElement, Pixel[]>();
+  const parseHex = (color: string): Pixel => [
+    parseInt(color.slice(1, 3), 16) / 255,
+    parseInt(color.slice(3, 5), 16) / 255,
+    parseInt(color.slice(5, 7), 16) / 255,
+    1,
+  ];
+  const blendPixel = (dst: Pixel, src: Pixel, op: string, alpha: number): Pixel => {
+    const sr = src[0] * alpha;
+    const sg = src[1] * alpha;
+    const sb = src[2] * alpha;
+    const sa = src[3] * alpha;
+    if (op === 'destination-in') return [dst[0] * sa, dst[1] * sa, dst[2] * sa, dst[3] * sa];
+    if (op === 'lighter') {
+      return [
+        Math.min(1, dst[0] + sr),
+        Math.min(1, dst[1] + sg),
+        Math.min(1, dst[2] + sb),
+        Math.min(1, dst[3] + sa),
+      ];
+    }
+    const inv = 1 - sa;
+    return [sr + dst[0] * inv, sg + dst[1] * inv, sb + dst[2] * inv, sa + dst[3] * inv];
+  };
+  const createSurface = (width: number) => {
+    const pixels: Pixel[] = Array.from({ length: width }, () => [0, 0, 0, 0]);
+    const canvas = { width, height: 1 } as unknown as HTMLCanvasElement;
+    surfaces.set(canvas, pixels);
+    const ops: string[] = [];
+    const stack: { alpha: number; op: string; fill: string }[] = [];
+    let state = { alpha: 1, op: 'source-over', fill: '#000000' };
+    const context = {
+      get globalAlpha() {
+        return state.alpha;
+      },
+      set globalAlpha(value: number) {
+        state.alpha = value;
+      },
+      get globalCompositeOperation() {
+        return state.op;
+      },
+      set globalCompositeOperation(value: string) {
+        state.op = value;
+      },
+      get fillStyle() {
+        return state.fill;
+      },
+      set fillStyle(value: string) {
+        state.fill = value;
+      },
+      save: () => stack.push({ ...state }),
+      restore: () => {
+        state = stack.pop() ?? state;
+      },
+      setTransform: vi.fn(),
+      clearRect: (x: number, _y: number, w: number) => {
+        for (let i = Math.max(0, x); i < Math.min(width, x + w); i++) pixels[i] = [0, 0, 0, 0];
+      },
+      fillRect: (x: number, _y: number, w: number) => {
+        ops.push(state.op);
+        const src = parseHex(state.fill);
+        for (let i = Math.max(0, x); i < Math.min(width, x + w); i++) {
+          pixels[i] = blendPixel(pixels[i]!, src, state.op, state.alpha);
+        }
+      },
+      drawImage: (source: HTMLCanvasElement) => {
+        ops.push(state.op);
+        const srcPixels = surfaces.get(source)!;
+        for (let i = 0; i < width; i++) {
+          pixels[i] = blendPixel(pixels[i]!, srcPixels[i]!, state.op, state.alpha);
+        }
+      },
+    } as unknown as CanvasRenderingContext2D;
+    return { canvas, context, pixels, ops };
+  };
+  const paintSides = (ctx: CanvasRenderingContext2D, _canvas: HTMLCanvasElement, side: 0 | 1) => {
+    ctx.clearRect(0, 0, 4, 1);
+    if (side === 0) {
+      // x=0 outgoing-only, x=1 overlap, x=2..3 transparent
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(0, 0, 2, 1);
+    } else {
+      // x=0 transparent, x=1 overlap, x=2 incoming-only, x=3 transparent
+      ctx.fillStyle = '#0000ff';
+      ctx.fillRect(1, 0, 1, 1);
+      ctx.fillStyle = '#00ff00';
+      ctx.fillRect(2, 0, 1, 1);
+    }
+  };
+  const overBackground = (fg: Pixel, bg: Pixel): Pixel => blendPixel(bg, fg, 'source-over', 1);
+  const bg: Pixel = [20 / 255, 40 / 255, 80 / 255, 1];
+  const expectPixel = (actual: Pixel, expected: Pixel) => {
+    for (let c = 0; c < 4; c++) expect(actual[c]).toBeCloseTo(expected[c]!, 5);
+  };
+
+  for (const progress of [0, 0.5, 1] as const) {
+    const target = createSurface(4);
+    const scratch = createSurface(4);
+    paintReviewCutDissolve(target.context, scratch, progress, paintSides, target.canvas, true);
+    const outWeight = 1 - progress;
+    const inWeight = progress;
+    expectPixel(target.pixels[0]!, [outWeight, 0, 0, outWeight]);
+    expectPixel(target.pixels[1]!, [outWeight, 0, inWeight, 1]);
+    expectPixel(target.pixels[2]!, [0, inWeight, 0, inWeight]);
+    expectPixel(target.pixels[3]!, [0, 0, 0, 0]);
+    expectPixel(overBackground(target.pixels[0]!, bg), [
+      outWeight + bg[0] * inWeight,
+      bg[1] * inWeight,
+      bg[2] * inWeight,
+      1,
+    ]);
+    expectPixel(overBackground(target.pixels[2]!, bg), [
+      bg[0] * outWeight,
+      inWeight + bg[1] * outWeight,
+      bg[2] * outWeight,
+      1,
+    ]);
+  }
+
+  // Ordinary opaque path omits destination-in/lighter and stays on source-over.
+  const opaqueTarget = createSurface(4);
+  const opaqueScratch = createSurface(4);
+  paintReviewCutDissolve(opaqueTarget.context, opaqueScratch, 0.5, paintSides, opaqueTarget.canvas);
+  expect(opaqueTarget.ops).not.toContain('destination-in');
+  expect(opaqueTarget.ops).not.toContain('lighter');
+  expect(opaqueTarget.ops).toContain('source-over');
+});

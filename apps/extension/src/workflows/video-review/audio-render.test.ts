@@ -225,6 +225,68 @@ function decodedSample(timestamp: number, duration: number, channels = 1) {
   });
 }
 
+it('uses only the stereo sequence mix across window boundaries with stepped and ramped gain', async () => {
+  const fixture = await audioFixture();
+  try {
+    const source = { kind: 'sequence' as const, sourceId: 'B' };
+    const buffer = new AudioBuffer({ numberOfChannels: 2, length: 96000, sampleRate: 48000 });
+    const plan: ReviewExportClipPlan = {
+      sequenceMix: true,
+      originalVolume: 0,
+      originalMuted: true,
+      entries: [
+        {
+          source,
+          lane: 'original',
+          clipId: 'b1',
+          sourceOffset: 0,
+          timelineStart: 0,
+          duration: 2,
+          volume: 1,
+          fadeIn: 0,
+          fadeOut: 0,
+          sequenceGain: [
+            [0, 0.8],
+            [0.5, 0.2],
+            [0.5, 0],
+            [1, 0],
+            [1, 0.8],
+            [2, 0.8],
+          ],
+        },
+      ],
+      buffers: new Map([[quickEditAudioSourceKey(source), buffer]]),
+    };
+    const channels = [];
+    for await (const sample of renderReviewAudio(
+      fixture.track,
+      { sourceStart: 0, sourceEnd: 2, resultStart: 0, resultEnd: 2, rate: 1, kind: 'keep' },
+      false,
+      new AbortController().signal,
+      plan
+    ))
+      channels.push(sample.numberOfChannels);
+    expect(new Set(channels)).toEqual(new Set([2]));
+    expect(audioMock.samples).not.toHaveBeenCalled();
+    expect(fixture.windows.map((w) => w.sources?.map((node) => node.buffer))).toEqual([
+      [buffer],
+      [buffer],
+    ]);
+    expect(fixture.windows[0]!.gains![0]!.gain.readonlyPoints).toEqual([
+      ['set', 0.8, 0.02],
+      ['ramp', 0.2, 0.52],
+      ['set', 0, 0.52],
+      ['ramp', 0, 1.02],
+    ]);
+    expect(fixture.windows[1]!.gains![0]!.gain.readonlyPoints).toEqual([
+      ['set', 0.8, 0.02],
+      ['ramp', 0.8, 1.02],
+    ]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 it('decodes discontinuous packet runs separately and leaves the missing source interval silent', async () => {
   const fixture = await audioFixture();
   const closed: ReturnType<typeof vi.spyOn>[] = [];
@@ -1027,3 +1089,61 @@ it('reads independent original PCM at the fragment offset and emits silence for 
     fixture.cleanup();
   }
 });
+
+it.each([true, false])(
+  'routes processed 1x audio through the padded renderer (streamed=%s)',
+  async (streamed) => {
+    const fixture = await audioFixture();
+    const { expandAudioProcessing } = await import('../../features/video/audio/effects/catalog');
+    const input = streamed
+      ? {
+          sampleRate: 48000,
+          numberOfChannels: 1,
+          length: 240000,
+          read: async (start: number, end: number) => ({
+            start,
+            planes: [new Float32Array(end - start)],
+          }),
+          dispose() {},
+        }
+      : new AudioBuffer({ sampleRate: 48000, length: 240000, numberOfChannels: 1 });
+    const processed = new AudioBuffer({ sampleRate: 48000, length: 49920, numberOfChannels: 1 });
+    const render = vi.fn(async () => processed);
+    const source = { kind: 'project' as const, assetId: 'fx' };
+    const entry = {
+      lane: 'music' as const,
+      clipId: 'fx',
+      source,
+      timelineStart: 0,
+      sourceOffset: 2,
+      duration: 3,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      audioProcessing: expandAudioProcessing({ effects: [{ kind: 'highpass' }] }),
+    };
+    const signal = new AbortController().signal;
+    try {
+      for await (const sample of renderReviewAudio(
+        null,
+        { kind: 'keep', rate: 1, sourceStart: 1, sourceEnd: 2, resultStart: 1, resultEnd: 2 },
+        true,
+        signal,
+        {
+          entries: [entry],
+          buffers: new Map([[quickEditAudioSourceKey(source), input]]),
+          originalMuted: true,
+          originalVolume: 1,
+        },
+        { render }
+      ))
+        sample.close();
+      expect(render).toHaveBeenCalledWith(entry, input, 1, 2, signal);
+      const scheduled = fixture.windows[0]!.sources![0]!;
+      expect(scheduled.buffer).toBe(processed);
+      expect(scheduled.started).toEqual([0, 0, 1.04]);
+    } finally {
+      fixture.cleanup();
+    }
+  }
+);

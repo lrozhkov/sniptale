@@ -1,3 +1,4 @@
+import type { ReviewRequest } from '../review-target';
 import type { GalleryDeletionOpening } from '../deletion/types';
 import type { GalleryPreviewPresentation } from '../types';
 import type { GalleryItem } from '../items';
@@ -15,6 +16,7 @@ export interface PreviewPanelProps {
   previewRequestRevision?: number | undefined;
   onPresented?: ((presentation: GalleryPreviewPresentation) => void) | undefined;
   initialMode?: 'edit';
+  reviewRequest?: ReviewRequest | undefined;
   trashMode?: boolean;
   /** The mounted library list restores focus for previews opened from its material wrappers. */
   listFocusReturn?: boolean;
@@ -44,6 +46,7 @@ export interface PreviewPanelProps {
   onDownloadOriginal?: () => Promise<boolean | void>;
   onCopy: () => Promise<boolean | void>;
   onEdit: () => void;
+  onReviewRequested?: ((id: string) => void) | undefined;
   imageProjectPickerRequest?: string | undefined;
   onImageProjectPickerRequested?: ((request: string) => void) | undefined;
   onOpenSnapshotScreenshot?: () => Promise<void>;

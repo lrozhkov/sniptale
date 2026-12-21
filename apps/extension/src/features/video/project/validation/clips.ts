@@ -1,3 +1,9 @@
+import { parseBeatMarkers } from '../../audio/rhythm';
+import { parseAudioGainPoints } from '../../audio/source-envelope';
+import { MAX_RECTANGLE_KEYS, rectangleKeyCount, validNativeRectangle } from '../motion/rectangle';
+import { validAnimationClock } from '../effect-instance/timing';
+import { validAnimatedTitle, validAnimatedTitleWork } from '../text/animated-title';
+import { validVideoSourceStyles } from '../scene/source-styles';
 import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { parseSourceImageFilterStack } from '../../../image-filters/contract';
 import { isCameraShadowDirection } from '../camera/shadow-direction';
@@ -24,6 +30,7 @@ import {
   VideoProjectShapeType,
 } from '../types/index';
 import {
+  MAX_VIDEO_PROJECT_ITEMS,
   isBoolean,
   isBoundedArray,
   isBoundedNumber,
@@ -214,6 +221,9 @@ function isPlaybackWindow(value: unknown, duration: number): boolean {
 
 function hasBaseClipFields(value: Record<string, unknown>): boolean {
   return (
+    (value['sourceStyles'] === undefined ||
+      (value['type'] === VideoProjectClipType.VIDEO &&
+        validVideoSourceStyles(value['sourceStyles'], isRememberedWindowLayout))) &&
     (value['sourceFilters'] === undefined ||
       (value['type'] === VideoProjectClipType.VIDEO &&
         parseSourceImageFilterStack(value['sourceFilters']) !== null)) &&
@@ -221,8 +231,30 @@ function hasBaseClipFields(value: Record<string, unknown>): boolean {
       (value['type'] === VideoProjectClipType.EFFECT &&
         value['attachment'] !== undefined &&
         isEffectSourceRange(value['sourceRange']))) &&
+    (value['rectangle'] === undefined ||
+      (value['type'] === 'SHAPE' &&
+        (value['shapeType'] === 'RECTANGLE' ||
+          (isRecord(value['rectangle']) &&
+            value['rectangle']['live'] === undefined &&
+            !value['rectangle']['fullFrame'])) &&
+        value['embeddedAsset'] === undefined &&
+        validNativeRectangle(value['rectangle']))) &&
+    (value['animationClock'] === undefined ||
+      ((value['type'] === 'EFFECT' ||
+        (value['type'] === 'SHAPE' && value['rectangle'] !== undefined) ||
+        (value['type'] === 'TEXT' && value['title'] !== undefined)) &&
+        value['playbackWindow'] !== undefined &&
+        validAnimationClock(value['animationClock']))) &&
+    (value['title'] === undefined ||
+      (value['type'] === 'TEXT' &&
+        isEffectAttachment(value['attachment']) &&
+        validAnimatedTitle(value['title'], value['text']) &&
+        ((!value['title'].parent && !value['title'].clipToBox) ||
+          (isRecord(value['attachment']) && value['attachment']['kind'] === 'viewport')))) &&
     (value['attachment'] === undefined ||
-      (value['type'] === VideoProjectClipType.EFFECT && isEffectAttachment(value['attachment']))) &&
+      ((value['type'] === VideoProjectClipType.EFFECT ||
+        (value['type'] === 'TEXT' && value['title'] !== undefined)) &&
+        isEffectAttachment(value['attachment']))) &&
     isString(value['id']) &&
     isString(value['trackId']) &&
     isEnumValue(value['type'], VideoProjectClipType) &&
@@ -486,7 +518,111 @@ export function isVideoProjectClipCollection(
   allowSplitFraming = true
 ): value is VideoProjectClip[] {
   const budget = { remaining: MAX_CAMERA_PROJECT_PHASE_UNITS, allowSplitFraming };
-  return isBoundedArray(value, (clip) => admitVideoProjectClip(clip, budget));
+  let remainingKeys = MAX_RECTANGLE_KEYS;
+  let remainingSlices = 65536;
+  let remainingStyles = MAX_VIDEO_PROJECT_ITEMS;
+  let remainingFreezes = MAX_VIDEO_PROJECT_ITEMS;
+  const titles: VideoProjectClip[] = [];
+  const valid = isBoundedArray<VideoProjectClip>(value, (clip) => {
+    if (!admitVideoProjectClip(clip, budget)) return false;
+    if (clip.type === 'SHAPE' && clip.rectangle) {
+      remainingKeys -= rectangleKeyCount(clip.rectangle);
+      if (
+        remainingKeys < 0 ||
+        (clip.animationClock && clip.animationClock.duration !== clip.rectangle.duration)
+      )
+        return false;
+    }
+    if (
+      (clip.type === 'TEXT' || clip.type === 'EFFECT' || clip.type === 'SHAPE') &&
+      clip.animationClock
+    ) {
+      remainingSlices -= clip.animationClock.slices.length;
+      if (remainingSlices < 0) return false;
+    }
+    if (clip.type === 'TEXT' && clip.title) titles.push(clip);
+    if (clip.type === 'VIDEO') remainingFreezes -= clip.disabledFreezes?.length ?? 0;
+    if (clip.type === 'VIDEO') {
+      remainingStyles -= clip.sourceStyles?.length ?? 0;
+      for (const hold of clip.disabledFreezes ?? []) {
+        remainingStyles -= hold.sourceStyles?.length ?? 0;
+        for (const entry of hold.annotations ?? []) {
+          remainingSlices -= entry.clock.slices.length;
+          if (remainingSlices < 0) return false;
+        }
+      }
+    }
+    return remainingFreezes >= 0 && remainingStyles >= 0;
+  });
+  if (!valid || !validAnimatedTitleWork(titles)) return false;
+  if (titles.some((c) => c.type === 'TEXT' && c.title?.parent)) {
+    const parents = new Set(
+      value.filter((c) => c.type === 'SHAPE' && c.rectangle).map((c) => c.id)
+    );
+    return titles.every(
+      (c) => c.type !== 'TEXT' || !c.title?.parent || parents.has(c.title.parent.id)
+    );
+  }
+  return true;
+}
+
+function validDisabledFreezes(value: unknown): boolean {
+  const ids = new Set<string>();
+  const keys = new Set([
+    'id',
+    'sourceTime',
+    'duration',
+    'frameTime',
+    'frameDuration',
+    'shiftCamera',
+    'cameraSourceInstanceId',
+    'shiftAudio',
+    'annotations',
+    'sourceStyles',
+  ]);
+  return isBoundedArray(value, (entry) => {
+    if (!isRecord(entry) || Object.keys(entry).some((key) => !keys.has(key))) return false;
+    const id = entry['id'];
+    if (!isString(id) || !id.trim() || !isBoundedString(id, 256) || ids.has(id)) return false;
+    ids.add(id);
+    const camera = entry['cameraSourceInstanceId'];
+    if (
+      camera !== undefined &&
+      (!isString(camera) || !isBoundedString(camera, 256) || !camera || camera.trim() !== camera)
+    )
+      return false;
+    const duration = entry['duration'];
+    const hosts = new Set<string>();
+    if (
+      entry['annotations'] !== undefined &&
+      !isBoundedArray(entry['annotations'], (item) => {
+        if (
+          !isRecord(item) ||
+          !isString(item['clipId']) ||
+          !isBoundedString(item['clipId'], 512) ||
+          !item['clipId'] ||
+          hosts.has(item['clipId']) ||
+          !validAnimationClock(item['clock']) ||
+          typeof duration !== 'number' ||
+          item['clock'].slices.at(-1)!.end > duration + 1e-7
+        )
+          return false;
+        hosts.add(item['clipId']);
+        return true;
+      })
+    )
+      return false;
+    return (
+      isBoundedNumber(entry['sourceTime'], 0, MAX_VIDEO_PROJECT_DURATION_SECONDS) &&
+      isBoundedNumber(entry['duration'], Number.MIN_VALUE, 600) &&
+      (entry['sourceStyles'] === undefined ||
+        validVideoSourceStyles(entry['sourceStyles'], isRememberedWindowLayout)) &&
+      isBoundedNumber(entry['frameTime'], 0, MAX_VIDEO_PROJECT_DURATION_SECONDS) &&
+      isBoundedNumber(entry['frameDuration'], Number.MIN_VALUE, 172800) &&
+      (entry['shiftAudio'] === undefined || isBoolean(entry['shiftAudio'])) &&
+      (entry['shiftCamera'] === undefined || isBoolean(entry['shiftCamera']))
+    );
+  });
 }
 
 function admitVideoProjectClip(
@@ -497,6 +633,23 @@ function admitVideoProjectClip(
     return false;
   }
 
+  if (
+    value['disabledFreezes'] !== undefined &&
+    (value['type'] !== VideoProjectClipType.VIDEO ||
+      !validDisabledFreezes(value['disabledFreezes']))
+  )
+    return false;
+
+  if (
+    value['beatMarkers'] !== undefined &&
+    (value['type'] !== VideoProjectClipType.AUDIO || !parseBeatMarkers(value['beatMarkers']))
+  )
+    return false;
+  if (
+    value['gainPoints'] !== undefined &&
+    (value['type'] !== VideoProjectClipType.AUDIO || !parseAudioGainPoints(value['gainPoints']))
+  )
+    return false;
   if (
     value['audioProcessing'] !== undefined &&
     ((value['type'] !== VideoProjectClipType.VIDEO &&

@@ -1,3 +1,7 @@
+import type { VideoSourceStyle } from '../project/scene/source-styles';
+import { projectQuickEditSourceStyles } from './advanced/source-style';
+import type { ReviewTimeSegment } from './time-segment';
+import type { ReviewProjectTimelinePlan } from './project-timeline';
 import type {
   VideoProject,
   VideoProjectAsset,
@@ -19,12 +23,16 @@ export interface ReviewProjectSceneImageResource {
 }
 
 /** Include retained images independently of their current display mode. */
-export function reviewProjectSceneImageReferences(content: QuickEditAdvancedContent): string[] {
+function reviewProjectSceneImageReferences(content: QuickEditAdvancedContent): string[] {
   const background = content.background;
   return [
     ...new Set([
       ...(background.enabled && background.type === 'image' ? [background.assetId] : []),
       ...(background.rememberedImage ? [background.rememberedImage.assetId] : []),
+      ...(content.sourceStyles ?? []).flatMap(({ background: fill }) => [
+        ...(fill?.enabled && fill.type === 'image' ? [fill.assetId] : []),
+        ...(fill?.rememberedImage ? [fill.rememberedImage.assetId] : []),
+      ]),
       ...(content.watermark?.image ? [content.watermark.image.assetId] : []),
     ]),
   ];
@@ -97,6 +105,50 @@ function convertedBackgroundSettings(
   };
 }
 
+function convertedBackground(
+  background: QuickEditAdvancedContent['background'],
+  images: ReadonlyMap<string, VideoProjectAsset>,
+  enabled: boolean,
+  inactiveLayout: QuickEditAdvancedContent['background']['rememberedLayout']
+): NonNullable<VideoProject['sceneBackground']> {
+  const paint = background.rememberedPaint;
+  const remembered = {
+    ...(paint ? { [paint.kind]: structuredClone(paint) } : {}),
+    ...(background.rememberedImage
+      ? {
+          image: {
+            kind: 'image' as const,
+            assetId: images.get(background.rememberedImage.assetId)!.id,
+            imageFit: background.rememberedImage.imageFit,
+          },
+        }
+      : {}),
+  };
+  const fill =
+    background.enabled && background.type === 'image'
+      ? {
+          kind: 'image' as const,
+          assetId: images.get(background.assetId)!.id,
+          imageFit: background.imageFit,
+        }
+      : background.enabled && background.type === 'gradient'
+        ? { kind: 'gradient' as const, gradient: structuredClone(background.gradient) }
+        : {
+            kind: 'solid' as const,
+            color:
+              background.enabled && background.type === 'solid' ? background.color : '#000000ff',
+          };
+  const retainedFill =
+    !background.enabled && background.rememberedPaint
+      ? structuredClone(background.rememberedPaint)
+      : fill;
+  return {
+    ...retainedFill,
+    ...convertedBackgroundSettings(background, enabled, inactiveLayout),
+    ...(Object.keys(remembered).length ? { remembered } : {}),
+  };
+}
+
 /** Map supported authored scene fields into the existing editable Native scene and media fields. */
 export function planReviewProjectScene(args: {
   content: QuickEditAdvancedContent;
@@ -148,37 +200,6 @@ export function planReviewProjectScene(args: {
     output: size,
     camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
   });
-  const paint = background.rememberedPaint;
-  const remembered = {
-    ...(paint ? { [paint.kind]: structuredClone(paint) } : {}),
-    ...(background.rememberedImage
-      ? {
-          image: {
-            kind: 'image' as const,
-            assetId: images.get(background.rememberedImage.assetId)!.id,
-            imageFit: background.rememberedImage.imageFit,
-          },
-        }
-      : {}),
-  };
-  const fill =
-    background.enabled && background.type === 'image'
-      ? {
-          kind: 'image' as const,
-          assetId: images.get(background.assetId)!.id,
-          imageFit: background.imageFit,
-        }
-      : background.enabled && background.type === 'gradient'
-        ? { kind: 'gradient' as const, gradient: structuredClone(background.gradient) }
-        : {
-            kind: 'solid' as const,
-            color:
-              background.enabled && background.type === 'solid' ? background.color : '#000000ff',
-          };
-  const retainedFill =
-    !background.enabled && background.rememberedPaint
-      ? structuredClone(background.rememberedPaint)
-      : fill;
   return {
     status: 'prepared',
     assets: [...images.values()],
@@ -206,11 +227,7 @@ export function planReviewProjectScene(args: {
             },
           }
         : {}),
-      sceneBackground: {
-        ...retainedFill,
-        ...convertedBackgroundSettings(background, enabled, inactiveLayout),
-        ...(Object.keys(remembered).length ? { remembered } : {}),
-      },
+      sceneBackground: convertedBackground(background, images, enabled, inactiveLayout),
     },
     video: {
       transform: { ...layout.windowRect, rotation: 0, opacity: 1 },
@@ -260,4 +277,97 @@ export function planReviewProjectScene(args: {
         : {}),
     },
   };
+}
+
+/** Project Gallery spans once. Native playback derives the run boundaries from current clips. */
+export function bindReviewSourceStyles(
+  timeline: ReviewProjectTimelinePlan,
+  content: QuickEditAdvancedContent,
+  segments: readonly ReviewTimeSegment[],
+  resources: readonly ReviewProjectSceneImageResource[],
+  hidden: boolean
+) {
+  if (!content.sourceStyles?.length) return;
+  const images = new Map(resources.map(({ reviewAssetId, asset }) => [reviewAssetId, asset]));
+  const windows = projectQuickEditSourceStyles(content.sourceStyles, segments);
+  const holds = new Map(
+    segments.filter((part) => part.freezeId).map((part) => [part.freezeId, part])
+  );
+  const recipes = new Map<string, Omit<VideoSourceStyle, 'start' | 'end'>>();
+  for (const window of windows) {
+    const { style } = window;
+    let recipe = recipes.get(style.id);
+    if (!recipe) {
+      const fill = style.background;
+      const layout = fill?.enabled ? fill.layout : fill?.rememberedLayout;
+      recipe = {
+        id: style.id,
+        ...(hidden ? { disabled: true } : {}),
+        ...(style.inherit?.windowHeader
+          ? {}
+          : { windowHeader: structuredClone(style.windowHeader ?? null) }),
+        ...(style.inherit?.sourceFilters
+          ? {}
+          : { sourceFilters: structuredClone(style.sourceFilters ?? null) }),
+        ...(fill
+          ? {
+              background: {
+                fill: convertedBackground(fill, images, fill.enabled, fill.rememberedLayout),
+                layout: {
+                  padding: layout?.padding ?? 0,
+                  windowCornerRadius: layout?.cornerRadius ?? 0,
+                  ...(layout?.shadow
+                    ? {
+                        shadowIntensity: layout.shadow.intensity,
+                        shadowColor: layout.shadow.color,
+                        shadowMode: 'BACKDROP' as const,
+                      }
+                    : {}),
+                },
+              },
+            }
+          : {}),
+        ...(style.enter ? { enter: structuredClone(style.enter) } : {}),
+        ...(style.exit ? { exit: structuredClone(style.exit) } : {}),
+      };
+      recipes.set(style.id, recipe);
+    }
+    const hold = holds.get(window.freezeId);
+    if (hold) {
+      const owner =
+        timeline.videoClips[
+          timeline.slices.findIndex((slice) => slice.segment.freezeId === hold.freezeId)
+        ] ??
+        timeline.videoClips
+          .flatMap((clip) => clip.disabledFreezes ?? [])
+          .find((item) => item.id === hold.freezeId);
+      if (owner) {
+        owner.sourceStyles ??= [];
+        owner.sourceStyles.push({
+          ...recipe,
+          start: window.start - hold.resultStart,
+          end: window.end - hold.resultStart,
+        });
+      }
+      continue;
+    }
+    const moving = timeline.videoClips.filter((clip) => !clip.playbackWindow);
+    const targets = moving.filter(
+      (clip) =>
+        window.sourceStart < clip.sourceStart + clip.sourceDuration &&
+        clip.sourceStart < window.sourceEnd
+    );
+    if (!targets.length) {
+      const dormant = moving.find((clip) => clip.sourceStart >= window.sourceEnd) ?? moving.at(-1);
+      if (dormant) targets.push(dormant);
+    }
+    for (const clip of targets) {
+      clip.sourceStyles ??= [];
+      clip.sourceStyles.push({
+        ...recipe,
+        start: window.sourceStart,
+        end: window.sourceEnd,
+      });
+    }
+  }
 }

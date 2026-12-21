@@ -1,4 +1,5 @@
 import {
+  applySpotlightEnvelope,
   resolveSceneSpotlightTarget,
   sampleSceneSpotlight,
   type SceneSpotlightFrame,
@@ -12,69 +13,6 @@ import {
 import { resolveQuickEditFocusLink } from './focus-layout';
 import { sampleQuickEditFocusAtTime, type QuickEditRect } from './scene';
 import type { QuickEditZoomRegion } from './types';
-
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-
-function applySpotlightEnvelope(
-  target: SceneSpotlightFrame,
-  reveal: QuickEditSpotlight['reveal'],
-  extent: QuickEditRect,
-  progress: number
-): SceneSpotlightFrame {
-  const t = Math.max(0, Math.min(1, progress));
-  if (t >= 1) return target;
-  const distance =
-    Math.hypot(
-      Math.max(
-        0,
-        target.opening.x - extent.x,
-        extent.x + extent.width - target.opening.x - target.opening.width
-      ),
-      Math.max(
-        0,
-        target.opening.y - extent.y,
-        extent.y + extent.height - target.opening.y - target.opening.height
-      )
-    ) + target.radius;
-  const startOpening =
-    reveal === 'contract'
-      ? {
-          x: target.opening.x - distance,
-          y: target.opening.y - distance,
-          width: target.opening.width + 2 * distance,
-          height: target.opening.height + 2 * distance,
-        }
-      : target.opening;
-  const startRadius =
-    reveal === 'contract'
-      ? target.radius + distance
-      : target.lens?.shape === 'circle'
-        ? target.radius
-        : 0;
-  return {
-    opening: {
-      x: mix(startOpening.x, target.opening.x, t),
-      y: mix(startOpening.y, target.opening.y, t),
-      width: mix(startOpening.width, target.opening.width, t),
-      height: mix(startOpening.height, target.opening.height, t),
-    },
-    radius: mix(startRadius, target.radius, t),
-    ...(target.arcMix === undefined ? {} : { arcMix: target.arcMix }),
-    dim: target.dim * t,
-    blur: target.blur * t,
-    ...(target.lens
-      ? {
-          lens: {
-            ...target.lens,
-            scale: mix(1, target.lens.scale, t),
-            ...(target.lens.edgeWidth === undefined
-              ? {}
-              : { edgeWidth: mix(8, target.lens.edgeWidth, t) }),
-          },
-        }
-      : {}),
-  };
-}
 
 function resolveRegionSpotlightTarget(
   region: QuickEditZoomRegion,

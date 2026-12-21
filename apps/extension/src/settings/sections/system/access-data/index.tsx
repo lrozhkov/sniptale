@@ -11,6 +11,7 @@ function ProtectionConfiguration() {
 }
 
 export function AccessDataSection(props: { onViewChange?: (view: string) => void; view?: string }) {
+  if (import.meta.env.MODE === 'standalone') return <ProtectionConfiguration />;
   const view =
     props.view === 'secret-protection' ||
     props.view === 'privacy' ||

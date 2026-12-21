@@ -85,17 +85,6 @@ function createExportSettings(): VideoProjectExportSettings {
   };
 }
 
-function createCapabilitiesResponse() {
-  return {
-    capabilities: {
-      defaultMp4VideoCodec: 'AVC',
-      formats: [{ available: true, format: 'mp4' }],
-      mp4Codecs: [{ available: true, codec: 'AVC' }],
-    },
-    success: true,
-  };
-}
-
 function createRunningLedger() {
   return {
     cancelRequested: false,
@@ -188,20 +177,6 @@ function createVideoRuntimeAction(
   };
 }
 
-function readLastCancelCapabilityToken(sendResponse: SendResponseMock): string {
-  const reissueResponse = sendResponse.mock.calls.at(-1)?.[0] as {
-    cancelCapabilityToken?: string;
-    success?: boolean;
-  };
-  expect(reissueResponse).toEqual(
-    expect.objectContaining({
-      cancelCapabilityToken: expect.any(String),
-      success: true,
-    })
-  );
-  return reissueResponse.cancelCapabilityToken ?? '';
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
   resetProjectExportRuntimeCapabilitiesForTests();
@@ -213,35 +188,21 @@ beforeEach(() => {
   waitForOffscreenReadyMock.mockResolvedValue(undefined);
 });
 
-it('reissues owner-bound cancel authority after an async cancel failure consumes the old token', async () => {
+it('refuses old cancel and reissue attempts without touching an unfinished export', async () => {
   const sendResponse = createSendResponse();
   const initialCancelToken = await issueProjectExportCancelCapability({
     documentId: VIDEO_EDITOR_DOCUMENT_ID,
     jobId: 'job-1',
     senderUrl: VIDEO_EDITOR_URL,
   });
-  sendRuntimeMessageMock
-    .mockRejectedValueOnce(new Error('offscreen unavailable'))
-    .mockResolvedValueOnce(createCapabilitiesResponse())
-    .mockResolvedValueOnce({ success: true });
-
   await routeCancelAndFlush(sendResponse, initialCancelToken);
-  expect(sendResponse).toHaveBeenLastCalledWith({
-    error: 'offscreen unavailable',
-    success: false,
-  });
-
-  await routeCancelAndFlush(sendResponse, initialCancelToken);
-  expect(sendResponse).toHaveBeenLastCalledWith({
-    error: 'Unauthorized project export capability',
-    success: false,
-  });
-
   await routeCapabilitiesAndFlush(sendResponse);
-  await routeCancelAndFlush(sendResponse, readLastCancelCapabilityToken(sendResponse));
-  expect(sendResponse).toHaveBeenLastCalledWith({
-    jobId: 'job-1',
-    result: 'accepted',
-    success: true,
-  });
+  await routeCancelAndFlush(sendResponse, initialCancelToken);
+  expect(sendResponse).toHaveBeenCalledTimes(3);
+  for (const [result] of sendResponse.mock.calls)
+    expect(result).toEqual({ error: 'Unauthorized project export capability', success: false });
+  expect(loadActiveLedgerMock).not.toHaveBeenCalled();
+  expect(requestCancelMock).not.toHaveBeenCalled();
+  expect(ensureOffscreenDocumentMock).not.toHaveBeenCalled();
+  expect(sendRuntimeMessageMock).not.toHaveBeenCalled();
 });

@@ -476,35 +476,23 @@ function retainReviewDependencyObjects(
   checkedDependencies: ReadonlyMap<string, { ref: AssetRef; sha256: string }>,
   borrowedRefs: Map<string, AssetRef>
 ) {
-  const { parsed, operation } = preparation;
+  const { parsed } = preparation;
   if (parsed.kind === 'video-review') {
-    const primary = checkedDependencies.get(parsed.sourceMediaId);
-    const original = parsed.envelope.objects.find(
-      (item) => item.objectId === parsed.metadata.originalObjectId
-    );
-    const originalDigest = operation.objects.find(
-      (item) => item.objectId === parsed.metadata.originalObjectId
-    );
-    check(
-      primary &&
-        original &&
-        originalDigest &&
-        primary.ref.size === original.size &&
-        primary.ref.mimeType.split(';', 1)[0]!.trim().toLowerCase() === original.mimeType &&
-        primary.sha256 === originalDigest.sha256
-    );
-    borrowedRefs.set(parsed.metadata.originalObjectId, primary.ref);
-    for (const asset of parsed.metadata.reviewAssets ?? []) {
-      if (!asset.libraryMediaId) continue;
+    const borrowOriginal = (id: string, objectId: string) => {
       const { dependency, object } = checkedDependencyObject(
         preparation,
         checkedDependencies,
-        asset.libraryMediaId,
-        asset.objectId
+        id,
+        objectId
       );
       check(dependency.ref.mimeType.split(';', 1)[0]!.trim().toLowerCase() === object.mimeType);
-      borrowedRefs.set(asset.objectId, dependency.ref);
-    }
+      borrowedRefs.set(objectId, dependency.ref);
+    };
+    borrowOriginal(parsed.sourceMediaId, parsed.metadata.originalObjectId);
+    for (const source of parsed.metadata.reviewSources ?? [])
+      borrowOriginal(source.entry.id, source.originalObjectId);
+    for (const asset of parsed.metadata.reviewAssets ?? [])
+      if (asset.libraryMediaId) borrowOriginal(asset.libraryMediaId, asset.objectId);
   }
 }
 

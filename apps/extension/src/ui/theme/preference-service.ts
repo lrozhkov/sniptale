@@ -33,6 +33,7 @@ export function readThemePaintHint(): AppThemePreference | null {
   if (typeof window === 'undefined') return null;
 
   try {
+    if (Reflect.has(window, 'sniptaleConnectedGallery')) return null;
     return normalizeStoredThemePreference(window.localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
     return null;
@@ -45,6 +46,7 @@ function persistThemePaintHint(preference: AppThemePreference): Promise<void> {
   }
 
   return runWithPersistenceMutationPermit(() => {
+    if (Reflect.has(window, 'sniptaleConnectedGallery')) return;
     window.localStorage.setItem(THEME_STORAGE_KEY, preference);
   });
 }
@@ -57,7 +59,8 @@ export function reconcileThemePaintHint(): Promise<AppThemePreference | null> {
         )
       : readThemePaintHint();
 
-    if (typeof window === 'undefined') return preference;
+    if (typeof window === 'undefined' || Reflect.has(window, 'sniptaleConnectedGallery'))
+      return preference;
     if (preference === null) window.localStorage.removeItem(THEME_STORAGE_KEY);
     else window.localStorage.setItem(THEME_STORAGE_KEY, preference);
     return preference;

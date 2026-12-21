@@ -38,18 +38,17 @@ export function collectSyncCaptureClaims(raw: unknown): {
       continue;
     }
     if (record.change.kind === 'video-review') {
-      assetIds.add(record.change.rows.source.ref.assetId);
+      for (const source of [
+        record.change.rows.source,
+        ...(record.change.rows.reviewSources ?? []),
+      ]) {
+        assetIds.add(source.ref.assetId);
+        if ('recording' in source && source.telemetry?.recordingEventsSnapshot)
+          assetIds.add(source.telemetry.recordingEventsSnapshot.ref.assetId);
+        if ('recording' in source && source.telemetry?.cursorTrajectorySnapshot)
+          assetIds.add(source.telemetry.cursorTrajectorySnapshot.ref.assetId);
+      }
       for (const ref of record.change.rows.refs) assetIds.add(ref.assetId);
-      if (
-        'recording' in record.change.rows.source &&
-        record.change.rows.source.telemetry?.recordingEventsSnapshot
-      )
-        assetIds.add(record.change.rows.source.telemetry.recordingEventsSnapshot.ref.assetId);
-      if (
-        'recording' in record.change.rows.source &&
-        record.change.rows.source.telemetry?.cursorTrajectorySnapshot
-      )
-        assetIds.add(record.change.rows.source.telemetry.cursorTrajectorySnapshot.ref.assetId);
       continue;
     }
     if (record.change.kind === 'image') {

@@ -16,6 +16,7 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { advanceReviewJob, reviewDraft } from '../../features/video/review/jobs';
 import { createVideoReviewSession } from './session';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { saveReviewSpeechTranscript } from './speech-publication';
@@ -261,6 +262,7 @@ it('saves advanced state through the revisioned queue and reports failures as co
   const advanced = {
     ...createQuickEditAdvancedState(),
     ui: {
+      independentGraphics: true as const,
       mode: 'advanced' as const,
       tracks: { actions: true, zoom: true, audio: false },
       overlaysVisible: true,
@@ -710,7 +712,7 @@ it('keeps source mute autosave payload independent of unchanged text and preserv
   expect(stored.workspace.history).toHaveLength(1);
 });
 
-it('admits a durable lane edit with legacy locks and preserves them in saved history', async () => {
+it('refuses a durable lane edit with track locks until the owner unlocks it', async () => {
   const snapshot = initial();
   snapshot.workspace.advanced.ui.lockedTracks = { source: true, originalAudio: true };
   const operation: ReviewOperation = {
@@ -718,7 +720,7 @@ it('admits a durable lane edit with legacy locks and preserves them in saved his
     at: 2,
     target: 'sourceAudio',
     before: { muted: false, volume: 1 },
-    after: { muted: true, volume: 1 },
+    after: { muted: false, volume: 0.5 },
   };
   const committed = structuredClone(snapshot);
   committed.workspace.history = [operation];
@@ -734,14 +736,13 @@ it('admits a durable lane edit with legacy locks and preserves them in saved his
     moveVideoWorkspaceHistory: write,
   });
   const admitted = vi.fn();
-  await session.commitDurable(operation, admitted);
-  expect(admitted).toHaveBeenCalledOnce();
-  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(true);
-  expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
-    source: true,
-    originalAudio: true,
-  });
-  expect(write).toHaveBeenCalledOnce();
+  await expect(session.commitDurable(operation, admitted)).rejects.toThrow(
+    'track-locked:original-audio'
+  );
+  expect(admitted).not.toHaveBeenCalled();
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('changes a master atomically while content Undo preserves lane membership', async () => {
@@ -776,7 +777,7 @@ it('changes a master atomically while content Undo preserves lane membership', a
   expect(write).not.toHaveBeenCalled();
 });
 
-it('retains legacy lock flags while admitting ordinary authored lane edits', async () => {
+it('rejects a locked track edit atomically and accepts a retry after unlocking', async () => {
   const snapshot = initial();
   snapshot.workspace.advanced.ui.lockedTracks = { source: true, originalAudio: true };
   const write = vi.fn(async () => snapshot);
@@ -789,17 +790,22 @@ it('retains legacy lock flags while admitting ordinary authored lane edits', asy
     moveVideoWorkspaceHistory: write,
   });
   session.setAutosaveEnabled(false);
-  await session.commit({
-    id: 'legacy-unlocked-gain',
+  const operation: ReviewOperation = {
+    id: 'gain',
     at: 1,
     target: 'sourceAudio',
     before: { muted: false, volume: 1 },
-    after: { muted: true, volume: 1 },
-  });
-  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(true);
-  expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
+    after: { muted: false, volume: 0.5 },
+  };
+  const before = session.getSnapshot();
+  await expect(session.commit(operation)).rejects.toThrow('track-locked:original-audio');
+  expect(session.getSnapshot().document).toBe(before.document);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  await session.setTrackControl('originalAudio', { locked: false });
+  await session.commit(operation);
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(0.5);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toMatchObject({
     source: true,
-    originalAudio: true,
   });
   expect(write).not.toHaveBeenCalled();
 });
@@ -1073,3 +1079,276 @@ it('acknowledges compacted Format 6 delta at cap with retained effects without r
     await session.dispose();
   }
 });
+
+function reviewWriter() {
+  let stored = initial();
+  let lose = false;
+  const session = createVideoReviewSession(stored, {
+    saveVideoWorkspaceDraft: vi.fn(),
+    saveVideoWorkspaceAdvanced: vi.fn(),
+    commitVideoWorkspace: vi.fn(),
+    moveVideoWorkspaceHistory: vi.fn(),
+    readVideoWorkspace: async () => structuredClone(stored),
+    saveVideoWorkspaceSnapshot: async (args) => {
+      const workspace = parseVideoWorkspace(args.workspace);
+      if (!workspace) throw new Error('invalid');
+      stored = {
+        workspace: { ...workspace, revision: stored.workspace.revision + 1 },
+        draft: null,
+      };
+      if (lose) {
+        lose = false;
+        throw new Error('storage');
+      }
+      return stored;
+    },
+  });
+  const submit = (id: string) =>
+    session.changeReview((ledger) => {
+      const entry = reviewDraft(ledger, id);
+      advanceReviewJob(ledger, id, entry.revision, { kind: 'submit' });
+      return {
+        id: crypto.randomUUID(),
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, id },
+      };
+    });
+  return {
+    session,
+    submit,
+    ledger: () => stored.workspace.advanced.ui.review!,
+    lose: () => {
+      lose = true;
+    },
+  };
+}
+it('orders review writers and refuses stale claims', async () => {
+  const { session, submit, ledger } = reviewWriter();
+  await Promise.all([submit('a'), submit('b'), submit('c')]);
+  expect(ledger().jobs.map((entry) => entry.id)).toEqual(['a', 'b', 'c']);
+  const rev = ledger().jobs[0]!.revision;
+  const change = (kind: 'withdraw' | 'claim') =>
+    session.changeReview((value) => {
+      advanceReviewJob(value, 'a', rev, { kind });
+      return undefined;
+    });
+  const results = await Promise.allSettled([change('withdraw'), change('claim')]);
+  expect(results.map((entry) => entry.status)).toEqual(['fulfilled', 'rejected']);
+  expect(ledger().jobs[0]?.state).toBe('draft');
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(3);
+  await session.saveAdvanced(initial().workspace.advanced);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.review).toEqual(ledger());
+  await session.history('undo');
+  await session.history('redo');
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.review?.jobs.at(-1)).toMatchObject({
+    id: 'c',
+    state: 'draft',
+  });
+  await session.dispose();
+});
+it('rejects delayed review writes after replacement', async () => {
+  const { session, submit, ledger } = reviewWriter();
+  await submit('a');
+  const rev = ledger().jobs[0]!.revision;
+  const delayed = (value: typeof session) =>
+    value.changeReview((next) => {
+      advanceReviewJob(next, 'a', rev, { kind: 'claim' });
+      return undefined;
+    });
+  await session.history('undo');
+  await submit('a');
+  await expect(delayed(session)).rejects.toThrow('stale-review');
+  await session.dispose();
+  const replacement = reviewWriter();
+  await replacement.submit('a');
+  await expect(delayed(session)).rejects.toThrow('closed');
+  expect(replacement.ledger().jobs[0]?.state).toBe('queued');
+  await replacement.session.dispose();
+});
+it('reconciles review receipt on retry', async () => {
+  const { session, submit, ledger, lose } = reviewWriter();
+  await submit('a');
+  const rev = ledger().jobs[0]!.revision;
+  const id = crypto.randomUUID();
+  const apply = () =>
+    session.changeReview((value) => {
+      const entry = advanceReviewJob(value, 'a', rev, { kind: 'claim' });
+      advanceReviewJob(value, 'a', entry.revision, { kind: 'applied', requestId: id });
+      return {
+        id,
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, id: 'other' },
+      };
+    });
+  lose();
+  await apply().catch(() => undefined);
+  await expect(apply()).rejects.toThrow();
+  expect(ledger().jobs[0]?.applied).toEqual([id]);
+  expect(
+    session.getSnapshot().snapshot.workspace.history.filter((item) => item.id === id)
+  ).toHaveLength(1);
+  await session.dispose();
+});
+
+it('protects a locked track from reset and history, then accepts an explicit unlock and retry', async () => {
+  const snapshot = initial();
+  const session = createVideoReviewSession(snapshot);
+  session.setAutosaveEnabled(false);
+  await session.commit({
+    id: 'volume',
+    at: 1,
+    target: 'sourceAudio',
+    before: { muted: false, volume: 1 },
+    after: { muted: false, volume: 0.5 },
+  });
+  await session.setTrackControl('originalAudio', { locked: true });
+  const saved = session.getSnapshot();
+  await expect(session.history('undo')).rejects.toThrow('track-locked:original-audio');
+  await expect(session.reset()).rejects.toThrow('track-locked:original-audio');
+  expect(session.getSnapshot().document).toBe(saved.document);
+  expect(session.getSnapshot().error).toBeNull();
+  await session.setTrackControl('originalAudio', { locked: false });
+  await session.reset();
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1);
+});
+
+it('keeps graphics ownership when a delayed settings capture predates a switch', async () => {
+  const snapshot = initial();
+  delete snapshot.workspace.advanced.ui.independentGraphics;
+  const advanced = structuredClone(snapshot.workspace.advanced);
+  const session = createVideoReviewSession(snapshot);
+  session.setAutosaveEnabled(false);
+  await session.setTrackControl('annotationEffects', { enabled: true });
+  await session.saveAdvanced(advanced);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
+});
+
+it('allows output visibility on locked tracks and preserves it across delayed chrome saves', async () => {
+  const snapshot = initial();
+  snapshot.workspace.advanced.ui.mode = 'advanced';
+  snapshot.workspace.advanced.ui.tracks = {
+    ...snapshot.workspace.advanced.ui.tracks,
+    zoom: true,
+    mouse: true,
+    voiceover: true,
+    originalAudio: true,
+  };
+  snapshot.workspace.advanced.zoom.enabled = true;
+  const staleAdvanced = structuredClone(snapshot.workspace.advanced);
+  const session = createVideoReviewSession(snapshot);
+  session.setAutosaveEnabled(false);
+
+  await Promise.all([
+    session.setTrackControl('zoom', { locked: true }),
+    session.setTrackControl('mouse', { locked: true }),
+    session.setTrackControl('voiceover', { locked: true }),
+    session.setTrackControl('originalAudio', { locked: true }),
+  ]);
+
+  // Track inclusion and output visibility remain allowed on locked tracks.
+  await Promise.all([
+    session.setTrackControl('zoom', { enabled: false }),
+    session.setTrackControl('mouse', { outputVisible: false }),
+    session.setTrackControl('voiceover', { outputVisible: false }),
+    session.setTrackControl('originalAudio', { outputVisible: false }),
+  ]);
+
+  const after = session.getSnapshot();
+  expect(after.snapshot.workspace.advanced.ui.tracks.zoom).toBe(false);
+  expect(after.document.advancedContent.zoom.enabled).toBe(true);
+  expect(after.snapshot.workspace.advanced.ui.outputVisibility).toEqual({
+    mouse: false,
+    voiceover: false,
+  });
+  expect(after.document.advancedContent.audio.original.muted).toBe(true);
+
+  // Delayed chrome autosave cannot overwrite ordered outputVisibility state.
+  await session.saveAdvanced(staleAdvanced);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toEqual({
+    mouse: false,
+    voiceover: false,
+  });
+
+  // Authored content mutations on locked tracks remain blocked.
+  await expect(
+    session.commit({
+      id: 'locked-volume',
+      at: 2,
+      target: 'sourceAudio',
+      before: { muted: true, volume: 1 },
+      after: { muted: true, volume: 0.4 },
+    })
+  ).rejects.toThrow('track-locked:original-audio');
+
+  await session.dispose();
+});
+
+it(
+  'establishes independentGraphics on Graphics output visibility including locked rows, ' +
+    'delayed chrome saves, and undo',
+  async () => {
+    const { createReviewRectangle } =
+      await import('../../features/video/review/annotation-effects/shape');
+    const { resolveQuickEditEffectiveState } =
+      await import('../../features/video/review/advanced/effective');
+    const { usesPreviousGraphicsSwitch } =
+      await import('../../features/video/review/advanced/track-controls');
+    const snapshot = initial();
+    snapshot.workspace.advanced.ui.mode = 'advanced';
+    snapshot.workspace.advanced.ui.tracks = {
+      ...snapshot.workspace.advanced.ui.tracks,
+      zoom: true,
+      annotationEffects: true,
+    };
+    snapshot.workspace.advanced.zoom.enabled = false;
+    delete snapshot.workspace.advanced.ui.independentGraphics;
+    snapshot.workspace.advanced.annotationEffects = {
+      enabled: true,
+      instances: [],
+      shapeClips: [createReviewRectangle(0, 3, 0, true)],
+    };
+    const staleChrome = structuredClone(snapshot.workspace.advanced);
+    const session = createVideoReviewSession(snapshot);
+    session.setAutosaveEnabled(false);
+
+    const readEffective = () => {
+      const current = session.getSnapshot();
+      return {
+        advanced: { ...current.snapshot.workspace.advanced, ...current.document.advancedContent },
+      };
+    };
+
+    expect(usesPreviousGraphicsSwitch(readEffective().advanced)).toBe(true);
+    expect(
+      resolveQuickEditEffectiveState(readEffective().advanced).annotationEffects
+    ).toBeUndefined();
+
+    await session.setTrackControl('annotationEffects', { locked: true });
+    await session.setTrackControl('annotationEffects', { outputVisible: false });
+    await session.setTrackControl('zoom', { outputVisible: true });
+
+    const afterDisable = readEffective().advanced;
+    expect(afterDisable.ui.independentGraphics).toBe(true);
+    expect(afterDisable.annotationEffects?.enabled).toBe(false);
+    expect(usesPreviousGraphicsSwitch(afterDisable)).toBe(false);
+    expect(resolveQuickEditEffectiveState(afterDisable).annotationEffects).toBeUndefined();
+
+    // Delayed chrome save predating the switch cannot clear independentGraphics.
+    await session.saveAdvanced(staleChrome);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
+
+    // Undo restores enabled while preserving independentGraphics.
+    await session.history('undo');
+    await session.history('undo');
+    const afterUndo = readEffective().advanced;
+    expect(afterUndo.annotationEffects?.enabled).toBe(true);
+    expect(afterUndo.ui.independentGraphics).toBe(true);
+    expect(resolveQuickEditEffectiveState(afterUndo).annotationEffects?.shapeClips).toHaveLength(1);
+
+    await session.dispose();
+  }
+);

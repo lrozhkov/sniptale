@@ -358,7 +358,7 @@ it.each([false, true])(
     const preparing = { ...f.state, priming: true };
     try {
       f.scheduler.update(preparing);
-      expect(phases).toEqual(['after-paint']);
+      expect(phases).toEqual([]);
       await f.step(0);
       expect(f.dependencies.render).toHaveBeenCalledOnce();
       expect(primed).not.toHaveBeenCalled();
@@ -403,6 +403,155 @@ it('releases a staged Play frame on cancellation and does not publish it after a
     f.scheduler.dispose();
   }
 });
+
+it('primes current Play frame without a paint tick and keeps live publication tick-scheduled', async () => {
+  const f = fixture(true, 3);
+  const staleGate = deferred<typeof f.completed>();
+  const currentGate = deferred<typeof f.completed>();
+  const staleOutput = f.lease('stale');
+  const primed = vi.fn();
+  let audioTime = 0;
+  const settle = async () => {
+    await flush();
+    await flush();
+    await flush();
+  };
+  Object.assign(f.dependencies, {
+    onPrimed: primed,
+    bufferedDisplayClock: () => ({ epoch: 1, mapRevision: 1, time: audioTime, fps: 30 }),
+  });
+  f.dependencies.sampleTime.mockReturnValue(1 / 30);
+  f.dependencies.render
+    .mockReturnValueOnce(staleGate.promise)
+    .mockReturnValueOnce(currentGate.promise);
+  try {
+    f.scheduler.update({ ...f.state, priming: true, scene: 'stale', generation: '1' });
+    await settle();
+    expect(f.dependencies.render).toHaveBeenCalledOnce();
+    const staleSignal = f.dependencies.render.mock.calls[0]![3];
+    f.scheduler.update({ ...f.state, priming: true, scene: 'current', generation: '2' });
+    expect(staleSignal.aborted).toBe(true);
+    staleGate.resolve(staleOutput);
+    await settle();
+    expect(staleOutput.release).toHaveBeenCalledOnce();
+    expect(f.captured.release).toHaveBeenCalledOnce();
+    expect(f.prepared.release).toHaveBeenCalledOnce();
+    expect(primed).not.toHaveBeenCalled();
+    expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+    expect(f.dependencies.render.mock.calls[1]![2]).toMatchObject({
+      scene: 'current',
+      generation: '2',
+    });
+    currentGate.resolve(f.completed);
+    await settle();
+    expect(primed).toHaveBeenCalledOnce();
+    expect(primed.mock.calls[0]![0]).toMatchObject({
+      scene: 'current',
+      generation: '2',
+      time: 1 / 30,
+    });
+    expect(f.dependencies.publish).not.toHaveBeenCalled();
+    expect(f.completed.release).not.toHaveBeenCalled();
+    expect(f.ticks.size).toBe(0);
+    expect(f.scheduler.update({ ...f.state, scene: 'current', generation: '2' })).toBe(true);
+    await settle();
+    expect(f.ticks.size).toBe(1);
+    expect(f.dependencies.publish).not.toHaveBeenCalled();
+    audioTime = 2 / 30;
+    await f.step(116);
+    expect(f.dependencies.publish).toHaveBeenCalledExactlyOnceWith(
+      'completed',
+      {
+        scene: 'current',
+        generation: '2',
+        quality: 'selected',
+        time: 1 / 30,
+        deadlineSlots: 3,
+      },
+      false,
+      2 / 30 - 0.25 / 30
+    );
+    expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+    expect(f.completed.release).toHaveBeenCalledOnce();
+    expect(f.dependencies.onError).not.toHaveBeenCalled();
+  } finally {
+    staleGate.resolve(staleOutput);
+    currentGate.resolve(f.completed);
+    f.scheduler.dispose();
+  }
+});
+
+it('coalesces synchronous priming updates before microtask without duplicating or leaving prior ticks', async () => {
+  const f = fixture(true, 3);
+  const primed = vi.fn();
+  const settle = async () => {
+    await flush();
+    await flush();
+    await flush();
+  };
+  let allowCapture = true;
+  Object.assign(f.dependencies, {
+    onPrimed: primed,
+    canCapture: () => allowCapture,
+  });
+  try {
+    f.scheduler.update({ ...f.state, playing: false });
+    expect(f.ticks.size).toBe(1);
+    f.scheduler.update({ ...f.state, priming: true, scene: 'stale', generation: '1' });
+    expect(f.ticks.size).toBe(0);
+    f.scheduler.wake();
+    f.scheduler.update({ ...f.state, priming: true, scene: 'current', generation: '2' });
+    await settle();
+    expect(f.dependencies.prepare).toHaveBeenCalledOnce();
+    expect(f.dependencies.prepare.mock.calls[0]![0]).toMatchObject({
+      scene: 'current',
+      generation: '2',
+    });
+    expect(f.dependencies.render).toHaveBeenCalledOnce();
+    expect(primed).toHaveBeenCalledOnce();
+    expect(f.ticks.size).toBe(0);
+    allowCapture = false;
+    f.scheduler.update({ ...f.state, priming: true, scene: 'blocked', generation: '3' });
+    await settle();
+    expect(f.dependencies.prepare).toHaveBeenCalledTimes(2);
+    expect(f.dependencies.render).toHaveBeenCalledOnce();
+    expect(primed).toHaveBeenCalledOnce();
+    expect(f.ticks.size).toBe(0);
+    expect(f.dependencies.onError).not.toHaveBeenCalled();
+  } finally {
+    f.scheduler.dispose();
+  }
+});
+
+it.each(['capture', 'render'] as const)(
+  'reports priming %s failure once, releases leases and stops without a paint tick',
+  async (stage) => {
+    const f = fixture(true, 3);
+    const primed = vi.fn();
+    const failure = new Error(`priming ${stage} failed`);
+    const settle = async () => {
+      await flush();
+      await flush();
+      await flush();
+    };
+    Object.assign(f.dependencies, { onPrimed: primed });
+    if (stage === 'capture') f.dependencies.capture.mockRejectedValueOnce(failure);
+    else f.dependencies.render.mockRejectedValueOnce(failure);
+    try {
+      f.scheduler.update({ ...f.state, priming: true });
+      await settle();
+      await settle();
+      expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(f.dependencies.prepare).toHaveBeenCalledOnce();
+      expect(f.prepared.release).toHaveBeenCalledOnce();
+      expect(f.captured.release).toHaveBeenCalledTimes(stage === 'render' ? 1 : 0);
+      expect(primed).not.toHaveBeenCalled();
+      expect(f.ticks.size).toBe(0);
+    } finally {
+      f.scheduler.dispose();
+    }
+  }
+);
 
 it('publishes the ready frame while advisory preparation still owns its captured inputs', async () => {
   const f = fixture();
@@ -1819,7 +1968,10 @@ it.each(['ready', 'cancelled', 'failed'] as const)(
     const firstMedia = deferred<typeof firstCapture>();
     const firstOutput = f.lease('first output');
     const secondOutput = f.lease('second output');
+    const observed: string[] = [];
     Object.assign(f.dependencies, {
+      performanceObserver: () => (phase: string) => (outcome: string) =>
+        observed.push(`${phase}:${outcome}`),
       maximumQueuedFrames: () => 2,
       bufferedDisplayClock: () => ({ epoch: 1, mapRevision: 1, time: 0, fps: 30 }),
     });
@@ -1860,6 +2012,9 @@ it.each(['ready', 'cancelled', 'failed'] as const)(
         firstInput.reject(failure);
         for (let turn = 0; turn < 12; turn++) await flush();
         expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(failure);
+        expect(observed).toContain('inputs:failed');
+        expect(observed).toContain('request:failed');
+        expect(observed).toContain('request:aborted');
         expect(firstCapture.release).toHaveBeenCalledOnce();
         expect(secondOutput.release).toHaveBeenCalledOnce();
       }
@@ -2420,4 +2575,404 @@ it('bounds pending surfaces including the visible front at the actual raster', (
   expect(resolveBufferedSurfaceCapacity({ width: 1920, height: 1080 }, 7)).toBe(7);
   expect(resolveBufferedSurfaceCapacity({ width: 3840, height: 2160 }, 4)).toBe(1);
   expect(resolveBufferedSurfaceCapacity({ width: 0, height: 720 }, 4)).toBe(0);
+});
+
+it.each(['ready', 'cancelled'] as const)(
+  'observes distinct async presentation phases without changing required input admission (%s)',
+  async (resolution) => {
+    const f = fixture();
+    const input = deferred<void>();
+    const capture = { ...f.captured, ready: input.promise };
+    f.dependencies.capture.mockReturnValueOnce(capture);
+    const observed: string[] = [];
+    Object.assign(f.dependencies, {
+      performanceObserver: () => (phase: string) => {
+        observed.push(`start:${phase}`);
+        return (outcome: string) => observed.push(`end:${phase}:${outcome}`);
+      },
+    });
+    f.scheduler.update(f.state);
+    await f.step(0);
+    expect(observed).toEqual([
+      'start:request',
+      'start:prepare',
+      'end:prepare:completed',
+      'start:capture',
+      'end:capture:completed',
+      'start:inputs',
+    ]);
+    expect(f.dependencies.render).not.toHaveBeenCalled();
+    if (resolution === 'ready') {
+      input.resolve();
+      for (let turn = 0; turn < 12; turn++) await flush();
+      expect(observed).toContain('end:inputs:completed');
+      expect(observed).toContain('end:render:completed');
+      expect(observed).toContain('start:ready');
+      await f.step(40);
+      expect(observed).toContain('end:publish:completed');
+      expect(observed).toContain('end:request:completed');
+      expect(f.dependencies.publish).toHaveBeenCalled();
+    } else {
+      f.scheduler.dispose();
+      for (let turn = 0; turn < 12; turn++) await flush();
+      expect(observed).toContain('end:inputs:aborted');
+      expect(observed).toContain('end:request:aborted');
+      expect(f.dependencies.render).not.toHaveBeenCalled();
+      expect(f.captured.release).toHaveBeenCalledOnce();
+    }
+    f.scheduler.dispose();
+  }
+);
+
+it('retains the originating render failure when scheduler recovery aborts its controller', async () => {
+  const f = fixture();
+  const observed: string[] = [];
+  Object.assign(f.dependencies, {
+    performanceObserver: () => (phase: string) => (outcome: string) =>
+      observed.push(`${phase}:${outcome}`),
+  });
+  const failure = new Error('Draw failed');
+  f.dependencies.render.mockRejectedValueOnce(failure);
+  f.scheduler.update(f.state);
+  await f.step(0);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(failure);
+  expect(observed).toContain('render:failed');
+  expect(observed).toContain('request:failed');
+  f.scheduler.dispose();
+});
+
+it('carries the observation receipt of an admitted request through delayed render and publication', async () => {
+  const f = fixture();
+  let run = 1;
+  const phases: string[] = [];
+  const gate = deferred<typeof f.completed>();
+  const observed = () => {
+    const generation = run;
+    return (phase: string) => {
+      if (generation !== run) return;
+      phases.push(`${generation}:${phase}`);
+      return () => {};
+    };
+  };
+  Object.assign(f.dependencies, { performanceObserver: observed });
+  f.dependencies.render.mockReturnValueOnce(gate.promise);
+  f.scheduler.update(f.state);
+  await f.step(0);
+  const request = f.dependencies.render.mock.calls[0]![2] as {
+    performanceObserver?: ReturnType<typeof observed>;
+  };
+  expect(request.performanceObserver).toBeDefined();
+  run = 2;
+  expect(request.performanceObserver?.('gpuSetup')).toBeUndefined();
+  gate.resolve(f.completed);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  expect(phases).not.toContain('2:ready');
+  expect(phases).not.toContain('2:publish');
+  expect(f.dependencies.publish).toHaveBeenCalled();
+  f.scheduler.dispose();
+});
+
+it('forwards the observation receipt for visible paused and scrub renders only while active', async () => {
+  const f = fixture();
+  let recording = true;
+  const observed: string[] = [];
+  const observer = (phase: string) => {
+    observed.push(`start:${phase}`);
+    return (outcome: string) => observed.push(`end:${phase}:${outcome}`);
+  };
+  Object.assign(f.dependencies, {
+    performanceObserver: () => (recording ? observer : undefined),
+  });
+
+  f.scheduler.update({
+    ...f.state,
+    scene: 'paused',
+    visible: true,
+    playing: false,
+    interacting: false,
+    pausedTime: 1.5,
+  });
+  await f.step(0);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  const pausedRequest = f.dependencies.render.mock.calls[0]![2] as {
+    performanceObserver?: typeof observer;
+  };
+  expect(pausedRequest.performanceObserver).toBe(observer);
+  expect(observed).toContain('start:request');
+  expect(observed).toContain('end:render:completed');
+  expect(observed).toContain('end:publish:completed');
+  expect(observed).toContain('end:request:completed');
+
+  observed.length = 0;
+  f.scheduler.update({
+    ...f.state,
+    scene: 'drag:1',
+    visible: true,
+    playing: false,
+    interacting: true,
+    pausedTime: 2.0,
+  });
+  await f.step(40);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  const scrubRequest = f.dependencies.render.mock.calls[1]![2] as {
+    performanceObserver?: typeof observer;
+  };
+  expect(scrubRequest.performanceObserver).toBe(observer);
+  expect(observed).toContain('end:render:completed');
+  expect(observed).toContain('end:request:completed');
+
+  recording = false;
+  observed.length = 0;
+  f.scheduler.update({
+    ...f.state,
+    scene: 'paused-off',
+    visible: true,
+    playing: false,
+    interacting: false,
+    pausedTime: 3.0,
+  });
+  await f.step(80);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  const offRequest = f.dependencies.render.mock.calls[2]![2] as {
+    performanceObserver?: typeof observer;
+  };
+  expect(offRequest.performanceObserver).toBeUndefined();
+  expect(observed).toEqual([]);
+  expect(f.dependencies.publish).toHaveBeenCalledTimes(3);
+  f.scheduler.dispose();
+});
+
+it('serializes buffered draw admission and lookahead while canShareDraw is false, then restores overlap', async () => {
+  const f = fixture(true, 3);
+  let allowShared = false;
+  let audioTime = 0;
+  let nextSample = 0;
+  let activeRenders = 0;
+  let maxConcurrentWhileExclusive = 0;
+  let maxConcurrentWhileShared = 0;
+  let captures = 0;
+  const renders: Array<{
+    time: number;
+    gate: ReturnType<typeof deferred<ReturnType<typeof f.lease>>>;
+    lease: ReturnType<typeof f.lease>;
+  }> = [];
+  const published: number[] = [];
+  Object.assign(f.dependencies, {
+    canShareDraw: () => allowShared,
+    canBufferPlayback: () => true,
+    maximumQueuedFrames: () => 6,
+    bufferedDisplayClock: () => ({ epoch: 1, mapRevision: 1, time: audioTime, fps: 30 }),
+    sampleTime: vi.fn(() => {
+      const value = nextSample / 30;
+      nextSample++;
+      return value;
+    }),
+  });
+  f.dependencies.capture.mockImplementation(() => {
+    captures++;
+    return f.lease(`captured-${captures}`);
+  });
+  f.dependencies.render.mockImplementation((_prepared, _captured, request) => {
+    const time = (request as { time: number }).time;
+    if (time === 0) return f.lease('frame-0');
+    activeRenders++;
+    if (!allowShared)
+      maxConcurrentWhileExclusive = Math.max(maxConcurrentWhileExclusive, activeRenders);
+    else maxConcurrentWhileShared = Math.max(maxConcurrentWhileShared, activeRenders);
+    const gate = deferred<ReturnType<typeof f.lease>>();
+    const lease = f.lease(`frame-${Math.round(time * 30)}`);
+    renders.push({ time, gate, lease });
+    return gate.promise.finally(() => {
+      activeRenders--;
+    });
+  });
+  Object.assign(f.dependencies, {
+    publish: vi.fn((_completed: string, request: { time: number }) => {
+      published.push(request.time);
+    }),
+  });
+
+  f.scheduler.update({ ...f.state, pausedTime: 0 });
+  try {
+    // Publish initial frame so buffered playback begins.
+    await f.step(0, 0);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(published).toEqual([0]);
+
+    // Trigger buffered fill while canShareDraw is false: 1 draw + 1 decoded lookahead.
+    await f.step(16, 16);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(1);
+    expect(maxConcurrentWhileExclusive).toBe(1);
+    expect(renders).toHaveLength(1);
+    // Initial frame + 1 drawing + 1 decoded lookahead = 3 captures (not 4).
+    expect(captures).toBe(3);
+
+    // Finish first exclusive draw -> second waiting frame starts solo, third decodes.
+    renders[0]!.gate.resolve(renders[0]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(1);
+    expect(maxConcurrentWhileExclusive).toBe(1);
+    expect(renders).toHaveLength(2);
+    expect(captures).toBe(4);
+
+    // Restore shared draws -> the already-queued exclusive frame finishes, then two draws overlap.
+    allowShared = true;
+    renders[1]!.gate.resolve(renders[1]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(1);
+    expect(renders).toHaveLength(3);
+
+    renders[2]!.gate.resolve(renders[2]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(2);
+    expect(maxConcurrentWhileShared).toBe(2);
+    expect(renders).toHaveLength(5);
+
+    // Resolve remaining renders and advance clock to publish in order.
+    renders[3]!.gate.resolve(renders[3]!.lease);
+    renders[4]!.gate.resolve(renders[4]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    audioTime = 6 / 30;
+    await f.step(200, 200);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(published.length).toBeGreaterThanOrEqual(2);
+    expect(published.at(-1)).toBeGreaterThan(0);
+    for (const item of renders.slice(0, 5)) expect(item.lease.release).toHaveBeenCalledOnce();
+  } finally {
+    for (const item of renders) item.gate.resolve(item.lease);
+    f.scheduler.dispose();
+  }
+});
+
+it('decouples prep and display cadence (30/30, 60/30, 60/60) without invalidation or lease leaks', async () => {
+  const f = fixture(true, 4);
+  let prepFps = 30;
+  let displayFps = 30;
+  let audioTime = 1;
+  let lastSampleTime = 1;
+  const leases: Array<ReturnType<typeof f.lease>> = [];
+  const preparedTimes: number[] = [];
+  const publishedTimes: number[] = [];
+  const stagePublished = { s30_30: 0, s60_30: 0, s60_60: 0 };
+  const stagePrepared = { s30_30: 0, s60_30: 0, s60_60: 0 };
+  let activeStage: keyof typeof stagePublished = 's30_30';
+  let activeLeases = 0;
+  let peakActiveLeases = 0;
+  let initialized = false;
+
+  Object.assign(f.dependencies, {
+    canShareDraw: () => true,
+    canBufferPlayback: () => true,
+    maximumQueuedFrames: () => 5,
+    bufferedDisplayClock: () => ({
+      epoch: 1,
+      mapRevision: 1,
+      time: audioTime,
+      fps: displayFps,
+      displayFps,
+    }),
+    sampleTime: vi.fn(() => {
+      if (!initialized) {
+        initialized = true;
+        return 1;
+      }
+      const nextIndex = Math.floor(lastSampleTime * prepFps + 1e-6) + 1;
+      lastSampleTime = nextIndex / prepFps;
+      return lastSampleTime;
+    }),
+  });
+
+  f.dependencies.render.mockImplementation((_prepared, _captured, request) => {
+    const time = (request as { time: number }).time;
+    const base = f.lease(`frame-${time.toFixed(4)}`);
+    activeLeases++;
+    peakActiveLeases = Math.max(peakActiveLeases, activeLeases);
+    const wrapped = {
+      value: base.value,
+      release: vi.fn(() => {
+        activeLeases--;
+        base.release();
+      }),
+    };
+    leases.push(wrapped);
+    if (time > 1) {
+      preparedTimes.push(time);
+      stagePrepared[activeStage]++;
+    }
+    return wrapped;
+  });
+
+  Object.assign(f.dependencies, {
+    publish: vi.fn((_completed: string, request: { time: number }) => {
+      const time = request.time;
+      publishedTimes.push(time);
+      if (time > 1) stagePublished[activeStage]++;
+    }),
+  });
+
+  f.scheduler.update({ ...f.state, pausedTime: 1 });
+  try {
+    // Initial frame publishes to enter buffered playback.
+    await f.step(0, 0);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(publishedTimes).toEqual([1]);
+
+    const period60 = 1000 / 60;
+    const runStage = async (
+      stage: keyof typeof stagePublished,
+      nextPrepFps: number,
+      nextDisplayFps: number,
+      startTick: number,
+      tickCount: number
+    ) => {
+      activeStage = stage;
+      prepFps = nextPrepFps;
+      displayFps = nextDisplayFps;
+      for (let i = 0; i < tickCount; i++) {
+        const tickIndex = startTick + i;
+        const refresh = tickIndex * period60;
+        audioTime = 1 + refresh / 1000;
+        await f.step(refresh, refresh);
+        for (let turn = 0; turn < 10; turn++) await flush();
+      }
+    };
+
+    // 36 ticks at 60Hz = 600ms per stage.
+    await runStage('s30_30', 30, 30, 1, 36);
+    await runStage('s60_30', 60, 30, 37, 36);
+    await runStage('s60_60', 60, 60, 73, 36);
+
+    // Strictly monotonic published frame times (no duplicate or stale publications).
+    for (let i = 1; i < publishedTimes.length; i++) {
+      expect(publishedTimes[i]!).toBeGreaterThan(publishedTimes[i - 1]!);
+    }
+
+    // 30/30 baseline: ~18 frames prepared and ~18 published in 600ms.
+    expect(stagePrepared.s30_30).toBeGreaterThanOrEqual(15);
+    expect(stagePrepared.s30_30).toBeLessThanOrEqual(24);
+    expect(stagePublished.s30_30).toBeGreaterThanOrEqual(15);
+    expect(stagePublished.s30_30).toBeLessThanOrEqual(20);
+
+    // 60/30: preparation doubles (~36 in 600ms) while display stays capped at ~30Hz (~18 in 600ms).
+    expect(stagePrepared.s60_30).toBeGreaterThanOrEqual(30);
+    expect(stagePublished.s60_30).toBeGreaterThanOrEqual(15);
+    expect(stagePublished.s60_30).toBeLessThanOrEqual(20);
+    expect(stagePrepared.s60_30).toBeGreaterThan(stagePublished.s60_30 + 10);
+
+    // 60/60: both preparation and display run at ~60Hz (~36 in 600ms).
+    expect(stagePrepared.s60_60).toBeGreaterThanOrEqual(30);
+    expect(stagePublished.s60_60).toBeGreaterThanOrEqual(30);
+    expect(stagePublished.s60_60).toBeGreaterThan(stagePublished.s60_30 + 10);
+
+    // Ready pool and leases stay strictly bounded (queuedCapacity 5 + 1 in-flight/front slack).
+    expect(peakActiveLeases).toBeLessThanOrEqual(7);
+  } finally {
+    f.scheduler.dispose();
+  }
+  for (let turn = 0; turn < 8; turn++) await flush();
+  expect(activeLeases).toBe(0);
+  expect(leases.length).toBeGreaterThan(0);
+  for (const lease of leases) expect(lease.release).toHaveBeenCalledOnce();
 });

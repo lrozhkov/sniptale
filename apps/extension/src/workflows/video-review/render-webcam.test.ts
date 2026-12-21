@@ -69,6 +69,23 @@ const webcam = () =>
     { width: 1000, height: 1000 }
   );
 const read = async () => new Blob(['camera']);
+it('draws a placed sequence camera from its decoration without replaying clip positions', () => {
+  const target = context();
+  const draw = vi.fn();
+  drawReviewWebcam(
+    target as unknown as CanvasRenderingContext2D,
+    { width: 640, height: 480 },
+    { appearance: { ...webcam().appearance, shape: 'rounded' }, mirrored: true },
+    { x: 0.5, y: 0, width: 0.5, height: 0.5 },
+    { width: 640, height: 480 },
+    { draw },
+    { zoom: 2, panX: -1, panY: 1 }
+  );
+  expect(target.translate).toHaveBeenCalledWith(320, 0);
+  expect(target.scale).toHaveBeenCalledWith(-1, 1);
+  expect(draw).toHaveBeenCalledWith(target, -0, -240, 640, 480);
+});
+
 const context = () => ({
   save: vi.fn(),
   restore: vi.fn(),

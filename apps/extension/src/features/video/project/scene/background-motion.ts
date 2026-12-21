@@ -1,3 +1,4 @@
+import { parseBackgroundKeys } from './background-keys';
 import type { VideoSceneBackgroundMotion } from '../types/layout';
 import { isBoundedNumber, isRecord } from '../validation/primitives';
 
@@ -17,12 +18,23 @@ export function parseSceneBackgroundMotion(value: unknown): VideoSceneBackground
     !isBoundedNumber(value['intensity'], 0, 100)
   )
     return null;
-  return { mode, speed: value['speed'], intensity: value['intensity'] };
+  const keys = value['keys'] === undefined ? undefined : parseBackgroundKeys(value['keys']);
+  if (keys === null) return null;
+  return { mode, speed: value['speed'], intensity: value['intensity'], ...(keys ? { keys } : {}) };
 }
 
-/** A zero amount or speed preserves the original paint exactly. */
+/** Geometry keys do not invalidate a static background texture. */
+export function hasBackgroundPaintKeys(motion: VideoSceneBackgroundMotion | undefined) {
+  const keys = motion?.keys;
+  return !!(keys?.angle || keys?.solidColor || keys?.firstColor || keys?.lastColor);
+}
+
 export function hasSceneBackgroundMotion(motion: VideoSceneBackgroundMotion | undefined) {
-  return !!motion && motion.mode !== 'none' && motion.speed > 0 && motion.intensity > 0;
+  return (
+    !!motion &&
+    (hasBackgroundPaintKeys(motion) ||
+      (motion.mode !== 'none' && motion.speed > 0 && motion.intensity > 0))
+  );
 }
 
 /** Pure programme-time evaluation: pause, reverse seek and export require no playback state. */

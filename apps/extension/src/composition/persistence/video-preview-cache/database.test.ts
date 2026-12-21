@@ -204,3 +204,16 @@ it('surfaces deletion success, request errors, and missing IndexedDB', async () 
   vi.stubGlobal('indexedDB', undefined);
   await expect(database.verifyAbsent()).rejects.toThrow('unavailable');
 });
+
+it('never opens the legacy preview database from a connected settings frame', async () => {
+  const databases = vi.fn().mockResolvedValue([{ name: 'sniptale-video-preview-cache' }]);
+  vi.stubGlobal('indexedDB', { databases });
+  vi.stubGlobal('sniptaleConnectedGallery', {});
+  const { createVideoPreviewCacheDatabase } = await import('./database');
+  const cache = createVideoPreviewCacheDatabase();
+  await expect(cache.readExisting(async () => null)).rejects.toThrow('unavailable');
+  await expect(cache.mutateOrCreate(async () => undefined)).rejects.toThrow('unavailable');
+  await expect(cache.deleteDatabase()).rejects.toThrow('unavailable');
+  expect(databases).not.toHaveBeenCalled();
+  expect(databaseMocks.openDB).not.toHaveBeenCalled();
+});

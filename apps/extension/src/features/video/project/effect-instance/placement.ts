@@ -1,6 +1,5 @@
 import { VIDEO_PROJECT_ATTACHMENT_GEOMETRY } from '../types/export';
 import type { VideoProjectRenderScope } from '../export/render-scope';
-import { normalizeClipPlaybackRate } from '../timeline/rate';
 import {
   getVideoProjectTrackLogicalLaneIds,
   resolveClipLogicalLaneId,
@@ -43,7 +42,7 @@ export function getEffectInsertionError(
 /** Selects this source placement only; an absent placement does not select another video. */
 export function resolveEffectSourceClip(
   project: VideoProjectRenderScope,
-  host: VideoProjectEffectClip,
+  host: Pick<VideoProjectEffectClip, 'attachment'>,
   time: number
 ): VideoProjectVideoClip | undefined {
   const binding = host.attachment;
@@ -60,38 +59,4 @@ export function resolveEffectSourceClip(
         geometryProject.tracks.some((track) => track.id === clip.trackId && track.visible)
     )
     .sort((left, right) => right.startTime - left.startTime)[0];
-}
-
-/** Original source timing is a restore recipe, not a second running timeline. */
-export function resolveEffectSourceInterval(project: VideoProject, host: VideoProjectEffectClip) {
-  const range = host.sourceRange;
-  if (!range) return null;
-  let start = Infinity,
-    end = -Infinity;
-  for (const clip of project.clips) {
-    if (
-      clip.type !== 'VIDEO' ||
-      clip.assetId !== range.assetId ||
-      (clip.sourceInstanceId ?? clip.id) !== range.sourceInstanceId ||
-      project.tracks.some((track) => track.id === clip.trackId && track.role === 'CAMERA')
-    )
-      continue;
-    const rate = normalizeClipPlaybackRate(clip.playbackRate ?? 1);
-    const from = Math.max(range.start, clip.sourceStart);
-    const to = Math.min(
-      range.end,
-      clip.sourceStart + Math.min(clip.sourceDuration, clip.duration * rate)
-    );
-    if (to <= from) continue;
-    start = Math.min(start, clip.startTime + (from - clip.sourceStart) / rate);
-    end = Math.max(end, clip.startTime + (to - clip.sourceStart) / rate);
-  }
-  return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start, end } : null;
-}
-
-/** Only explicit timing edits activate a retained host; its original range stays available. */
-export function activateRetainedEffectHost(host: VideoProjectEffectClip): VideoProjectEffectClip {
-  if (!host.sourceRange?.dormant) return host;
-  const { dormant: _dormant, ...sourceRange } = host.sourceRange;
-  return { ...host, sourceRange };
 }

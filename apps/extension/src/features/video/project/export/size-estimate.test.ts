@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest';
 import {
+  findVideoExportSampleWindowIndex,
   normalizeVideoExportSample,
   projectVideoExportSize,
+  selectVideoExportSampleFrame,
   videoExportSampleWindows,
 } from './size-estimate';
 
@@ -62,4 +64,120 @@ it('samples short videos in full before representative windows can overlap', () 
     const duration = Math.min(0.75, 15 / fps) * 9;
     expect(videoExportSampleWindows(duration, fps)).toEqual([{ start: 0, end: duration }]);
   }
+});
+
+it('uses the checkpoint encoder keyframe cadence instead of the direct render cadence', () => {
+  const result = normalizeVideoExportSample(
+    { bytes: 2900, keyBytes: 1000, frames: 20, keyFrames: 1, seconds: 2 / 3 },
+    30,
+    100,
+    0.6
+  );
+  expect(result.bytes / result.seconds).toBeCloseTo(1000 * 0.6 + 100 * 29.4);
+});
+
+it('retains spontaneous encoder keyframes instead of subtracting real scene-change cost', () => {
+  const result = normalizeVideoExportSample(
+    { bytes: 8000, keyBytes: 7000, frames: 20, keyFrames: 10, seconds: 1, forcedKeyFrames: 1 },
+    20,
+    100,
+    0.6
+  );
+  expect(result.bytes / result.seconds).toBeCloseTo(700 * 9.6 + 100 * 10.4);
+});
+
+it('matches sample window index with 1e-6 inclusive start tolerance, exclusive end, and window order', () => {
+  const windows = [
+    { start: 1, end: 2 },
+    { start: 2, end: 3 },
+  ];
+  expect(findVideoExportSampleWindowIndex(windows, 1 - 1e-6)).toBe(0);
+  expect(findVideoExportSampleWindowIndex(windows, 1 - 2e-6)).toBe(-1);
+  expect(findVideoExportSampleWindowIndex(windows, 2)).toBe(1);
+  expect(findVideoExportSampleWindowIndex(windows, 3)).toBe(-1);
+  expect(findVideoExportSampleWindowIndex(windows, Number.NaN)).toBe(-1);
+  expect(findVideoExportSampleWindowIndex([], 1.5)).toBe(-1);
+
+  const overlapping = [
+    { start: 2, end: 4 },
+    { start: 1, end: 3 },
+  ];
+  expect(findVideoExportSampleWindowIndex(overlapping, 2.5)).toBe(0);
+  expect(findVideoExportSampleWindowIndex(overlapping, 1.5)).toBe(1);
+});
+
+it('selects a sample frame by converting microseconds, enforcing dimensions first, and honoring window bounds', () => {
+  const windows = [
+    { start: 1, end: 2 },
+    { start: 1.5, end: 3 },
+  ];
+  const dims = { width: 160, height: 90 };
+
+  expect(
+    selectVideoExportSampleFrame(
+      { displayWidth: 160, displayHeight: 90, timestamp: 999_999 },
+      dims,
+      windows
+    )
+  ).toEqual({
+    index: 0,
+    time: 0.999999,
+    window: windows[0],
+  });
+
+  expect(
+    selectVideoExportSampleFrame(
+      { displayWidth: 160, displayHeight: 90, timestamp: 1_750_000 },
+      dims,
+      windows
+    )
+  ).toEqual({
+    index: 0,
+    time: 1.75,
+    window: windows[0],
+  });
+
+  expect(
+    selectVideoExportSampleFrame(
+      { displayWidth: 160, displayHeight: 90, timestamp: 2_000_000 },
+      dims,
+      windows
+    )
+  ).toEqual({
+    index: 1,
+    time: 2,
+    window: windows[1],
+  });
+
+  expect(() =>
+    selectVideoExportSampleFrame(
+      { displayWidth: 160, displayHeight: 90, timestamp: 999_998 },
+      dims,
+      windows
+    )
+  ).toThrow('Sample outside export window');
+
+  expect(() =>
+    selectVideoExportSampleFrame(
+      { displayWidth: 160, displayHeight: 90, timestamp: 3_000_000 },
+      dims,
+      windows
+    )
+  ).toThrow('Sample outside export window');
+
+  expect(() =>
+    selectVideoExportSampleFrame(
+      { displayWidth: 162, displayHeight: 90, timestamp: 9_000_000 },
+      dims,
+      windows
+    )
+  ).toThrow('Sample dimensions changed');
+
+  expect(() =>
+    selectVideoExportSampleFrame(
+      { displayWidth: 160, displayHeight: 92, timestamp: 9_000_000 },
+      dims,
+      windows
+    )
+  ).toThrow('Sample dimensions changed');
 });

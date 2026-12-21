@@ -1,4 +1,3 @@
-import { createVideoProject } from '../../../../apps/extension/src/composition/persistence/projects/index.test-support';
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { startHostServer } from '../support/host-server';
@@ -7,7 +6,6 @@ import {
   SETTINGS_HARNESS_PATH,
   GALLERY_HARNESS_PATH,
   EDITOR_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
   E2E_RUNTIME_SUCCESS_API_BEHAVIOR,
   createExactBrowserFrameHarnessPayload,
 } from '../extension-critical.helpers';
@@ -291,39 +289,6 @@ for (const viewport of [
       await expect(page.locator('[data-ui="background.library.drawer"]')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.locator('[data-ui="background.library.drawer"]')).toHaveCount(0);
-    } finally {
-      await new Promise<void>((resolve) => host.server.close(() => resolve()));
-    }
-  });
-  test(`full video editor background selection ${viewport.width}`, async ({ page }, info) => {
-    const host = await startHostServer();
-    try {
-      const project = createVideoProject({
-        id: 'background-video',
-        name: 'Background proof',
-        createdAt: 1,
-        updatedAt: 1,
-      });
-      await page.setViewportSize(viewport);
-      await serveSvgMime(page);
-      await applyHarnessBootstrap(page, {
-        apiBehavior: E2E_RUNTIME_SUCCESS_API_BEHAVIOR,
-        videoProjects: [project],
-        storage: { 'sniptale-locale-preference': 'en' },
-      });
-      await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}`);
-      await page.getByRole('button', { name: 'Background', exact: true }).click();
-      await page.getByRole('button', { name: 'Background type', exact: true }).click();
-      await page.getByRole('option', { name: 'Image', exact: true }).click();
-      const picker = page.locator('[data-ui="background.image.picker"]');
-      await expect(picker.locator('button[aria-pressed]')).toHaveCount(9);
-      await picker.getByRole('button', { name: 'Show more', exact: true }).click();
-      await picker.getByRole('button', { name: 'Blue Hour', exact: true }).click();
-      await expect(picker.getByRole('button', { name: 'Blue Hour', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true'
-      );
-      await page.screenshot({ path: info.outputPath('video-background-svg.png'), fullPage: false });
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }

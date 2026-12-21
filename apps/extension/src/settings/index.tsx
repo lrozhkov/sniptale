@@ -11,5 +11,6 @@ document.documentElement.dataset['sniptalePage'] = 'settings';
 
 renderPageShell({
   element: <SettingsPage />,
+  captureRuntimeLog: !Reflect.has(window, 'sniptaleConnectedGallery'),
   namespace: 'SettingsEntrypoint',
 });

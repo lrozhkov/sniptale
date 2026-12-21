@@ -91,15 +91,19 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('groups editing actions and runs one explicit decision', async () => {
+it('groups edit and library actions and runs one explicit decision', async () => {
   await renderPanel();
 
   const buttons = Array.from(container?.querySelectorAll('button') ?? []);
   expect(buttons[0]?.parentElement).toBe(buttons[1]?.parentElement);
   expect(buttons[2]?.parentElement).not.toBe(buttons[0]?.parentElement);
-  expect(Array.from(container?.querySelectorAll('button') ?? [])[0]?.textContent).toBe(
-    'popup.video.postRecordQuickEdit'
-  );
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    'popup.video.postRecordOpenEditor',
+    'popup.video.postRecordOpenGallery',
+    'popup.video.postRecordDownload',
+    'popup.video.postRecordClose',
+    'popup.video.postRecordDelete',
+  ]);
 
   await act(async () => {
     clickButton('popup.video.postRecordOpenEditor');
@@ -110,7 +114,7 @@ it('groups editing actions and runs one explicit decision', async () => {
   expect(downloadSavedRecordingTracksMock).not.toHaveBeenCalled();
 });
 
-it('matches Main capture tiles for editor actions and keeps the other result commands secondary', async () => {
+it('matches Main tiles for editor and library and keeps other actions secondary', async () => {
   await renderPanel();
 
   for (const button of container?.querySelectorAll('button') ?? []) {
@@ -119,7 +123,7 @@ it('matches Main capture tiles for editor actions and keeps the other result com
     expect(button.className).toContain('focus-visible:');
     expect(button.className).not.toContain('font-medium');
     if (
-      button.textContent === 'popup.video.postRecordQuickEdit' ||
+      button.textContent === 'popup.video.postRecordOpenGallery' ||
       button.textContent === 'popup.video.postRecordOpenEditor'
     ) {
       expect(button.className).toContain('min-h-[88px]');
@@ -132,7 +136,7 @@ it('matches Main capture tiles for editor actions and keeps the other result com
       );
     } else {
       if (
-        ['postRecordOpenGallery', 'postRecordDownload', 'postRecordClose'].some(
+        ['postRecordDownload', 'postRecordClose'].some(
           (key) => button.textContent === `popup.video.${key}`
         )
       ) {
@@ -250,14 +254,14 @@ it('cancels confirmation when focus leaves or the recording changes', async () =
   expect(deleteVideoPostRecordResultMock).not.toHaveBeenCalled();
 });
 
-it('opens the primary recording directly in quick edit and acknowledges only success', async () => {
+it('retries a failed editor tab and acknowledges only success', async () => {
   const { onAcknowledge } = await renderPanel();
-  openLatestRecordingInGalleryMock.mockRejectedValueOnce(new Error('tab failed'));
-  await act(async () => clickButton('popup.video.postRecordQuickEdit'));
+  openSavedRecordingInVideoEditorMock.mockRejectedValueOnce(new Error('tab failed'));
+  await act(async () => clickButton('popup.video.postRecordOpenEditor'));
   expect(onAcknowledge).not.toHaveBeenCalled();
   expect(container?.querySelector('[role="alert"]')).not.toBeNull();
-  await act(async () => clickButton('popup.video.postRecordQuickEdit'));
-  expect(openLatestRecordingInGalleryMock).toHaveBeenLastCalledWith('recording-1', true);
+  await act(async () => clickButton('popup.video.postRecordOpenEditor'));
+  expect(openSavedRecordingInVideoEditorMock).toHaveBeenLastCalledWith(RESULT);
   expect(onAcknowledge).toHaveBeenCalledOnce();
 });
 

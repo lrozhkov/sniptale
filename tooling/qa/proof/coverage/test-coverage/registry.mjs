@@ -56,8 +56,6 @@ export const COVERAGE_ROLLOUT_GROUPS = [
       'apps/extension/src/editor/browser-frame/',
       'apps/extension/src/editor/color/',
       'apps/extension/src/editor/runtime/',
-      'apps/extension/src/video-editor/state/',
-      'apps/extension/src/video-editor/project/state/',
     ],
     files: COVERAGE_ROLLOUT_EXACT_FILES?.coreRuntimeOwners,
   },

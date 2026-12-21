@@ -1,3 +1,4 @@
+import { perspectiveScale } from '@sniptale/runtime-contracts/video/spatial';
 import type { QuickEditHomography } from './spatial-geometry';
 import { roundedWindowClearance } from '../../project/window-geometry';
 import { cameraTrajectoryBounds } from './camera-trajectory';
@@ -520,7 +521,7 @@ function projectPlaneJets(
     y = subtract(qy, constant(windowRect.height / 2));
   const startStrength = input.from?.perspective.strength ?? 0;
   const focal = multiply(
-    constant(0.7 / Math.hypot(windowRect.width, windowRect.height)),
+    constant(perspectiveScale / Math.hypot(windowRect.width, windowRect.height)),
     add(
       constant(startStrength),
       multiply(constant(input.perspective.strength - startStrength), activation)

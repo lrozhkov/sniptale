@@ -2,7 +2,7 @@ import { resolveClipLogicalLaneId } from '../timeline/logical-lanes';
 import { canCreateTransitionBoundary } from './rules';
 import { type VideoProject, type VideoProjectClip } from '../types/index';
 
-export interface TrackJunction {
+interface TrackJunction {
   duration: number;
   leadingClip: VideoProjectClip;
   overlapEnd: number;

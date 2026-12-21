@@ -34,6 +34,9 @@ vi.mock('../../../../composition/persistence/callout-presets', () => ({
 vi.mock('../../../../composition/persistence/step-badge-presets', () => ({
   migrateStepBadgeSystemPresetCatalog: async () => undefined,
 }));
+vi.mock('../../../media/video/runtime/handlers/export/reconcile', () => ({
+  reconcileRetiredProjectExport: async () => undefined,
+}));
 vi.mock('../../../../composition/persistence/project-export-inputs', () => ({
   cleanupExpiredProjectExportInputs: async () => undefined,
 }));

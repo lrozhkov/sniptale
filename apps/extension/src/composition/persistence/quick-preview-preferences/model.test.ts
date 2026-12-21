@@ -37,7 +37,10 @@ it('defaults missing input without sharing mutable defaults', () => {
   const first = parseQuickPreviewPreferences(undefined);
   expect(first).toEqual({ preferences: DEFAULT_QUICK_PREVIEW_PREFERENCES, invalidFieldCount: 0 });
   first.preferences.frameRate = '15';
-  expect(parseQuickPreviewPreferences(undefined).preferences.frameRate).toBe('current');
+  expect(parseQuickPreviewPreferences(undefined).preferences.frameRate).toBe('30');
+  for (const frameRate of ['current', '60']) {
+    expect(parseQuickPreviewPreferences({ frameRate }).preferences.frameRate).toBe(frameRate);
+  }
 });
 
 it.each([null, [], false, 60, '720p'].map((value) => ({ value })))(

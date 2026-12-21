@@ -132,6 +132,8 @@ import type {
 import { parseRecordingEntry } from '../../../../composition/persistence/recordings/index.guards';
 import { parseRecordingTelemetryEntry } from '../../../../composition/persistence/recordings/telemetry.guards';
 import { createRecordingMediaId } from '../../../../features/media-hub/media-id';
+import { assertSequenceSources } from '../../../../composition/persistence/review-workspaces/sequence-sources';
+import type { RestoredSequenceSource } from '../../../../composition/persistence/review-workspaces/backup-restore';
 import { putWebSnapshotBackupRestore } from '../../../../composition/persistence/web-snapshots/backup-restore';
 import { parseStoredWebSnapshotRecord } from '../../../../composition/persistence/web-snapshots';
 import type { StoredWebSnapshotRecord } from '../../../../composition/persistence/web-snapshots/contracts';
@@ -475,6 +477,33 @@ async function prepareMediaRoot(args: {
         mediaKind: args.metadata.entry.kind,
       })
     : undefined;
+  const sequenceLinks = new Map<string, LinkedProjectSource>();
+  const primary = args.metadata.videoReview?.primaryMediaId;
+  if (primary) {
+    if (!linkedSource) throw new Error('Review sequence needs linked Library sources.');
+    sequenceLinks.set(primary, linkedSource);
+    for (const source of args.metadata.reviewSources ?? []) {
+      if (!source.libraryMediaId) throw new Error('Review sequence source is unresolved.');
+      const restored = await prepareLinkedProjectSource({
+        archivedSourceId: source.libraryMediaId,
+        roots: args.rootIdMap,
+        original: requireObject(args.objects, source.originalObjectId).ref,
+        sourceKind: source.entry.source.kind,
+        mediaKind: source.entry.kind,
+      });
+      sequenceLinks.set(source.libraryMediaId, restored);
+    }
+  }
+  const sequenceSources = new Map<string, RestoredSequenceSource>();
+  for (const [id, { media, asset }] of sequenceLinks) {
+    if (!asset) throw new Error('Review sequence original bytes are missing.');
+    sequenceSources.set(id, {
+      mediaId: media.id,
+      assetId: asset.assetId,
+      ...(media.source.kind === 'recording' ? { recordingId: media.source.recordingId } : {}),
+      ...(media.recordingGroup ? { groupId: media.recordingGroup.groupId } : {}),
+    });
+  }
   const targetEntry = remapMediaIdentity(
     args.metadata,
     args.strategy === 'duplicate' && (await hasMediaSourceConflict(args.metadata))
@@ -583,6 +612,7 @@ async function prepareMediaRoot(args: {
     metadata: args.metadata,
     original,
     reviewAssets,
+    ...(primary ? { sequenceSources } : {}),
     ...(legacyReviewId ? { projectId: legacyReviewId } : {}),
     ...(source && sourceAsset
       ? {
@@ -600,6 +630,7 @@ async function prepareMediaRoot(args: {
   const legacyProjectId = (workspace && legacyImageId) || (videoReview && legacyReviewId) || null;
   return {
     linkedSource,
+    sequenceLinks,
     protectedOriginal,
     legacyProjectId,
     media: legacyImageId
@@ -746,8 +777,11 @@ async function detectLinkedProjectConflicts(
   if (media !== undefined) throw new Error('A linked project cannot replace a Library original.');
   const image = prepared.workspace ? parseImageWorkspaceEntry(rawImage) : null;
   const sameImage = image?.sourceMediaId === sourceMediaId;
+  const review = prepared.videoReview && parseVideoWorkspace(rawReview);
   const sameReview =
-    prepared.videoReview && parseVideoWorkspace(rawReview)?.sourceMediaId === sourceMediaId;
+    prepared.videoReview?.workspace.formatVersion === 5
+      ? review?.formatVersion === 5 && review.aggregateId === id
+      : review?.formatVersion !== 5 && review?.sourceMediaId === sourceMediaId;
   if (
     (rawImage !== undefined && !sameImage) ||
     ((rawReview !== undefined || draft !== undefined) && !sameReview)
@@ -903,6 +937,10 @@ async function commitPreparedMediaRoot(args: {
     try {
       const linked = args.prepared.linkedSource;
       if (linked) await assertLinkedProjectSourceCurrent(tx, linked);
+      for (const source of args.prepared.sequenceLinks.values())
+        if (source !== linked) await assertLinkedProjectSourceCurrent(tx, source);
+      const sequence = args.prepared.videoReview?.workspace;
+      if (sequence?.formatVersion === 5) await assertSequenceSources(tx, sequence, sequence);
       const protectedSource = args.prepared.protectedOriginal;
       const legacyProjectId = args.prepared.legacyProjectId;
       if (protectedSource) {

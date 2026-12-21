@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { defaultVirtualCamera } from '../../project/motion/virtual-camera';
+import { DEFAULT_CAMERA_PERSPECTIVE, interpolateCameraSpatial } from '../../project/motion/spatial';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createReviewSpatialTextures } from './spatial-textures';
 import { createReviewSpatialRenderer } from './spatial-renderer';
@@ -659,6 +661,27 @@ it('projects an asymmetric padded source into the unchanged output viewport', ()
   renderer.dispose();
 });
 
+it('uses a smaller physical spatial surface without changing logical projection or output', () => {
+  const { gl, context, gpu } = graphics();
+  const renderer = createReviewSpatialRenderer(undefined, resourceSession());
+  const plane = renderer.surface('plane', 511, 303);
+  const output = { width: 320, height: 180 };
+  renderer.draw(context, {
+    source: plane.canvas,
+    sourceRect: { x: -91, y: -43, width: 511, height: 303 },
+    output,
+    workingOutput: { width: 160, height: 90 },
+    base: rect,
+    target: rect,
+    frame,
+  });
+  expect(gpu()).toMatchObject({ width: 160, height: 90 });
+  expect(gl.uniform2f).toHaveBeenCalledWith('outputSize', 320, 180);
+  expect(gl.uniform2f).toHaveBeenCalledWith('outputPixelScale', 2, 2);
+  expect(context.drawImage).toHaveBeenLastCalledWith(gpu(), 0, 0, 320, 180);
+  renderer.dispose();
+});
+
 it.each(['viewport', 'framebuffer', 'accepted-buffer', 'source-rect', 'unsafe-bytes'] as const)(
   'refuses %s before texture upload or partial publication',
   (failure) => {
@@ -828,4 +851,28 @@ it('reports only owned texture level geometry through upload, replacement and di
   textures.dispose();
   expect(textures.allocations).toEqual([]);
   resources.dispose();
+});
+
+it('passes the signed focal distance and blur to the virtual lens in WebGL', () => {
+  const { gl, context } = graphics();
+  const renderer = createReviewSpatialRenderer(vi.fn(), resourceSession());
+  const source = renderer.surface('plane', 320, 180).canvas;
+  const camera = { ...defaultVirtualCamera(), focusDistance: 1.25, blur: 0.5 };
+  const pose = interpolateCameraSpatial(
+    null,
+    { perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, camera } },
+    1
+  );
+  renderer.draw(context, {
+    source,
+    sourceRect: { x: 0, y: 0, width: 320, height: 180 },
+    output: { width: 320, height: 180 },
+    base: rect,
+    target: rect,
+    frame: pose,
+    sharp: false,
+  });
+  expect(gl.uniform4f).toHaveBeenCalledWith('focusA', -0.25, 0.5, 0.15, 0.5);
+  expect(gl.uniform2f).toHaveBeenCalledWith('modes', 2, 0);
+  renderer.dispose();
 });

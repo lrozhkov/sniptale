@@ -250,7 +250,10 @@ it('requests chunks, saves complete recordings, opens editor, and acks', async (
     expect.any(Blob),
     'recording.mp4'
   );
-  expect(mocks.openVideoEditorPageMock).toHaveBeenCalledWith(null, 'recording-1');
+  expect(mocks.openVideoEditorPageMock).toHaveBeenCalledWith({
+    kind: 'recording',
+    id: 'recording-1',
+  });
 });
 
 it('rejects stale chunks and resumes matching sessions from the next missing chunk', async () => {

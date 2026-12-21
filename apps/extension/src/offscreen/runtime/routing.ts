@@ -39,7 +39,6 @@ import {
   type HandledOffscreenRuntimeMessageType,
 } from './message-types';
 import { handlePageStoragePrivacyErasure } from './privacy-erasure';
-import { handleProjectExportRuntimeMessage } from './routing.project-export';
 import {
   completeFrameAnnotationRasterJob,
   cleanupFrameAnnotationRasterJobs,
@@ -117,7 +116,7 @@ export function parseOffscreenRuntimeMessageOrNull(args: {
 
 export function resolveOffscreenErrorPhase(
   type: HandledOffscreenRuntimeMessageType
-): 'stop' | 'runtime' | 'export' {
+): 'stop' | 'runtime' {
   switch (type) {
     case MessageType.OFFSCREEN_PRIVACY_ERASURE_PAGE_STORAGE:
     case VideoMessageType.GET_DESKTOP_MEDIA:
@@ -144,15 +143,10 @@ export function resolveOffscreenErrorPhase(
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_CLOSE:
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_SWITCH:
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_MEDIA_DEVICES:
-      return 'runtime';
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_OFFER:
       return 'runtime';
     case VideoMessageType.OFFSCREEN_STOP_RECORDING:
       return 'stop';
-    case VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT:
-    case VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT:
-    case VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES:
-      return 'export';
   }
 }
 
@@ -187,12 +181,9 @@ export function resolveOffscreenRuntimeResponseMode(
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_CLOSE:
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_SWITCH:
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_MEDIA_DEVICES:
-    case VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT:
-    case VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT:
       return 'deferred-ack';
     case VideoMessageType.OFFSCREEN_GET_RECORDING_CLOCK_TIMING:
     case MessageType.OFFSCREEN_PRIVACY_ERASURE_PAGE_STORAGE:
-    case VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES:
       return 'manual';
   }
 }
@@ -404,10 +395,6 @@ export async function handleOffscreenRuntimeMessage(
     case VideoMessageType.OFFSCREEN_UPDATE_SETTINGS:
       await updateRecordingSettings(resolveRecordingSourceBinding(message), message.settings);
       return;
-    case VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT:
-    case VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT:
-    case VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES:
-      return await handleProjectExportRuntimeMessage(message, sendResponse);
   }
 }
 

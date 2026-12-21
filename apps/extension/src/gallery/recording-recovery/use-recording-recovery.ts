@@ -8,7 +8,7 @@ import {
   type RecoveryRecording,
   type RecordingRecoveryProgress,
 } from '../../workflows/video/recording-recovery';
-import { downloadGalleryBlob } from '../shared/download';
+import { downloadGalleryBlob } from '../../platform/media-utils/blob-download';
 
 type RecoveryAction = 'recover' | 'download' | 'delete';
 type RecoveryMessage = 'loadFailed' | 'actionFailed' | 'batchFailed' | 'downloadFailed' | null;

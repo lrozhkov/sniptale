@@ -115,6 +115,8 @@ import {
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
   computeReviewDocumentDigest,
+  reviewDocumentAtStoredSchema,
+  matchesStoredBaselineSchema,
   computeWorkspaceHistoryBytes,
   isValidBaselineSchemaVersion,
   isValidCurrentDocumentDigest,
@@ -513,7 +515,11 @@ function validateCurrentDocumentRow(
     throw new VideoWorkspaceError('invalid');
   }
   const parsed = parseReviewDocumentBaseline(raw['document'], duration);
-  if (!parsed || computeReviewDocumentDigest(parsed) !== expectedDigest) {
+  if (
+    !parsed ||
+    computeReviewDocumentDigest(reviewDocumentAtStoredSchema(raw['document'], parsed)) !==
+      expectedDigest
+  ) {
     throw new VideoWorkspaceError('invalid');
   }
   return parsed;
@@ -539,15 +545,15 @@ function validateBaselineRow(
     throw new VideoWorkspaceError('invalid');
   }
   const rawBaseline = raw['baseline'];
-  if (
-    !isRecord(rawBaseline) ||
-    !isRecord(rawBaseline['advancedContent']) ||
-    rawBaseline['advancedContent']['schemaVersion'] !== expectedBaselineSchemaVersion
-  ) {
-    throw new VideoWorkspaceError('invalid');
-  }
   const baseline = parseReviewDocumentBaseline(rawBaseline, duration);
-  if (!baseline || baseline.advancedContent.schemaVersion !== expectedBaselineSchemaVersion)
+  if (
+    !baseline ||
+    !matchesStoredBaselineSchema(
+      rawBaseline,
+      expectedBaselineSchemaVersion,
+      baseline.advancedContent.schemaVersion
+    )
+  )
     throw new VideoWorkspaceError('invalid');
   const recoveryV1 = raw['recoveryV1'];
   if (recoveryV1 !== undefined && typeof recoveryV1 !== 'string')
@@ -618,7 +624,11 @@ function collectRowEffectSnapshotIds(row: unknown): Set<string> {
   }
   if ('operation' in row && isRecord(row['operation'])) {
     const target = row['operation']['target'];
-    if (target === 'advancedContent' || target === 'timelineDeleteBatch') {
+    if (
+      target === 'advancedContent' ||
+      target === 'timelineDeleteBatch' ||
+      target === 'timelineInsertBatch'
+    ) {
       collectContentEffectSnapshotIds(row['operation']['before'], ids);
       collectContentEffectSnapshotIds(row['operation']['after'], ids);
     }
@@ -650,8 +660,10 @@ function invertSimpleOperation(operation: ReviewOperation): ReviewOperation | nu
         before: operation.after,
         after: operation.before,
       } as ReviewOperation;
+    case 'sequence':
     case 'edit':
     case 'editBatch':
+    case 'timelineInsertBatch':
     case 'timelineDeleteBatch':
       return null;
   }
@@ -663,7 +675,8 @@ function canonicalizeAppendOperation(raw: unknown, duration: number): ReviewOper
   if (
     parsed.target === 'edit' ||
     parsed.target === 'editBatch' ||
-    parsed.target === 'timelineDeleteBatch'
+    parsed.target === 'timelineDeleteBatch' ||
+    parsed.target === 'timelineInsertBatch'
   ) {
     return { ...parsed, ...CANONICAL_REVIEW_EDIT_FLAGS };
   }
@@ -699,7 +712,11 @@ function validateEffectInstances(
 }
 
 function operationReferencesEffectSnapshot(operation: ReviewOperation): boolean {
-  if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+  if (
+    operation.target !== 'advancedContent' &&
+    operation.target !== 'timelineDeleteBatch' &&
+    operation.target !== 'timelineInsertBatch'
+  )
     return false;
   return (
     (operation.before.annotationEffects?.instances.length ?? 0) > 0 ||
@@ -1326,7 +1343,11 @@ export async function publishVideoWorkspaceDelta(
               ) {
                 throw new VideoWorkspaceError('conflict');
               }
-              if (op.target === 'advancedContent' || op.target === 'timelineDeleteBatch') {
+              if (
+                op.target === 'advancedContent' ||
+                op.target === 'timelineDeleteBatch' ||
+                op.target === 'timelineInsertBatch'
+              ) {
                 validateEffectInstances(
                   op.before.annotationEffects?.instances,
                   effectSchemaMap,
@@ -1550,7 +1571,11 @@ export async function publishVideoWorkspaceDelta(
                 }
                 const doc = await loadCurrentDoc();
                 const op = await loadOpAt(historyStart + cursor + 1);
-                if (op.target === 'advancedContent' || op.target === 'timelineDeleteBatch') {
+                if (
+                  op.target === 'advancedContent' ||
+                  op.target === 'timelineDeleteBatch' ||
+                  op.target === 'timelineInsertBatch'
+                ) {
                   validateEffectInstances(
                     op.before.annotationEffects?.instances,
                     effectSchemaMap,

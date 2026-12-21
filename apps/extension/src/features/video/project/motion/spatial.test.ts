@@ -1,7 +1,9 @@
+import { defaultVirtualCamera } from './virtual-camera';
 import { expect, it } from 'vitest';
 import {
   DEFAULT_CAMERA_DEPTH,
   DEFAULT_CAMERA_PERSPECTIVE,
+  interpolateCameraSpatial,
   parseMotionSpatialReference,
 } from './spatial';
 import { createEmptyVideoProject } from '../factories/creation';
@@ -127,4 +129,77 @@ it('fences cursor composition at schema fifty-one and retains it through hydrati
     })
   ).toBe(false);
   expect(hydrateVideoProject(project).motionRegions?.[0]?.cursorComposition).toBeUndefined();
+});
+
+it('admits orbit with a lens and validates its amount at project admission', () => {
+  const { project } = setup();
+  const region = {
+    ...createVideoProjectMotionRegion(project, 0),
+    effect: '3d' as const,
+    duration: 4,
+    perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, camera: defaultVirtualCamera() },
+  };
+  const candidate = applyVideoProjectMutationPatch(project, { motionRegions: [region] });
+  expect(isHydratableVideoProject(candidate)).toBe(true);
+  const cursorComposition = { mode: 'orbit', amount: 0, smoothness: 0.6 };
+  expect(
+    isHydratableVideoProject({
+      ...candidate,
+      motionRegions: [{ ...region, cursorComposition }],
+    })
+  ).toBe(true);
+  expect(
+    isHydratableVideoProject({
+      ...candidate,
+      motionRegions: [{ ...region, cursorComposition: { ...cursorComposition, amount: 2 } }],
+    })
+  ).toBe(false);
+});
+
+it('fades area focus on a flat pose in both directions across a lens change', () => {
+  const flat = {
+    perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true },
+    depthOfField: settings.depthOfField,
+  };
+  const virtual = {
+    perspective: {
+      ...DEFAULT_CAMERA_PERSPECTIVE,
+      enabled: true,
+      camera: { ...defaultVirtualCamera(), targetX: 0 },
+    },
+  };
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    const forward = interpolateCameraSpatial(flat, virtual, t);
+    const reverse = interpolateCameraSpatial(virtual, flat, 1 - t);
+    const expected = t < 1 ? [{ settings: flat.depthOfField, weight: 1 - t }] : [];
+    expect(forward.focus).toEqual(expected);
+    expect(reverse.focus).toEqual(expected);
+  }
+  expect(interpolateCameraSpatial(null, virtual, 0.5).camera?.targetX).toBe(0.25);
+});
+
+it('requires the camera schema for a lens used only at the end or on a key', () => {
+  const { project, region } = setup();
+  const end = { ...region.perspective, camera: defaultVirtualCamera() };
+  for (const edit of [
+    { spatialMotion: { enabled: true, easing: 'linear' as const, end } },
+    {
+      keys: [region.perspective, end].map((perspective, at) => ({
+        id: String(at),
+        at,
+        family: '3d' as const,
+        perspective,
+      })),
+    },
+  ]) {
+    const changed = applyVideoProjectMutationPatch(
+      { ...project, version: 61 },
+      {
+        motionRegions: [{ ...region, effect: '3d', ...edit }],
+      }
+    );
+    expect(changed.version).toBe(69);
+    expect(isHydratableVideoProject(changed)).toBe(true);
+    expect(isHydratableVideoProject({ ...changed, version: 61 })).toBe(false);
+  }
 });

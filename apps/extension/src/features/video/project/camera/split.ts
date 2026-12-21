@@ -17,6 +17,23 @@ export function isCameraScreenBehavior(value: unknown): value is CameraScreenBeh
 
 export const FULL_CAMERA_PANEL: CameraPanel = { x: 0, y: 0, width: 1, height: 1 };
 
+export function hasCameraSplitScreenTransform(
+  screen: CameraScreenPanel | null | undefined
+): screen is CameraScreenPanel {
+  return Boolean(
+    screen &&
+    (screen.x !== 0 ||
+      screen.y !== 0 ||
+      screen.width !== 1 ||
+      screen.height !== 1 ||
+      Boolean(screen.clip))
+  );
+}
+
+export function isCameraSplitActive(screen: CameraScreenPanel | null | undefined): boolean {
+  return Boolean(screen?.cameraOverlay) || hasCameraSplitScreenTransform(screen);
+}
+
 export function isCameraSplitSide(value: unknown): value is CameraSplitSide {
   return value === 'left' || value === 'right' || value === 'top' || value === 'bottom';
 }
@@ -63,8 +80,7 @@ export function usesCameraSplitFraming(clip: unknown): boolean {
   );
 }
 
-function splitPanes(side: CameraSplitSide, ratio: CameraSplitFraming['ratio']) {
-  const gutter = 0.02;
+function splitPanes(side: CameraSplitSide, ratio: CameraSplitFraming['ratio'], gutter: number) {
   const available = 1 - gutter;
   const divisor = ratio === '1/4' ? 4 : ratio === '1/3' ? 3 : 2;
   const cameraSpan = available / divisor;
@@ -84,12 +100,13 @@ function splitPanes(side: CameraSplitSide, ratio: CameraSplitFraming['ratio']) {
 export function cameraSplitPanels(
   side: CameraSplitSide,
   behavior?: CameraScreenBehavior,
-  framing = DEFAULT_CAMERA_SPLIT_FRAMING
+  framing = DEFAULT_CAMERA_SPLIT_FRAMING,
+  gutter = 0.02
 ): {
   screen: CameraScreenPanel;
   camera: CameraPanel;
 } {
-  const panels = splitPanes(side, framing.ratio);
+  const panels = splitPanes(side, framing.ratio, gutter);
   if (!behavior) return panels;
   if (behavior === 'overlay')
     return { ...panels, screen: { ...FULL_CAMERA_PANEL, cameraOverlay: true } };

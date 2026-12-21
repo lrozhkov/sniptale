@@ -1,11 +1,10 @@
 import type { ReviewVisualPlacement } from '../visual-anchor';
 import type { CursorCompositionSettings } from '../../project/motion/spatial';
 import type { SourceAudioGainRange } from '../../audio/source-envelope';
-import type { VideoSceneBackgroundMotion } from '../../project/types/layout';
+import type { AudioMixMode, VideoSceneBackgroundMotion } from '../../project/types/layout';
 import type {
   CameraPerspective as QuickEditPerspective,
   CameraDepthOfField as QuickEditDepthOfField,
-  CameraSpatialFrame as QuickEditSpatialFrame,
 } from '../../project/motion/spatial';
 export type {
   CameraPerspective as QuickEditPerspective,
@@ -14,7 +13,7 @@ export type {
   SpatialQuaternion,
 } from '../../project/motion/spatial';
 import type { CameraTransition } from '../../project/motion/transitions';
-import type { MotionBlurPhases, MotionBlurSetting } from '../../project/motion/blur';
+import type { MotionBlurPhases } from '../../project/motion/blur';
 import type { Gradient, Paint } from '@sniptale/foundation/paint';
 import type { ReviewTimeSegment, QuickEditVoiceoverAnchor } from '../time-segment';
 export type { QuickEditVoiceoverAnchor } from '../time-segment';
@@ -28,9 +27,25 @@ import type {
   CameraSplitSide,
 } from '../../project/camera/split';
 import type { CameraHiddenRange } from '../../project/camera/visibility';
-import type { QuickEditBorder, QuickEditSpotlight } from '../../project/scene/focus-appearance';
+import type {
+  QuickEditCameraTransform,
+  QuickEditFocusKey,
+} from '../../project/motion/focus-keyframes';
+export type {
+  QuickEditCameraTransform,
+  QuickEditFocusKeyEasing,
+  QuickEditSpotlightKeyPayload,
+  QuickEditLensKeyPayload,
+  QuickEditBorderKeyPayload,
+  QuickEditZoomFocusKey,
+  QuickEditSpotlightFocusKey,
+  QuickEditLensFocusKey,
+  QuickEditBorderFocusKey,
+  QuickEditSpatialFocusKey,
+  QuickEditFocusKey,
+} from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 49;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 63;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -49,6 +64,25 @@ export type QuickEditTrack =
   | 'voiceover'
   | 'music';
 
+export type ReviewTimelineTrack = QuickEditTrack | 'style' | 'composition';
+
+export const reviewLockableTracks = [
+  'source',
+  'zoom',
+  'annotationEffects',
+  'webcam',
+  'cursorMotion',
+  'mouse',
+  'keyboard',
+  'text',
+  'originalAudio',
+  'voiceover',
+  'music',
+] as const satisfies readonly QuickEditTrack[];
+
+export const reviewUiOutputVisibilityTracks = ['keyboard', 'mouse', 'voiceover', 'music'] as const;
+export type ReviewUiOutputVisibilityTrack = (typeof reviewUiOutputVisibilityTracks)[number];
+
 export interface QuickEditTrackVisibility {
   cursorMotion?: boolean;
   text?: boolean;
@@ -65,6 +99,8 @@ export interface QuickEditTrackVisibility {
 }
 
 export interface QuickEditUiState {
+  /** Project note workflow outside the montage undo cursor. */
+  review?: import('../ledger').ReviewLedger;
   /** Project workspace appearance, independent of authored scene and history. */
   workspaceColors?: Partial<Record<'light' | 'dark', string>>;
   /** Project-scoped timeline interaction preferences; missing legacy fields mean enabled. */
@@ -75,8 +111,12 @@ export interface QuickEditUiState {
   /** First entry reveals editing lanes; later mode switches preserve their settings. */
   advancedTracksInitialized?: boolean;
   tracks: QuickEditTrackVisibility;
-  /** Retained legacy data; the editor no longer applies lane locks. */
-  lockedTracks?: Partial<Record<QuickEditTrack, boolean>>;
+  /** Absent in projects where View also controlled live fragments, borders and highlights. */
+  independentGraphics?: true;
+  /** Project edit protection. A lock does not disable rendering or selection. */
+  lockedTracks?: Partial<Record<ReviewTimelineTrack, boolean>>;
+  /** Output visibility for lanes without a dedicated content output flag; absent means visible. */
+  outputVisibility?: Partial<Record<ReviewUiOutputVisibilityTrack, boolean>>;
   /** Editor-only overlay display; the data and the export flag are untouched. */
   overlaysVisible: boolean;
 }
@@ -103,19 +143,12 @@ export type QuickEditCameraSceneInput = {
 };
 
 /** Camera target normalized over the whole window (video plus optional header), excluding background. */
-export interface QuickEditCameraTransform {
-  /** Evaluated only; storage parsers discard this renderer state. */
-  spatial?: QuickEditSpatialFrame;
-  scale: number;
-  centerX: number;
-  centerY: number;
-}
-
 /**
  * Zoom interval on the quick-editor timeline. `start`/`end` are timeline seconds,
  * matching the shared ReviewTimeMap coordinate domain.
  */
 export interface QuickEditZoomRegion extends ReviewVisualPlacement {
+  binding?: 'timeline' | 'recording';
   timeDomain?: 'result';
   /** Independent spatial effect; it never occupies or moves the zoom camera. */
   effect?: '3d';
@@ -178,69 +211,6 @@ export interface QuickEditZoomRegion extends ReviewVisualPlacement {
   dormant?: boolean;
 }
 
-export type QuickEditFocusKeyEasing = 'linear' | 'ease-in-out' | 'hold';
-
-interface QuickEditFocusKeyBase {
-  id: string;
-  /** Normalized authored phase in [0, 1], strictly ascending across keys. */
-  at: number;
-  /** Outgoing curve to the next key; forbidden/omitted on the terminal key. */
-  transition?: QuickEditFocusKeyEasing;
-}
-
-export type QuickEditSpotlightKeyPayload = Pick<
-  QuickEditSpotlight,
-  'area' | 'strength' | 'blur' | 'roundness'
-> & {
-  effect: 'dim' | 'blur';
-};
-
-export type QuickEditLensKeyPayload = Pick<
-  QuickEditSpotlight,
-  'area' | 'magnification' | 'lensOptics' | 'lensShape' | 'lensEdgeWidth' | 'roundness'
->;
-
-export type QuickEditBorderKeyPayload = Pick<
-  QuickEditBorder,
-  'area' | 'color' | 'width' | 'roundness' | 'style'
->;
-
-export interface QuickEditZoomFocusKey extends QuickEditFocusKeyBase {
-  family: 'zoom';
-  transform: QuickEditCameraTransform;
-  /** Optional outgoing camera exposure to the next key; forbidden/omitted on the terminal key. */
-  motionBlur?: MotionBlurSetting;
-}
-
-export interface QuickEditSpotlightFocusKey extends QuickEditFocusKeyBase {
-  family: 'spotlight';
-  spotlight: QuickEditSpotlightKeyPayload;
-}
-
-export interface QuickEditLensFocusKey extends QuickEditFocusKeyBase {
-  family: 'lens';
-  spotlight: QuickEditLensKeyPayload;
-}
-
-export interface QuickEditBorderFocusKey extends QuickEditFocusKeyBase {
-  family: 'border';
-  border: QuickEditBorderKeyPayload;
-}
-
-export interface QuickEditSpatialFocusKey extends QuickEditFocusKeyBase {
-  family: '3d';
-  perspective: QuickEditPerspective;
-  depthOfField?: QuickEditDepthOfField;
-  cursorComposition?: CursorCompositionSettings;
-}
-
-export type QuickEditFocusKey =
-  | QuickEditZoomFocusKey
-  | QuickEditSpotlightFocusKey
-  | QuickEditLensFocusKey
-  | QuickEditBorderFocusKey
-  | QuickEditSpatialFocusKey;
-
 export interface QuickEditZoomState {
   enabled: boolean;
   regions: QuickEditZoomRegion[];
@@ -287,9 +257,26 @@ export type QuickEditBackgroundSettings = {
     }
 );
 
-/** One voiceover or music clip; timeline coordinates are seconds like the video domain. */
+export const audioClipFields = {
+  tempo: { min: 0.25, max: 4, initial: 1, step: 0.05, unit: 'ratio' },
+  volume: { min: 0, max: 2, initial: 1, step: 0.01, unit: 'gain' },
+  sourceOffset: { min: 0, max: 86400, initial: 0, unit: 'seconds', clock: 'asset' },
+  duration: { min: 0.001, max: 86400, unit: 'seconds', clock: 'asset' },
+  timelineStart: { min: 0, max: 86400, unit: 'seconds' },
+} as const;
 
+export const reviewMusicRoles = ['music', 'sfx', 'ambience'] as const;
+export type ReviewMusicRole = (typeof reviewMusicRoles)[number];
+export type ReviewAudioRole = ReviewMusicRole | 'voiceover';
+
+/** One voiceover or music clip. Timeline coordinates are in seconds. */
 export interface QuickEditAudioClip {
+  beatMarkers?: number[];
+  gainPoints?: import('../../audio/source-envelope').AudioGainPoint[];
+  /** The music lane shares a clock and visibility. Each role has its own mix gain. */
+  role?: ReviewMusicRole;
+  /** Binding controls later video edits. Legacy clips retain their original placement rules. */
+  binding?: 'timeline' | 'recording';
   timeDomain?: 'result';
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   /** Immutable text association; deleting or editing text does not delete this audio. */
@@ -323,7 +310,7 @@ export type QuickEditOriginalAudioRange = SourceAudioGainRange;
 /** Source attenuation follows an ordinary take until its first manual range edit. */
 export type QuickEditOriginalAudioMute =
   | { id: string; kind: 'take'; clipId: string }
-  | (QuickEditOriginalAudioRange & { kind: 'range' });
+  | (QuickEditOriginalAudioRange & { kind: 'range'; occurrenceId?: string });
 
 export interface QuickEditOriginalAudio {
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
@@ -353,7 +340,11 @@ export interface QuickEditAudioState {
   /** Current video mapping used only to project anchored voiceover into playback slices. */
   voiceoverSegments?: ReviewTimeSegment[];
   /** Master gains multiply individual clip gains; omitted means unity. */
-  laneVolumes?: { voiceover: number; music: number };
+  roleProcessing?: Partial<
+    Record<ReviewAudioRole, import('@sniptale/runtime-contracts/audio-effects').AudioProcessing>
+  >;
+  roleModes?: Partial<Record<ReviewAudioRole, AudioMixMode>>;
+  laneVolumes?: { voiceover: number; music: number; sfx?: number; ambience?: number };
   original: QuickEditOriginalAudio;
   voiceover: QuickEditAudioClip[];
   music: QuickEditAudioClip[];

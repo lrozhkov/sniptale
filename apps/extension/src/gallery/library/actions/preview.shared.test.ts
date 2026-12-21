@@ -429,9 +429,7 @@ async function verifyOpenInEditorFlow() {
     expect.objectContaining({ url: expect.stringContaining('assetId=asset-1') })
   );
   expect(openScenarioEditorPageMock).toHaveBeenCalledWith('project-1');
-  expect(openVideoEditorPageMock).toHaveBeenCalledWith('video-project-1', null);
-  expect(openVideoEditorPageMock).toHaveBeenCalledWith('group-project-1', null);
-  expect(openVideoEditorPageMock).not.toHaveBeenCalledWith('invalid-project', null);
+  expect(openVideoEditorPageMock).not.toHaveBeenCalled();
 }
 
 async function verifyBusyActionRunnerFlow() {
@@ -481,6 +479,8 @@ it('opens a recording in a new video project even when it belongs to a saved gro
   openInEditor(
     createMediaItem({
       kind: 'recording',
+      id: 'recording:rec-new',
+      mimeType: 'video/webm',
       source: { kind: 'recording', recordingId: 'rec-new' },
       recordingGroupView: {
         groupId: 'group',
@@ -492,8 +492,10 @@ it('opens a recording in a new video project even when it belongs to a saved gro
       },
     })
   );
-  expect(openVideoEditorPageMock).toHaveBeenCalledWith(null, 'rec-new');
-  expect(openVideoEditorPageMock).not.toHaveBeenCalledWith('old-project', null);
+  expect(openVideoEditorPageMock).toHaveBeenCalledExactlyOnceWith({
+    kind: 'media',
+    id: 'recording:rec-new',
+  });
 });
 
 it.each(['unsupported', 'invalid'] as const)(
@@ -583,13 +585,14 @@ it('opens the saved quick-edit identity and refuses unavailable or trashed cards
     unavailableReason: null,
   });
   openInEditor(item);
-  expect(openGalleryPageMock).toHaveBeenCalledExactlyOnceWith({
-    mediaId: 'source',
-    quickEdit: true,
+  expect(openVideoEditorPageMock).toHaveBeenCalledExactlyOnceWith({
+    kind: 'workspace',
+    id: 'source',
   });
   openInEditor({ ...item, unavailableReason: 'missing-source' as const });
   openInEditor({ ...item, lifecycle: { ...item.lifecycle!, trashedAt: 2 } });
-  expect(openGalleryPageMock).toHaveBeenCalledTimes(1);
+  expect(openVideoEditorPageMock).toHaveBeenCalledTimes(1);
+  expect(openGalleryPageMock).not.toHaveBeenCalled();
 });
 
 it('opens a saved image project by project ID and refuses unavailable or trashed cards', () => {

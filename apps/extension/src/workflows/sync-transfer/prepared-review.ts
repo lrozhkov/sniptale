@@ -1,4 +1,5 @@
 import { sameReviewVideoContainer } from '../../features/video/review/validation';
+import { sameSequenceContainer } from '../../features/video/review/source-identity';
 import { parseAssetRef, type AssetRef } from '../../composition/persistence/assets';
 import {
   parseMediaLibraryEntry,
@@ -7,7 +8,13 @@ import {
 import {
   remapVideoReviewRecordingSource,
   prepareVideoReviewRestore,
+  type RestoredSequenceSource,
 } from '../../composition/persistence/review-workspaces/backup-restore';
+import {
+  matchesSequenceMedia,
+  retainedSequenceSources,
+  sequenceCarrier,
+} from '../../composition/persistence/review-workspaces/sequence-sources';
 import type { ApplyPreparedVideoProjectRevisionInput } from '../../composition/persistence/sync-capture/apply-video-project';
 import {
   parsePreparedVideoReviewReplicaRoot,
@@ -23,8 +30,17 @@ export function validatePortableVideoReviewMetadata(
   metadata: PortableMediaMetadata,
   sourceMediaId: string
 ): void {
-  const media = parseMediaLibraryEntry(metadata.entry);
   const review = metadata.videoReview;
+  const multitrack = review?.workspace.formatVersion === 5;
+  const media = parseMediaLibraryEntry(
+    multitrack ? { ...metadata.entry, id: sourceMediaId } : metadata.entry
+  );
+  const carrier = multitrack ? sequenceCarrier(review.workspace) : undefined;
+  const facts = multitrack ? carrier : review?.workspace.source;
+  const microphone =
+    carrier?.recording?.role === 'microphone' &&
+    media?.source.kind === 'recording' &&
+    media.recordingGroup?.role === 'microphone';
   const sourcePrefix =
     media?.source.kind === 'recording'
       ? 'recording:'
@@ -44,9 +60,10 @@ export function validatePortableVideoReviewMetadata(
     !media ||
     !['project-asset', 'project-export', 'recording'].includes(media.source.kind) ||
     (media.kind !== 'video' &&
+      !(media.kind === 'audio' && microphone) &&
       !(media.kind === 'export' && media.source.kind === 'project-export') &&
       !(media.source.kind === 'recording' && media.kind === 'recording')) ||
-    !media.mimeType.startsWith('video/') ||
+    (!microphone && !media.mimeType.startsWith('video/')) ||
     media.lifecycle?.storageClass !== 'library' ||
     media.blob !== undefined ||
     (media.source.kind === 'project-asset' &&
@@ -54,15 +71,20 @@ export function validatePortableVideoReviewMetadata(
     !child ||
     child.size !== media.size ||
     !review?.workspace.project ||
-    review.workspace.aggregateId !== media.id ||
-    !sameReviewVideoContainer(review.workspace.source.mimeType, media.mimeType) ||
-    review.workspace.source.size !== media.size ||
+    review.workspace.aggregateId !== metadata.entry.id ||
+    (multitrack && review.primaryMediaId !== sourceMediaId) ||
+    !facts ||
+    !(carrier
+      ? sameSequenceContainer(carrier, media.mimeType)
+      : sameReviewVideoContainer(facts.mimeType, media.mimeType)) ||
+    facts.size !== media.size ||
+    (metadata.reviewSources?.length ?? 0) >= MAX_CAPTURE_ROWS ||
     (metadata.reviewAssets?.length ?? 0) > MAX_CAPTURE_ROWS
   )
     throw new Error('Unsupported portable video review root or source binding.');
   if (metadata.thumbnail) {
     const { objectId: _objectId, ...thumbnail } = metadata.thumbnail;
-    if (!parseMediaThumbnailEntry({ ...thumbnail, assetId: media.id, blob: new Blob() }))
+    if (!parseMediaThumbnailEntry({ ...thumbnail, assetId: metadata.entry.id, blob: new Blob() }))
       throw new Error('Invalid portable video review thumbnail.');
   }
   for (const asset of metadata.reviewAssets ?? [])
@@ -89,6 +111,40 @@ export function validatePortableVideoReviewMetadata(
             'Portable review annotation resource metadata differs from its declaration.'
           );
       }
+}
+
+function bindSequenceSources(
+  metadata: PortableMediaMetadata,
+  dependencies: ApplyPreparedVideoProjectRevisionInput['dependencies'],
+  refFor: (id: string) => AssetRef
+) {
+  const review = metadata.videoReview!;
+  const originals = new Map(
+    (metadata.reviewSources ?? []).map((item) => [item.entry.id, item.originalObjectId])
+  );
+  if (review.primaryMediaId) originals.set(review.primaryMediaId, metadata.originalObjectId);
+  const sources = new Map<string, RestoredSequenceSource>();
+  for (const item of retainedSequenceSources(review.workspace)) {
+    const dependency = dependencies.find((value) => value.entry.id === item.mediaId);
+    const objectId = item.mediaId && originals.get(item.mediaId);
+    const ref = objectId && parseAssetRef(refFor(objectId));
+    if (
+      !item.mediaId ||
+      !dependency ||
+      !ref ||
+      JSON.stringify(parseAssetRef(dependency.ref)) !== JSON.stringify(ref) ||
+      !matchesSequenceMedia({ ...item, assetId: ref.assetId }, dependency.entry, ref)
+    )
+      throw new Error('Review material differs from its admitted source dependency.');
+    const { entry } = dependency;
+    sources.set(item.mediaId, {
+      mediaId: entry.id,
+      assetId: ref.assetId,
+      ...(entry.source.kind === 'recording' ? { recordingId: entry.source.recordingId } : {}),
+      ...(entry.recordingGroup ? { groupId: entry.recordingGroup.groupId } : {}),
+    });
+  }
+  return sources;
 }
 
 /** Rebind verified objects to admitted dependencies and persist private identities in one journal root. */
@@ -118,6 +174,12 @@ export async function preparePortableVideoReviewRoot(args: {
         source.entry.id === `export:${source.entry.source.exportId}`)
     ) ||
     (source.entry.kind !== 'video' &&
+      !(
+        source.entry.kind === 'audio' &&
+        source.entry.source.kind === 'recording' &&
+        source.entry.recordingGroup?.role === 'microphone' &&
+        args.metadata.entry.recordingGroup?.role === 'microphone'
+      ) &&
       !(source.entry.kind === 'export' && source.entry.source.kind === 'project-export') &&
       !(source.entry.source.kind === 'recording' && source.entry.kind === 'recording')) ||
     source.entry.mimeType !== args.metadata.entry.mimeType ||
@@ -182,6 +244,7 @@ export async function preparePortableVideoReviewRoot(args: {
     };
   });
   const aggregateId = args.metadata.entry.id;
+  const sequenceSources = bindSequenceSources(args.metadata, args.dependencies, args.refFor);
   const review = prepareVideoReviewRestore({
     review:
       args.metadata.entry.source.kind === 'recording' && source.entry.source.kind === 'recording'
@@ -194,6 +257,7 @@ export async function preparePortableVideoReviewRoot(args: {
     sourceAggregateId: aggregateId,
     targetAggregateId: aggregateId,
     sourceAssetId: sourceRef.assetId,
+    sequenceSources,
     assetIdMap: assetIds,
   });
   if (aggregateId !== args.sourceMediaId) review.workspace.sourceMediaId = args.sourceMediaId;

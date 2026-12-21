@@ -1,3 +1,5 @@
+import { sequenceDuration } from '../../../features/video/review/montage/clock';
+import { isSequenceVideo } from '../../../features/video/review/source-identity';
 import { captureCheckpointReceiptInTransaction } from '../sync-capture/checkpoints';
 import type { SyncCheckpointReceipt } from '../sync-capture/contracts';
 import {
@@ -5,6 +7,9 @@ import {
   allocateVideoReviewRevision,
   assertUnusedVideoReviewIdentity,
 } from '../sync-capture/capture';
+import { createSequence } from '../../../features/video/review/montage/clips';
+import type { SequenceSource } from '../../../features/video/review/montage/model';
+import { assertSequenceSources, retainedSequenceSources } from './sequence-sources';
 import { materializeVideoWorkspaceProject } from './project-metadata';
 import { moveReviewWorkspaceCursor, resolveReviewWorkspaceHistoryCursor } from './history-cursor';
 import type { MediaLibraryEntry } from '../media-library/contracts';
@@ -17,7 +22,7 @@ import {
   writeWorkspaceStorage,
   type WorkspaceStorageRead,
 } from './storage';
-import { usageReferenceKey, USAGE_INDEX_MARKER } from '../media-library/usage-index-keys';
+import { reviewWorkspaceUsageKeys } from '../media-library/usage-index-keys';
 import {
   sameReviewWorkspaceValue,
   compactVideoWorkspaceHistory,
@@ -100,9 +105,11 @@ export {
 export { publishVideoWorkspaceDelta } from './delta-publication';
 import {
   inspectVideoWorkspace,
+  workspaceOperationDuration,
   parseAdmittedVideoWorkspace,
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
+  parseRetainedVideoWorkspaceDraft,
   prepareCanonicalVideoWorkspaceAppend,
   prepareCanonicalWarmVideoWorkspaceSave,
   takeAdmittedVideoWorkspaceDocument,
@@ -117,18 +124,6 @@ import {
   type ReviewWorkspaceWriteTransaction as WriteTransaction,
 } from './write-transaction';
 
-function indexedWorkspace(workspace: VideoWorkspace) {
-  const keys = new Set([
-    USAGE_INDEX_MARKER,
-    usageReferenceKey('library-asset', workspace.sourceMediaId ?? workspace.aggregateId),
-  ]);
-  for (const ref of collectReviewAssetReferences(workspace)) {
-    if (ref.startsWith('project-asset:'))
-      keys.add(usageReferenceKey('project-asset', ref.slice('project-asset:'.length)));
-  }
-  return { ...workspace, usageReferenceKeys: [...keys] };
-}
-
 function readPhysicalStorageFormatVersion(
   head: unknown
 ): VideoWorkspaceStorageFormatVersion | undefined {
@@ -139,7 +134,8 @@ function readPhysicalStorageFormatVersion(
     version === 4 ||
     version === 5 ||
     version === 6 ||
-    version === 7
+    version === 7 ||
+    version === 8
     ? version
     : undefined;
 }
@@ -154,7 +150,8 @@ function readTransientStorageFormat(
     version === 4 ||
     version === 5 ||
     version === 6 ||
-    version === 7
+    version === 7 ||
+    version === 8
     ? version
     : undefined;
 }
@@ -229,15 +226,18 @@ async function readSnapshot(
   if (workspace.aggregateId !== aggregateId)
     throw new VideoWorkspaceError('invalid', { check: 'workspace-identity', reason: 'invalid' });
   const draft =
-    rawDraft === undefined ? null : parseVideoWorkspaceDraft(rawDraft, workspace.source.duration);
+    rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
   if (rawDraft !== undefined && (!draft || draft.aggregateId !== aggregateId)) {
     throw new VideoWorkspaceError('invalid', { check: 'draft', reason: 'invalid' });
   }
-  if (
+  if (workspace.formatVersion === 5) {
+    await assertSequenceSources(tx, workspace, workspace);
+  } else if (
     workspace.sourceAssetId !==
     (await readSourceAssetId(tx, workspace.sourceMediaId ?? aggregateId))
-  )
+  ) {
     throw new VideoWorkspaceError('changed-source');
+  }
   return {
     snapshot: withVideoWorkspaceStorageFormat(
       { workspace, draft },
@@ -296,7 +296,7 @@ async function mutate<T extends object>(
     tx: WriteTransaction,
     prepared: ReviewReadySources,
     physicalDelete: PhysicalDeleteAssetOperation,
-    media: MediaLibraryEntry,
+    media: MediaLibraryEntry | null,
     current: AdmittedWorkspaceSnapshot | null
   ) => Promise<T>,
   admitsSources = false,
@@ -317,21 +317,21 @@ async function mutate<T extends object>(
         previousOperationLifetime,
         previousAlignWith
       );
-      const sourceMediaId =
-        current?.snapshot.workspace.sourceMediaId ?? firstSourceMediaId ?? aggregateId;
-      const media = parseMediaLibraryEntry(
-        await tx.objectStore(MEDIA_LIBRARY_STORE).get(sourceMediaId)
-      );
-      if (!media || !media.mimeType.startsWith('video/'))
-        throw new VideoWorkspaceError('missing-media');
-      await promoteReviewPrimarySourceLifecycles(
-        sourceMediaId,
-        {
-          media: tx.objectStore(MEDIA_LIBRARY_STORE),
-          recordings: tx.objectStore(STORE_NAME),
-        },
-        Date.now()
-      );
+      let media: MediaLibraryEntry | null = null;
+      if (current?.snapshot.workspace.formatVersion !== 5) {
+        const sourceMediaId =
+          current?.snapshot.workspace.sourceMediaId ?? firstSourceMediaId ?? aggregateId;
+        media = parseMediaLibraryEntry(
+          await tx.objectStore(MEDIA_LIBRARY_STORE).get(sourceMediaId)
+        );
+        if (!media || !media.mimeType.startsWith('video/'))
+          throw new VideoWorkspaceError('missing-media');
+        await promoteReviewPrimarySourceLifecycles(
+          sourceMediaId,
+          { media: tx.objectStore(MEDIA_LIBRARY_STORE), recordings: tx.objectStore(STORE_NAME) },
+          Date.now()
+        );
+      }
       const result = await operation(tx, prepared, physicalDelete, media, current);
       const checkpointReceipt = shouldCapture()
         ? await captureCheckpointReceiptInTransaction(
@@ -364,28 +364,61 @@ function emptyVideoWorkspace(
   media: MediaLibraryEntry,
   sourceAssetId: string,
   now: number,
-  revision: number
+  revision: number,
+  sequenceSource?: SequenceSource
 ): VideoWorkspace {
   const advanced = createQuickEditAdvancedState();
-  const legacy = parseVideoWorkspace({
+  const state = {
+    ...advanced,
+    ui: { ...advanced.ui, modeSelectionPending: true },
+    background: { enabled: false, zoomBehavior: 'window' },
+    presentation: createNewWorkspacePresentationSettings(),
+  } as const;
+  const seed = {
     aggregateId,
     generation: crypto.randomUUID(),
     ...(aggregateId !== media.id ? { sourceMediaId: media.id } : {}),
-    formatVersion: 1,
     source,
     sourceAssetId,
     revision,
     history: [],
     cursor: 0,
-    advanced: {
-      ...advanced,
-      ui: { ...advanced.ui, modeSelectionPending: true },
-      background: { enabled: false, zoomBehavior: 'window' },
-      presentation: createNewWorkspacePresentationSettings(),
-    },
+    advanced: state,
     createdAt: now,
     updatedAt: now,
-  });
+  };
+  if (sequenceSource) {
+    if (
+      sequenceSource.mediaId !== media.id ||
+      sequenceSource.assetId !== sourceAssetId ||
+      !sameReviewWorkspaceValue(parseReviewSource(sequenceSource), source)
+    )
+      throw new VideoWorkspaceError('changed-source');
+    // These identities are scoped to one project and must match across opening and first save.
+    const sequence = createSequence(sequenceSource, {
+      trackId: 'initial-track',
+      clipId: 'initial-clip',
+      occurrenceId: 'initial-occurrence',
+    });
+    const parsed = parseVideoWorkspace({
+      ...seed,
+      formatVersion: 5,
+      project: {
+        name: media.filename.trim().slice(0, 256) || 'Video project',
+        lifecycle: { storageClass: 'library', savedAt: now, updatedAt: now },
+      },
+      baseline: {
+        sequence,
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(state),
+      },
+    });
+    if (!parsed) throw new VideoWorkspaceError('invalid');
+    return parsed;
+  }
+  const legacy = parseVideoWorkspace({ ...seed, formatVersion: 1 });
   if (!legacy) throw new VideoWorkspaceError('invalid');
   return promoteCompleteVideoWorkspace(legacy, media.filename);
 }
@@ -395,6 +428,7 @@ export async function readVideoWorkspaceOpening(input: {
   aggregateId: string;
   sourceMediaId?: string;
   requireExisting?: boolean;
+  sequenceSource?: SequenceSource;
   source: ReviewSource;
   expectedSourceAssetId: string;
 }): Promise<VideoWorkspaceOpening> {
@@ -404,6 +438,18 @@ export async function readVideoWorkspaceOpening(input: {
   const tx = db.transaction(stores, 'readonly');
   const existing = await readSnapshot(tx, input.aggregateId);
   if (input.requireExisting && !existing) throw new VideoWorkspaceError('conflict');
+  if (existing?.snapshot.workspace.formatVersion === 5) {
+    const match = existing.document.sequence?.sources.find(
+      (item) => item.mediaId === input.sourceMediaId && item.assetId === input.expectedSourceAssetId
+    );
+    if (!match || !sameReviewWorkspaceValue(parseReviewSource(match), source))
+      throw new VideoWorkspaceError('changed-source');
+    if (existing.snapshot.workspace.project?.lifecycle.trashedAt !== undefined)
+      throw new VideoWorkspaceError('missing-media');
+    await tx.done;
+    return { snapshot: existing.snapshot };
+  }
+  if (existing && input.sequenceSource) throw new VideoWorkspaceError('invalid');
   const mediaId = existing
     ? (existing.snapshot.workspace.sourceMediaId ?? input.aggregateId)
     : (input.sourceMediaId ?? input.aggregateId);
@@ -450,11 +496,17 @@ export async function readVideoWorkspaceOpening(input: {
         media,
         sourceAssetId,
         Date.now(),
-        1
+        1,
+        input.sequenceSource
       ),
       draft: null,
     },
-    original: { mediaId, createdAt: media.createdAt, generation },
+    original: {
+      mediaId,
+      createdAt: media.createdAt,
+      generation,
+      ...(input.sequenceSource ? { sequenceSource: structuredClone(input.sequenceSource) } : {}),
+    },
   };
 }
 
@@ -484,6 +536,7 @@ export async function openVideoWorkspace(
   const source = parseReviewSource(sourceValue);
   if (!source) throw new VideoWorkspaceError('invalid');
   return mutate(aggregateId, async (tx, prepared, _physicalDelete, media, existing) => {
+    if (!media) throw new VideoWorkspaceError('invalid');
     if (
       expectedSourceAssetId !== undefined &&
       expectedSourceAssetId !==
@@ -512,7 +565,7 @@ export async function openVideoWorkspace(
       const storageFormatVersion = await replaceWorkspaceStorage(
         tx,
         updated,
-        indexedWorkspace(updated).usageReferenceKeys
+        reviewWorkspaceUsageKeys(updated)
       );
       return withVideoWorkspaceStorageFormat(
         { ...existing.snapshot, workspace: updated },
@@ -524,7 +577,7 @@ export async function openVideoWorkspace(
     const storageFormatVersion = await replaceWorkspaceStorage(
       tx,
       workspace,
-      indexedWorkspace(workspace).usageReferenceKeys
+      reviewWorkspaceUsageKeys(workspace)
     );
     return withVideoWorkspaceStorageFormat({ workspace, draft: null }, storageFormatVersion);
   });
@@ -537,6 +590,7 @@ export async function createVideoWorkspaceProject(args: {
   expectedSourceAssetId: string;
   expectedGeneration: string | undefined;
   newProjectId: string;
+  sequenceSourceId?: string;
 }): Promise<VideoWorkspaceProjectCreationAcknowledgement> {
   if (
     !args.newProjectId ||
@@ -548,9 +602,19 @@ export async function createVideoWorkspaceProject(args: {
   let newProjectCheckpointReceipt: SyncCheckpointReceipt | null = null;
   const created = await mutate(
     args.aggregateId,
-    async (tx, _prepared, _physicalDelete, media, opened) => {
+    async (tx, _prepared, _physicalDelete, original, opened) => {
       if (!opened) throw new VideoWorkspaceError('conflict');
       const previous = opened.snapshot.workspace;
+      const available = opened.document.sequence?.sources.filter(isSequenceVideo);
+      const selected = available?.find((item) =>
+        args.sequenceSourceId === undefined
+          ? available.length === 1
+          : item.id === args.sequenceSourceId
+      );
+      const media = selected?.mediaId
+        ? parseMediaLibraryEntry(await tx.objectStore(MEDIA_LIBRARY_STORE).get(selected.mediaId))
+        : original;
+      if (!media || (available && !selected)) throw new VideoWorkspaceError('invalid');
       const sourceKind = media.source.kind === 'project-export' ? 'export' : media.source.kind;
       const prefix = `${sourceKind}:quick-project:`;
       if (
@@ -571,7 +635,9 @@ export async function createVideoWorkspaceProject(args: {
       if (existing) {
         if (
           existing.snapshot.workspace.sourceMediaId !== media.id ||
-          existing.snapshot.workspace.sourceAssetId !== previous.sourceAssetId ||
+          existing.snapshot.workspace.sourceAssetId !==
+            (selected?.assetId ?? previous.sourceAssetId) ||
+          (existing.snapshot.workspace.formatVersion === 5) !== !!selected ||
           existing.snapshot.workspace.project?.lifecycle.trashedAt !== undefined
         )
           throw new VideoWorkspaceError('conflict');
@@ -585,7 +651,18 @@ export async function createVideoWorkspaceProject(args: {
       }
 
       const now = Math.max(Date.now(), previous.createdAt + 1, previous.updatedAt);
-      const workspace = await newVideoWorkspace(tx, args.newProjectId, previous.source, media, now);
+      const workspace = selected
+        ? emptyVideoWorkspace(
+            args.newProjectId,
+            parseReviewSource(selected)!,
+            media,
+            selected.assetId,
+            now,
+            await allocateVideoReviewRevision(tx, args.newProjectId, 1),
+            selected
+          )
+        : await newVideoWorkspace(tx, args.newProjectId, previous.source, media, now);
+      if (selected) await assertSequenceSources(tx, workspace);
       // Advance the original CAS so the same command cannot recreate a purged result.
       const retained = {
         ...previous,
@@ -598,14 +675,14 @@ export async function createVideoWorkspaceProject(args: {
       const storageFormatVersion = await replaceWorkspaceStorage(
         tx,
         workspace,
-        indexedWorkspace(workspace).usageReferenceKeys
+        reviewWorkspaceUsageKeys(workspace)
       );
       await writeWorkspaceStorage(tx, {
         storage: opened.storage,
         previous,
         workspace: retained,
         mode: 'cursor',
-        usageReferenceKeys: indexedWorkspace(retained).usageReferenceKeys,
+        usageReferenceKeys: reviewWorkspaceUsageKeys(retained),
       });
       newProjectCheckpointReceipt = await captureCheckpointReceiptInTransaction(
         tx,
@@ -750,7 +827,7 @@ async function putWorkspace(
   if (!admitted) throw new VideoWorkspaceError('invalid');
   // Re-encode only after full before-state and redo admission; each accepted step keeps its identity.
   const unchanged =
-    previous.formatVersion === 3 || previous.formatVersion === 4
+    previous.formatVersion === 3 || previous.formatVersion === 4 || previous.formatVersion === 5
       ? new Map(previous.history.map((operation) => [operation.id, operation]))
       : undefined;
   const encodedHistory = encodeWorkspaceHistory(
@@ -784,16 +861,20 @@ async function writePreparedWorkspace(
   prepared: ReviewReadySources,
   currentDocument?: ReviewDocument
 ): Promise<WrittenWorkspace> {
-  const media = parseMediaLibraryEntry(
-    await tx.objectStore(MEDIA_LIBRARY_STORE).get(encoded.sourceMediaId ?? encoded.aggregateId)
-  );
-  if (!media) throw new VideoWorkspaceError('missing-media');
+  let project = previous.project;
+  if (!project) {
+    const media = parseMediaLibraryEntry(
+      await tx.objectStore(MEDIA_LIBRARY_STORE).get(encoded.sourceMediaId ?? encoded.aggregateId)
+    );
+    if (!media) throw new VideoWorkspaceError('missing-media');
+    project = materializeVideoWorkspaceProject(previous, media.filename).project;
+  }
   const retained: VideoWorkspace = {
     ...encoded,
     revision: await allocateVideoReviewRevision(tx, encoded.aggregateId, encoded.revision),
-    formatVersion: 4,
+    formatVersion: encoded.formatVersion === 5 ? 5 : 4,
     baseline: completeDocumentBaseline(encoded),
-    project: materializeVideoWorkspaceProject(previous, media.filename).project,
+    project,
   };
   return writeRetainedWorkspace(
     tx,
@@ -819,6 +900,23 @@ async function writeRetainedWorkspace(
 ): Promise<WrittenWorkspace> {
   const compacted = compactVideoWorkspaceHistory(retained);
   const next = compacted.workspace;
+  if (next.formatVersion === 5) {
+    if (previous.formatVersion !== 5) throw new VideoWorkspaceError('invalid');
+    const before = storage.head === undefined ? undefined : previous;
+    await assertSequenceSources(tx, next, before);
+    const retained = new Set(
+      before ? retainedSequenceSources(before).map((item) => item.mediaId) : []
+    );
+    for (const source of retainedSequenceSources(next)) {
+      if (!source.mediaId || retained.has(source.mediaId)) continue;
+      await promoteReviewPrimarySourceLifecycles(
+        source.mediaId,
+        { media: tx.objectStore(MEDIA_LIBRARY_STORE), recordings: tx.objectStore(STORE_NAME) },
+        Date.now()
+      );
+      retained.add(source.mediaId);
+    }
+  }
   await admitAndPromoteReviewSources(
     next,
     previous,
@@ -836,7 +934,7 @@ async function writeRetainedWorkspace(
     mode,
     retentionStart:
       mode === 'replace' ? retainedWorkspaceReplacementStart(previous, next) : compacted.start,
-    usageReferenceKeys: indexedWorkspace(next).usageReferenceKeys,
+    usageReferenceKeys: reviewWorkspaceUsageKeys(next, currentDocument),
     currentDocument,
   });
   if (mode !== 'cursor') {
@@ -891,16 +989,19 @@ function prepareCommittedOperation(
   } = admitted;
   if ('expectedGeneration' in args && args.expectedGeneration !== workspace.generation)
     throw new VideoWorkspaceError('conflict');
-  const parsed = parseReviewOperation(args.operation, workspace.source.duration);
+  const parsed = parseReviewOperation(
+    args.operation,
+    workspaceOperationDuration(workspace.formatVersion, workspace.source.duration, args.operation)
+  );
   if (!parsed) throw new VideoWorkspaceError('invalid');
   const operation =
     parsed.target === 'edit' ||
     parsed.target === 'editBatch' ||
-    parsed.target === 'timelineDeleteBatch'
+    parsed.target === 'timelineDeleteBatch' ||
+    parsed.target === 'timelineInsertBatch'
       ? {
           ...parsed,
           ...CANONICAL_REVIEW_EDIT_FLAGS,
-          preserveResultText: true as const,
         }
       : parsed;
   if (
@@ -972,7 +1073,8 @@ export async function commitVideoWorkspaceWithProjection(args: CommitVideoWorksp
         (storage.head['formatVersion'] === 3 ||
           storage.head['formatVersion'] === 5 ||
           storage.head['formatVersion'] === 6 ||
-          storage.head['formatVersion'] === 7)
+          storage.head['formatVersion'] === 7 ||
+          storage.head['formatVersion'] === 8)
           ? await writePreparedWorkspace(
               tx,
               workspace,
@@ -1012,8 +1114,10 @@ export async function commitVideoWorkspaceWithProjection(args: CommitVideoWorksp
       };
     },
     isRecord(args.operation) &&
-      (args.operation['target'] === 'advancedContent' ||
-        args.operation['target'] === 'timelineDeleteBatch'),
+      (args.operation['target'] === 'sequence' ||
+        args.operation['target'] === 'advancedContent' ||
+        args.operation['target'] === 'timelineDeleteBatch' ||
+        args.operation['target'] === 'timelineInsertBatch'),
     effectSnapshots
   );
 }
@@ -1188,7 +1292,9 @@ export async function saveVideoWorkspaceDraft(args: {
         before: args.before,
         updatedAt: Date.now(),
       },
-      snapshot.workspace.source.duration
+      current?.document.sequence
+        ? sequenceDuration(current.document.sequence, current.document.advancedContent.audio)
+        : snapshot.workspace.source.duration
     );
     if (!draft) throw new VideoWorkspaceError('invalid');
     await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).put(draft);
@@ -1256,7 +1362,7 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
         if (
           admitted ||
           args.aggregateId === original.mediaId ||
-          media.id !== original.mediaId ||
+          media?.id !== original.mediaId ||
           args.expectedRevision !== 1 ||
           (await readVideoReviewIdentity(tx, 'retired-project', args.aggregateId)) !== null ||
           (await tx.objectStore(MEDIA_LIBRARY_STORE).get(args.aggregateId)) !== undefined
@@ -1271,25 +1377,27 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
           throw new VideoWorkspaceError('invalid');
         await assertUnusedVideoReviewIdentity(tx, args.aggregateId);
       }
-      const { snapshot: current, storage } = original
-        ? {
-            snapshot: {
-              workspace: {
-                ...emptyVideoWorkspace(
-                  args.aggregateId,
-                  captured.source,
-                  { ...media, filename: captured.project?.name ?? media.filename },
-                  args.expectedSourceAssetId,
-                  captured.createdAt,
-                  args.expectedRevision
-                ),
-                generation: captured.generation!,
+      const { snapshot: current, storage } =
+        original && media
+          ? {
+              snapshot: {
+                workspace: {
+                  ...emptyVideoWorkspace(
+                    args.aggregateId,
+                    captured.source,
+                    { ...media, filename: captured.project?.name ?? media.filename },
+                    args.expectedSourceAssetId,
+                    captured.createdAt,
+                    args.expectedRevision,
+                    original.sequenceSource
+                  ),
+                  generation: captured.generation!,
+                },
+                draft: null,
               },
-              draft: null,
-            },
-            storage: await readWorkspaceStorage(tx, args.aggregateId),
-          }
-        : requireSnapshot(admitted, args.expectedRevision, args.expectedSourceAssetId);
+              storage: await readWorkspaceStorage(tx, args.aggregateId),
+            }
+          : requireSnapshot(admitted, args.expectedRevision, args.expectedSourceAssetId);
       if ((current.draft?.revision ?? null) !== args.expectedDraftRevision)
         throw new VideoWorkspaceError('conflict');
       const workspace = captured;
@@ -1297,6 +1405,7 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
         !workspace ||
         workspace.aggregateId !== args.aggregateId ||
         workspace.generation !== current.workspace.generation ||
+        (workspace.formatVersion === 5) !== (current.workspace.formatVersion === 5) ||
         workspace.sourceAssetId !== current.workspace.sourceAssetId ||
         workspace.sourceMediaId !== current.workspace.sourceMediaId ||
         JSON.stringify(workspace.source) !== JSON.stringify(current.workspace.source)
@@ -1305,7 +1414,17 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
       const parsedDraft =
         args.draft === null
           ? null
-          : parseVideoWorkspaceDraft(args.draft, workspace.source.duration);
+          : parseVideoWorkspaceDraft(
+              args.draft,
+              capturedDocument?.sequence
+                ? sameReviewWorkspaceValue(args.draft, current.draft)
+                  ? Number.MAX_SAFE_INTEGER
+                  : sequenceDuration(
+                      capturedDocument.sequence,
+                      capturedDocument.advancedContent.audio
+                    )
+                : workspace.source.duration
+            );
       if (args.draft !== null && (!parsedDraft || parsedDraft.aggregateId !== args.aggregateId))
         throw new VideoWorkspaceError('invalid');
       const isWarmFormat5 =
@@ -1347,7 +1466,7 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
         : null;
       if (draft) await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).put(draft);
       else await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).delete(args.aggregateId);
-      if (original && media.lifecycle?.storageClass === 'temporary') {
+      if (original && media?.lifecycle?.storageClass === 'temporary') {
         const catalog = tx.objectStore(MEDIA_LIBRARY_STORE);
         const promoted = parseMediaLibraryEntry(await catalog.get(media.id));
         if (!promoted) throw new VideoWorkspaceError('missing-media');

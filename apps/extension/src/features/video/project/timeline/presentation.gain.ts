@@ -1,4 +1,5 @@
-import { getClipPlaybackOffset, normalizeClipPlaybackRate } from './rate';
+import { audioGainAt } from '../../audio/source-envelope';
+import { getMediaClipSourceTime, getClipPlaybackOffset, normalizeClipPlaybackRate } from './rate';
 import { getProjectSourceAudioRanges } from '../source-audio';
 import { getClipGainRange } from './audio';
 import { getAudioFadeFactor } from '../../audio/fades';
@@ -65,6 +66,9 @@ export function getClipAudioGain(clip: VideoProjectClip, currentTime: number): n
 
   return clampNumber(
     envelopeGain *
+      (clip.type === 'AUDIO' && clip.gainPoints
+        ? audioGainAt(clip.gainPoints, getMediaClipSourceTime(clip, currentTime))
+        : 1) *
       getAudioFadeFactor(
         { duration: fade.duration, fadeIn: clip.fadeInMs / 1000, fadeOut: clip.fadeOutMs / 1000 },
         fade.time

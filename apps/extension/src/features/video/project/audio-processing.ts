@@ -7,7 +7,7 @@ import { areProjectClipsEditable, getLinkedClipIds } from './timeline';
 import type { VideoProject, VideoProjectAudioClip, VideoProjectVideoClip } from './types';
 
 type Placement = VideoProjectAudioClip | VideoProjectVideoClip;
-export type ProjectAudioProcessingTarget =
+type ProjectAudioProcessingTarget =
   | { kind: 'clip'; clipId: string }
   | { kind: 'source'; assetId: string; sourceInstanceId: string };
 

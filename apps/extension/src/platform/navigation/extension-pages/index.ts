@@ -3,6 +3,7 @@ import { browserAction } from '@sniptale/platform/browser/action';
 import { browserWindows } from '@sniptale/platform/browser/windows';
 import { runtimeInfo } from '@sniptale/platform/browser/runtime';
 import type { VideoRecordingInterruptionReason } from '@sniptale/runtime-contracts/video/types/types';
+import { buildVideoEditorUrl, type VideoEditorTarget } from './video-editor';
 import { buildEditorUrl } from './editor';
 import { EDITOR_EMBED_SESSION_QUERY_PARAM } from '../../../features/editor/contracts/embed';
 import { buildScenarioEditorUrl } from './scenario-editor';
@@ -44,10 +45,6 @@ export function isOwnedSettingsPage(senderUrl: string | undefined): boolean {
   }
 }
 
-function buildVideoEditorPageUrl(): string {
-  return runtimeInfo.getURL('apps/extension/src/video-editor/index.html');
-}
-
 function buildCameraRecorderPageUrl(params: {
   launchToken: string;
   recordingId: string;
@@ -57,42 +54,6 @@ function buildCameraRecorderPageUrl(params: {
   url.searchParams.set('recordingId', params.recordingId);
   url.searchParams.set('launchToken', params.launchToken);
   if (params.teleprompter === true) url.searchParams.set('teleprompter', '1');
-  return url.toString();
-}
-
-function buildVideoEditorProjectUrl(
-  projectId?: string | null,
-  recordingId?: string | null,
-  review?: {
-    aggregateId: string;
-    revision: number;
-    createdAt: number;
-    sourceAssetId: string;
-    original?: { mediaId: string; createdAt: number; generation: string | null };
-  }
-): string {
-  const url = new URL(buildVideoEditorPageUrl());
-
-  if (projectId) {
-    url.searchParams.set('project', projectId);
-  }
-
-  if (recordingId) {
-    url.searchParams.set('id', recordingId);
-  }
-
-  if (review) {
-    url.searchParams.set('review', review.aggregateId);
-    url.searchParams.set('reviewRevision', String(review.revision));
-    url.searchParams.set('reviewCreatedAt', String(review.createdAt));
-    url.searchParams.set('reviewSourceAssetId', review.sourceAssetId);
-    if (review.original) {
-      url.searchParams.set('reviewOriginalId', review.original.mediaId);
-      url.searchParams.set('reviewOriginalCreatedAt', String(review.original.createdAt));
-      url.searchParams.set('reviewOriginalGeneration', review.original.generation ?? '');
-    }
-  }
-
   return url.toString();
 }
 
@@ -241,12 +202,8 @@ export async function openLegacySettingsPage(section: LegacySettingsSection): Pr
   await openSettingsUrl(buildLegacySettingsPageUrl(section));
 }
 
-export async function openVideoEditorPage(
-  projectId?: string | null,
-  recordingId?: string | null,
-  review?: Parameters<typeof buildVideoEditorProjectUrl>[2]
-): Promise<void> {
-  await browserTabs.create({ url: buildVideoEditorProjectUrl(projectId, recordingId, review) });
+export async function openVideoEditorPage(target?: VideoEditorTarget): Promise<void> {
+  await browserTabs.create({ url: buildVideoEditorUrl(target) });
 }
 
 async function openRecordingCompanion(url: URL): Promise<void> {
@@ -321,7 +278,21 @@ export async function openGalleryPage(
     scope?: 'library' | 'temporary';
   } = {}
 ): Promise<void> {
-  await browserTabs.create({ url: buildGalleryPageUrl(options) });
+  const url = buildGalleryPageUrl(options);
+  if (import.meta.env?.MODE === 'standalone') {
+    if (
+      options.quickEdit &&
+      options.mediaId &&
+      typeof window !== 'undefined' &&
+      !window.dispatchEvent(
+        new CustomEvent('sniptale-open-project', { detail: options.mediaId, cancelable: true })
+      )
+    )
+      return;
+    location.assign(url);
+    return;
+  }
+  await browserTabs.create({ url });
 }
 
 export async function openGalleryWebSnapshotsPage(): Promise<void> {

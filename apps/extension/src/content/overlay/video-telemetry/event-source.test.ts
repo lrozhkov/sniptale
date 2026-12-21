@@ -78,6 +78,27 @@ function setup() {
   };
 }
 
+it('batches ordinary actions and immediately drains a short tail at stop', async () => {
+  vi.useFakeTimers();
+  try {
+    const { source, packets } = setup();
+    source.open(moment());
+    for (let i = 0; i < 20; i++) {
+      source.emit(moment(i / 10), click(String(i), i * 100000));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(packets).toHaveLength(0);
+    source.boundary(moment(2), 'stop');
+    source.close();
+    expect(await source.flush()).toBe(true);
+    expect(packets.length).toBeLessThanOrEqual(3);
+    expect(packets.flatMap((packet) => packet.records)).toHaveLength(22);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('waits for initial calibration and snapshots caller facts before asynchronous projection', async () => {
   const { source, packets, offset, project } = setup();
   source.open(moment());

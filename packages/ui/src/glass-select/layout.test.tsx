@@ -40,7 +40,7 @@ function stubRect(element: HTMLDivElement, rect: RectShape) {
 function LayoutHarness(props: {
   portal: boolean;
   isOpen: boolean;
-  placement?: 'auto' | 'bottom';
+  placement?: 'auto' | 'top' | 'bottom';
   menuWidth?: number;
 }) {
   const containerRef = useRef(document.getElementById('select-root') as HTMLDivElement | null);
@@ -66,7 +66,12 @@ function LayoutHarness(props: {
 }
 
 function renderHarness(
-  props: { portal: boolean; isOpen: boolean; placement?: 'auto' | 'bottom'; menuWidth?: number },
+  props: {
+    portal: boolean;
+    isOpen: boolean;
+    placement?: 'auto' | 'top' | 'bottom';
+    menuWidth?: number;
+  },
   rect: RectShape,
   height: number
 ) {
@@ -227,5 +232,157 @@ describe('explicit menu width', () => {
     );
     expect(layout?.dataset['width']).toBe('40');
     expect(layout?.dataset['left']).toBe('2');
+  });
+
+  it(
+    'applies authoritative fixed width before first measurement so an unpositioned block menu ' +
+      'does not flash to left=8',
+    () => {
+      vi.stubGlobal('innerWidth', 1280);
+      vi.stubGlobal('innerHeight', 900);
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+      );
+
+      container = document.createElement('div');
+      container.innerHTML = '<div id="select-root"></div><div id="menu-root"></div>';
+      document.body.appendChild(container);
+      const selectRoot = container.querySelector<HTMLDivElement>('#select-root')!;
+      const menuRoot = container.querySelector<HTMLDivElement>('#menu-root')!;
+      stubRect(selectRoot, { top: 500, bottom: 524, left: 112, width: 24, height: 24 });
+      vi.spyOn(menuRoot, 'getBoundingClientRect').mockImplementation(() => {
+        const constrainedWidth =
+          menuRoot.style.position === 'fixed'
+            ? Number.parseFloat(menuRoot.style.width)
+            : Number.NaN;
+        const width =
+          Number.isFinite(constrainedWidth) && constrainedWidth > 0 ? constrainedWidth : 1280;
+        const height = width < 300 ? 120 : 80;
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          bottom: height,
+          left: 0,
+          right: width,
+          width,
+          height,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+      const mount = document.createElement('div');
+      container.appendChild(mount);
+      root = createRoot(mount);
+
+      act(() => {
+        root?.render(<LayoutHarness portal isOpen={false} menuWidth={268} />);
+      });
+      act(() => {
+        root?.render(<LayoutHarness portal isOpen menuWidth={268} />);
+      });
+
+      const layout = container.querySelector<HTMLElement>('[data-testid="layout-state"]');
+      expect(menuRoot.style.position).toBe('fixed');
+      expect(menuRoot.style.width).toBe('268px');
+      expect(layout?.dataset['width']).toBe('268');
+      expect(layout?.dataset['left']).toBe('112');
+      expect(layout?.dataset['top']).toBe('532');
+
+      act(() => {
+        root?.render(<LayoutHarness portal isOpen={false} menuWidth={268} />);
+      });
+      vi.stubGlobal('innerWidth', 300);
+      act(() => {
+        root?.render(<LayoutHarness portal isOpen menuWidth={268} />);
+      });
+      expect(layout?.dataset['width']).toBe('268');
+      expect(layout?.dataset['left']).toBe('24');
+
+      vi.stubGlobal('innerWidth', 1280);
+      act(() => window.dispatchEvent(new Event('resize')));
+      expect(layout?.dataset['width']).toBe('268');
+      expect(layout?.dataset['left']).toBe('112');
+    }
+  );
+});
+
+describe('explicit top placement', () => {
+  it('anchors above the trigger even when ample space exists below', () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 900);
+    const layout = renderHarness(
+      { portal: true, isOpen: true, placement: 'top' },
+      { top: 260, bottom: 300, left: 400, width: 84, height: 40 },
+      160
+    );
+
+    expect(layout?.dataset['position']).toBe('top');
+    expect(layout?.dataset['top']).toBe('92');
+    expect(layout?.dataset['left']).toBe('400');
+    expect(layout?.dataset['width']).toBe('84');
+  });
+
+  it('clamps top and horizontal edges using measured menu dimensions', () => {
+    vi.stubGlobal('innerWidth', 1000);
+    vi.stubGlobal('innerHeight', 560);
+    const layout = renderHarness(
+      { portal: true, isOpen: true, placement: 'top' },
+      { top: 100, bottom: 140, left: 940, width: 52, height: 40 },
+      180
+    );
+
+    const menu = container!.querySelector<HTMLDivElement>('#menu-root')!;
+    stubRect(menu, { top: 0, bottom: 180, left: 0, width: 120, height: 180 });
+    act(() => window.dispatchEvent(new Event('resize')));
+
+    expect(layout?.dataset['position']).toBe('top');
+    expect(layout?.dataset['top']).toBe('8');
+    expect(layout?.dataset['left']).toBe('872');
+    expect(layout?.dataset['width']).toBe('52');
+  });
+
+  it('observes and remeasures a top-placed portal menu without explicit menuWidth', () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 560);
+    let notifyMenuResize: (() => void) | undefined;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          notifyMenuResize = callback;
+        }
+        observe = observe;
+        unobserve() {}
+        disconnect = disconnect;
+      }
+    );
+
+    const layout = renderHarness(
+      { portal: true, isOpen: true, placement: 'top' },
+      { top: 500, bottom: 540, left: 1120, width: 64, height: 40 },
+      0
+    );
+
+    expect(layout?.dataset['position']).toBe('top');
+    expect(layout?.dataset['top']).toBe('292');
+    expect(notifyMenuResize).toBeDefined();
+
+    const menu = container!.querySelector<HTMLDivElement>('#menu-root')!;
+    stubRect(menu, { top: 0, bottom: 144, left: 0, width: 64, height: 144 });
+    act(() => notifyMenuResize?.());
+
+    expect(layout?.dataset['top']).toBe('348');
+    expect(observe).toHaveBeenCalledWith(menu);
+
+    act(() => root?.render(<LayoutHarness portal isOpen={false} placement="top" />));
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 });

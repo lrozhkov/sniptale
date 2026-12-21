@@ -1,5 +1,11 @@
 import { runChromeCallback, subscribeToChromeEvent } from './callback';
 
+declare const __SNIPTALE_EDITOR_VERSION__: string | null;
+
+function standaloneVersion() {
+  return typeof __SNIPTALE_EDITOR_VERSION__ === 'string' ? __SNIPTALE_EDITOR_VERSION__ : null;
+}
+
 type RuntimeMessageListener = typeof chrome.runtime.onMessage.addListener extends (
   listener: infer T
 ) => void
@@ -22,6 +28,7 @@ type RuntimeInstalledListener = typeof chrome.runtime.onInstalled.addListener ex
 interface RuntimeInfoAdapter {
   getPlatformInfo(): Promise<chrome.runtime.PlatformInfo>;
   getManifest(): chrome.runtime.Manifest;
+  getVersion(): string;
   getURL(path: string): string;
   getLastError(): chrome.runtime.LastError | undefined;
   getContexts(filter: chrome.runtime.ContextFilter): Promise<chrome.runtime.ExtensionContext[]>;
@@ -49,7 +56,22 @@ export const runtimeInfo: RuntimeInfoAdapter = {
     return chrome.runtime.getManifest();
   },
 
+  getVersion() {
+    return standaloneVersion() ?? chrome.runtime.getManifest().version;
+  },
+
   getURL(path) {
+    if (standaloneVersion()) {
+      const url = new URL(path, location.origin);
+      if (
+        url.origin !== location.origin ||
+        url.protocol !== location.protocol ||
+        url.username ||
+        url.password
+      )
+        throw new Error('Invalid editor resource URL.');
+      return url.href;
+    }
     return chrome.runtime.getURL(path);
   },
 

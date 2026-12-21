@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
 import {
+  buildReviewAudioTimeMap,
+  buildReviewCameraTimeMap,
+  getIndependentReviewAudioPlacement,
+  usesIndependentReviewCameraTime,
   buildReviewTimeMap,
   createReviewDisplayMap,
   createReviewTimeMap,
@@ -339,4 +343,109 @@ it('gives inserted time physical width while retaining source coordinates and cu
     ).sourceToDisplay(8)
   ).toBe(8);
   expect(edits).toEqual(before);
+});
+
+it('keeps the final cut inside the display after fractional holds', () => {
+  const end = 67.48333333333333;
+  const cut = {
+    kind: 'cut' as const,
+    id: 'tail',
+    start: 60.72,
+    end,
+    requestedStart: 60.72,
+    requestedEnd: end,
+  };
+  const holds = [
+    [1.52, 2.1],
+    [3.69, 6.14],
+    [4.88, 4.76],
+    [7.22, 3.75],
+    [13.67, 6.16],
+    [33.68, 5.17],
+  ].map(([at = 0, duration = 0]) => ({
+    kind: 'freeze' as const,
+    id: String(at),
+    start: at,
+    end: at,
+    requestedStart: at,
+    requestedEnd: at,
+    duration,
+    frameTime: at,
+    frameDuration: 0.04,
+  }));
+  const cuts = [
+    [1.9, 3.32],
+    [4.18, 4.45],
+    [5.09, 6.76],
+    [7.61, 13.36],
+    [14.2, 33.3],
+    [34.13, 40.34],
+    [40.86, 60.19],
+  ].map(([start = 0, stop = 0]) => ({
+    ...cut,
+    id: String(start),
+    start,
+    end: stop,
+    requestedStart: start,
+    requestedEnd: stop,
+  }));
+  const map = createReviewDisplayMap(end, [...cuts, ...holds, cut]);
+  expect(map.sourceToDisplay(end, 'end')).toBe(map.duration);
+});
+
+it('keeps display bounds when a camera and narration continue through an earlier hold', () => {
+  const freeze = (id: string, at: number) => ({
+    kind: 'freeze' as const,
+    id,
+    start: at,
+    end: at,
+    requestedStart: at,
+    requestedEnd: at,
+    duration: 1.5,
+    frameTime: at,
+    frameDuration: 0.04,
+  });
+  const first = { ...freeze('first', 2), shiftCamera: false, shiftAudio: false };
+  const second = freeze('second', 5);
+  const cut = {
+    kind: 'cut' as const,
+    id: 'cut',
+    start: 3,
+    end: 4,
+    requestedStart: 3,
+    requestedEnd: 4,
+  };
+  const edits = [first, cut, second];
+  const display = createReviewDisplayMap(10, edits);
+  expect(display.sourceToDisplay(0, 'end')).toBe(0);
+  expect(display.sourceToDisplay(10)).toBe(13);
+  expect(display.sourceToDisplay(10, 'end')).toBe(13);
+  expect(display.displayToSource(13)).toBe(10);
+  expect(display.displayToResult(13)).toBe(12);
+  const scene = buildReviewTimeMap(10, edits);
+  const camera = buildReviewCameraTimeMap(10, edits);
+  expect(usesIndependentReviewCameraTime(camera)).toBe(true);
+  expect(buildReviewCameraTimeMap(10, edits)).toBe(camera);
+  const audio = buildReviewAudioTimeMap(10, edits, scene)!;
+  expect(buildReviewAudioTimeMap(10, edits)).toBe(audio);
+  for (const lane of [camera, audio]) {
+    expect(lane.at(-1)?.resultEnd).toBe(10.5);
+    expect(lane.find((p) => p.freezeId === 'second')).toMatchObject({
+      sourceStart: 6.5,
+      resultStart: 5.5,
+    });
+  }
+  const placement = getIndependentReviewAudioPlacement(audio)!;
+  expect([...placement.skippedHolds]).toEqual(['first']);
+  const authored = placement.authoring();
+  expect(placement.authoring()).toBe(authored);
+  expect(authored.audioHolds.get('second')?.resultStart).toBe(6.5);
+  expect(authored.sceneHolds.get('first')?.resultStart).toBe(2);
+  expect(buildReviewAudioTimeMap(10, [second])).toBeUndefined();
+  expect(
+    buildReviewAudioTimeMap(10, [
+      { ...first, start: 3.5, end: 3.5, requestedStart: 3.5, requestedEnd: 3.5, frameTime: 3.5 },
+      cut,
+    ])
+  ).toBeUndefined();
 });

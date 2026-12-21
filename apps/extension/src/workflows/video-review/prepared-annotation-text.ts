@@ -1,3 +1,5 @@
+import { labelAperture } from '../../features/video/project/motion/live-region';
+import { arrowHeadSize } from '../../features/video/composition/draw/shape';
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import {
@@ -5,13 +7,19 @@ import {
   sampleReviewAnnotationText,
   sampleReviewTextReveal,
 } from '../../features/video/review/annotation-effects/text-animation';
-import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import type {
+  ReviewGraphic,
+  ReviewAnnotationTextClip,
+} from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import {
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextSelectionBounds,
-} from './annotation-text-layout';
-import { drawReviewAnnotationText, reviewAnnotationTextBlurPixels } from './draw-annotation-text';
+} from '../../features/video/composition/draw/annotation-text-layout';
+import {
+  drawReviewAnnotationText,
+  reviewAnnotationTextBlurPixels,
+} from '../../features/video/composition/draw/annotation-text';
 import type { ReviewGpuRasterPrimitives } from './preview-render-resources';
 
 type Size = { width: number; height: number };
@@ -164,7 +172,7 @@ function animatedTextInk(
 
 /** Enclose the existing text painter's output on its original integer pixel grid. */
 export function preparedReviewTextBatchBounds(args: {
-  clips: readonly ReviewAnnotationTextClip[];
+  clips: readonly ReviewGraphic[];
   time: number;
   segments?: readonly ReviewTimeSegment[] | undefined;
   plane: Size;
@@ -179,6 +187,41 @@ export function preparedReviewTextBatchBounds(args: {
     right = -Infinity,
     bottom = -Infinity;
   for (const clip of clips) {
+    if ('kind' in clip) {
+      const { x, y, width, height, rotation } = clip.frame;
+      const angle = (rotation * Math.PI) / 180;
+      const c = Math.abs(Math.cos(angle)),
+        s = Math.abs(Math.sin(angle));
+      // Round caps and short arrows can extend past the authored box.
+      const cap = (clip.strokeWidth ?? 0) / 2;
+      const head = clip.kind === 'arrow' ? arrowHeadSize(clip.strokeWidth ?? 1) : 0;
+      const padX = Math.max(cap, head * (c + s / 2));
+      const padY = Math.max(cap, head * (s + c / 2));
+      const halfWidth =
+        ((c * width * plane.width + s * height * plane.height) * density.width) / 2 +
+        1 +
+        padX * density.width;
+      const halfHeight =
+        ((s * width * plane.width + c * height * plane.height) * density.height) / 2 +
+        1 +
+        padY * density.height;
+      const cx = (x + width / 2) * target.width,
+        cy = (y + height / 2) * target.height;
+      left = Math.min(left, cx - halfWidth);
+      right = Math.max(right, cx + halfWidth);
+      top = Math.min(top, cy - halfHeight);
+      bottom = Math.max(bottom, cy + halfHeight);
+      continue;
+    }
+    if (clip.parent || clip.clipToBox) {
+      // Animated ink cannot escape the aperture. No glyph measurement is needed for allocation.
+      const area = labelAperture(clip.transform, plane);
+      left = Math.min(left, area.x * density.width - 1);
+      top = Math.min(top, area.y * density.height - 1);
+      right = Math.max(right, (area.x + area.width) * density.width + 1);
+      bottom = Math.max(bottom, (area.y + area.height) * density.height + 1);
+      continue;
+    }
     const sample = sampleReviewAnnotationText(clip, time, segments);
     if (!sample || sample.motion.tracking) return null;
     const material = measure(clip, plane, density, primitives);
@@ -230,6 +273,13 @@ export function preparedReviewTextLayer(args: {
   const { clip, plane, target, density, primitives } = args;
   const sample = sampleReviewAnnotationText(clip, args.time, args.segments);
   if (!sample || sample.reveal) return null;
+  // A local texture resamples fractional marker edges when a reveal settles. Keep the
+  // same destination-aligned raster throughout the clip for these hard-edged rows.
+  if (
+    clip.appearance?.background.mode === 'marker' &&
+    (reviewTextRevealUnit(clip.entrance) || reviewTextRevealUnit(clip.exit))
+  )
+    return null;
   const { motion } = sample;
   if (
     motion.opacity !== 1 ||

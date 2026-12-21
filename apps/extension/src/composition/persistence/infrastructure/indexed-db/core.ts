@@ -322,7 +322,17 @@ export async function prepareDatabaseForRecovery(): Promise<DatabaseAdmissionSta
 
 export { inspectDatabaseAdmission };
 
+function requireDatabaseOwner() {
+  if (Reflect.has(globalThis, 'sniptaleConnectedGallery'))
+    throw new DatabaseAdmissionError({
+      databaseVersion: null,
+      reason: 'connection-blocked',
+      status: 'blocked',
+    });
+}
+
 async function prepareDatabase(allowAlphaReset = false): Promise<void> {
+  requireDatabaseOwner();
   const state = getDbCoreState();
   if (state.databaseReady) return;
   // Do not queue exclusive admission behind this context's staged shared lease.
@@ -428,6 +438,7 @@ async function closeDbAuthority(): Promise<void> {
 }
 
 export async function eraseSniptaleDatabaseForPrivacyErasure(): Promise<void> {
+  requireDatabaseOwner();
   notifyDbDeletionListeners();
   await closeDbAuthority();
   for (const name of [DB_NAME, ...LEGACY_ALPHA_DB_NAMES]) await deleteDatabase(name);
@@ -444,6 +455,7 @@ export async function verifySniptaleDatabaseAbsentAfterPrivacyErasure(): Promise
 }
 
 export async function resetDatabaseFromRecovery(): Promise<DatabaseAdmissionStatus> {
+  requireDatabaseOwner();
   await runWithPersistentDataErasureBarrier(async () => {
     await closeDbAuthority();
     await runRecoveryPersistenceReset();

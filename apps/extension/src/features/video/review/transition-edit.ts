@@ -1,4 +1,4 @@
-import { parseCompositionJoinSettings } from '../project/scene/composition-join';
+import { joinSeconds, parseCompositionJoinSettings } from '../project/scene/composition-join';
 import { createReviewDisplayMap } from './timeline';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type {
@@ -11,6 +11,13 @@ import type {
 
 /** One centisecond gives each side a nonempty interval without binding the tool to keyframes. */
 export const REVIEW_TRANSITION_MIN_SIDE = 0.01;
+
+/** Gallery cut presets start at half a second across both sides. */
+export const reviewCutPortionSeconds = {
+  initial: 0.25,
+  max: joinSeconds.max,
+  step: joinSeconds.step,
+};
 
 /** Parse Gallery scope separately from the shared Native join contract. */
 export function parseReviewTransitionSettings(value: unknown): ReviewTransitionSettings | null {

@@ -2,17 +2,34 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 
 const INACTIVITY_MS = 2000;
 
+function safeMatches(element: Element, selector: string): boolean {
+  try {
+    return element.matches(selector);
+  } catch {
+    return false;
+  }
+}
+
 /** One fullscreen activity session; media time updates do not extend its inactivity deadline. */
 function bindControlsActivity(
   container: HTMLElement,
   controls: HTMLElement,
-  setVisible: (visible: boolean) => void
+  setVisible: (visible: boolean) => void,
+  initialKeyboard = false
 ) {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let keyboard = document.activeElement?.matches(':focus-visible') ?? false;
-  let hovering = controls.matches(':hover');
+  let hovering = safeMatches(controls, ':hover');
   let gesture = false;
+  let keyboard = initialKeyboard;
+  let blurringForHide = false;
   let live = true;
+  const isControlsNode = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Node)) return false;
+    if (controls.contains(target)) return true;
+    const element = target instanceof Element ? target : target.parentElement;
+    const floating = element?.closest('[data-floating-ui-root="true"]');
+    return Boolean(floating && container.contains(floating));
+  };
   const clear = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
@@ -23,7 +40,8 @@ function bindControlsActivity(
       hovering ||
       gesture ||
       controls.querySelector('[aria-expanded="true"]') !== null ||
-      (controls.contains(focused) && (keyboard || focused?.matches(':focus-visible')))
+      (isControlsNode(focused) &&
+        (keyboard || (focused instanceof Element && safeMatches(focused, ':focus-visible'))))
     );
   };
   const reveal = () => {
@@ -36,18 +54,30 @@ function bindControlsActivity(
       if (pinned()) return;
       const focused = document.activeElement;
       // Mouse-focused seek previews follow their existing blur owner when the panel disappears.
-      if (focused instanceof HTMLElement && controls.contains(focused)) focused.blur();
+      if (focused instanceof HTMLElement && controls.contains(focused)) {
+        blurringForHide = true;
+        try {
+          focused.blur();
+        } finally {
+          blurringForHide = false;
+        }
+      }
       clear();
       setVisible(false);
     }, INACTIVITY_MS);
   };
   const onMove = (event: PointerEvent) => {
-    hovering = event.target instanceof Node && controls.contains(event.target);
+    hovering = isControlsNode(event.target);
     reveal();
   };
   const onDown = (event: PointerEvent) => {
     keyboard = false;
-    gesture = event.target instanceof Node && controls.contains(event.target);
+    hovering = isControlsNode(event.target);
+    gesture = hovering;
+    reveal();
+  };
+  const onKey = () => {
+    keyboard = true;
     reveal();
   };
   const onRelease = () => {
@@ -59,13 +89,9 @@ function bindControlsActivity(
     hovering = false;
     reveal();
   };
-  const onKey = () => {
-    keyboard = true;
-    reveal();
-  };
   const onFocusOut = (event: FocusEvent) => {
-    if (!(event.relatedTarget instanceof Node) || !controls.contains(event.relatedTarget))
-      queueMicrotask(reveal);
+    if (blurringForHide) return;
+    if (!isControlsNode(event.relatedTarget)) queueMicrotask(reveal);
   };
   const observer = new MutationObserver(reveal);
   observer.observe(controls, {
@@ -103,18 +129,37 @@ export function useVideoControlsVisibility({
   src,
   fullscreen,
   canHide,
+  initialKeyboard = false,
 }: {
   container: RefObject<HTMLDivElement | null>;
   src: string;
   fullscreen: boolean;
   canHide: boolean;
+  initialKeyboard?: boolean;
 }) {
   const controls = useRef<HTMLDivElement>(null);
+  const keyboard = useRef(initialKeyboard);
   const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const node = container.current;
+    if (!node) return;
+    const onKey = () => {
+      keyboard.current = true;
+    };
+    const onDown = () => {
+      keyboard.current = false;
+    };
+    node.addEventListener('keydown', onKey, true);
+    node.addEventListener('pointerdown', onDown, true);
+    return () => {
+      node.removeEventListener('keydown', onKey, true);
+      node.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [container]);
   useEffect(() => {
     setVisible(true);
     if (!fullscreen || !canHide || !container.current || !controls.current) return;
-    return bindControlsActivity(container.current, controls.current, setVisible);
+    return bindControlsActivity(container.current, controls.current, setVisible, keyboard.current);
   }, [container, src, fullscreen, canHide]);
   return { controls, visible: !fullscreen || !canHide || visible };
 }

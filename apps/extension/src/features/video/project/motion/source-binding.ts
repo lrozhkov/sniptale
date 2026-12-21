@@ -1,3 +1,5 @@
+import { motionRegionFamily } from './focus-keyframes';
+import { suppressedMotionCopies } from './connections';
 import { mapSourceRangeToProjectSpans } from '../timeline/source-time';
 import { normalizeClipPlaybackRate, getClipPlaybackOffset } from '../timeline/rate';
 import {
@@ -28,7 +30,8 @@ export function clampMotionRegionStartTime(
 /** Captures the current authored window against a specific source instance. */
 export function bindMotionRegionToClip(
   region: VideoProjectMotionRegion,
-  clip: VideoProjectVideoClip
+  clip: VideoProjectVideoClip,
+  coordinateSpace = region.sourceBinding?.coordinateSpace
 ): VideoProjectMotionRegion {
   if (region.sourceBinding?.dormant)
     return { ...region, sourceBinding: { ...region.sourceBinding, clipId: clip.id } };
@@ -42,15 +45,16 @@ export function bindMotionRegionToClip(
       ...(region.sourceBinding?.dormant !== undefined
         ? { dormant: region.sourceBinding.dormant }
         : {}),
+      ...(region.sourceBinding?.linkedEdits
+        ? { linkedEdits: true as const, animationGroupId: region.sourceBinding.animationGroupId! }
+        : {}),
       ...(region.sourceBinding?.phaseProjection
         ? {
             phaseProjection: region.sourceBinding.phaseProjection,
             animationGroupId: region.sourceBinding.animationGroupId,
           }
         : {}),
-      ...(region.sourceBinding?.coordinateSpace
-        ? { coordinateSpace: region.sourceBinding.coordinateSpace }
-        : {}),
+      ...(coordinateSpace ? { coordinateSpace } : {}),
       clipId: clip.id,
       sourceStart:
         clip.sourceStart +
@@ -64,9 +68,10 @@ export function bindMotionRegionToClip(
           ? getClipPlaybackOffset(clip, region.startTime + region.duration)
           : region.startTime + region.duration - clip.startTime) *
           rate,
-      animation: region.sourceBinding?.phaseProjection
-        ? { start: 0, end: region.duration * rate, duration: region.duration * rate }
-        : (region.animation ?? { start: 0, end: region.duration, duration: region.duration }),
+      animation:
+        region.sourceBinding?.phaseProjection === 'retained-result'
+          ? { start: 0, end: region.duration * rate, duration: region.duration * rate }
+          : (region.animation ?? { start: 0, end: region.duration, duration: region.duration }),
     },
   };
 }
@@ -151,7 +156,8 @@ export function reconcileMotionSourceBindings(
     if (hasRetainedSpan(leading)) {
       const animationGroupId = binding.animationGroupId ?? region.id;
       leading.sourceBinding = { ...binding, animationGroupId };
-      trailing.sourceBinding = { ...binding, clipId: trailingId, animationGroupId };
+      const { linkedEdits: _linked, ...independent } = binding;
+      trailing.sourceBinding = { ...independent, clipId: trailingId, animationGroupId };
       // Split parts share the authored external entrance; adjacency admits it only on the first visible part.
       trailing.incomingConnection = region.incomingConnection ?? null;
     }
@@ -193,7 +199,10 @@ export function parseMotionSourceBinding(value: unknown): MotionSourceBinding | 
     value.clipId.length === 0 ||
     ('animationGroupId' in value &&
       (typeof value.animationGroupId !== 'string' || value.animationGroupId.length === 0)) ||
-    ('phaseProjection' in value && value.phaseProjection !== 'retained-result') ||
+    ('linkedEdits' in value && (value.linkedEdits !== true || !('animationGroupId' in value))) ||
+    ('phaseProjection' in value &&
+      value.phaseProjection !== 'retained-result' &&
+      value.phaseProjection !== 'held-result') ||
     ('coordinateSpace' in value && value.coordinateSpace !== 'source-window') ||
     ('dormant' in value && typeof value.dormant !== 'boolean') ||
     ('unresolvedLinkTo' in value &&
@@ -219,7 +228,9 @@ export function parseMotionSourceBinding(value: unknown): MotionSourceBinding | 
     ...('animationGroupId' in value && typeof value.animationGroupId === 'string'
       ? { animationGroupId: value.animationGroupId }
       : {}),
-    ...('phaseProjection' in value && value.phaseProjection === 'retained-result'
+    ...('linkedEdits' in value && value.linkedEdits === true ? { linkedEdits: true as const } : {}),
+    ...('phaseProjection' in value &&
+    (value.phaseProjection === 'retained-result' || value.phaseProjection === 'held-result')
       ? { phaseProjection: value.phaseProjection }
       : {}),
     ...('coordinateSpace' in value && value.coordinateSpace === 'source-window'
@@ -241,6 +252,27 @@ export function projectMotionSourceBinding(
   const clip = project.clips.find((item) => item.id === binding.clipId);
   if (!clip || clip.type !== VideoProjectClipType.VIDEO) return { ...region, duration: 0 };
   if (binding.dormant) return { ...region, startTime: clip.startTime, duration: 0 };
+  // A held picture has only one source frame but its motion spans the playback window.
+  if (binding.phaseProjection === 'held-result' && clip.playbackWindow?.holdAt !== undefined) {
+    const rate = normalizeClipPlaybackRate(clip.playbackRate ?? 1);
+    const origin = clip.sourceStart + clip.playbackWindow.offset * rate;
+    const start = Math.max(binding.sourceStart, origin);
+    const end = Math.min(binding.sourceEnd, origin + clip.duration * rate);
+    if (end <= start) return { ...region, startTime: clip.startTime, duration: 0 };
+    const animation = binding.animation;
+    const phase = (at: number) =>
+      at === binding.sourceEnd
+        ? animation.end
+        : animation.start +
+          (animation.end - animation.start) *
+            ((at - binding.sourceStart) / (binding.sourceEnd - binding.sourceStart));
+    return {
+      ...region,
+      startTime: clip.startTime + (start - origin) / rate,
+      duration: (end - start) / rate,
+      animation: { start: phase(start), end: phase(end), duration: animation.duration },
+    };
+  }
   const span = clip.playbackWindow
     ? mapSourceRangeToProjectSpans([clip], binding.sourceStart, binding.sourceEnd)[0]
     : undefined;
@@ -289,9 +321,15 @@ const phaseSources = new WeakMap<VideoProject, VideoProject>();
 
 /** Derives render-only Gallery phases; source controls remain unchanged in the document. */
 export function projectMotionSourcePhases(project: VideoProject): VideoProject {
+  const hidden = project.utilityLanes?.camera.hiddenFamily;
+  if (!project.motionRegions?.length) return project;
+  const previous = phaseViews.get(project);
+  if (previous) return previous;
   if (
-    !project.motionRegions?.some(
+    !hidden &&
+    !project.motionRegions.some(
       (region) =>
+        region.overlapPolicy ||
         region.sourceBinding?.phaseProjection ||
         project.clips.some(
           (clip) => clip.id === region.sourceBinding?.clipId && clip.playbackWindow
@@ -299,21 +337,25 @@ export function projectMotionSourcePhases(project: VideoProject): VideoProject {
     )
   )
     return project;
-  const previous = phaseViews.get(project);
-  if (previous) return previous;
-  const regions = project.motionRegions;
+  const suppressed = suppressedMotionCopies(project);
+  const regions =
+    suppressed.size || hidden
+      ? project.motionRegions.filter(
+          (part) => !suppressed.has(part.id) && (!hidden || motionRegionFamily(part) !== hidden)
+        )
+      : project.motionRegions;
   const view = {
     ...project,
     motionRegions: regions.map((region) => {
       const binding = region.sourceBinding;
       if (!binding) return region;
       const clip = project.clips.find((item) => item.id === binding.clipId);
-      if (!binding.phaseProjection)
+      if (!binding.phaseProjection || binding.phaseProjection === 'held-result')
         return clip?.playbackWindow ? projectMotionSourceBinding(project, region) : region;
       const projected = projectMotionSourceBinding(project, region);
       const { phaseProjection: _policy, ...renderBinding } = binding;
-      // Borders consume the retained source clock, including their raw phase boundaries.
-      if (region.border || projected.duration <= 0)
+      // Keyed effects and borders retain the authored source clock for both pose and reveal.
+      if (region.border || region.keys?.length || projected.duration <= 0)
         return { ...projected, sourceBinding: renderBinding };
       if (!clip || clip.type !== VideoProjectClipType.VIDEO) return projected;
       const group = binding.animationGroupId;

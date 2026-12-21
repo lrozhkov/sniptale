@@ -1,3 +1,4 @@
+import { parseAudioProcessing } from './validation';
 import { expect, it } from 'vitest';
 import { parseAudioWorkletHostMessage, parseAudioWorkletProcessorMessage } from './worklet';
 
@@ -16,7 +17,15 @@ it('admits only closed worklet commands and an owned processing snapshot', () =>
   const result = parseAudioWorkletHostMessage(input);
   expect(result).toEqual(input);
   expect(result?.kind === 'initialize' && result.processing).not.toBe(processing);
+  const pair = { ...processing, afterClip: processing };
+  expect(parseAudioWorkletHostMessage({ ...input, processing: pair })).toEqual({
+    ...input,
+    processing: pair,
+  });
+  expect(parseAudioProcessing(pair)).toBeNull();
   for (const patch of [
+    { processing: { ...processing, afterClip: pair } },
+    { processing: { ...processing, afterClip: { ...processing, url: 'forbidden' } } },
     { url: 'https://example.com/code.wasm' },
     { channels: 3 },
     { rate: 0 },

@@ -3,7 +3,7 @@ import { SYNC_CAPTURE_STORE } from '../infrastructure/indexed-db/core.stores';
 import { parseCapturedScenarioRows } from './scenario-snapshot';
 import { parseCapturedMediaRows } from './media-snapshot';
 export { parseCapturedMediaRows } from './media-snapshot';
-import { parseCapturedVideoReviewRows } from './review-snapshot';
+import { capturedReviewMediaIds, parseCapturedVideoReviewRows } from './review-snapshot';
 import { isCaptureRootKind } from './checkpoint-contracts';
 import { parseCapturedVideoProjectRows } from './project-snapshot';
 export { isSupportedCaptureProject, parseCapturedVideoProjectRows } from './project-snapshot';
@@ -434,10 +434,10 @@ function parseNativeOperation(
     reviewRows.review.workspace.aggregateId === root.rootId &&
     root.rootKind === 'video-review'
   ) {
-    const mediaDependencies = parseRequiredMediaDependencies(change['mediaDependencies'], [
-      reviewRows.source.media.id,
-      ...reviewRows.media.map((entry) => entry.id),
-    ]);
+    const mediaDependencies = parseRequiredMediaDependencies(
+      change['mediaDependencies'],
+      capturedReviewMediaIds(reviewRows)
+    );
     if (!mediaDependencies) return null;
     parsedChange = { kind: 'video-review', rows: reviewRows, mediaDependencies };
   } else if (

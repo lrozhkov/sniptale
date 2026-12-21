@@ -95,10 +95,10 @@ it('keeps release result order while running the pre-build lanes concurrently', 
   expect(scheduledTasks?.find(({ id }) => id === 'graph')).toMatchObject({
     cpuTokens: 1,
     dependencies: ['lint', 'typecheck'],
-    memoryMiB: 3072,
+    memoryMiB: 4608,
   });
   expect(workerRunner).toHaveBeenCalledWith(
-    expect.objectContaining({ lane: 'graph', memoryMiB: 3072 })
+    expect.objectContaining({ lane: 'graph', memoryMiB: 4608 })
   );
   expect(scheduledTasks?.find(({ id }) => id === 'light')).toMatchObject({
     dependencies: ['lint', 'typecheck'],

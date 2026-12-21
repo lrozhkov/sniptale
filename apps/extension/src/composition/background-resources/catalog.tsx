@@ -12,16 +12,35 @@ import { useAppLocale } from '../../platform/i18n';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { listMediaLibrary } from '../persistence/media-library';
 
+function backgroundStore() {
+  return createBackgroundPresetCatalog({
+    storage: browserStorage,
+    mutate: runWithPersistenceDomainMutationLock,
+  });
+}
+
+export async function readBackgroundCatalog(store = backgroundStore()) {
+  const [catalog, media] = await Promise.all([
+    store.load(),
+    listMediaLibrary({ includeProjectRetained: true }),
+  ]);
+  const images = new Set(
+    media
+      .filter(
+        (item) =>
+          ['image', 'screenshot'].includes(item.kind) && item.lifecycle?.trashedAt === undefined
+      )
+      .map((item) => item.id)
+  );
+  const available = catalog.presets.flatMap((preset) =>
+    preset.mediaId && images.has(preset.mediaId) ? [preset.mediaId] : []
+  );
+  return { presets: catalog.presets, available };
+}
+
 /** Subscribed view of the sole catalog authority; no optimistic or fallback persistence. */
 export function useBackgroundCatalog() {
-  const store = useMemo(
-    () =>
-      createBackgroundPresetCatalog({
-        storage: browserStorage,
-        mutate: runWithPersistenceDomainMutationLock,
-      }),
-    []
-  );
+  const store = useMemo(backgroundStore, []);
   const locale = useAppLocale();
   const [presets, setPresets] = useState<BackgroundPreset[]>([]);
   const [available, setAvailable] = useState<Set<string>>(new Set());
@@ -30,23 +49,13 @@ export function useBackgroundCatalog() {
   const reload = useCallback(async () => {
     const current = ++generation.current;
     try {
-      const [catalog, media] = await Promise.all([
-        store.load(),
-        listMediaLibrary({ includeProjectRetained: true }),
-      ]);
+      const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+        | { backgrounds(): ReturnType<typeof readBackgroundCatalog> }
+        | undefined;
+      const catalog = await (connection ? connection.backgrounds() : readBackgroundCatalog(store));
       if (current !== generation.current) return;
       setPresets(catalog.presets);
-      setAvailable(
-        new Set(
-          media
-            .filter(
-              (item) =>
-                ['image', 'screenshot'].includes(item.kind) &&
-                item.lifecycle?.trashedAt === undefined
-            )
-            .map((item) => item.id)
-        )
-      );
+      setAvailable(new Set(catalog.available));
       setStatus('ready');
     } catch {
       if (current === generation.current) setStatus('failed');

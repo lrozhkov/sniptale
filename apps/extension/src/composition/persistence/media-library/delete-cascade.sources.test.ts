@@ -14,6 +14,10 @@ import { createQuickEditAdvancedState } from '../../../features/video/review/adv
 import { deleteRecording } from '../recordings';
 import { deleteProjectExport } from '../projects/index.exports';
 
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: async () => harness.db(),

@@ -12,6 +12,12 @@ it('parses stable recording group membership and rejects malformed roles or orde
     sourceUrl: 'https://example.com/page',
   };
   expect(parseRecordingGroupMember(member)).toEqual(member);
+  for (const startedAt of [0, 3.125]) {
+    const timed = { ...member, startedAt };
+    expect(parseRecordingGroupMember(timed)).toEqual(timed);
+  }
+  for (const startedAt of [-1, NaN, Infinity, '0', null])
+    expect(parseRecordingGroupMember({ ...member, startedAt })).toBeNull();
   expect(parseRecordingGroupMember({ ...member, role: 'unknown' })).toBeNull();
   expect(parseRecordingGroupMember({ ...member, order: -1 })).toBeNull();
   expect(parseRecordingGroupMember({ ...member, groupId: ' ' })).toBeNull();

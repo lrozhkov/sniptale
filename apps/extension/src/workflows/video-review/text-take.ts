@@ -1,3 +1,5 @@
+import { projectSpeech } from '../../features/video/review/montage/material-time';
+import { durationOf } from '../../features/video/review/document';
 import type {
   ReviewTextFragment,
   ReviewVoiceTextSnapshot,
@@ -13,6 +15,7 @@ type Session = ReturnType<typeof createVideoReviewSession>;
 
 export interface ReviewTextTakeOptions {
   muteSource?: boolean;
+  volume?: number;
   sourceAudioAvailable?: (() => boolean) | undefined;
 }
 
@@ -33,7 +36,27 @@ export function reviewTextTakeGeometry(session: Session): string {
   const state = session.getSnapshot();
   return JSON.stringify([
     state.snapshot.workspace.aggregateId,
-    state.snapshot.workspace.sourceAssetId,
+    ...(state.document.sequence
+      ? [
+          state.document.sequence.tracks.map((track) =>
+            track.clips.map((clip) => [
+              clip.id,
+              clip.occurrenceId,
+              clip.sourceId,
+              clip.start,
+              clip.sourceStart,
+              clip.sourceEnd,
+              clip.rate,
+              clip.holds,
+              clip.cut?.mode,
+              clip.audio?.offset,
+              clip.audio?.detached,
+            ])
+          ),
+          state.document.sequence.sources.map((item) => [item.id, item.assetId]),
+          durationOf(state.document, state.snapshot.workspace.source),
+        ]
+      : [state.snapshot.workspace.sourceAssetId]),
     state.snapshot.workspace.source,
     state.document.edits,
   ]);
@@ -52,12 +75,24 @@ export function captureReviewTextTakeBasis(session: Session, id: string) {
   const fragment = structuredClone(readReviewTextTakeFragment(session, id));
   if (!fragment.text.trim()) throw new Error('invalid-request');
   const state = session.getSnapshot();
-  const map = buildReviewTimeMap(state.snapshot.workspace.source.duration, state.document.edits);
-  const projection = projectReviewTextFragment(fragment, map);
+  const map = buildReviewTimeMap(
+    durationOf(state.document, state.snapshot.workspace.source),
+    state.document.edits
+  );
+  const placed = projectSpeech(state.document.sequence)(fragment);
+  const projection = projectReviewTextFragment(placed, map);
   const resultDuration = map.at(-1)?.resultEnd ?? 0;
-  const clockLimit =
-    fragment.timeDomain === 'source' ? state.snapshot.workspace.source.duration : resultDuration;
-  if (projection.excludedFromResult || fragment.end > clockLimit) throw new Error('duration');
+  const clockLimit = placed.materialTime
+    ? placed.materialTime.reduce((limit, part) => Math.max(limit, part.sourceEnd), 0)
+    : resultDuration;
+  if (
+    projection.excludedFromResult ||
+    fragment.end >
+      (placed.materialTime || fragment.timeDomain !== 'source'
+        ? clockLimit
+        : state.snapshot.workspace.source.duration)
+  )
+    throw new Error('duration');
   return {
     fragment,
     geometry: reviewTextTakeGeometry(session),
@@ -186,7 +221,10 @@ export function prepareReviewTextTakeContent(
         (before.audio.original.mutes?.length ?? 0) + entries.length > 512))
   )
     throw new Error('invalid-request');
-  const map = buildReviewTimeMap(state.snapshot.workspace.source.duration, state.document.edits);
+  const map = buildReviewTimeMap(
+    durationOf(state.document, state.snapshot.workspace.source),
+    state.document.edits
+  );
   const end = map.at(-1)?.resultEnd ?? 0;
   const ids = new Set(before.audio.voiceover.map((clip) => clip.id));
   const clips = entries.map(({ preview, assetId, duration }) => {
@@ -199,14 +237,19 @@ export function prepareReviewTextTakeContent(
       throw new Error('duration');
     if (ids.has(preview.clipId)) throw new Error('stale');
     ids.add(preview.clipId);
-    return anchorReviewVoiceover(
-      {
-        ...importedAudioClip(assetId, duration, preview.resultStart, end),
-        id: preview.clipId,
-        textSnapshot: structuredClone(preview.textSnapshot),
-      },
-      map
-    );
+    const textSnapshot = structuredClone(preview.textSnapshot);
+    const origin = readReviewTextTakeFragment(session, textSnapshot.textId).origin;
+    delete textSnapshot.occurrenceId;
+    if (state.document.sequence && origin?.kind === 'original' && origin.occurrenceId)
+      textSnapshot.occurrenceId = origin.occurrenceId;
+    return {
+      ...importedAudioClip(assetId, duration, preview.resultStart, end),
+      ...(options?.volume !== undefined ? { volume: options.volume } : {}),
+      id: preview.clipId,
+      binding: 'timeline' as const,
+      timeDomain: 'result' as const,
+      textSnapshot,
+    };
   });
   return {
     before,

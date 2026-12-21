@@ -1,12 +1,29 @@
+import { usesCameraLens, usesFocusSpeed } from './motion/focus-keyframes';
 import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION, usesCameraSplitFraming } from './camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from './camera/visibility';
 import {
   hasAnchoredSourceInteractionContent,
+  usesExtendedCursor,
   hasResultSourceInteractionContent,
 } from './source-interaction-documents';
 import { requiresExtendedBorderSchema } from './scene/focus-appearance';
 import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from './camera/transition-phase';
-import { SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION } from './types/model';
+import {
+  DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
+  RECTANGLE_PROJECT_VERSION,
+  LIVE_REGION_PROJECT_VERSION,
+  TRACK_MIX_PROJECT_VERSION,
+  GAIN_POINTS_PROJECT_VERSION,
+  BEAT_MARKERS_PROJECT_VERSION,
+  SHAPE_PARENT_PROJECT_VERSION,
+  MOTION_VISIBILITY_PROJECT_VERSION,
+  FOCUS_SPEED_PROJECT_VERSION,
+  VIRTUAL_CAMERA_PROJECT_VERSION,
+  GRAPHIC_KEYS_PROJECT_VERSION,
+  TRACK_PROCESSING_PROJECT_VERSION,
+  FOCUS_KEYS_PROJECT_VERSION,
+  SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
+} from './types/model';
 import type { VideoProject } from './types/index';
 
 /**
@@ -23,8 +40,40 @@ function getMutationSchemaVersion(
   patch: MutationPatch
 ): VideoProject['version'] {
   const requirements: VideoProject['version'][] = [
+    patch.inactiveTransitions || project.inactiveTransitions
+      ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
+      : 2,
+    (patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments)?.some(
+      usesExtendedCursor
+    )
+      ? 61
+      : 2,
+    (patch.compositionJoins ?? project.compositionJoins)?.some(
+      (join) => join.disabled || join.scope || join.point
+    )
+      ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
+      : 2,
     (patch.sceneBackground ?? project.sceneBackground)?.motion !== undefined ? 51 : 2,
     project.version,
+    (patch.utilityLanes ?? project.utilityLanes)?.camera.hiddenFamily
+      ? MOTION_VISIBILITY_PROJECT_VERSION
+      : 2,
+    (patch.sourceVoiceoverDocuments ?? project.sourceVoiceoverDocuments)?.some(
+      (d) => d.take.beatMarkers !== undefined
+    )
+      ? BEAT_MARKERS_PROJECT_VERSION
+      : 2,
+    (patch.sourceVoiceoverDocuments ?? project.sourceVoiceoverDocuments)?.some(
+      (d) => d.take.gainPoints !== undefined
+    )
+      ? GAIN_POINTS_PROJECT_VERSION
+      : 2,
+    (patch.tracks ?? project.tracks).some((track) => track.audioProcessing !== undefined)
+      ? TRACK_PROCESSING_PROJECT_VERSION
+      : 2,
+    (patch.tracks ?? project.tracks).some((track) => track.audioMode !== undefined)
+      ? TRACK_MIX_PROJECT_VERSION
+      : 2,
     motionSchemaRequirement(patch.motionRegions ?? project.motionRegions),
     clipSchemaRequirement(patch.clips ?? project.clips),
     projectSchemaRequirement(project, patch),
@@ -36,6 +85,17 @@ function getMutationSchemaVersion(
 }
 
 function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoProject['version'] {
+  if (regions?.some(usesFocusSpeed)) return FOCUS_SPEED_PROJECT_VERSION;
+  if (regions?.some(usesCameraLens)) return VIRTUAL_CAMERA_PROJECT_VERSION;
+  if (
+    regions?.some(
+      (region) =>
+        region.overlapPolicy !== undefined ||
+        region.keys !== undefined ||
+        region.sourceBinding?.linkedEdits
+    )
+  )
+    return FOCUS_KEYS_PROJECT_VERSION;
   if (regions?.some((region) => region.effect === '3d')) return 55;
   if (regions?.some((region) => region.cursorComposition !== undefined)) return 51;
   if (regions?.some((region) => requiresExtendedBorderSchema(region.border))) return 48;
@@ -76,6 +136,28 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (clips.some((c) => c.type === 'TEXT' && (c.title?.parent || c.title?.clipToBox)))
+    return SHAPE_PARENT_PROJECT_VERSION;
+  if (clips.some((c) => c.type === 'SHAPE' && c.rectangle && c.shapeType !== 'RECTANGLE'))
+    return GRAPHIC_KEYS_PROJECT_VERSION;
+  if (clips.some((c) => c.type === 'AUDIO' && c.beatMarkers !== undefined))
+    return BEAT_MARKERS_PROJECT_VERSION;
+  if (clips.some((c) => c.type === 'AUDIO' && c.gainPoints !== undefined))
+    return GAIN_POINTS_PROJECT_VERSION;
+
+  if (clips.some((c) => c.type === 'SHAPE' && c.rectangle?.live))
+    return LIVE_REGION_PROJECT_VERSION;
+  if (clips.some((clip) => clip.type === 'SHAPE' && clip.rectangle))
+    return RECTANGLE_PROJECT_VERSION;
+  if (
+    clips.some(
+      (clip) =>
+        (clip.type === 'TEXT' && clip.title) || (clip.type === 'EFFECT' && clip.animationClock)
+    )
+  )
+    return 61;
+  if (clips.some((clip) => clip.type === 'VIDEO' && (clip.disabledFreezes || clip.sourceStyles)))
+    return DISABLED_TIMELINE_EDITS_PROJECT_VERSION;
   if (clips.some(usesCameraSplitFraming)) return CAMERA_SPLIT_FRAMING_PROJECT_VERSION;
   if (
     clips.some(
@@ -301,6 +383,24 @@ export function applyVideoProjectMutationPatch(
   project: VideoProject,
   patch: Omit<Partial<VideoProject>, 'updatedAt'>
 ): VideoProject {
+  if (patch.clips?.some((clip) => clip.type === 'TEXT' && clip.title?.parent)) {
+    const ids = new Set(patch.clips.map((clip) => clip.id));
+    const removed = new Set(
+      project.clips
+        .filter((clip) => clip.type === 'SHAPE' && !ids.has(clip.id))
+        .map((clip) => clip.id)
+    );
+    if (removed.size)
+      patch = {
+        ...patch,
+        clips: patch.clips.map((clip) => {
+          if (clip.type !== 'TEXT' || !clip.title?.parent || !removed.has(clip.title.parent.id))
+            return clip;
+          const { parent: _, ...title } = clip.title;
+          return { ...clip, title: { ...title, clipToBox: true as const } };
+        }),
+      };
+  }
   return {
     ...project,
     ...patch,

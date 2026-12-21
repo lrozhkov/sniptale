@@ -1,3 +1,8 @@
+import type {
+  BackgroundChannel,
+  backgroundFields,
+} from '@sniptale/runtime-contracts/video/background';
+import type { PropertyKey } from '../motion/property-keys';
 import type { CameraBackgroundZoomBehavior } from '../motion/spatial';
 import type { Gradient } from '@sniptale/foundation/paint';
 
@@ -141,9 +146,17 @@ export interface VideoProjectShapeStyle {
   borderRadius: number;
 }
 
+export const audioMixModes = ['mix', 'mute', 'solo'] as const;
+export type AudioMixMode = (typeof audioMixModes)[number];
+export function isAudioMixMode(value: unknown): value is AudioMixMode {
+  return audioMixModes.some((mode) => mode === value);
+}
+
 export interface VideoProjectTrack {
   /** Independent AUDIO track master; omission means unity. */
   audioVolume?: number;
+  audioMode?: AudioMixMode;
+  audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   effectsBypassed?: boolean;
   id: string;
   name: string;
@@ -186,6 +199,11 @@ export interface VideoProjectBackgroundVariants {
 
 /** Programme-time motion of the scene paint, independent of legacy gradient animation. */
 export interface VideoSceneBackgroundMotion {
+  keys?: {
+    [K in BackgroundChannel]?: PropertyKey<
+      (typeof backgroundFields)[K] extends { format: string } ? string : number
+    >[];
+  };
   mode: 'none' | 'drift' | 'glow' | 'waves';
   speed: number;
   intensity: number;

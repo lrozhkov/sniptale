@@ -13,8 +13,8 @@ import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 
 type Provider = Awaited<ReturnType<typeof openProvider>>;
 type Lab = Parameters<typeof openProvider>[0];
-type Kind = 'image' | 'review' | 'montage' | 'scenario';
-type Fixture = { root: NativeEditingRoot; title: string; clipId?: string };
+type Kind = 'image' | 'review' | 'scenario';
+type Fixture = { root: NativeEditingRoot; title: string };
 type Edit = { name: string; apply(): Promise<void> };
 const build = '.tmp/e2e-builds/security';
 const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
@@ -347,19 +347,6 @@ async function seed(browser: Provider, probe: Page, kind: Kind, image: Buffer): 
         title: 'Renamed review original.webm',
       };
     }
-    case 'montage': {
-      const value = await probe.evaluate(() =>
-        window.webdavTransferHarness.portable.source(undefined, {
-          useExistingProfile: true,
-          name: 'Checkpoint Montage',
-        })
-      );
-      return {
-        root: { rootKind: 'video-project', rootId: value.projectId },
-        title: 'Checkpoint Montage',
-        clipId: value.clipId,
-      };
-    }
     case 'scenario': {
       const value = await probe.evaluate(
         (bytes) => window.webdavTransferHarness.checkpoints.seedScenario(bytes),
@@ -374,7 +361,7 @@ async function sourceEditor(browser: Provider, fixture: Fixture, kind: Kind) {
     await browser.page.goto(appUrl(browser, 'gallery/index.html'));
     await expect(browser.page.locator('[data-ui="gallery.page.root"]')).toBeVisible();
     const card = browser.page.locator(
-      `[data-gallery-keyboard-id=${JSON.stringify(fixture.root.rootId)}]`
+      `[data-gallery-keyboard-id=${JSON.stringify(`quick-edit-project:${fixture.root.rootId}`)}]`
     );
     await card.focus();
     await browser.page.keyboard.press('Enter');
@@ -393,18 +380,10 @@ async function sourceEditor(browser: Provider, fixture: Fixture, kind: Kind) {
   const path =
     kind === 'image'
       ? `editor/index.html?assetId=${encodeURIComponent(fixture.root.rootId)}`
-      : kind === 'montage'
-        ? `video-editor/index.html?project=${encodeURIComponent(fixture.root.rootId)}`
-        : `scenario-editor/index.html?projectId=${encodeURIComponent(fixture.root.rootId)}`;
+      : `scenario-editor/index.html?projectId=${encodeURIComponent(fixture.root.rootId)}`;
   await editor.goto(appUrl(browser, path));
   await expect(
-    editor.locator(
-      kind === 'image'
-        ? '[data-ui="editor.page.root"]'
-        : kind === 'montage'
-          ? '[data-ui="video-editor.timeline.surface"]'
-          : '.guide-page-header'
-    )
+    editor.locator(kind === 'image' ? '[data-ui="editor.page.root"]' : '.guide-page-header')
   ).toBeVisible();
   return editor;
 }
@@ -419,13 +398,6 @@ async function disclosure(page: Page, key: Parameters<typeof translate>[0]) {
   if (await summary.count()) {
     if ((await summary.locator('..').getAttribute('open')) === null) await summary.click();
   }
-}
-async function category(page: Page, key: Parameters<typeof translate>[0]) {
-  const button = page
-    .locator('[data-ui="video-editor.inspector.categories"] nav')
-    .getByRole('button', { name: label(key), exact: true });
-  if (await button.count()) await button.click();
-  else await disclosure(page, key);
 }
 async function imageControls(page: Page) {
   await page.locator('[data-ui="editor.floating.layers.mode.frame"]').click();
@@ -568,83 +540,6 @@ function reviewEdits(page: Page): Edit[] {
     },
   ];
 }
-function montageEdits(page: Page, clipId: string): Edit[] {
-  const clip = () => page.locator(`[data-project-timeline-clip="${clipId}"]`).click();
-  const framing = async () => {
-    await clip();
-    await category(page, 'videoEditor.sidebar.inspectorGroupFraming');
-  };
-  const transform = async () => {
-    await clip();
-    await category(page, 'videoEditor.sidebar.inspectorGroupTransform');
-  };
-  return [
-    {
-      name: 'scene:gradient',
-      apply: async () => {
-        await page
-          .getByRole('button', { name: label('videoEditor.sidebar.sceneProperties'), exact: true })
-          .click();
-        await category(page, 'videoEditor.sidebar.inspectorGroupBackground');
-        await chooseInspectorValue(
-          page,
-          page.locator('[data-ui="video-editor.scene-background"]'),
-          label('videoEditor.sidebar.sceneBackgroundTypeLabel'),
-          label('videoEditor.sidebar.sceneBackgroundGradient')
-        );
-      },
-    },
-    ...(
-      [
-        ['gallery.videoReview.backgroundPadding', '8'],
-        ['gallery.videoReview.backgroundPadding', '12'],
-      ] as const
-    ).map(([key, value]) => ({
-      name: `${key}:${value}`,
-      apply: async () => {
-        await framing();
-        await number(page, key, value);
-      },
-    })),
-    {
-      name: 'frame:radius:10',
-      apply: async () => {
-        await framing();
-        await disclosure(page, 'videoEditor.sidebar.inspectorGroupAppearance');
-        await number(page, 'gallery.videoReview.backgroundCornerRadius', '10');
-      },
-    },
-    {
-      name: 'frame:shadow:40',
-      apply: () => number(page, 'videoEditor.sidebar.mediaShadowIntensityLabel', '40'),
-    },
-    ...(['15', '25'] as const).map((value) => ({
-      name: `rotation:${value}`,
-      apply: async () => {
-        await transform();
-        await number(page, 'videoEditor.sidebar.rotationLabel', value);
-      },
-    })),
-    ...(['80', '60'] as const).map((value) => ({
-      name: `alpha-compositing:${value}`,
-      apply: async () => {
-        await transform();
-        await number(page, 'videoEditor.sidebar.opacityLabel', value);
-      },
-    })),
-    {
-      name: 'position:x:300',
-      apply: async () => {
-        await transform();
-        await disclosure(page, 'videoEditor.sidebar.inspectorExactPlacement');
-        const x = page.getByRole('textbox', { name: 'X', exact: true });
-        await x.fill('300');
-        await x.press('Enter');
-        await expect(x).toHaveValue('300');
-      },
-    },
-  ];
-}
 function scenarioEdits(page: Page): Edit[] {
   const choose = async (field: string, option: string) => {
     await page
@@ -727,7 +622,17 @@ async function receiverEditor(browser: Provider, fixture: Fixture, kind: Kind) {
     .getByRole('button', { name: 'Download and open', exact: true });
   await expect(download).toBeVisible();
   const opened = browser.context.waitForEvent('page', { timeout: 60_000 });
-  await download.click();
+  if (kind === 'review') {
+    await browser.page
+      .getByRole('dialog')
+      .getByRole('button', {
+        name: label('gallery.preview.reviewNewTab'),
+        exact: true,
+      })
+      .click();
+  } else {
+    await download.click();
+  }
   const editor = await opened;
   if (kind === 'review') {
     await expect(editor.locator('[data-ui="gallery.videoReview.dialog"]')).toBeVisible({
@@ -743,17 +648,11 @@ async function receiverEditor(browser: Provider, fixture: Fixture, kind: Kind) {
     return editor;
   }
   await expect(
-    editor.locator(
-      kind === 'image'
-        ? '[data-ui="editor.page.root"]'
-        : kind === 'montage'
-          ? '[data-ui="video-editor.timeline.surface"]'
-          : '.guide-page-header'
-    )
+    editor.locator(kind === 'image' ? '[data-ui="editor.page.root"]' : '.guide-page-header')
   ).toBeVisible({ timeout: 60_000 });
   return editor;
 }
-async function verifyControls(page: Page, fixture: Fixture, kind: Kind) {
+async function verifyControls(page: Page, kind: Kind) {
   if (kind === 'image') {
     const owner = await imageControls(page);
     await expect(
@@ -794,16 +693,6 @@ async function verifyControls(page: Page, fixture: Fixture, kind: Kind) {
     await expect(
       dialog.getByRole('textbox', { name: label('gallery.videoReview.perspectiveZ'), exact: true })
     ).toHaveValue('15');
-  } else if (kind === 'montage') {
-    if (!fixture.clipId) throw new Error('Montage clip identity unavailable.');
-    await page.locator(`[data-project-timeline-clip="${fixture.clipId}"]`).click();
-    await category(page, 'videoEditor.sidebar.inspectorGroupTransform');
-    await expect(
-      page.getByRole('textbox', { name: label('videoEditor.sidebar.rotationLabel'), exact: true })
-    ).toHaveValue('25');
-    await expect(
-      page.getByRole('textbox', { name: label('videoEditor.sidebar.opacityLabel'), exact: true })
-    ).toHaveValue('60');
   } else {
     await expect(page.getByRole('textbox', { name: 'Scenario', exact: true })).toHaveValue(
       'Checkpoint Scenario final'
@@ -843,7 +732,7 @@ function transferSummary(lab: Lab, putIndex: number, getIndex: number) {
 }
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
-  for (const kind of ['image', 'review', 'montage', 'scenario'] as const) {
+  for (const kind of ['image', 'review', 'scenario'] as const) {
     test(`actual ${kind} ten mixed edits coalesce through WebDAV ${viewport.size.width}`, async ({
       lab,
     }, info) => {
@@ -914,9 +803,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
             ? imageEdits(editor)
             : kind === 'review'
               ? reviewEdits(editor)
-              : kind === 'montage' && fixture.clipId
-                ? montageEdits(editor, fixture.clipId)
-                : scenarioEdits(editor);
+              : scenarioEdits(editor);
         expect(edits).toHaveLength(10);
         const durable = [];
         let previous = before.logicalSha256;
@@ -985,32 +872,14 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           ? 'automatic-1-minute'
           : kind === 'review'
             ? 'editor-exit'
-            : kind === 'montage'
-              ? 'new-project-exit'
-              : 'settings-sync-now';
-        let createdProjectId: string | null = null;
+            : 'settings-sync-now';
         if (trigger === 'settings-sync-now') await flush(settings);
-        else if (trigger === 'editor-exit')
+        else if (trigger === 'editor-exit') {
+          await editor.locator('[data-ui="gallery.videoReview.moreActions"]').click();
           await editor
-            .locator('[data-ui="gallery.videoReview.dialog"]')
-            .getByRole('button', { name: label('common.actions.close'), exact: true })
+            .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
             .click();
-        else if (trigger === 'new-project-exit') {
-          await editor.locator('[data-ui="video-editor.timeline.toolbar.project-menu"]').click();
-          await editor
-            .getByRole('button', { name: label('videoEditor.app.newProjectAction'), exact: true })
-            .click();
-          const create = editor.locator('[data-ui="video-editor.project-name-dialog"]');
-          await create.getByRole('textbox').fill('Checkpoint next project');
-          await create
-            .getByRole('button', { name: label('videoEditor.app.newProjectAction'), exact: true })
-            .click();
-          await expect(create).toBeHidden();
-          await expect
-            .poll(() => new URL(editor.url()).searchParams.get('project'))
-            .not.toBe(fixture.root.rootId);
-          createdProjectId = new URL(editor.url()).searchParams.get('project');
-          expect(createdProjectId).toBeTruthy();
+          await expect(editor.locator('[data-ui="gallery.videoReview.dialog"]')).toHaveCount(0);
         }
         // The one-minute case keeps the editor open and issues no wake, flush or clock override.
 
@@ -1027,25 +896,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           fixture.root.rootKind,
           fixture.root.rootId,
         ]);
-        const createdRootKey = createdProjectId
-          ? JSON.stringify([sent.scope.spaceId, 'video-project', createdProjectId])
-          : null;
-        expect(successors.filter((operation) => operation.rootKey === editedRootKey)).toHaveLength(
-          1
-        );
-        const createdOperations = successors.filter(
-          (operation) => createdRootKey !== null && operation.rootKey === createdRootKey
-        );
-        expect(createdOperations.length).toBeLessThanOrEqual(1);
-        expect(
-          successors.filter(
-            (operation) =>
-              operation.rootKey !== editedRootKey && operation.rootKey !== createdRootKey
-          )
-        ).toHaveLength(0);
+        expect(successors.map((operation) => operation.rootKey)).toEqual([editedRootKey]);
         const outgoing = transferSummary(lab, putIndex, getIndex);
         const records = outgoing.puts.filter((row) => row.key.includes('/records/'));
-        expect(records).toHaveLength(1 + createdOperations.length);
+        expect(records).toHaveLength(1);
         expect(
           outgoing.puts.filter((row) =>
             before.objects.some(
@@ -1069,7 +923,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
         await connection(receiver.page, { ...lab.credentials, rootUrl: workspaceUrl }, 'join');
         const receivedEditor = await receiverEditor(receiver, fixture, kind);
         await receivedEditor.setViewportSize(viewport.size);
-        await verifyControls(receivedEditor, fixture, kind);
+        await verifyControls(receivedEditor, kind);
         const receiverProbe = await proofPage(receiver);
         const received = await native(receiverProbe, fixture.root);
         const receiverPhysicalFiles = await physicalFiles(receiverProbe);
@@ -1203,9 +1057,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           retirementProof,
           viewport: viewport.size,
           trigger,
-          createdProject: createdProjectId
-            ? { id: createdProjectId, initialOperations: createdOperations.length }
-            : null,
           actualEditorChanges: durable,
           immutableDelta: 1,
           unrelatedImmutableRootsChanged: 0,

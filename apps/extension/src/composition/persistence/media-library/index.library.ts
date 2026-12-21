@@ -33,6 +33,7 @@ import {
 import { getProjectAsset, getProjectExport } from '../projects/index';
 import { readAssetFile, parseAssetRef } from '../assets';
 import { getRecording } from '../recordings/index';
+import { deleteVideoPreviewCacheMediaRecords } from '../video-preview-cache';
 import { getWebSnapshotPackageFile } from '../web-snapshots';
 import type {
   MediaLibraryEntry,
@@ -400,7 +401,10 @@ export async function deleteMediaLibraryAsset(
             entry.originalSaveId !== options.automaticTrashAdmission.originalSaveId)
         )
           throw new StaleMediaAssetDeletePreviewError();
-        if (!entry) return;
+        if (!entry) {
+          await deleteVideoPreviewCacheMediaRecords(assetId);
+          return;
+        }
         const consumers = await listMediaAssetProjectUsage(assetId);
         if (options.projectRetainedOnly && consumers.length > 0) return;
         if (consumers.length > 0 && !options.expectedUsage) {
@@ -408,6 +412,9 @@ export async function deleteMediaLibraryAsset(
             throw new StaleMediaAssetDeletePreviewError();
           throw new Error('The media asset is still used by projects.');
         }
+        // Purge checkpoints that contain pixels from this source or auxiliary media.
+        // The lifecycle lock also invalidates the jobs that retained this media earlier.
+        await deleteVideoPreviewCacheMediaRecords(assetId);
         if (options.projectRetainedOnly) {
           await deleteMediaAssetWithProjectCascade(assetId, [], permit, true, { onCommitted });
         } else if (options.expectedUsage) {

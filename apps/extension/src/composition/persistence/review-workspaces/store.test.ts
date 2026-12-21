@@ -30,6 +30,11 @@ const harness = vi.hoisted(() => ({
   failure: false,
   writes: Promise.resolve<unknown>(undefined),
 }));
+// These fixtures replace the native database; cached video bytes have their own IDB owner.
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheProjectRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: harness.database,
@@ -2049,6 +2054,32 @@ it('rejects over-cap projected text commits and baselines without durable mutati
   expect(afterSnapshotRefusal?.workspace.history.map((op) => op.id)).toEqual(['op0']);
 });
 
+// Physical 5 has no current-document digest or independent baseline schema in its head.
+async function usePhysicalFive(seeded: Awaited<ReturnType<typeof saveVideoWorkspaceSnapshot>>) {
+  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+    await import('./storage-format');
+  const {
+    ui: _ui,
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
+    historyBytes: _historyBytes,
+    historyOperationIds: _historyOperationIds,
+    effectSchemas: _effectSchemas,
+    baselineSchemaVersion: _baselineSchemaVersion,
+    currentDocumentDigest: _currentDocumentDigest,
+    referenceCounts: _referenceCounts,
+    lastDelta: _lastDelta,
+    ...legacyHeadBase
+  } = workspaceStorageHead(seeded.workspace, [], 0);
+  const legacyHead = { ...legacyHeadBase, formatVersion: 5 };
+  const legacyRows = structuredClone(workspaceStorageRows(seeded.workspace, 0))
+    .filter((row) => row.ordinal !== WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
+    .map((row) => (row.ordinal === 0 ? { ...row, ui: seeded.workspace.advanced.ui } : row));
+  replaceLegacyWorkspaceFixture(rows, id, legacyHead);
+  for (const row of legacyRows) {
+    rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+  }
+}
+
 it('upgrades raw v42 complete baseline to v43 on first durable Cut commit and refuses stale revision', async () => {
   const opened = await openVideoWorkspace(id, source);
   const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
@@ -2072,6 +2103,7 @@ it('upgrades raw v42 complete baseline to v43 on first durable Cut commit and re
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readOrdinal0SchemaVersion = () =>
     (
@@ -2154,6 +2186,7 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readOrdinal0SchemaVersion = () =>
     (
@@ -2306,6 +2339,7 @@ it('upgrades raw v43 baseline to v44 on durable and buffered audio Cut and refus
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const rawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -2468,6 +2502,7 @@ it('publishes v44 audio Cut on first buffered snapshot update from raw v43 and r
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readRawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -2722,6 +2757,7 @@ it('publishes first v45 interaction Cut from raw v44 via durable commit and reje
       cursor: 0,
     },
   });
+  await usePhysicalFive(opened);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readRawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -2837,6 +2873,7 @@ it('publishes v45 input Cut on first buffered save from raw v44 and refuses bad 
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readRawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -3749,8 +3786,7 @@ it(
   'reports legacy physical 5 read marker without writes, upgrades on first full save, ' +
     'and refuses corruption',
   async () => {
-    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
-      await import('./storage-format');
+    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL } = await import('./storage-format');
     const opened = await openVideoWorkspace(id, source);
     const seeded = await commitVideoWorkspace({
       aggregateId: id,
@@ -3758,27 +3794,7 @@ it(
       expectedSourceAssetId: opened.workspace.sourceAssetId,
       operation,
     });
-    const {
-      ui: _ui,
-      hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
-      historyBytes: _historyBytes,
-      historyOperationIds: _historyOperationIds,
-      effectSchemas: _effectSchemas,
-      baselineSchemaVersion: _baselineSchemaVersion,
-      currentDocumentDigest: _currentDocumentDigest,
-      referenceCounts: _referenceCounts,
-      lastDelta: _lastDelta,
-      ...legacyHeadBase
-    } = workspaceStorageHead(seeded.workspace, [], 0);
-    const legacyHead = { ...legacyHeadBase, formatVersion: 5 };
-    const legacyRows = workspaceStorageRows(seeded.workspace, 0)
-      .filter((row) => row.ordinal !== WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
-      .map((row) => (row.ordinal === 0 ? { ...row, ui: seeded.workspace.advanced.ui } : row));
-    replaceLegacyWorkspaceFixture(rows, id, legacyHead);
-    for (const row of legacyRows) {
-      rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
-    }
-
+    await usePhysicalFive(seeded);
     const beforeRead = structuredClone(rows);
     const read5 = await readVideoWorkspace(id);
     expect(read5?.workspace).toEqual(seeded.workspace);
@@ -3914,3 +3930,87 @@ vi.mock('../../../features/editor-history/policy', async (load) => ({
   ...(await load<typeof import('../../../features/editor-history/policy')>()),
   EDITOR_HISTORY_LIMITS: Object.freeze({ maxActions: 50, maxBytes: 8 * 1024 * 1024 }),
 }));
+
+it('commits and replays one timeline insertion and rejects competing or delayed changes', async () => {
+  const { replayReviewHistory, reviewDocumentBaseline } =
+    await import('../../../features/video/review/document');
+  const { workspace } = await openVideoWorkspace(id, source);
+  const base = replayReviewHistory(
+    workspace.history,
+    workspace.cursor,
+    workspace.source,
+    reviewDocumentBaseline(workspace)
+  );
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS } =
+    await import('../../../features/video/review/document');
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const before = applyReviewOperation(
+    base,
+    {
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      at: 1,
+      id: 'project',
+    },
+    source
+  ).advancedContent;
+  const command = {
+    aggregateId: id,
+    expectedRevision: workspace.revision,
+    expectedGeneration: workspace.generation,
+    expectedSourceAssetId: workspace.sourceAssetId,
+    operation: {
+      target: 'timelineInsertBatch',
+      id: 'first',
+      at: 1,
+      edits: [cut],
+      before,
+      after: { ...before, zoom: { ...before.zoom, enabled: !before.zoom.enabled } },
+    },
+  };
+  const losers = () =>
+    expect(commitVideoWorkspace(command)).rejects.toMatchObject({ code: 'conflict' });
+  await deleteVideoWorkspaceProject(id, workspace.revision);
+  await losers();
+  const recreated = await openVideoWorkspace(id, source);
+  await losers();
+  replaceLegacyWorkspaceFixture(rows, id, { ...recreated.workspace, generation: 'restored' });
+  await expect(
+    commitVideoWorkspace({ ...command, expectedGeneration: recreated.workspace.generation })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  const fresh = { ...command, expectedGeneration: 'restored' };
+  const writes = await Promise.allSettled([
+    commitVideoWorkspace(fresh),
+    commitVideoWorkspace({ ...fresh, operation: { ...fresh.operation, id: 'other' } }),
+  ]);
+  expect(writes.filter((w) => w.status === 'fulfilled')).toHaveLength(1);
+  await expect(commitVideoWorkspace(fresh)).rejects.toMatchObject({ code: 'conflict' });
+  expect(writes.find((w) => w.status === 'rejected')).toMatchObject({
+    reason: { code: 'conflict' },
+  });
+  const saved = (await readVideoWorkspace(id))!.workspace;
+  expect(saved.history).toHaveLength(1);
+  expect(
+    replayReviewHistory(saved.history, saved.cursor, saved.source, reviewDocumentBaseline(saved))
+  ).toMatchObject({
+    edits: [{ id: 'cut' }],
+    advancedContent: { zoom: { enabled: !before.zoom.enabled } },
+  });
+  const undone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: saved.revision,
+    expectedSourceAssetId: saved.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(undone.workspace.cursor).toBe(0);
+  expect(undone.workspace.advanced.zoom.enabled).toBe(before.zoom.enabled);
+});

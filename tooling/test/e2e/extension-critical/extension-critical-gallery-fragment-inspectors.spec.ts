@@ -128,9 +128,25 @@ for (const { width, height, theme } of [
         else await expect(breadcrumb).toHaveCount(0);
       };
       await expect(first).toHaveAttribute('aria-selected', 'true');
+      const expectFullCaptions = async () => {
+        await expect
+          .poll(() =>
+            row
+              .locator('.review-inspector-tab-label')
+              .evaluateAll(
+                (nodes) =>
+                  nodes.filter(
+                    (node) => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth
+                  ).length
+              )
+          )
+          .toBe(4);
+      };
+      await expectFullCaptions();
       if (width === 1920) {
         for (const target of [523, 524, 525]) {
           await resizeTo(target);
+          await expectFullCaptions();
           await sampleSelection(false);
           await sampleSelection(true);
         }

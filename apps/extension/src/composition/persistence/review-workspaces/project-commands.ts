@@ -31,6 +31,7 @@ import { tryAssetResourceCleanup } from '../assets/resource-sessions';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
 import { collectReviewAssetReferences } from './asset-refs';
+import { sequenceCarrier } from './sequence-sources';
 import { parseVideoWorkspace } from './parser';
 import { materializeVideoWorkspaceProject, parseWorkspaceProject } from './project-metadata';
 import { createVideoWorkspaceStore, readWorkspaceStorage, writeWorkspaceStorage } from './storage';
@@ -38,6 +39,7 @@ import type { WorkspaceStorageReadTransaction } from './storage';
 import type { VideoWorkspaceProject } from './contracts';
 import { VideoWorkspaceError } from './store';
 import { fenceVideoReviewIdentity } from './identity';
+import { deleteVideoPreviewCacheProjectRecords } from '../video-preview-cache';
 
 const PROJECT_STORES = [
   MEDIA_LIBRARY_STORE,
@@ -66,6 +68,8 @@ export async function readStoredVideoWorkspaceProject(
   const storage = await readWorkspaceStorage(tx, id);
   const workspace = parseVideoWorkspace(storage.logical);
   if (!workspace || workspace.aggregateId !== id) throw new VideoWorkspaceError('invalid');
+  if (workspace.project)
+    return { storage, workspace: { ...workspace, project: workspace.project } };
   const media = parseMediaLibraryEntry(
     await tx.objectStore(MEDIA_LIBRARY_STORE).get(workspace.sourceMediaId ?? id)
   );
@@ -149,12 +153,19 @@ export async function deleteVideoWorkspaceProject(
   id: string,
   expectedRevision: number
 ): Promise<string> {
-  await initDB();
+  const db = await initDB();
   return runWithDurableAssetLifecycleLock(async (permit) => {
     const operation = buildPhysicalDeleteOperation([]);
     // Live editors hold the reader through disposal; reject before removing their CAS evidence.
-    const sourceMediaId = await tryAssetResourceCleanup(() =>
-      runWithIndexedDbMutation(async (db) => {
+    const sourceMediaId = await tryAssetResourceCleanup(async () => {
+      // Check the confirmed identity before touching cached completed work. The actual
+      // mutation rechecks CAS after the separately owned derived cache has been erased.
+      const read = db.transaction(PROJECT_STORES, 'readonly');
+      const { workspace } = await readStoredVideoWorkspaceProject(read, id);
+      await read.done;
+      if (workspace.revision !== expectedRevision) throw new VideoWorkspaceError('conflict');
+      await deleteVideoPreviewCacheProjectRecords(id);
+      return runWithIndexedDbMutation(async (db) => {
         const tx = db.transaction([...PROJECT_STORES, ASSET_OPERATIONS_STORE], 'readwrite', {
           durability: 'strict',
         });
@@ -181,7 +192,9 @@ export async function deleteVideoWorkspaceProject(
           if (operation.privateSources?.length)
             await tx.objectStore(ASSET_OPERATIONS_STORE).put(operation);
           await tx.done;
-          return workspace.sourceMediaId ?? workspace.aggregateId;
+          return workspace.formatVersion === 5
+            ? (sequenceCarrier(workspace)?.mediaId ?? workspace.aggregateId)
+            : (workspace.sourceMediaId ?? workspace.aggregateId);
         } catch (error) {
           try {
             tx.abort();
@@ -191,8 +204,8 @@ export async function deleteVideoWorkspaceProject(
           await tx.done.catch(() => undefined);
           throw error;
         }
-      })
-    );
+      });
+    });
     if (!sourceMediaId) throw new VideoWorkspaceError('conflict');
     // The committed journal retains retry authority if physical cleanup is unavailable.
     if (operation.privateSources?.length)

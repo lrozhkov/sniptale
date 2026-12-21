@@ -1,3 +1,4 @@
+import { sampleZoomFollow } from '../../project/motion/focus-keyframes';
 import { windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
 import { hasCursorComposition, cameraPerspectiveWithCursor } from '../../project/motion/spatial';
 import {
@@ -303,14 +304,12 @@ export function evaluateReviewFollowCursor(
   const plan = admittedPlan ?? resolveReviewCursorCameraPlan(region, geometry);
   const pan = evaluateWorkingZoneCamera(plan, time);
   const targetScale = plan.status === 'ready' ? plan.targetScale : region.transform.scale;
-  const progress =
-    region.transform.scale > 1 ? (camera.scale - 1) / (region.transform.scale - 1) : 1;
-  const scale = 1 + (targetScale - 1) * progress;
+  const sampled = sampleZoomFollow(region.transform.scale, camera.scale, targetScale, pan);
   return {
     ...camera,
-    scale,
-    centerX: (0.5 + (progress * pan.x) / geometry.window.width) / scale,
-    centerY: (0.5 + (progress * pan.y) / geometry.window.height) / scale,
+    scale: sampled.scale,
+    centerX: (0.5 + sampled.pan.x / geometry.window.width) / sampled.scale,
+    centerY: (0.5 + sampled.pan.y / geometry.window.height) / sampled.scale,
   };
 }
 

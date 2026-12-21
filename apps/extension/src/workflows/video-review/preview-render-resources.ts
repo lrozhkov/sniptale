@@ -30,6 +30,7 @@ interface ResourceLimits {
   maximumCanvases: number;
   createCanvas?: () => HTMLCanvasElement;
   maximumPresentationSurfaces?: 5 | typeof MAX_PREPARED_PREVIEW_SURFACES;
+  directWebGpuPresentation?: boolean;
 }
 
 /** Exclusive nonfront/inflight lease; release only after presentation work and frontend ownership end. */
@@ -56,6 +57,7 @@ interface GpuSurface {
   height: number;
   bytes: number;
   active: boolean;
+  offscreen: boolean;
 }
 
 interface Surface {
@@ -319,18 +321,25 @@ class PreviewRenderResources implements RenderResources {
 
   presentationCanvas(
     size: { width: number; height: number },
-    renderer: GpuPreviewRenderer
+    renderer: GpuPreviewRenderer,
+    options?: { offscreen?: boolean }
   ): PreviewGpuCanvasLease {
     surfaceBytes(size.width, size.height);
     if (this.disposed || !renderer.createSurface) throw new PreviewRenderResourceError();
+    const offscreen = options?.offscreen ?? !this.limits.directWebGpuPresentation;
     for (const surface of [...this.surfaces])
-      if (surface.kind === 'gpu' && !surface.active && surface.renderer !== renderer)
+      if (
+        surface.kind === 'gpu' &&
+        !surface.active &&
+        (surface.renderer !== renderer || surface.offscreen !== offscreen)
+      )
         this.remove(surface);
     const reusable = this.surfaces.find(
       (surface): surface is GpuSurface =>
         surface.kind === 'gpu' &&
         !surface.active &&
         surface.renderer === renderer &&
+        surface.offscreen === offscreen &&
         surface.width === size.width &&
         surface.height === size.height
     );
@@ -352,7 +361,7 @@ class PreviewRenderResources implements RenderResources {
       canvas.width = size.width;
       if (canvas.width !== size.width || canvas.height !== size.height)
         throw new PreviewRenderResourceError();
-      presentation = renderer.createSurface(canvas, { offscreen: true });
+      presentation = renderer.createSurface(canvas, { offscreen });
       const surface: GpuSurface = {
         kind: 'gpu',
         canvas,
@@ -361,6 +370,7 @@ class PreviewRenderResources implements RenderResources {
         ...size,
         bytes: 0,
         active: true,
+        offscreen,
       };
       this.surfaces.push(surface);
       this.retain(0);

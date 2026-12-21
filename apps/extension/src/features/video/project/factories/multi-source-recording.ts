@@ -23,7 +23,7 @@ import {
 import { createRecordingSidecarClip } from './recording-sidecar';
 import { resolveVideoProjectCameraTrackOrder } from '../camera/track-order';
 
-export type MultiSourceRecordingProjectAssetInput = {
+type MultiSourceRecordingProjectAssetInput = {
   recordingId: string;
   filename: string;
   width: number;
@@ -33,7 +33,7 @@ export type MultiSourceRecordingProjectAssetInput = {
   size: number;
 };
 
-export type MultiSourceAudioProjectAssetInput = {
+type MultiSourceAudioProjectAssetInput = {
   recordingId: string;
   filename: string;
   duration: number;

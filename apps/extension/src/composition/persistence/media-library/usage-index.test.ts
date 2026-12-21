@@ -16,6 +16,13 @@ import {
   usageReferenceKey,
 } from './usage-index-keys';
 import { readIndexedProjectUsage } from './usage-index';
+import { sequenceBackupWorkspace } from '../review-workspaces/backup-restore.test-support';
+import {
+  ROW_REFERENCE_FIELD,
+  ROW_REFERENCE_INDEX,
+  rowReferenceKey,
+  withRowReferenceMetadata,
+} from '../infrastructure/indexed-db/row-index-contract';
 
 const mocks = vi.hoisted(() => ({ initDB: vi.fn() }));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
@@ -49,7 +56,12 @@ beforeEach(() => {
           rows[store]?.filter(isRecord).find((row) => (row['id'] ?? row['aggregateId']) === id),
         index: (index: string) => ({
           count: countFromIndex,
-          getAll: (key: string) => getAllFromIndex(store, index, key),
+          getAll: (key: string) =>
+            getAllFromIndex(
+              store,
+              index === ROW_REFERENCE_INDEX ? ROW_REFERENCE_FIELD : index,
+              key
+            ),
         }),
       }),
       done: Promise.resolve(),
@@ -154,6 +166,30 @@ it('finds auxiliary review audio and its own primary workspace without duplicate
     { id: 'other', kind: 'review', name: media.filename, primary: false },
   ]);
 });
+it('keeps retention-only Review links separate from active use without scanning projects', async () => {
+  const id = 'recording:one';
+  rows['media_library'] = [{ ...media, id, source: { kind: 'recording', recordingId: 'one' } }];
+  const show = (cursor: 1 | 2) => {
+    const workspace = sequenceBackupWorkspace(cursor);
+    const head = workspaceStorageHead(
+      workspace,
+      withReviewWorkspaceUsage(workspace).usageReferenceKeys
+    );
+    rows['video_workspaces'] = [withRowReferenceMetadata(head, [rowReferenceKey('media', id)])];
+    rows['video_workspace_history'] = workspaceStorageRows(workspace);
+  };
+  show(2);
+  expect(await readIndexedProjectUsage(id)).toEqual([]);
+  expect(await readIndexedProjectUsage(id, true)).toMatchObject([
+    { kind: 'review', primary: false, historyOnly: true },
+  ]);
+  show(1);
+  const active = await readIndexedProjectUsage(id, true);
+  expect(active).toMatchObject([{ kind: 'review', primary: true }]);
+  expect(active[0]).not.toHaveProperty('historyOnly');
+  expect(getAll).not.toHaveBeenCalled();
+});
+
 it('does not equate independent identities sharing file metadata or bytes', async () => {
   const video = createVideoProjectEntryWithMediaClip();
   video.project.assets[0]!.source = { kind: 'library-asset', mediaId: 'independent' };

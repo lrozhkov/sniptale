@@ -1,0 +1,1233 @@
+import { FragmentFields } from './sequence-fragment';
+import { fragmentClock } from '../../features/video/review/montage/composition-media';
+import { defaultCarousel } from '../../features/video/review/montage/carousel';
+import {
+  CarouselFields,
+  CarouselGenerator,
+  SchemeGroup,
+  type SchemePanels,
+  type SchemePanel,
+} from './sequence-carousel';
+import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
+import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
+import {
+  changesBackground,
+  defaultBackgroundTransition,
+  compositionItem,
+  compositionOf,
+  compositionSolo,
+  updateCompositionPosition,
+  compositionTrack,
+  compositionTracks,
+  withItem,
+  withScene,
+} from '../../features/video/review/montage/composition';
+import { ReviewBackgroundInspector } from './background-inspector';
+import { useCallback, useContext, useMemo, useState } from 'react';
+import {
+  Film,
+  RotateCcw,
+  GalleryHorizontal,
+  Columns2,
+  LayoutGrid,
+  Maximize,
+  PanelsRightBottom,
+  PictureInPicture2,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  DiamondPlus,
+  LayoutDashboard,
+  Palette,
+  Wallpaper,
+  Trash2,
+} from 'lucide-react';
+import { DEFAULT_CAMERA_APPEARANCE } from '../../features/video/project/camera/appearance';
+import {
+  CAMERA_SPLIT_RATIOS,
+  DEFAULT_CAMERA_SPLIT_FRAMING,
+  isCameraScreenBehavior,
+} from '../../features/video/project/camera/split';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import type {
+  CompositionScene,
+  SequenceLayout,
+  SequencePosition,
+  SequenceTrack,
+} from '../../features/video/review/montage/model';
+import {
+  arrangementOrder,
+  arrangementMembers,
+} from '../../features/video/review/montage/placement';
+import {
+  CompositionTargets,
+  SequenceWindowHandles,
+  useCompositionVideoSize,
+  useWindowPlane,
+} from './sequence-window';
+import { ArrangementBoard } from './sequence-arrangement';
+import { prepareTrackClock } from '../../features/video/review/montage/clock';
+import { translate } from '../../platform/i18n';
+import {
+  ColorField,
+  ToggleField,
+  CompactSelect,
+  SelectField,
+  SegmentedRow,
+} from '../../ui/compact-inspector-controls';
+import { DraftNumericRow as NumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
+import { formatPreciseTime } from '../library-preview/time-format';
+import {
+  ReviewButton,
+  reviewIconButtonClassName,
+  reviewSelectFieldClassName,
+  reviewTextButtonClassName,
+} from './controls';
+import { ReviewInspectorColumns, ReviewInspectorSections } from './inspector-sections';
+import { ReviewInspectorSectionNavigationVariantContext } from './inspector-section-navigation';
+import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { pointNear, trackName, usePositionCommands } from './sequence-position';
+import { ReviewWebcamCropPreview } from './webcam-crop-preview';
+import {
+  WebcamAppearance,
+  WebcamCropFields,
+  WebcamPlacement,
+  WebcamTransitionField,
+} from './webcam-inspector';
+
+type Target = { controls: Controls; track: SequenceTrack };
+type PositionProps = Target & {
+  value: SequencePosition;
+  patch(change: Partial<SequencePosition>, choose?: boolean): boolean;
+};
+type Decoration = NonNullable<SequenceTrack['decoration']>;
+const plain: Decoration = { mirrored: false, appearance: DEFAULT_CAMERA_APPEARANCE };
+
+function participantIds(layout: SequenceLayout) {
+  return layout.kind === 'pair'
+    ? [layout.partnerId]
+    : 'partnerIds' in layout
+      ? layout.partnerIds
+      : [];
+}
+
+function initialWindow(
+  controls: Controls,
+  track: SequenceTrack,
+  canvas: { width: number; height: number }
+) {
+  const clip = prepareTrackClock(track.clips).sample(controls.time)?.clip ?? track.clips[0];
+  const source = controls.sequence.sources.find((item) => item.id === clip?.sourceId);
+  if (!source) return { x: 0.73, y: 0.73, width: 0.24, height: 0.24 };
+  const rect = createQuickEditWebcam(source.assetId, source, canvas).placement;
+  // A portrait insert should still leave most of the other video visible.
+  if (rect.height <= 0.4) return rect;
+  const width = (rect.width * 0.4) / rect.height;
+  return { x: 0.97 - width, y: 0.57, width, height: 0.4 };
+}
+
+function Layout({
+  controls,
+  track,
+  value,
+  patch,
+  exclusive,
+  carousel,
+  onCarousel,
+}: PositionProps & { exclusive: boolean; carousel: boolean; onCarousel(): void }) {
+  const plane = useWindowPlane();
+  const others = controls.sequence.tracks.filter((candidate) => candidate.id !== track.id);
+  const layout = value.layout;
+  const ids = participantIds(layout);
+  const multi = layout.kind === 'column' || layout.kind === 'grid';
+  const framing =
+    value.splitFraming ??
+    (layout.kind === 'column'
+      ? { ...DEFAULT_CAMERA_SPLIT_FRAMING, ratio: '1/3' as const }
+      : DEFAULT_CAMERA_SPLIT_FRAMING);
+  const arrangement = (next: SequenceLayout, placement = value.placement) =>
+    patch({ layout: next, placement }, true);
+  function choose(kind: string) {
+    if (kind === 'carousel') return onCarousel();
+    if (kind === 'full') return arrangement({ kind });
+    if (kind === 'window') {
+      const current = value.placement;
+      const placement =
+        current.width < 1 || current.height < 1
+          ? current
+          : initialWindow(
+              controls,
+              track,
+              plane ?? controls.resource.session.getSnapshot().snapshot.workspace.source
+            );
+      return arrangement({ kind }, placement);
+    }
+    const available = others.filter((item) => !item.locked).map((item) => item.id);
+    const first = ids[0] ?? available[0];
+    if (!first) return;
+    if (kind === 'pair') arrangement({ kind, partnerId: first });
+    if (kind === 'grid' || kind === 'column')
+      arrangement(
+        arrangementOrder(
+          kind,
+          track.id,
+          multi ? arrangementMembers(track.id, layout) : [track.id, ...available]
+        )
+      );
+  }
+  const showMulti = others.length > 1 || multi;
+  const partnerLocked = others.every((other) => other.locked);
+  const modes = [
+    {
+      value: 'full',
+      label: translate('gallery.videoReview.webcamPlacement_full'),
+      icon: <Maximize size={16} />,
+    },
+    {
+      value: 'window',
+      label: translate('gallery.videoReview.sequenceLayoutWindow'),
+      icon: <PictureInPicture2 size={16} />,
+    },
+    ...(others.length
+      ? [
+          {
+            value: 'pair',
+            label: translate('gallery.videoReview.sequenceLayoutPair'),
+            icon: <Columns2 size={16} />,
+            disabled: partnerLocked,
+          },
+        ]
+      : []),
+    ...(showMulti
+      ? [
+          {
+            value: 'grid',
+            label: translate('gallery.videoReview.sequenceLayoutGrid'),
+            icon: <LayoutGrid size={16} />,
+            disabled: partnerLocked,
+          },
+          {
+            value: 'column',
+            label: translate('gallery.videoReview.sequenceLayoutColumn'),
+            icon: <PanelsRightBottom size={16} />,
+            disabled: partnerLocked,
+          },
+        ]
+      : []),
+    {
+      value: 'carousel',
+      label: translate('gallery.videoReview.carousel'),
+      icon: <GalleryHorizontal size={16} />,
+      disabled: controls.sequence.tracks.some((entry) => entry.locked),
+    },
+  ];
+  return (
+    <div data-ui="gallery.videoReview.sequenceLayout" className="sniptale-parameter-stack">
+      <SegmentedRow
+        ariaLabel={translate('gallery.videoReview.sequenceArrangement')}
+        layout="stacked"
+        label={
+          carousel
+            ? translate('gallery.videoReview.carousel')
+            : layout.kind === 'full' && !exclusive
+              ? translate('gallery.videoReview.sequenceLayers')
+              : modes.find((mode) => mode.value === layout.kind)?.label
+        }
+        columns={showMulti ? 3 : others.length ? 4 : 3}
+        options={modes}
+        value={carousel ? 'carousel' : layout.kind === 'full' && !exclusive ? '' : layout.kind}
+        onChange={choose}
+      />
+      {!carousel && (
+        <>
+          {layout.kind === 'window' && value.layout.kind === 'window' && (
+            <SequenceWindowHandles track={track} controls={controls} value={value} />
+          )}
+          {layout.kind === 'window' && (
+            <WebcamPlacement
+              editor={{
+                camera: track.decoration ?? plain,
+                placement: value.placement,
+                place: (placement) => {
+                  if (placement.width === 1 && placement.height === 1)
+                    arrangement({ kind: 'full' }, placement);
+                  else patch({ placement });
+                },
+              }}
+            />
+          )}
+          {ids.length > 0 && (
+            <ArrangementBoard
+              controls={controls}
+              track={track}
+              value={{ ...value, layout }}
+              change={(next) => patch({ ...next, layout: next.layout ?? layout })}
+            />
+          )}
+          {layout.kind === 'grid' && (
+            <SegmentedRow
+              columns={3}
+              label={translate('gallery.videoReview.sequenceLayoutGrid')}
+              ariaLabel={translate('gallery.videoReview.sequenceLayoutGrid')}
+              value={value.gridFlow ?? 'auto'}
+              options={[
+                { value: 'auto', label: translate('gallery.videoReview.sequenceLayoutGrid') },
+                { value: 'columns', label: translate('gallery.videoReview.sequenceColumns') },
+                { value: 'rows', label: translate('gallery.videoReview.sequenceRows') },
+              ]}
+              onChange={(gridFlow) => {
+                if (gridFlow === 'auto' || gridFlow === 'rows' || gridFlow === 'columns')
+                  patch({ gridFlow });
+              }}
+            />
+          )}
+          {layout.kind === 'grid' && (!value.gridFlow || value.gridFlow === 'auto') && (
+            <>
+              <NumberRow
+                label={translate('gallery.videoReview.gridCount')}
+                value={Math.min(
+                  ids.length + 1,
+                  value.gridColumns || Math.ceil(Math.sqrt(ids.length + 1))
+                )}
+                min={1}
+                max={ids.length + 1}
+                step={1}
+                precision={0}
+                onChange={(gridColumns) => patch({ gridColumns })}
+              />
+              <SelectField
+                className={reviewSelectFieldClassName}
+                label={translate('gallery.videoReview.gridLast')}
+                value={value.lastRow ?? 'start'}
+                options={(['start', 'center', 'end'] as const).map((key) => ({
+                  value: key,
+                  label: translate(`gallery.videoReview.grid_${key}`),
+                }))}
+                onChange={(lastRow) => patch({ lastRow })}
+              />
+            </>
+          )}
+          {layout.kind === 'column' && ids.length > 1 && (
+            <NumberRow
+              label={translate('gallery.videoReview.columnVisible')}
+              value={Math.min(ids.length, value.columnLimit ?? ids.length)}
+              min={1}
+              max={ids.length}
+              step={1}
+              precision={0}
+              onChange={(columnLimit) => patch({ columnLimit })}
+            />
+          )}
+          {layout.kind === 'column' && (
+            <SelectField
+              className={reviewSelectFieldClassName}
+              label={translate('gallery.videoReview.sequencePanelSide')}
+              value={value.stripSide ?? 'right'}
+              options={(['left', 'right', 'top', 'bottom'] as const).map((side) => ({
+                value: side,
+                label: translate(`gallery.videoReview.sequenceSide_${side}`),
+              }))}
+              onChange={(stripSide) => {
+                if (
+                  stripSide === 'left' ||
+                  stripSide === 'right' ||
+                  stripSide === 'top' ||
+                  stripSide === 'bottom'
+                )
+                  patch({ stripSide });
+              }}
+            />
+          )}
+          {(layout.kind === 'pair' || layout.kind === 'column') && (
+            <SegmentedRow
+              label={
+                layout.kind === 'pair'
+                  ? translate('gallery.videoReview.sequencePanelShare').replace(
+                      '{name}',
+                      trackName(controls, track.id)
+                    )
+                  : translate('gallery.videoReview.sequenceShare')
+              }
+              ariaLabel={translate('gallery.videoReview.sequenceShare')}
+              value={framing.ratio}
+              options={CAMERA_SPLIT_RATIOS.map((ratio) => ({ value: ratio, label: ratio }))}
+              onChange={(ratio) => patch({ splitFraming: { ...framing, ratio } })}
+            />
+          )}
+          {layout.kind === 'pair' && (
+            <SelectField
+              className={reviewSelectFieldClassName}
+              label={trackName(controls, layout.partnerId)}
+              value={value.screenBehavior ?? 'shrink'}
+              options={(['shrink', 'shift', 'overlay'] as const).map((mode) => ({
+                value: mode,
+                label: translate(`gallery.videoReview.webcamScreenBehavior_${mode}`),
+              }))}
+              onChange={(mode) => {
+                if (isCameraScreenBehavior(mode)) patch({ screenBehavior: mode });
+              }}
+            />
+          )}
+          {layout.kind === 'pair' &&
+            value.screenBehavior === 'shift' &&
+            (['x', 'y'] as const).map((axis) => (
+              <NumberRow
+                key={axis}
+                label={translate(
+                  axis === 'x'
+                    ? 'gallery.videoReview.sequencePartnerPanX'
+                    : 'gallery.videoReview.sequencePartnerPanY'
+                )}
+                value={framing.screenPan[axis] * 100}
+                min={-100}
+                max={100}
+                step={1}
+                unit="%"
+                onChange={(percent) =>
+                  patch({
+                    splitFraming: {
+                      ...framing,
+                      screenPan: { ...framing.screenPan, [axis]: percent / 100 },
+                    },
+                  })
+                }
+              />
+            ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Framing({ controls, track, value, patch }: PositionProps) {
+  const { sequence, resource, time } = controls;
+  const media = resource.sequenceMedia;
+  const video = useCompositionVideoSize(time, track.id);
+  const composition = compositionOf(sequence);
+  const index = composition.points.findLastIndex((point) => point.time <= time);
+  const override = fragmentClock(composition, track.id, controls.duration, new Set())(index, time);
+  const sample = override === undefined ? prepareTrackClock(track.clips).sample(time) : override;
+  const source = sequence.sources.find((entry) => entry.id === sample?.clip.sourceId);
+  const current = sample ? sample.address.sourceTime - (sample.clip.syncOffset ?? 0) : -1;
+  const sourceUrl = useCallback(
+    async (signal: AbortSignal) => {
+      if (!media || !source) throw new RangeError('missing-video-source');
+      const view = media.bind(sequence, signal);
+      signal.addEventListener('abort', () => view.release(), { once: true });
+      return (await view.read(source.id, signal)).url;
+    },
+    [media, source, sequence]
+  );
+  const { zoom, panX, panY } =
+    value.crop ?? track.position.crop ?? track.decoration?.appearance ?? plain.appearance;
+  const crop = { zoom, panX, panY };
+  const setCrop = (next: typeof crop) => {
+    patch({ crop: next });
+  };
+  const scene = sequence.sources[0];
+  const camera = source &&
+    scene && {
+      ...createQuickEditWebcam(source.assetId, source, scene),
+      ...(track.decoration ?? plain),
+    };
+  return (
+    <div className="sniptale-parameter-stack">
+      {camera && media && current >= 0 && current < source!.duration && scene ? (
+        <ReviewWebcamCropPreview
+          sourceUrl={sourceUrl}
+          camera={camera}
+          time={current}
+          crop={crop}
+          width={video?.width ?? value.placement.width * scene.width}
+          height={video?.height ?? value.placement.height * scene.height}
+          onChange={setCrop}
+        />
+      ) : null}
+      <WebcamCropFields crop={crop} setCrop={setCrop} />
+    </div>
+  );
+}
+
+function period(track: SequenceTrack, index: number, duration: number) {
+  const stamp = (value: number) => formatPreciseTime(value).replace(/\.000$/, '');
+  const start = track.positions[index]?.time ?? 0;
+  const end = track.positions[index + 1]?.time ?? duration;
+  return stamp(start) + ' – ' + stamp(end);
+}
+
+function CompositionSpacing({
+  panels,
+  disabled,
+  initial,
+  scene,
+  grouped,
+  replace,
+}: {
+  panels: SchemePanels;
+  disabled: boolean;
+  initial: CompositionScene;
+  scene: CompositionScene;
+  grouped: boolean;
+  replace(next: CompositionScene): void;
+}) {
+  const padding = scene.padding ?? initial.padding ?? 0;
+  const edges = scene.edges ?? (scene.padding === undefined ? initial.edges : undefined);
+  const gap = scene.gap ?? initial.gap ?? 0;
+  const rowGap = scene.rowGap ?? (scene.gap === undefined ? initial.rowGap : undefined);
+  const { edges: _edges, padding: _padding, gap: _gap, rowGap: _rowGap, ...rest } = scene;
+  const field = (label: string, value: number, max: number, change: (next: number) => void) => (
+    <NumberRow
+      key={label}
+      stepperPlacement="sides"
+      label={label}
+      unit="%"
+      min={0}
+      max={max}
+      step={0.5}
+      precision={1}
+      value={value * 100}
+      onChange={(next) => change(next / 100)}
+    />
+  );
+  return (
+    <SchemeGroup
+      panels={panels}
+      id="spacing"
+      label={translate('gallery.videoReview.sequenceSpacing')}
+      summary={!edges && !grouped ? String(Number((padding * 100).toFixed(1))) + '%' : ''}
+      action={
+        <ReviewButton
+          label={translate('gallery.videoReview.sequenceResetSpacing')}
+          className={reviewIconButtonClassName}
+          disabled={
+            disabled ||
+            (_edges === undefined &&
+              _padding === undefined &&
+              _gap === undefined &&
+              _rowGap === undefined)
+          }
+          onClick={() => replace(rest)}
+        >
+          <RotateCcw size={14} aria-hidden />
+        </ReviewButton>
+      }
+    >
+      <fieldset disabled={disabled} className="sniptale-parameter-stack min-w-0">
+        <ToggleField
+          presentation="segments"
+          allowSwitchFallback
+          label={translate('gallery.videoReview.sequenceEdgesSeparate')}
+          value={!!edges}
+          onChange={(separate) => {
+            const { edges: _current, ...other } = scene;
+            replace(
+              separate
+                ? {
+                    ...other,
+                    edges: { left: padding, top: padding, right: padding, bottom: padding },
+                  }
+                : { ...other, padding: edges?.top ?? padding }
+            );
+          }}
+        />
+        {edges
+          ? (['left', 'right', 'top', 'bottom'] as const).map((edge) =>
+              field(
+                translate(`gallery.videoReview.sequenceSide_${edge}`),
+                edges[edge],
+                45,
+                (next) => replace({ ...scene, edges: { ...edges, [edge]: next } })
+              )
+            )
+          : field(translate('gallery.videoReview.sequenceOuterPadding'), padding, 45, (next) =>
+              replace({ ...scene, padding: next })
+            )}
+        {grouped && (
+          <>
+            <ToggleField
+              presentation="segments"
+              allowSwitchFallback
+              label={translate('gallery.videoReview.sequenceSpacingSeparate')}
+              value={rowGap !== undefined}
+              onChange={(separate) => {
+                const { rowGap: _current, ...other } = scene;
+                replace(separate ? { ...other, rowGap: gap } : { ...other, gap });
+              }}
+            />
+            {field(
+              translate(
+                rowGap === undefined
+                  ? 'gallery.videoReview.sequenceVideoGap'
+                  : 'gallery.videoReview.sequenceColumnGap'
+              ),
+              gap,
+              25,
+              (next) =>
+                replace({ ...scene, gap: next, ...(rowGap !== undefined ? { rowGap } : {}) })
+            )}
+            {rowGap !== undefined &&
+              field(translate('gallery.videoReview.sequenceRowGap'), rowGap, 25, (next) =>
+                replace({ ...scene, rowGap: next })
+              )}
+          </>
+        )}
+      </fieldset>
+    </SchemeGroup>
+  );
+}
+
+type BackgroundProps = {
+  background?: QuickEditBackgroundSettings;
+  pending?: boolean;
+  failed?: boolean;
+  onImportImage?: (file: File, origin?: string) => void;
+  onBackground?: (background: QuickEditBackgroundSettings) => void;
+  onPreview?: (background: QuickEditBackgroundSettings | null) => void;
+};
+
+function PositionInspector(
+  target: Target & BackgroundProps & { pick(id: string | undefined): void }
+) {
+  const { controls, track } = target;
+  const { point, change, open, move, add, problem } = usePositionCommands(target);
+  const [active, setActive] = useState<SchemePanel | null>(null);
+  const panels: SchemePanels = {
+    active,
+    toggle: (panel) => setActive((current) => (current === panel ? null : panel)),
+  };
+  const [detail, setDetail] = useState<'crop' | 'appearance'>('crop');
+  const index = track.positions.findIndex((entry) => entry.id === point?.id);
+  const value = point ?? track.position;
+  const missing = controls.focus.positionId !== null && !point;
+  const name = translate('gallery.videoReview.sequenceArrangement');
+  const composition = compositionOf(controls.sequence);
+  const scene = composition.points[index] ?? composition.initial;
+  const solo = compositionSolo(composition, scene);
+  const item = compositionItem(composition, scene, track.id);
+  const all = controls.sequence.tracks;
+  const raw = all.find((entry) => entry.id === track.id)!;
+  const save = (next: typeof composition) => controls.apply({ kind: 'composition', value: next });
+  const patchScene = (patch: Partial<typeof scene>) =>
+    save(withScene(composition, point?.id, patch));
+  const patchItem = (patch: Partial<Omit<typeof item, 'id'>>) =>
+    save(withItem(composition, point?.id, [track.id], patch));
+  const background = scene.background ?? target.background ?? { enabled: false as const };
+  const carousel = scene.carousel;
+  const carouselDisabled =
+    controls.blocked ||
+    !!controls.positionLanding ||
+    !!target.pending ||
+    all.some((entry) => entry.locked);
+  const grouped = carousel
+    ? []
+    : all.filter((entry) => {
+        const pose = compositionItem(composition, scene, entry.id).position ?? entry.position;
+        return participantIds(pose.layout).length > 0;
+      });
+  const shared =
+    grouped.find((entry) => {
+      const pose = compositionItem(composition, scene, entry.id).position ?? entry.position;
+      return entry.id === track.id || participantIds(pose.layout).includes(track.id);
+    }) ?? grouped[0];
+  const owner = shared && !solo ? compositionTrack(composition, shared) : track;
+  const layoutValue = owner.positions[index] ?? owner.position;
+  const layoutCommands = usePositionCommands({ controls, track: owner }, true);
+  const editLayout = (update: Partial<SequencePosition>, choose = false) => {
+    if (choose && shared && (update.layout?.kind === 'full' || update.layout?.kind === 'window')) {
+      const placement =
+        update.layout.kind === 'window'
+          ? initialWindow(
+              controls,
+              track,
+              controls.resource.session.getSnapshot().snapshot.workspace.source
+            )
+          : value.placement;
+      return change({ ...value, layout: update.layout, placement }, true);
+    }
+    return layoutCommands.change({ ...layoutValue, ...update }, choose);
+  };
+  const border = item.border ?? { width: 0, color: '#ffffffff' };
+  const properties = {
+    ...target,
+    value,
+    patch: (update: Partial<SequencePosition>) => change({ ...value, ...update }),
+  };
+  const decoration = (item.decoration === undefined ? raw.decoration : item.decoration) ?? plain;
+  const busy = controls.blocked || !!target.pending;
+  const disabled = track.locked || busy;
+  const button = reviewIconButtonClassName + ' shrink-0';
+  const replaceScene = (next: CompositionScene) => {
+    if (!point) save({ ...composition, initial: next });
+    else
+      save({
+        ...composition,
+        points: composition.points.map((entry) =>
+          entry.id !== point.id
+            ? entry
+            : { ...next, id: point.id, time: point.time, transition: point.transition }
+        ),
+      });
+  };
+  const order = scene.order ?? composition.initial.order ?? all.map((entry) => entry.id);
+  const participants =
+    carousel?.ids ??
+    (shared && !solo ? arrangementMembers(owner.id, layoutValue.layout) : undefined);
+  const videos = participants ? all.filter((entry) => participants.includes(entry.id)) : all;
+  const videoSelector = videos.length > 1 && (
+    <SelectField
+      className={reviewSelectFieldClassName}
+      label={translate(
+        solo ? 'gallery.videoReview.sequenceFullVideo' : 'gallery.videoReview.sequenceElement'
+      )}
+      value={track.id}
+      options={videos.map(({ id, locked }) => ({
+        value: id,
+        label: trackName(controls, id),
+        disabled: !!solo && locked,
+      }))}
+      onChange={(trackId) => {
+        if (trackId === track.id) return;
+        const select = () => controls.select({ trackId, positionId: point?.id ?? null });
+        if (!solo) return select();
+        const selected = all.find((entry) => entry.id === trackId);
+        if (!selected || selected.locked) return;
+        const view = compositionTrack(composition, selected);
+        const pose = view.positions[index] ?? view.position;
+        const next = updateCompositionPosition(
+          controls.sequence,
+          trackId,
+          { ...pose, layout: { kind: 'full' } },
+          true
+        );
+        controls.apply({ kind: 'composition', value: next }, () =>
+          controls.focus.select(trackId, undefined, undefined, point?.id ?? null)
+        );
+      }}
+    />
+  );
+  const positionBar = (
+    <div
+      className={
+        'sniptale-parameter-stack col-span-full mb-2 border-b ' +
+        'border-[var(--sniptale-color-border-soft)] pb-2'
+      }
+    >
+      <div data-review-position-period="" className="flex min-w-0 items-center gap-1">
+        <ReviewButton
+          label={translate('gallery.videoReview.sequencePreviousPosition')}
+          className={button}
+          disabled={!point}
+          onClick={() => open(track.positions[index - 1])}
+        >
+          <ChevronLeft size={14} aria-hidden />
+        </ReviewButton>
+        <CompactSelect
+          containerClassName="min-w-0 flex-1"
+          aria-label={name}
+          value={point?.id ?? ''}
+          options={[
+            {
+              value: '',
+              label: track.positions.length
+                ? translate('gallery.videoReview.sequenceDefaultLayout')
+                : translate('gallery.videoReview.sequenceBase'),
+            },
+            ...track.positions.map((entry, cursor) => ({
+              value: entry.id,
+              label: period(track, cursor, controls.duration),
+            })),
+          ]}
+          onChange={(id) => open(track.positions.find((entry) => entry.id === id))}
+        />
+        <ReviewButton
+          label={translate('gallery.videoReview.sequenceNextPosition')}
+          className={button}
+          disabled={!track.positions[index + 1]}
+          onClick={() => open(track.positions[index + 1])}
+        >
+          <ChevronRight size={14} aria-hidden />
+        </ReviewButton>
+        <ReviewButton
+          label={translate('gallery.videoReview.sequenceAddPoint')}
+          className={button}
+          disabled={
+            disabled || controls.time >= controls.duration || !!pointNear(track, controls.time)
+          }
+          onClick={add}
+        >
+          <DiamondPlus size={15} aria-hidden />
+        </ReviewButton>
+        <ReviewButton
+          label={translate('gallery.videoReview.sequenceRemovePosition')}
+          data-ui="gallery.videoReview.sequencePositionRemove"
+          className={button}
+          disabled={disabled || !point}
+          onClick={() => point && change(null)}
+        >
+          <Trash2 size={14} aria-hidden />
+        </ReviewButton>
+      </div>
+      {(problem || layoutCommands.problem || controls.failed) && (
+        <span role="alert" className="text-xs">
+          {problem ||
+            layoutCommands.problem ||
+            translate('gallery.videoReview.sequencePositionBlocked')}
+        </span>
+      )}
+      {missing ? (
+        <button type="button" className="text-left text-xs" onClick={() => open()}>
+          {translate('gallery.videoReview.sequenceNoPoint')}
+        </button>
+      ) : null}
+    </div>
+  );
+  const key = composition.points[index];
+  const fade = key?.backgroundTransition ?? defaultBackgroundTransition;
+  const setFade = (backgroundTransition: typeof fade) =>
+    save({
+      ...composition,
+      points: composition.points.map((entry) =>
+        entry === key ? { ...entry, backgroundTransition } : entry
+      ),
+    });
+  const timing = (
+    <>
+      {point && (
+        <div className="sniptale-parameter-stack">
+          <NumberRow
+            label={translate('gallery.videoReview.webcamPositionTime')}
+            value={point.time}
+            min={0}
+            max={Math.max(0, controls.duration - 0.001)}
+            step={0.01}
+            precision={3}
+            unit="s"
+            onChange={(time) => move(point.id, time)}
+          />
+          <WebcamTransitionField
+            label={translate('gallery.videoReview.sequenceVideoTransition')}
+            value={point.transition.type}
+            onChange={(type) => change({ ...point, transition: { ...point.transition, type } })}
+          />
+          {point.transition.type !== 'none' && (
+            <NumberRow
+              label={translate('gallery.videoReview.webcamTransitionDuration')}
+              value={point.transition.duration}
+              min={0}
+              max={60}
+              step={0.05}
+              precision={2}
+              unit="s"
+              onChange={(duration) =>
+                change({ ...point, transition: { ...point.transition, duration } })
+              }
+            />
+          )}
+          {key && changesBackground(composition, index, target.background) && (
+            <div className="sniptale-parameter-stack border-t border-[var(--sniptale-color-border-soft)] pt-2">
+              <SelectField
+                className={reviewSelectFieldClassName}
+                label={translate('gallery.videoReview.sequenceBackgroundTransition')}
+                value={fade.type}
+                options={[
+                  { value: 'none', label: translate('gallery.videoReview.webcamInstant') },
+                  { value: 'ease-in-out', label: translate('gallery.videoReview.webcamSmooth') },
+                ]}
+                onChange={(type) => {
+                  if (type === 'none' || type === 'ease-in-out') setFade({ ...fade, type });
+                }}
+              />
+              {fade.type !== 'none' && (
+                <NumberRow
+                  label={translate('gallery.videoReview.sequenceBackgroundDuration')}
+                  value={fade.duration}
+                  min={0.05}
+                  max={60}
+                  step={0.05}
+                  precision={2}
+                  unit="s"
+                  onChange={(duration) => setFade({ ...fade, duration })}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+  return (
+    <div className="min-w-0" data-ui="gallery.videoReview.sequencePositionInspector">
+      <ReviewInspectorSectionNavigationVariantContext value="track">
+        <ReviewInspectorSections
+          beforeContent={positionBar}
+          sections={[
+            {
+              id: 'sequence-layout',
+              label: translate('gallery.videoReview.sequenceScheme'),
+              icon: LayoutDashboard,
+              content: (
+                <ReviewInspectorColumns>
+                  <div className="sniptale-parameter-stack">
+                    <Layout
+                      carousel={!!carousel}
+                      onCarousel={() => {
+                        if (carousel || carouselDisabled) return;
+                        const ids = all.map((entry) => entry.id);
+                        patchScene({ soloId: null, carousel: defaultCarousel(ids, track.id) });
+                      }}
+                      exclusive={!!solo || all.length === 1}
+                      key={JSON.stringify([point?.id, owner.id])}
+                      controls={controls}
+                      track={owner}
+                      value={layoutValue}
+                      patch={editLayout}
+                    />
+                    {carousel ? (
+                      <CarouselFields
+                        panels={panels}
+                        controls={controls}
+                        value={carousel}
+                        disabled={carouselDisabled}
+                        change={(next) => patchScene({ carousel: next })}
+                      />
+                    ) : (
+                      (!shared || solo) && videoSelector
+                    )}
+                  </div>
+                  <div className="sniptale-parameter-stack">
+                    <CompositionSpacing
+                      panels={panels}
+                      disabled={carouselDisabled}
+                      scene={scene}
+                      initial={composition.initial}
+                      grouped={!carousel && participantIds(layoutValue.layout).length > 0}
+                      replace={replaceScene}
+                    />
+                    {carousel && (
+                      <CarouselGenerator
+                        panels={panels}
+                        composition={composition}
+                        controls={controls}
+                        index={index}
+                        value={carousel}
+                        disabled={carouselDisabled}
+                        save={save}
+                      />
+                    )}
+                  </div>
+                </ReviewInspectorColumns>
+              ),
+            },
+            {
+              id: 'sequence-background',
+              label: translate('gallery.videoReview.sequenceBackdrop'),
+              icon: Wallpaper,
+              content: (
+                <div className="sniptale-parameter-stack">
+                  {target.failed && (
+                    <p role="alert">{translate('gallery.videoReview.backgroundImportFailed')}</p>
+                  )}
+                  {point && (
+                    <ToggleField
+                      presentation="switch"
+                      label={translate('gallery.videoReview.sequenceBackgroundKey')}
+                      value={scene.background === undefined}
+                      onChange={(inherit) => {
+                        if (!inherit) patchScene({ background });
+                        else
+                          save({
+                            ...composition,
+                            points: composition.points.map((entry) => {
+                              if (entry.id !== point.id) return entry;
+                              const { background: _background, ...rest } = entry;
+                              return rest;
+                            }),
+                          });
+                      }}
+                    />
+                  )}
+                  {point && scene.background === undefined ? (
+                    <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                      {translate('gallery.videoReview.sequenceBackgroundInherited')}
+                    </p>
+                  ) : (
+                    <ReviewBackgroundInspector
+                      composition
+                      time={controls.time}
+                      key={point?.id ?? ''}
+                      pending={!!target.pending}
+                      background={background}
+                      onImportImage={target.onImportImage}
+                      onChange={(patch) => {
+                        const next = updateQuickEditBackground(background, {
+                          ...patch,
+                          ...(!background.enabled && patch.enabled
+                            ? { layout: { padding: 0, cornerRadius: 0 } }
+                            : {}),
+                        });
+                        if (point) patchScene({ background: next });
+                        else target.onBackground?.(next);
+                      }}
+                      onPreview={(patch) => {
+                        if (!point)
+                          target.onPreview?.(
+                            patch ? updateQuickEditBackground(background, patch) : null
+                          );
+                      }}
+                    />
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: 'sequence-fragment',
+              label: translate('gallery.videoReview.fragmentTitle'),
+              icon: Film,
+              content: (
+                <div className="sniptale-parameter-stack">
+                  {!solo && <CompositionTargets controls={controls} />}
+                  {videoSelector}
+                  <fieldset disabled={disabled} className="min-w-0">
+                    <FragmentFields
+                      controls={controls}
+                      track={track}
+                      owner={owner}
+                      index={index}
+                      pick={target.pick}
+                    />
+                  </fieldset>
+                </div>
+              ),
+            },
+            {
+              id: 'sequence-video',
+              label: translate('gallery.videoReview.sequenceVideo'),
+              icon: Palette,
+              content: (
+                <div className="sniptale-parameter-stack">
+                  {!solo && <CompositionTargets controls={controls} />}
+                  {videoSelector}
+                  <SegmentedRow
+                    columns={2}
+                    ariaLabel={translate('gallery.videoReview.sequenceVideo')}
+                    value={detail}
+                    options={[
+                      { value: 'crop', label: translate('gallery.videoReview.sequenceVideoFrame') },
+                      {
+                        value: 'appearance',
+                        label: translate('gallery.videoReview.sequenceVideoStyle'),
+                      },
+                    ]}
+                    onChange={(next) => {
+                      if (next === 'crop' || next === 'appearance') setDetail(next);
+                    }}
+                  />
+                  <fieldset disabled={disabled} className="sniptale-parameter-stack min-w-0">
+                    {detail === 'crop' ? (
+                      <>
+                        {!solo && all.length > 1 && (
+                          <ReviewButton
+                            className={reviewTextButtonClassName + ' !w-full justify-start'}
+                            label={translate('gallery.videoReview.sequenceShowAlone')}
+                            onClick={() => change({ ...value, layout: { kind: 'full' } }, true)}
+                          >
+                            {translate('gallery.videoReview.sequenceShowAlone')}
+                          </ReviewButton>
+                        )}
+                        {!carousel &&
+                          all.length > 1 &&
+                          value.layout.kind === 'window' &&
+                          !shared && (
+                            <ReviewButton
+                              className={reviewTextButtonClassName + ' !w-full justify-start'}
+                              label={translate('gallery.videoReview.sequenceToFront')}
+                              onClick={() =>
+                                patchScene({
+                                  order: [...order.filter((id) => id !== track.id), track.id],
+                                })
+                              }
+                            >
+                              {translate('gallery.videoReview.sequenceToFront')}
+                            </ReviewButton>
+                          )}
+                        <SegmentedRow
+                          columns={2}
+                          label={translate('gallery.videoReview.sequenceFrameCrop')}
+                          ariaLabel={translate('gallery.videoReview.sequenceFrameCrop')}
+                          value={
+                            item.fit ??
+                            (!carousel &&
+                            (raw.decoration || participantIds(layoutValue.layout).length)
+                              ? 'cover'
+                              : 'contain')
+                          }
+                          options={[
+                            {
+                              value: 'contain',
+                              label: translate('gallery.videoReview.sequenceFit'),
+                            },
+                            {
+                              value: 'cover',
+                              label: translate('gallery.videoReview.sequenceFill'),
+                            },
+                          ]}
+                          onChange={(fit) => {
+                            if (fit === 'contain' || fit === 'cover') patchItem({ fit });
+                          }}
+                        />
+                        <Framing key={track.id} {...properties} />
+                      </>
+                    ) : (
+                      <>
+                        <WebcamAppearance
+                          editor={{
+                            camera: decoration,
+                            preview: false,
+                            patch: (next) => patchItem({ decoration: { ...decoration, ...next } }),
+                          }}
+                        />
+                        <NumberRow
+                          label={translate('gallery.videoReview.sequenceBorder')}
+                          min={0}
+                          max={64}
+                          step={1}
+                          unit="px"
+                          value={border.width}
+                          onChange={(width) => patchItem({ border: { ...border, width } })}
+                        />
+                        {border.width > 0 && (
+                          <ColorField
+                            title={translate('gallery.videoReview.sequenceBorder')}
+                            label={translate('gallery.videoReview.sequenceBorder')}
+                            value={border.color}
+                            onChange={(color) => patchItem({ border: { ...border, color } })}
+                          />
+                        )}
+                        {all.length > 1 && (
+                          <ReviewButton
+                            label={translate('gallery.videoReview.sequenceApplyAll')}
+                            className={reviewTextButtonClassName + ' !w-full justify-start'}
+                            onClick={() =>
+                              save(
+                                withItem(
+                                  composition,
+                                  point?.id,
+                                  all.map(({ id }) => id),
+                                  { decoration, border }
+                                )
+                              )
+                            }
+                          >
+                            {translate('gallery.videoReview.sequenceApplyAll')}
+                          </ReviewButton>
+                        )}
+                        <ReviewButton
+                          label={translate('gallery.videoReview.sequenceDecorationReset')}
+                          className={reviewTextButtonClassName + ' !w-full justify-start'}
+                          onClick={() =>
+                            patchScene({
+                              items: scene.items.map((entry) => {
+                                if (entry.id !== track.id) return entry;
+                                const { decoration: _decoration, border: _border, ...rest } = entry;
+                                return rest;
+                              }),
+                            })
+                          }
+                        >
+                          {translate('gallery.videoReview.sequenceDecorationReset')}
+                        </ReviewButton>
+                      </>
+                    )}
+                  </fieldset>
+                </div>
+              ),
+            },
+            {
+              id: 'sequence-timing',
+              label: translate('gallery.videoReview.webcamTransition'),
+              icon: Clock3,
+              content: timing,
+            },
+          ]
+            .filter((section) => point || section.id !== 'sequence-timing')
+            .map((section) => ({
+              ...section,
+              content: missing ? null : (
+                <fieldset
+                  disabled={
+                    section.id === 'sequence-background' ||
+                    section.id === 'sequence-video' ||
+                    section.id === 'sequence-fragment'
+                      ? busy
+                      : disabled
+                  }
+                  className="min-w-0"
+                >
+                  {section.content}
+                </fieldset>
+              ),
+            }))}
+        />
+      </ReviewInspectorSectionNavigationVariantContext>
+    </div>
+  );
+}
+
+/** The track inspector owns navigation. Switching videos closes dormant properties. */
+export function ReviewSequencePositionInspector(props: BackgroundProps = {}) {
+  const input = useContext(SequenceControlsContext);
+  const [picked, setPicked] = useState<string>();
+  const expanded = useMemo(() => {
+    if (!input?.sequence) return;
+    const tracks = compositionTracks(input.sequence);
+    return tracks === input.sequence.tracks ? input.sequence : { ...input.sequence, tracks };
+  }, [input?.sequence]);
+  if (!input?.track || !expanded) return null;
+  const tracks = expanded.tracks;
+  const real = input.track;
+  const isSlot = (id: string) => input.sequence.composition?.slots?.includes(id);
+  const controls: Controls = {
+    ...input,
+    sequence: expanded,
+    track: tracks.find((entry) => entry.id === picked && isSlot(entry.id)) ?? real,
+    select(selection, time, after) {
+      const virtual = isSlot(selection.trackId);
+      setPicked(virtual ? selection.trackId : undefined);
+      input.select(virtual ? { ...selection, trackId: real.id } : selection, time, after);
+    },
+    focus: {
+      ...input.focus,
+      select(id, ...args) {
+        const virtual = id && isSlot(id);
+        setPicked(virtual ? id : undefined);
+        input.focus.select(virtual ? real.id : id, ...args);
+      },
+    },
+  };
+  if (
+    !controls?.active ||
+    !controls.track ||
+    controls.focus.positionId === undefined ||
+    controls.selectedObject ||
+    controls.editing ||
+    controls.cuts?.mode === 'basic'
+  )
+    return null;
+  const composition = compositionOf(controls.sequence);
+  const scene =
+    composition.points.find((point) => point.id === controls.focus.positionId) ??
+    composition.initial;
+  const solo = compositionSolo(composition, scene);
+  const participants =
+    scene.carousel?.ids ??
+    controls.sequence.tracks.flatMap((track) => {
+      const pose = compositionItem(composition, scene, track.id).position ?? track.position;
+      return participantIds(pose.layout).length ? arrangementMembers(track.id, pose.layout) : [];
+    });
+  const selectedId =
+    solo ?? (participants.includes(controls.track.id) ? controls.track.id : participants[0]);
+  const selected =
+    controls.sequence.tracks.find((entry) => entry.id === selectedId) ?? controls.track;
+  const track = compositionTrack(composition, selected);
+  return <PositionInspector {...props} controls={controls} track={track} pick={setPicked} />;
+}

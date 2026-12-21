@@ -142,3 +142,14 @@ it('retries a failed listing while preserving search and selected filter', async
   expect(result.current.query).toBe('song');
   expect(result.current.viewId).toBe('saved');
 });
+it('loads audio and saved filters from the project host without a browser database', async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValue([[{ id: 'sample', filename: 'clip.wav', kind: 'audio' }], []]);
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const view = await mount();
+  expect(view.current.visible.map((item) => item.id)).toEqual(['sample']);
+  expect(read).toHaveBeenCalledWith({ kind: 'audio-library' });
+  expect(io.media).not.toHaveBeenCalled();
+  expect(io.views).not.toHaveBeenCalled();
+});

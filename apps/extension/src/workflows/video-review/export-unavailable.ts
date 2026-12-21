@@ -10,7 +10,8 @@ export class QuickEditExportUnavailable extends Error {
   constructor(
     reasons: readonly QuickEditExportReason[],
     captionConflicts: readonly ReviewCaptionConflict[] = [],
-    cameraConflicts: readonly QuickEditCameraConflict[] = []
+    cameraConflicts: readonly QuickEditCameraConflict[] = [],
+    readonly transitionConflict?: { resultTime: number; sourceStart: number; sourceEnd: number }
   ) {
     super('Review export is unavailable.');
     this.name = 'QuickEditExportUnavailable';

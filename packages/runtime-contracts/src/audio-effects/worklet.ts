@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { parseAudioProcessing } from './validation';
-import type { AudioProcessing } from './types';
+import { parseAudioPlacementProcessing } from './validation';
+import type { AudioPlacementProcessing } from './types';
 
 export const AUDIO_WORKLET_SAMPLE_RATE = 48_000;
 export const AUDIO_WORKLET_SOURCE_PAGE_FRAMES = 48_000;
@@ -47,8 +47,8 @@ const assets = z
       Object.values(value).reduce((sum, bytes) => sum + bytes.byteLength, 0) <= MAX_ASSET_BYTES
   );
 const processing = z
-  .custom<AudioProcessing>((value) => parseAudioProcessing(value) !== null)
-  .transform((value) => parseAudioProcessing(value)!);
+  .custom<AudioPlacementProcessing>((value) => parseAudioPlacementProcessing(value) !== null)
+  .transform((value) => parseAudioPlacementProcessing(value)!);
 const hostMessage = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('initialize'),

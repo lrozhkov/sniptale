@@ -337,12 +337,15 @@ it('keeps adjacent navigation in the fixed toolbar and exposes video readiness',
   expect(previousZone?.disabled).toBe(false);
   expect(nextZone?.disabled).toBe(false);
   for (const direction of ['previous', 'next']) {
-    const rail = container?.querySelector<HTMLElement>(
-      `[data-ui="gallery.preview.navigationRail.${direction}"]`
+    expect(
+      container?.querySelector(`[data-ui="gallery.preview.navigationRail.${direction}"]`)
+    ).toBeNull();
+    const zone = container?.querySelector<HTMLButtonElement>(
+      `[data-ui="gallery.preview.navigationZone.${direction}"]`
     );
-    expect(rail?.getAttribute('aria-hidden')).toBe('true');
-    expect(rail?.className).toContain('inset-y-0');
-    expect(rail?.className).toContain('pointer-events-none');
+    expect(zone?.className).toContain('h-full');
+    expect(zone?.className).toContain('w-8');
+    expect(zone?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   }
   const video = container?.querySelector('video');
   if (video) {

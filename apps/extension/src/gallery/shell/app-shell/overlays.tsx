@@ -225,6 +225,7 @@ function renderPreviewOverlayPanel(
       onDownloadOriginal={async () => props.onPreviewDownloadOriginal()}
       onCopy={async () => props.onPreviewCopy()}
       onEdit={() => props.onPreviewEdit(previewItem)}
+      reviewRequest={props.state.preview.session.reviewRequest}
       imageProjectPickerRequest={props.state.preview.session.imageProjectPickerRequest}
       onImageProjectPickerRequested={props.onImageProjectPickerRequested}
       onOpenSnapshotScreenshot={async () => props.onPreviewOpenSnapshotScreenshot()}

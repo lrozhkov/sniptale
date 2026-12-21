@@ -8,8 +8,23 @@ const harness = vi.hoisted(() => ({
   render: vi.fn<(options: { element: ReactNode }) => unknown>(),
 }));
 vi.mock('../ui/page-bootstrap', () => ({ renderPageShell: harness.render }));
-vi.mock('./shell/app', () => ({
-  App: () => {
+vi.mock('../composition/persistence/infrastructure/indexed-db/core', () => ({
+  prepareDatabaseForRecovery: async () => ({ status: 'ready' }),
+  resetDatabaseFromRecovery: vi.fn(),
+}));
+vi.mock('../workflows/sync-transfer/editing-admission', () => ({
+  ensureNativeEditingRootAvailable: vi.fn(),
+}));
+vi.mock('../platform/i18n', () => ({
+  translate: (key: string) => key,
+  useAppLocale: () => 'en',
+  usePageLocaleMetadata: () => 'en',
+}));
+vi.mock('../platform/navigation/extension-pages', () => ({ openGalleryPage: vi.fn() }));
+vi.mock('../composition/video-review', () => ({ VideoReview: vi.fn() }));
+vi.mock('./local-start', () => ({ localStart: () => ({}) }));
+vi.mock('../composition/video-review/start', () => ({
+  ReviewStart: () => {
     harness.read();
     return null;
   },
@@ -19,7 +34,7 @@ vi.mock('../composition/persistence/assets/resource-sessions', () => ({
   acquireAssetResourceSession: harness.acquire,
 }));
 
-it('does not admit Montage bootstrap reads before the actual page acquires a resource reader', async () => {
+it('does not admit Review catalog reads before the actual page acquires a resource reader', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let accept!: (session: { release(): Promise<void> }) => void;
   const held = new Promise<{ release(): Promise<void> }>((resolve) => {

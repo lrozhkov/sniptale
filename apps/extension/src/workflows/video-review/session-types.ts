@@ -23,6 +23,7 @@ export type AutosaveCapture = {
     | { kind: 'advanced'; advanced: QuickEditAdvancedState }
     | {
         kind: 'content';
+        videoTrackId?: string;
         content: QuickEditAdvancedContent;
         typing?: {
           actionId: string;
@@ -32,8 +33,46 @@ export type AutosaveCapture = {
         };
       }
     | { kind: 'draft'; annotation: ReviewAnnotation | null; before: ReviewAnnotation | null };
-  acknowledge(): void;
+  acknowledge(receipt?: { checkpoint: string | null; version: string; rebased?: boolean }): void;
   fail(error: unknown): void;
+};
+
+export type ReviewEditorChange =
+  | AutosaveCapture['change']
+  | { kind: 'commit'; operation: ReviewOperation; consumeDraft: boolean }
+  | { kind: 'history'; direction: import('../../features/video/review/types').ReviewHistoryMove };
+
+/** A library selection identifies the material. The owning session resolves its immutable facts. */
+export type ReviewLibraryInsert = Omit<
+  Extract<
+    import('../../features/video/review/montage/commands').SequenceCommand,
+    { kind: 'insert' }
+  >,
+  'source'
+> & { mediaId: string; expected: { id: string; duration: number }; mute: boolean };
+
+export type ReviewLibraryReplacement = Pick<ReviewLibraryInsert, 'mediaId' | 'expected'> & {
+  kind: 'replace-source';
+  sourceId: string;
+};
+
+/** The confirmation exposes material facts, without bytes or physical storage references. */
+export type ReviewSequencePreview = {
+  id: string;
+  duration: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  role?: 'display' | 'camera' | 'microphone' | 'system';
+  version?: string;
+};
+
+/** Admission checks remain with the originating session, including after asynchronous media reads. */
+export type ReviewSequenceAdmission = {
+  available?: () => boolean;
+  signal?: AbortSignal;
+  version?: string | undefined;
+  prepareInsert?: import('./sequence-media').ReviewSequenceMedia['prepareInsert'];
 };
 
 export type Failure = 'conflict' | 'changed-source' | 'missing-media' | 'invalid' | 'storage';

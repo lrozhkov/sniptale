@@ -1117,14 +1117,20 @@ async function applicationProof() {
 }
 
 async function applicationAfterEditorProof(projectId: string, mediaId: string) {
+  const before = await project(projectId);
+  await saveVideoProject(
+    { ...before.project, name: 'Applied source edit' },
+    { expectedProject: before.project, expectedWorkspaceRevision: before.workspaceRevision ?? 0 }
+  );
   const edited = await project(projectId);
+  check(edited.project.name === 'Applied source edit', 'The applied project edit was lost.');
   const editorPending = await pendingRoot('video-project', projectId);
-  check(editorPending, 'The real editor lost its pending native save.');
+  check(editorPending, 'The project store lost its pending save.');
   const captured = await freezeProject(projectId);
   check(
     captured.change.kind === 'video-project' &&
       JSON.stringify(captured.change.rows.project) === JSON.stringify(edited),
-    'Explicit checkpoint differs from the acknowledged native editor state.'
+    'Explicit checkpoint differs from the acknowledged project state.'
   );
   const usage = await listMediaAssetProjectUsage(mediaId);
   check(

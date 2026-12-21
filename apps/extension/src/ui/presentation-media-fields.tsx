@@ -3,6 +3,7 @@ import { useEffect, useState, type ComponentType } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import {
+  imageSeconds,
   parseBookendImagePresentation,
   parseBookendVideoPresentation,
   type BookendMediaFraming,
@@ -97,9 +98,9 @@ export function PresentationMediaFields(props: Props) {
         number(
           'presentationDuration',
           props.value.duration,
-          0.1,
-          60,
-          0.1,
+          imageSeconds.min,
+          imageSeconds.max,
+          imageSeconds.step,
           (duration) => ({ duration }),
           's'
         )}

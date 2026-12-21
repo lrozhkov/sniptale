@@ -264,6 +264,7 @@ function bytePreservingAssetIds(capture: CapturedChange): ReadonlySet<string> {
     case 'video-review':
       return new Set([
         change.rows.source.ref.assetId,
+        ...(change.rows.reviewSources ?? []).map((item) => item.ref.assetId),
         ...change.rows.assets.map((asset) => asset.assetId),
       ]);
     case 'video-project':

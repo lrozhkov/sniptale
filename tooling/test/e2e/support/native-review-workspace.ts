@@ -1,7 +1,12 @@
 import type { Page } from '@playwright/test';
 import { DB_NAME } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores';
 import { stripRowIndexMetadata } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/row-index-contract';
-import { materializeWorkspaceStorage } from '../../../../apps/extension/src/composition/persistence/review-workspaces/storage-format';
+import { withReviewWorkspaceUsage } from '../../../../apps/extension/src/composition/persistence/media-library/usage-index-keys';
+import {
+  materializeWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from '../../../../apps/extension/src/composition/persistence/review-workspaces/storage-format';
 import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
 import type { VideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/contracts';
 
@@ -68,14 +73,28 @@ export async function readNativeReviewWorkspace(
   return workspace;
 }
 
+export async function seedNativeReviewWorkspace(page: Page, workspace: VideoWorkspace) {
+  const head = workspaceStorageHead(
+    workspace,
+    withReviewWorkspaceUsage(workspace).usageReferenceKeys
+  );
+  await replaceNativeReviewWorkspace(
+    page,
+    workspace.aggregateId,
+    head,
+    workspaceStorageRows(workspace)
+  );
+}
+
 /** Intentional legacy/corrupt fixture replacement clears only its selected physical history. */
 export async function replaceNativeReviewWorkspace(
   page: Page,
   aggregateId: string,
-  value: unknown
+  value: unknown,
+  rows: readonly unknown[] = []
 ): Promise<void> {
   await page.evaluate(
-    ({ name, id, workspace }) =>
+    ({ name, id, workspace, records }) =>
       new Promise<void>((resolve, reject) => {
         const request = indexedDB.open(name);
         request.onerror = () => reject(request.error);
@@ -91,6 +110,7 @@ export async function replaceNativeReviewWorkspace(
           keys.onsuccess = () => {
             for (const key of keys.result) history.delete(key);
             tx.objectStore('video_workspaces').put(workspace);
+            for (const record of records) history.put(record);
           };
           tx.oncomplete = () => {
             db.close();
@@ -102,6 +122,6 @@ export async function replaceNativeReviewWorkspace(
           };
         };
       }),
-    { name: DB_NAME, id: aggregateId, workspace: value }
+    { name: DB_NAME, id: aggregateId, workspace: value, records: rows }
   );
 }

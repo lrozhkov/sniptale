@@ -454,7 +454,9 @@ export function createReviewSegmentDisplayMap(
           ? time > segment.sourceStart && time <= segment.sourceEnd
           : time >= segment.sourceStart && time < segment.sourceEnd)
     );
-    return part ? part.start + time - part.segment.sourceStart : time <= 0 ? 0 : cursor;
+    if (!part) return time <= 0 ? 0 : cursor;
+    // Use the same subtraction order as the accumulated width, including the final cut.
+    return part.start + (time - part.segment.sourceStart);
   };
   const partAtDisplay = (time: number) => {
     let first = 0;

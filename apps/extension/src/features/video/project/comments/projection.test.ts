@@ -137,3 +137,14 @@ it('uses legacy clip identity only until an explicit source instance exists', ()
     isCommentSourceClip(legacy, { kind: 'source', assetId: 'foreign', sourceInstanceId: clip.id })
   ).toBe(false);
 });
+
+it('distinguishes a general note and a missing target from the first source frame', () => {
+  const { project, entry } = fixture();
+  expect(projectVideoProjectCommentAnchor(project, entry, { kind: 'project' })).toEqual([]);
+  expect(
+    projectVideoProjectCommentAnchor(project, entry, { kind: 'element', type: 'text', id: 'lost' })
+  ).toEqual([]);
+  expect(projectVideoProjectCommentAnchor(project, entry, { kind: 'point', time: 0 })).toHaveLength(
+    1
+  );
+});

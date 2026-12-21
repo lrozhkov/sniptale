@@ -1,8 +1,11 @@
+import { defaultVirtualCamera } from '../../project/motion/virtual-camera';
+import { DEFAULT_CAMERA_PERSPECTIVE, interpolateCameraSpatial } from '../../project/motion/spatial';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createGlTransitionSelection } from '../../project/transition/gl-catalog';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   omitLeadingGroupCopies,
+  layerValues,
   gpuPreviewTextureBytes,
   validateGpuPreviewFrame,
   requiresRasterSource,
@@ -466,4 +469,23 @@ it('validates private spotlight-dim sources and accounts for compact aperture in
       8192
     )
   ).toThrow('spotlight source');
+});
+
+it('passes signed focal distance to the GPU camera without changing the layer layout', () => {
+  const { request, video } = fixture();
+  const camera = { ...defaultVirtualCamera(), focusDistance: 1.25, blur: 0.5 };
+  const frame = interpolateCameraSpatial(
+    null,
+    { perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, camera } },
+    1
+  );
+  const uniforms = layerValues(
+    { ...video, depth: { frame, window: video.rect } },
+    request.output,
+    request.logical
+  );
+  expect(uniforms[52]).toBe(-0.25);
+  expect(uniforms[55]).toBe(0.5);
+  expect(uniforms[62]).toBe(2);
+  expect(uniforms.length).toBe(layerValues(video, request.output, request.logical).length);
 });

@@ -1,10 +1,12 @@
+import type { QuickEditBorder, QuickEditSpotlight } from '../scene/focus-appearance';
 import type {
   CameraPerspective,
   CameraDepthOfField,
   CameraSpatialRect,
+  CameraSpatialFrame,
   CursorCompositionSettings,
 } from '../motion/spatial';
-import type { MotionBlurPhases } from '../motion/blur';
+import type { MotionBlurPhases, MotionBlurSetting } from '../motion/blur';
 import type { CursorTrajectoryDescriptor } from '../cursor-trajectory/types';
 export const VideoProjectSourceKind = {
   MANUAL: 'manual',
@@ -398,6 +400,9 @@ export interface VideoProjectMotionArea {
 export interface VideoProjectMotionRegion {
   /** Independent spatial effect; it never occupies or moves the zoom camera. */
   effect?: '3d';
+  /** Gallery copies yield the entire authored interval while an earlier camera owns it. */
+  overlapPolicy?: 'suppress';
+  keys?: QuickEditFocusKey[];
   spatialMotion?: import('../motion/spatial').CameraSpatialMotion;
 
   /** Active border mode retains the dormant camera configuration in this interval. */
@@ -413,12 +418,14 @@ export interface VideoProjectMotionRegion {
   /** Authored interval tied to one source clip, retained while its visible part is trimmed. */
   sourceBinding?: {
     animationGroupId?: string;
+    /** Imported slices share edits until explicitly detached or split in Native. */
+    linkedEdits?: true;
     /** Retained inactive authoring never gains a visible span during clip reprojection. */
     dormant?: boolean;
     /** Unresolved Gallery edge is retained as passive provenance, never a runtime connection. */
     unresolvedLinkTo?: string;
-    /** Recompute Gallery phases from retained clips while preserving authored source clocks. */
-    phaseProjection?: 'retained-result';
+    /** Retained clips follow the source. Held windows can advance on the result clock. */
+    phaseProjection?: 'retained-result' | 'held-result';
     /** Project-sized focus coordinates refer to the original decorated source window. */
     coordinateSpace?: 'source-window';
     clipId: string;
@@ -454,3 +461,76 @@ export interface VideoProjectMotionRegion {
   zoomInDuration: number;
   zoomOutDuration: number;
 }
+
+export interface QuickEditCameraTransform {
+  /** Evaluated only; storage parsers discard this renderer state. */
+  spatial?: CameraSpatialFrame;
+  scale: number;
+  centerX: number;
+  centerY: number;
+}
+
+export type QuickEditFocusKeyEasing = 'linear' | 'ease-in-out' | 'hold';
+
+interface QuickEditFocusKeyBase {
+  id: string;
+  /** Normalized authored phase in [0, 1], strictly ascending across keys. */
+  at: number;
+  /** Outgoing curve to the next key; forbidden/omitted on the terminal key. */
+  transition?: QuickEditFocusKeyEasing;
+  /** Outgoing Bézier speed on the authored path. */
+  speed?: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed;
+}
+
+export type QuickEditSpotlightKeyPayload = Pick<
+  QuickEditSpotlight,
+  'area' | 'strength' | 'blur' | 'roundness'
+> & {
+  effect: 'dim' | 'blur';
+};
+
+export type QuickEditLensKeyPayload = Pick<
+  QuickEditSpotlight,
+  'area' | 'magnification' | 'lensOptics' | 'lensShape' | 'lensEdgeWidth' | 'roundness'
+>;
+
+export type QuickEditBorderKeyPayload = Pick<
+  QuickEditBorder,
+  'area' | 'color' | 'width' | 'roundness' | 'style'
+>;
+
+export interface QuickEditZoomFocusKey extends QuickEditFocusKeyBase {
+  family: 'zoom';
+  transform: QuickEditCameraTransform;
+  /** Optional outgoing camera exposure to the next key; forbidden/omitted on the terminal key. */
+  motionBlur?: MotionBlurSetting;
+}
+
+export interface QuickEditSpotlightFocusKey extends QuickEditFocusKeyBase {
+  family: 'spotlight';
+  spotlight: QuickEditSpotlightKeyPayload;
+}
+
+export interface QuickEditLensFocusKey extends QuickEditFocusKeyBase {
+  family: 'lens';
+  spotlight: QuickEditLensKeyPayload;
+}
+
+export interface QuickEditBorderFocusKey extends QuickEditFocusKeyBase {
+  family: 'border';
+  border: QuickEditBorderKeyPayload;
+}
+
+export interface QuickEditSpatialFocusKey extends QuickEditFocusKeyBase {
+  family: '3d';
+  perspective: CameraPerspective;
+  depthOfField?: CameraDepthOfField;
+  cursorComposition?: CursorCompositionSettings;
+}
+
+export type QuickEditFocusKey =
+  | QuickEditZoomFocusKey
+  | QuickEditSpotlightFocusKey
+  | QuickEditLensFocusKey
+  | QuickEditBorderFocusKey
+  | QuickEditSpatialFocusKey;

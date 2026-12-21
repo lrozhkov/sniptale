@@ -14,6 +14,7 @@ import type {
 type ReviewOriginalAudioRangeView = QuickEditOriginalAudioRange & {
   origin: 'manual' | 'take' | 'mute';
   bindingId?: string;
+  occurrenceId?: string;
 };
 
 const identity = (value: unknown, limit = 256): value is string =>
@@ -34,8 +35,9 @@ export function parseOriginalAudioMutes(value: unknown): QuickEditOriginalAudioM
       entries.push({ id, kind: 'take', clipId: item['clipId'] });
     } else if (item['kind'] === 'range') {
       const range = parseSourceAudioAttenuationRanges([item])?.[0];
-      if (!range) return null;
-      entries.push({ ...range, kind: 'range' });
+      const occurrenceId = item['occurrenceId'];
+      if (!range || (occurrenceId !== undefined && !identity(occurrenceId))) return null;
+      entries.push({ ...range, kind: 'range', ...(occurrenceId ? { occurrenceId } : {}) });
     } else return null;
   }
   return entries;
@@ -104,6 +106,25 @@ function takeSourceRanges(
   return ranges;
 }
 
+function muteOccurrence(audio: QuickEditAudioState, mute: QuickEditOriginalAudioMute) {
+  return mute.kind === 'range'
+    ? mute.occurrenceId
+    : audio.voiceover.find((clip) => clip.id === mute.clipId)?.textSnapshot?.occurrenceId;
+}
+
+/** Project only to the inspected row. The stored source still owns all take associations. */
+export function originalAudioMutesForTrack(
+  audio: QuickEditAudioState,
+  clips: readonly { occurrenceId: string }[]
+) {
+  if (!audio.original.mutes?.length) return audio.original.mutes;
+  const occurrences = new Set(clips.map((clip) => clip.occurrenceId));
+  return audio.original.mutes.filter((mute) => {
+    const owner = muteOccurrence(audio, mute);
+    return !owner || occurrences.has(owner);
+  });
+}
+
 /** Projects linked geometry once per authored snapshot; this function never writes or adopts bytes. */
 export function originalAudioRangeViews(
   audio: QuickEditAudioState,
@@ -117,9 +138,11 @@ export function originalAudioRangeViews(
   for (const item of audio.original.mutes ?? []) {
     if (item.kind === 'range') ranges.push({ ...item, origin: 'mute', bindingId: item.id });
     else if (includeTakes) {
+      const occurrenceId = muteOccurrence(audio, item);
       takeSourceRanges(audio, item.clipId, segments).forEach((range, index) =>
         ranges.push({
           ...range,
+          ...(occurrenceId ? { occurrenceId } : {}),
           id: `mute:${item.id}:${index}`,
           volume: 0,
           origin: 'take',
@@ -155,6 +178,34 @@ export function resolveOriginalSourceAudio(
   };
 }
 
+/** In a sequence the original envelope is in result time. Free takes apply to every occurrence. */
+export function resolveSequenceOriginalAudio(
+  audio: QuickEditAudioState,
+  includeTakes: boolean,
+  segments?: readonly ReviewTimeSegment[]
+) {
+  if (!audio.original.mutes?.length) return { original: audio.original };
+  const shared: ReviewOriginalAudioRangeView[] = [];
+  const byOccurrence = new Map<string, ReviewOriginalAudioRangeView[]>();
+  for (const range of originalAudioRangeViews(audio, includeTakes, segments)) {
+    const { occurrenceId } = range;
+    if (!occurrenceId) shared.push(range);
+    else {
+      const list = byOccurrence.get(occurrenceId) ?? [];
+      list.push(range);
+      byOccurrence.set(occurrenceId, list);
+    }
+  }
+  const { mutes: _mutes, ...original } = audio.original;
+  return {
+    original: { ...original, ranges: originalAudioPlaybackRanges(shared) },
+    occurrences: Array.from(byOccurrence, ([occurrenceId, local]) => ({
+      occurrenceId,
+      ranges: originalAudioPlaybackRanges([...shared, ...local]),
+    })),
+  };
+}
+
 /** A manual overlay edit freezes all currently retained slices of that binding in one operation. */
 export function changeOriginalAudioMute(args: {
   audio: QuickEditAudioState;
@@ -184,6 +235,7 @@ export function changeOriginalAudioMute(args: {
           start: item.start,
           end: item.end,
           volume: item.volume,
+          ...(item.occurrenceId ? { occurrenceId: item.occurrenceId } : {}),
           ...(item.id === args.id ? args.patch : {}),
         },
       ];

@@ -1,3 +1,13 @@
+import {
+  defaultVirtualCamera,
+  travelCamera,
+  parseVirtualCamera,
+  interpolateVirtualCamera,
+  type CameraDepthOfField,
+  type CameraPerspective,
+  type VirtualCamera,
+} from './virtual-camera';
+import { perspectiveFields, depthFields } from '@sniptale/runtime-contracts/video/spatial';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 
 export type CameraBackgroundZoomBehavior = 'fixed' | 'follow-video' | 'window' | 'content';
@@ -22,8 +32,10 @@ export function resolveCameraWindowWeight(
 }
 
 /** Explicit cursor composition; omission preserves previously authored camera behavior. */
+export const cursorModes = ['off', 'orbit', 'left', 'right'] as const;
+export const cursorRange = { min: 0, max: 1, step: 0.01, unit: 'fraction' } as const;
 export interface CursorCompositionSettings {
-  mode: 'off' | 'orbit' | 'left' | 'right';
+  mode: (typeof cursorModes)[number];
   amount: number;
   smoothness: number;
 }
@@ -37,22 +49,25 @@ export const DEFAULT_CURSOR_COMPOSITION: CursorCompositionSettings = {
   smoothness: 0.6,
 };
 
+export const manualCursorComposition: CursorCompositionSettings = {
+  ...DEFAULT_CURSOR_COMPOSITION,
+  mode: 'off',
+};
+
 /** Admit complete settings at workspace, history, and import boundaries. */
 export function parseCursorCompositionSettings(
   value: unknown
 ): CursorCompositionSettings | null | undefined {
   if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const mode = cursorModes.find((option) => option === value['mode']);
   if (
-    !isRecord(value) ||
-    (value['mode'] !== 'off' &&
-      value['mode'] !== 'orbit' &&
-      value['mode'] !== 'left' &&
-      value['mode'] !== 'right') ||
-    !bounded(value['amount'], 0, 1) ||
-    !bounded(value['smoothness'], 0, 1)
+    !mode ||
+    !bounded(value['amount'], cursorRange.min, cursorRange.max) ||
+    !bounded(value['smoothness'], cursorRange.min, cursorRange.max)
   )
     return null;
-  return { mode: value['mode'], amount: value['amount'], smoothness: value['smoothness'] };
+  return { mode, amount: value['amount'], smoothness: value['smoothness'] };
 }
 
 /** Determine disposable spatial admission without changing saved manual angles. */
@@ -60,13 +75,7 @@ export function hasCursorComposition(value: CursorCompositionSettings | undefine
   return value !== undefined && value.mode !== 'off' && value.amount > 0;
 }
 
-export interface CameraPerspective {
-  enabled: boolean;
-  rotateX: number;
-  rotateY: number;
-  rotateZ: number;
-  strength: number;
-}
+export type { CameraDepthOfField, CameraPerspective } from './virtual-camera';
 
 /** Bounded motion between the authored opening pose and a second pose. */
 export interface CameraSpatialMotion {
@@ -97,6 +106,7 @@ export function cameraSpatialMotionPose<
   const weight = settings.spatialMotion.easing === 'linear' ? t : t * t * (3 - 2 * t);
   const a = settings.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
   const b = settings.spatialMotion.end;
+  if (a.travel || b.travel) return { ...settings, perspective: travelCamera(a, b, weight) };
   const mix = (x: number, y: number) => x + (y - x) * weight;
   return {
     ...settings,
@@ -106,23 +116,18 @@ export function cameraSpatialMotionPose<
       rotateY: mix(a.rotateY, b.rotateY),
       rotateZ: mix(a.rotateZ, b.rotateZ),
       strength: mix(a.strength, b.strength),
+      ...blendLens(a, b, weight),
     },
   };
-}
-
-export interface CameraDepthOfField {
-  enabled: boolean;
-  mode: 'area' | 'depth';
-  x: number;
-  y: number;
-  width: number;
-  softness: number;
-  strength: number;
 }
 
 export type SpatialQuaternion = readonly [number, number, number, number];
 /** Disposable evaluated pose; never admitted from persisted camera objects. */
 export interface CameraSpatialFrame {
+  /** A composition cell reserves its own footprint throughout the rotation. */
+  fitWindow?: true;
+  manualFocus?: true;
+  camera?: VirtualCamera;
   rotation: SpatialQuaternion;
   perspective: number;
   windowMotion: number;
@@ -151,16 +156,16 @@ export const DEFAULT_CAMERA_PERSPECTIVE: CameraPerspective = {
   rotateX: 0,
   rotateY: 0,
   rotateZ: 0,
-  strength: 0.5,
+  strength: perspectiveFields.strength.initial,
 };
 export const DEFAULT_CAMERA_DEPTH: CameraDepthOfField = {
   enabled: false,
   mode: 'depth',
-  x: 0.5,
-  y: 0.5,
-  width: 0.2,
-  softness: 0.3,
-  strength: 0.5,
+  x: depthFields.x.initial,
+  y: depthFields.y.initial,
+  width: depthFields.width.initial,
+  softness: depthFields.softness.initial,
+  strength: depthFields.strength.initial,
 };
 const identityRotation: SpatialQuaternion = [0, 0, 0, 1];
 
@@ -168,7 +173,10 @@ const identityRotation: SpatialQuaternion = [0, 0, 0, 1];
 export function hasCameraPerspective(
   value: CameraPerspective | undefined
 ): value is CameraPerspective {
-  return !!value?.enabled && (value.rotateX !== 0 || value.rotateY !== 0 || value.rotateZ !== 0);
+  return (
+    !!value?.enabled &&
+    (!!value.camera || value.rotateX !== 0 || value.rotateY !== 0 || value.rotateZ !== 0)
+  );
 }
 const bounded = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
@@ -179,13 +187,18 @@ export function parseCameraPerspective(value: unknown): CameraPerspective | null
   if (
     !isRecord(value) ||
     typeof value['enabled'] !== 'boolean' ||
-    !bounded(value['rotateX'], -60, 60) ||
-    !bounded(value['rotateY'], -60, 60) ||
-    !bounded(value['rotateZ'], -180, 180) ||
-    !bounded(value['strength'], 0, 1)
+    !bounded(value['rotateX'], perspectiveFields.rotateX.min, perspectiveFields.rotateX.max) ||
+    !bounded(value['rotateY'], perspectiveFields.rotateY.min, perspectiveFields.rotateY.max) ||
+    !bounded(value['rotateZ'], perspectiveFields.rotateZ.min, perspectiveFields.rotateZ.max) ||
+    !bounded(value['strength'], perspectiveFields.strength.min, perspectiveFields.strength.max)
   )
     return null;
+  if ('travel' in value && value['travel'] !== true) return null;
+  const camera = 'camera' in value ? parseVirtualCamera(value['camera']) : undefined;
+  if (camera === null) return null;
   return {
+    ...(value['travel'] === true ? { travel: true } : {}),
+    ...(camera ? { camera } : {}),
     enabled: value['enabled'],
     rotateX: value['rotateX'],
     rotateY: value['rotateY'],
@@ -201,11 +214,11 @@ export function parseCameraDepth(value: unknown): CameraDepthOfField | null | un
     !isRecord(value) ||
     typeof value['enabled'] !== 'boolean' ||
     (value['mode'] !== 'area' && value['mode'] !== 'depth') ||
-    !bounded(value['x'], 0, 1) ||
-    !bounded(value['y'], 0, 1) ||
-    !bounded(value['width'], 0, 1) ||
-    !bounded(value['softness'], 0.01, 1) ||
-    !bounded(value['strength'], 0, 1)
+    !bounded(value['x'], depthFields.x.min, depthFields.x.max) ||
+    !bounded(value['y'], depthFields.y.min, depthFields.y.max) ||
+    !bounded(value['width'], depthFields.width.min, depthFields.width.max) ||
+    !bounded(value['softness'], depthFields.softness.min, depthFields.softness.max) ||
+    !bounded(value['strength'], depthFields.strength.min, depthFields.strength.max)
   )
     return null;
   return {
@@ -289,6 +302,21 @@ function activeSpatialPerspective(settings: CameraSpatialSettings | null, cursor
   return hasCameraPerspective(perspective) ? perspective : undefined;
 }
 
+export function blendLens(
+  a: CameraPerspective | undefined,
+  b: CameraPerspective | undefined,
+  t: number
+) {
+  if (!a?.camera && !b?.camera) return {};
+  return {
+    camera: interpolateVirtualCamera(
+      a?.camera ?? defaultVirtualCamera(),
+      b?.camera ?? defaultVirtualCamera(),
+      t
+    ),
+  };
+}
+
 /** Absolute targets blend once; a disabled endpoint contributes identity and zero blur. */
 export function interpolateCameraSpatial(
   from: CameraSpatialSettings | null,
@@ -300,6 +328,11 @@ export function interpolateCameraSpatial(
   const b = activeSpatialPerspective(to, cursor?.to);
   const t = Math.max(0, Math.min(1, progress));
   const spatialT = cursor?.progress === undefined ? t : Math.max(0, Math.min(1, cursor.progress));
+  const travel =
+    (a?.travel || b?.travel) && spatialT > 0 && spatialT < 1
+      ? travelCamera(a ?? DEFAULT_CAMERA_PERSPECTIVE, b ?? DEFAULT_CAMERA_PERSPECTIVE, spatialT)
+      : undefined;
+  const lens = travel ? { camera: travel.camera } : blendLens(a, b, spatialT);
   const start = a?.enabled ? a.strength : 0;
   const end = b?.enabled ? b.strength : 0;
   const focus: { settings: CameraDepthOfField; weight: number }[] = [];
@@ -326,9 +359,27 @@ export function interpolateCameraSpatial(
       },
     });
   }
+  const manualFocus = focus.length > 0;
+  const { camera } = lens;
+  if (camera && camera.blur > 0 && !focus.length) {
+    focus.push({
+      weight: 1,
+      settings: {
+        ...DEFAULT_CAMERA_DEPTH,
+        enabled: true,
+        x: camera.targetX,
+        y: camera.targetY,
+        width: camera.focusRange,
+        softness: 0.15,
+        strength: camera.blur,
+      },
+    });
+  }
   return {
-    rotation: interpolateRotation(a, b, spatialT),
-    perspective: start + (end - start) * spatialT,
+    ...lens,
+    ...(manualFocus ? { manualFocus: true as const } : {}),
+    rotation: travel ? rotation(travel) : interpolateRotation(a, b, spatialT),
+    perspective: travel?.strength ?? start + (end - start) * spatialT,
     windowMotion: (a?.enabled ? 1 - spatialT : 0) + (b?.enabled ? spatialT : 0),
     lockBackground: !!(a?.enabled || b?.enabled),
     focus,
@@ -411,7 +462,15 @@ export function editMotionSpatialSettings(
       : { ...settings, cursorComposition: next };
   }
   if (kind === 'perspective') {
-    const keys = ['enabled', 'rotateX', 'rotateY', 'rotateZ', 'strength'] as const;
+    const keys = [
+      'enabled',
+      'rotateX',
+      'rotateY',
+      'rotateZ',
+      'strength',
+      'camera',
+      'travel',
+    ] as const;
     if (reset !== undefined || !keys.some((key) => key in fields)) return null;
     const current = settings.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
     const next = parseCameraPerspective({ ...current, ...fields });

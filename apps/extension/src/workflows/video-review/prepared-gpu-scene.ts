@@ -143,6 +143,8 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
   const window = group([...(shadow ? [shadow] : []), ...(titleBar ? [titleBar] : []), video]);
   const layers: GpuPreviewLayer[] = [background, ...window.layers];
   const baseLayerCount = layers.length;
+  const foregroundLayers: GpuPreviewLayer[] = [...window.layers];
+  const foregroundBaseLayerCount = foregroundLayers.length;
   const cursor: GpuPreviewLayer = {
     source: artwork.background,
     rect: full,
@@ -150,20 +152,45 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
     clip: windowClip,
   };
   const root = group(layers);
+  const foregroundRoot = group(foregroundLayers);
   const borderRegions = scene.zoomRegions.filter((region) => !region.dormant && region.border);
   const borderScale = dimensions.canonical.width / (scene.canvas?.width ?? scene.source.width);
   const borderNodes: GpuPreviewLayer[] = [],
     annotationNodes: GpuPreviewLayer[] = [];
+  const bindBackground = (frame: Frame): GpuPreviewLayer => {
+    const { scene } = frame;
+    const { layout } = frame.geometry;
+    background.inverse = reviewGpuBackgroundInverse(layout, scene.background);
+    if (drift)
+      background.rect = sceneBackgroundDriftRect(
+        evaluateSceneBackgroundMotion(drift, frame.geometry.resultTime),
+        dimensions.canonical.width,
+        dimensions.canonical.height
+      );
+    backgroundCache.revision = frame.artwork.backgroundRevision;
+    if (wave && waveGroup && artwork.retainedWaveRaster)
+      waveGroup.layers[0]!.backgroundWave = reviewGpuBackgroundWaveSampling(
+        wave,
+        frame.geometry.resultTime,
+        artwork.retainedWaveRaster.height
+      );
+    return background;
+  };
   return {
+    bindBackground,
     async bind(frame: Frame) {
+      const { radius, scene } = frame;
       const { layout } = frame.geometry;
       if (layout.spatial || needsCanonical(frame.geometry.resultTime)) return null;
+      const omitBackground = frame.omitBackground === true;
+      const activeLayers = omitBackground ? foregroundLayers : layers;
+      const activeRoot = omitBackground ? foregroundRoot : root;
       const plane = reviewGpuSourcePlane(layout, scene.background);
       const sourceClip = {
         rect: plane.sourceClip,
         radius: (radius * plane.clipScale) / plane.innerScale,
       };
-      let next = baseLayerCount;
+      let next = omitBackground ? foregroundBaseLayerCount : baseLayerCount;
       if (hasCursor) {
         const artwork = projectCursorArtwork(
           resolveReviewCursorFrame({
@@ -180,10 +207,10 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           cursor.source = artwork.canvas;
           cursor.rect = artwork.rect;
           cursor.cache = { key: 'authored-cursor', revision: artwork.canvas };
-          layers[next++] = cursor;
+          activeLayers[next++] = cursor;
         }
       }
-      if (hasDim(frame.geometry.resultTime)) {
+      if (!frame.omitSpotlights && hasDim(frame.geometry.resultTime)) {
         const dim = reviewGpuDimSpotlightLayers({
           scene,
           dimensions,
@@ -192,7 +219,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           primitives: frame.primitives,
         });
         if (!dim) return null;
-        for (const layer of dim) layers[next++] = layer;
+        for (const layer of dim) activeLayers[next++] = layer;
       }
       if (borderRegions.length) {
         const shapes = evaluateQuickEditBorderShapesAtTime({
@@ -235,25 +262,12 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           layer.inverse = frame.geometry.inverse;
           layer.clip = sourceClip;
           setGpuPreviewBorder(layer, shape, { rect: frame.base.windowRect, radius });
-          layers[next++] = layer;
+          activeLayers[next++] = layer;
         }
       }
       windowClip.rect = plane.clip;
       windowClip.radius = radius * plane.clipScale;
-      background.inverse = reviewGpuBackgroundInverse(layout, scene.background);
-      if (drift)
-        background.rect = sceneBackgroundDriftRect(
-          evaluateSceneBackgroundMotion(drift, frame.geometry.resultTime),
-          dimensions.canonical.width,
-          dimensions.canonical.height
-        );
-      backgroundCache.revision = frame.artwork.backgroundRevision;
-      if (wave && waveGroup && artwork.retainedWaveRaster)
-        waveGroup.layers[0]!.backgroundWave = reviewGpuBackgroundWaveSampling(
-          wave,
-          frame.geometry.resultTime,
-          artwork.retainedWaveRaster.height
-        );
+      if (!omitBackground) bindBackground(frame);
       if (shadow && frame.artwork.decoration) {
         shadow.source = frame.artwork.decoration;
         shadow.rect = plane.shadowRect(frame.artwork.rect);
@@ -270,7 +284,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
       const lane = scene.annotationEffects?.lane;
       if (
         frame.annotations ||
-        (lane?.enabled && lane.textClips?.length) ||
+        (lane?.enabled && (lane.textClips?.length || lane.shapeClips?.length)) ||
         scene.clicks.length ||
         scene.comments.length
       ) {
@@ -285,9 +299,11 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           sourceTime: frame.sourceTime,
           annotationTextTime: frame.resultTime,
           includeAnnotationText: !frame.omitAnnotationText,
+          flatSample: frame.flatSample === true,
           preparedWindow: true,
           fps: frame.fps ?? 30,
           original: window,
+          picture: video,
           primitives: frame.primitives,
           annotations: frame.annotations ?? null,
           admit: frame.admit ?? (() => {}),
@@ -302,6 +318,10 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
         // Its placement node belongs to this slot throughout playback.
         for (const batch of [overlays.contentLayers, overlays.viewportLayers]) {
           for (const overlay of batch) {
+            if (overlay.opacity !== undefined || overlay.imageFilters || overlay.orientation) {
+              activeLayers[next++] = overlay;
+              continue;
+            }
             const node = (annotationNodes[index] ??= {
               source: overlay.source,
               rect: full,
@@ -314,18 +334,18 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
             else delete node.cache;
             if (overlay.clip) node.clip = overlay.clip;
             else delete node.clip;
-            layers[next++] = node;
+            activeLayers[next++] = node;
             index++;
           }
         }
         annotationNodes.length = index;
       }
-      layers.length = next;
+      activeLayers.length = next;
       if (next > GPU_PREVIEW_LIMITS.layersPerPass) {
         // The leading draws have the same transparent destination in an isolated pass.
         // Keep authored order even when combining many borders and local feedback sprites.
         const limit = GPU_PREVIEW_LIMITS.layersPerPass;
-        let draws = layers;
+        let draws = activeLayers;
         while (draws.length > limit) {
           draws = [
             { source: group(draws.slice(0, limit)), rect: full, inverse: identity },
@@ -334,7 +354,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
         }
         return group(draws);
       }
-      return root;
+      return activeRoot;
     },
     releaseFrame() {
       // The slot outlives the source lease. Keep only session-owned artwork between submissions.
@@ -344,6 +364,10 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
       for (let i = baseLayerCount; i < layers.length; i++) {
         layers[i]!.source = artwork.background;
         delete layers[i]!.cache;
+      }
+      for (let i = foregroundBaseLayerCount; i < foregroundLayers.length; i++) {
+        foregroundLayers[i]!.source = artwork.background;
+        delete foregroundLayers[i]!.cache;
       }
     },
   };

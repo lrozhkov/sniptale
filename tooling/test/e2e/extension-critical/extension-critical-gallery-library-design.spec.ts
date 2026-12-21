@@ -665,15 +665,15 @@ for (const [theme, viewport] of [
           sample.style.backgroundColor = `var(${token})`;
           return getComputedStyle(sample).backgroundColor;
         };
-        const resting = resolve('--sniptale-color-surface-input');
-        const hover = resolve('--sniptale-color-surface-hover');
+        const resting = resolve('--sniptale-color-field');
+        const hover = resolve('--sniptale-color-field-hover');
         sample.remove();
         return { resting, hover };
       });
       await expect.soft(trigger).toHaveCSS('background-color', tokens.resting, { timeout: 1000 });
       await expect
         .soft(trigger.locator('svg.lucide-chevron-down'))
-        .toHaveCSS('width', '12px', { timeout: 1000 });
+        .toHaveCSS('width', '16px', { timeout: 1000 });
       await trigger.hover();
       await expect.soft(trigger).toHaveCSS('background-color', tokens.hover, { timeout: 1000 });
       await trigger.click();
@@ -867,11 +867,20 @@ for (const locale of ['ru', 'en'] as const) {
     }, info) => {
       await page.setViewportSize(PRIMARY_BROWSER_VIEWPORTS[0]!.size);
       await openLibrary(page, extensionId, locale, theme);
-      await seedReviewVideo(page, 'review-vp8-opus.webm', {
-        width: 1280,
-        height: 720,
-        duration: 12.01,
-      });
+      await seedReviewVideo(
+        page,
+        'review-vp8-opus.webm',
+        {
+          width: 1280,
+          height: 720,
+          duration: 12.01,
+        },
+        false,
+        false,
+        undefined,
+        undefined,
+        { modeChoice: 'advanced' }
+      );
       const longName =
         'Related recording project — подробное название связанного проекта с ' +
         'несколькими длинными словами для проверки переноса';
@@ -879,33 +888,40 @@ for (const locale of ['ru', 'en'] as const) {
         'Recording source — длинное название страницы с подробным описанием исходного материала и выбранного окна';
       const sourceUrl =
         'https://example.test/recording/' + 'long-unbroken-source-segment-'.repeat(8);
-      const project = withVideoProjectUsage(
-        createVideoProjectEntry({
-          id: 'preview-long-related',
-          name: longName,
-          baseRecordingId: 'beta-v1-recording',
-        })
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await expect(page.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
+      await expect(page).toHaveURL(
+        (url) => url.searchParams.get('mediaId')?.startsWith('recording:quick-project:') === true
       );
+      const projectId = new URL(page.url()).searchParams.get('mediaId')!;
+      await openLibrary(page, extensionId, locale, theme);
       await page.evaluate(
-        async ({ databaseName, project, sourceTitle, sourceUrl }) => {
+        async ({ databaseName, projectId, longName, sourceTitle, sourceUrl }) => {
           const db = await new Promise<IDBDatabase>((resolve, reject) => {
             const request = indexedDB.open(databaseName);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           });
-          const tx = db.transaction(['media_library', 'video_projects'], 'readwrite');
+          const tx = db.transaction(['media_library', 'video_workspaces'], 'readwrite');
           const done = new Promise<void>((resolve, reject) => {
             tx.oncomplete = () => resolve();
             tx.onabort = () => reject(tx.error);
           });
-          tx.objectStore('video_projects').put(project);
+          const projects = tx.objectStore('video_workspaces');
+          const saved = projects.get(projectId);
+          saved.onsuccess = () => {
+            const row = saved.result;
+            projects.put({ ...row, project: { ...row.project, name: longName } });
+          };
           const media = tx.objectStore('media_library');
           const request = media.get('recording:beta-v1-recording');
           request.onsuccess = () => media.put({ ...request.result, sourceTitle, sourceUrl });
           await done;
           db.close();
         },
-        { databaseName: betaV1Fixture.databaseName, project, sourceTitle, sourceUrl }
+        { databaseName: betaV1Fixture.databaseName, projectId, longName, sourceTitle, sourceUrl }
       );
       const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
       for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {

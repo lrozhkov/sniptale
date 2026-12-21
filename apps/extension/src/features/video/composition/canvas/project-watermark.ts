@@ -134,6 +134,3 @@ export function createVideoProjectWatermarkRenderer(
     },
   };
 }
-
-/** Concrete disposable render dependency; durable settings and resource membership stay in the project. */
-export type VideoProjectWatermarkRenderer = ReturnType<typeof createVideoProjectWatermarkRenderer>;

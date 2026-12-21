@@ -3,7 +3,7 @@ import { serializePaintToCss, type GradientType, type Paint } from '@sniptale/fo
 import { ChevronDown, Palette } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { InspectorParameterRow, useInspectorLayout } from '../compact-inspector-controls/layout';
-import { ColorValue } from '../color-selector/trigger';
+import { ColorValue, resolveFramedColorHex } from '../color-selector/trigger';
 import {
   COMPACT_INSPECTOR_INTERACTIVE_CONTROL_CLASS_NAME,
   COMPACT_INSPECTOR_INTERACTIVE_CONTROL_SURFACE_CLASS_NAME,
@@ -86,7 +86,14 @@ export function PaintSelectorTrigger(props: {
   if (inspector)
     return (
       <InspectorParameterRow label={props.label}>
-        <div className="sniptale-paint-value">
+        <div
+          className="sniptale-paint-value"
+          data-framed-color={
+            (props.draft.kind === 'solid' &&
+              resolveFramedColorHex(inspector, props.draft.color) !== null) ||
+            undefined
+          }
+        >
           {props.draft.kind === 'solid' ? (
             <ColorValue
               value={props.draft.color}

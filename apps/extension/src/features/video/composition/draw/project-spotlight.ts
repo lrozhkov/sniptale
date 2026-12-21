@@ -8,7 +8,7 @@ import type {
   VideoCompositionVisualLayer,
 } from '../types';
 import { motionCameraProjection } from '../motion/spatial';
-import { shouldLockVisualLayerToViewport } from '../motion/layer-camera';
+import { cameraForLayer, shouldLockVisualLayerToViewport } from '../motion/layer-camera';
 import {
   invertQuickEditProjection,
   projectQuickEditPoint,
@@ -33,7 +33,11 @@ import {
   type SceneSpotlightLayer,
   type SceneSpotlightClip,
 } from './spotlight';
-import { resolveSceneSpotlightTarget, sampleSceneSpotlight } from '../scene-spotlight';
+import {
+  applySpotlightEnvelope,
+  resolveSceneSpotlightTarget,
+  sampleSceneSpotlight,
+} from '../scene-spotlight';
 import { placeQuickEditLens } from '../../project/scene/focus-appearance';
 
 type Rect = VideoCompositionSpotlightState['spotlight']['area'];
@@ -49,25 +53,31 @@ export function sampleCompositionSpotlightLayer(args: {
 }): SceneSpotlightLayer {
   const { state, window, scale } = args;
   const spotlight = placeQuickEditLens(state.spotlight, state.lensFocus ?? null);
-  const target = resolveSceneSpotlightTarget(spotlight, window, scale);
-  const sample = sampleSceneSpotlight({
-    spotlight,
-    window,
-    extent: args.extent,
-    scale,
-    phase: state.phase,
-    progress: state.progress,
-    ...(state.from
-      ? {
-          from: resolveSceneSpotlightTarget(
-            placeQuickEditLens(state.from, state.lensFocus ?? null),
-            window,
-            scale
-          ),
-        }
-      : {}),
-  });
-  const reveal = state.phase === 'exit' ? state.spotlight.exitReveal : state.spotlight.reveal;
+  const reveal = state.phase === 'exit' ? spotlight.exitReveal : spotlight.reveal;
+  const resolveTarget = (value: typeof spotlight) =>
+    resolveSceneSpotlightTarget(placeQuickEditLens(value, state.lensFocus ?? null), window, scale);
+  const target = state.keyBlend
+    ? sampleSceneSpotlight({
+        spotlight,
+        window,
+        extent: args.extent,
+        scale,
+        phase: 'hold',
+        progress: state.keyBlend.progress,
+        from: resolveTarget(state.keyBlend.from),
+      })
+    : resolveSceneSpotlightTarget(spotlight, window, scale);
+  const sample = state.keyBlend
+    ? applySpotlightEnvelope(target, reveal, args.extent, state.progress)
+    : sampleSceneSpotlight({
+        spotlight,
+        window,
+        extent: args.extent,
+        scale,
+        phase: state.phase,
+        progress: state.progress,
+        ...(state.from ? { from: resolveTarget(state.from) } : {}),
+      });
   const protection = state.from ? sample : target;
   return {
     ...sample,
@@ -140,17 +150,18 @@ function resolveBoundSceneSpotlight(
   if (!layer || layer.kind !== 'video' || layer.opacity <= 0) return null;
   const attachment = spotlightWindowAttachment(args, layer, state.coordinateSpace);
   if (!attachment) return null;
-  const camera = shouldLockVisualLayerToViewport(layer, args.frame.camera)
+  const pose = cameraForLayer(args.frame.camera, layer);
+  const camera = shouldLockVisualLayerToViewport(layer, pose)
     ? IDENTITY_PROJECTION
-    : args.frame.camera.spatial
-      ? motionCameraProjection(args.frame.camera)
+    : pose.spatial
+      ? motionCameraProjection(pose)
       : ([
-          args.frame.camera.scale,
+          pose.scale,
           0,
-          -args.frame.camera.viewportX * args.frame.camera.scale,
+          -pose.viewportX * pose.scale,
           0,
-          args.frame.camera.scale,
-          -args.frame.camera.viewportY * args.frame.camera.scale,
+          pose.scale,
+          -pose.viewportY * pose.scale,
           0,
           0,
           1,

@@ -169,7 +169,10 @@ fn blurAmount(point: vec2f, focus: vec4f, softness: f32, mode: f32) -> f32 {
   let local = vec3f(dot(u.inversePlane[0].xyz, p), dot(u.inversePlane[1].xyz, p), dot(u.inversePlane[2].xyz, p));
   let normalized = (local.xy / local.z - u.window.xy) / u.window.zw;
   let delta = (normalized - focus.xy) * u.window.zw / length(u.window.zw);
-  let distance = select(length(delta), abs(dot(delta, u.depthOptions.xy)), mode == 1);
+  var distance = select(length(delta), abs(dot(delta, u.depthOptions.xy)), mode == 1);
+  if (mode == 2) {
+    distance = abs(dot(normalized * u.window.zw / length(u.window.zw), u.depthOptions.xy) + focus.x);
+  }
   return smoothstep(focus.z * .5, focus.z * .5 + max(.005, softness), distance) * focus.w;
 }
 fn filterLevel(position: vec2f, point: vec2f) -> f32 {

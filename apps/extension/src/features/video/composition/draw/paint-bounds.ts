@@ -1,3 +1,4 @@
+import { arrowHeadSize } from './shape';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import { unionQuickEditRects } from '../motion/spatial-geometry';
 import { cameraShadowLocalOffset } from '../../project/camera/shadow-direction';
@@ -172,6 +173,8 @@ function layerBounds(
       ? pad(frame, Math.ceil(shadow.blur + Math.abs(shadow.offsetX) + Math.abs(shadow.offsetY) + 2))
       : frame;
   }
+  // Animated glyphs paint against the output plane already included in the union.
+  if (layer.kind === 'text' && layer.clip.titleSample) return frame;
   if (layer.kind === 'text') return textLayerBounds(context, layer, frame, scale);
   if (layer.kind === 'shape') return shapeLayerBounds(layer, frame);
   if (layer.kind === 'annotation' && layer.clip.scene)
@@ -222,7 +225,7 @@ function shapeLayerBounds(
   const clip = layer.clip;
   let bounds = pad(frame, Math.max(1, clip.style.strokeWidth) / 2);
   if (clip.shapeType === 'ARROW') {
-    const size = Math.max(10, Math.max(1, clip.style.strokeWidth) * 3);
+    const size = arrowHeadSize(Math.max(1, clip.style.strokeWidth));
     bounds = union(bounds, {
       x: frame.x + frame.width - size,
       y: frame.y + frame.height / 2 - size / 2,

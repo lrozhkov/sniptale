@@ -3,21 +3,14 @@ import {
   openGalleryCursorScene,
   readReviewContent,
   verifyGalleryCameraPolicy,
-  verifyMontageCameraPolicy,
 } from '../support/cursor-camera-policy-proof';
 import { expect, test, type Page, type Locator } from '@playwright/test';
-import { parseCursorFocusPath } from '../../../../apps/extension/src/features/video/project/cursor-focus-path/validation';
 import { translate } from '../support/catalog-fixture';
 import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
-import { createVideoProjectFromRecording } from '../../../../apps/extension/src/features/video/project/factories/creation';
 import { createVideoProjectCursorTrack } from '../../../../apps/extension/src/features/video/project/defaults';
 import { startHostServer } from '../support/host-server';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 const samples = Array.from({ length: 481 }, (_, index) => {
   const progress = ((Math.floor(index / 2) * 2) / 480) ** 2;
@@ -99,17 +92,22 @@ for (const viewport of [
           { fixture: betaV1Fixture, pointer }
         );
         await page.reload();
-        await page
-          .locator(`[data-gallery-keyboard-id="${betaV1Fixture.records.media_library[0]!.id}"]`)
-          .getByRole('button', { name: 'beta-v1.webm', exact: true })
-          .first()
-          .click();
-        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+        if (
+          !new URL(page.url()).searchParams.get('mediaId')?.startsWith('recording:quick-project:')
+        ) {
+          await page
+            .locator(`[data-gallery-keyboard-id="${betaV1Fixture.records.media_library[0]!.id}"]`)
+            .getByRole('button', { name: 'beta-v1.webm', exact: true })
+            .first()
+            .click();
+          await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+        }
         const dialog = page.locator('dialog');
         const advanced = dialog.getByRole('button', {
           name: translate('gallery.videoReview.advancedEditing', 'en'),
           exact: true,
         });
+        await expect(advanced).toBeVisible();
         if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
         const rows = dialog.locator(
           '[data-ui="gallery.videoReview.historyStrip"] [data-history-family]'
@@ -135,6 +133,9 @@ for (const viewport of [
           '[data-ui="gallery.videoReview.historyCoverage"] [data-history-coverage-family="cursor"]'
         );
         await expect(inspectorRow).toContainText(translate(key, 'en'));
+        await expect(page).toHaveURL(
+          (url) => url.searchParams.get('mediaId')?.startsWith('recording:quick-project:') === true
+        );
         await page.screenshot({
           path: info.outputPath(`gallery-capture-${pointer}.png`),
           fullPage: false,
@@ -383,241 +384,6 @@ for (const viewport of [
       );
     }
   });
-
-  test(`standalone authored Cursor Path one drag undo and Escape ${viewport.width}`, async ({
-    page,
-  }, info) => {
-    await page.setViewportSize(viewport);
-    const server = await startHostServer();
-    const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
-    const recording = betaV1Fixture.records.recordings[0]!;
-    const cursorTrack = createVideoProjectCursorTrack('embedded-fallback');
-    cursorTrack.samples = samples;
-    const project = createVideoProjectFromRecording({
-      recordingId: recording.id,
-      filename: recording.filename,
-      width: 160,
-      height: 90,
-      duration: 12.01,
-      mimeType: 'video/webm',
-      size: recording.size,
-      cursorTrack,
-    });
-    try {
-      await applyCameraPolicyBootstrap(page, {
-        apiBehavior: { runtimeFallback: 'typed-success' as const },
-        preserveMediaLibrary: true,
-        storage: {
-          'sniptale-locale-preference': 'en',
-          'sniptale-theme-preference': 'light',
-          [`sniptale_video_editor_track_panel_prefs:${project.id}`]: {
-            collapsedCursorLaneVisible: true,
-            collapsedTelemetryLaneVisible: true,
-            compactRows: false,
-          },
-        },
-      });
-      await page.goto(`${server.origin}${GALLERY_HARNESS_PATH}?theme=light`);
-      await page.locator('[data-ui="gallery.page.root"]').waitFor();
-      await seedReviewVideo(page, 'review-vp8-opus.webm', {
-        width: 160,
-        height: 90,
-        duration: 12.01,
-      });
-      await seedCursor(page);
-      await page.evaluate(
-        async ({ databaseName, project }) => {
-          const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = indexedDB.open(databaseName);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          try {
-            await new Promise<void>((resolve, reject) => {
-              const tx = db.transaction('video_projects', 'readwrite');
-              tx.objectStore('video_projects').put({
-                id: project.id,
-                project,
-                createdAt: project.createdAt,
-                updatedAt: project.updatedAt,
-              });
-              tx.oncomplete = () => resolve();
-              tx.onabort = () => reject(tx.error);
-            });
-          } finally {
-            db.close();
-          }
-        },
-        { databaseName: betaV1Fixture.databaseName, project }
-      );
-      await page.goto(
-        `${server.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}&theme=light`
-      );
-      await expect(
-        page.locator(
-          '[data-ui="video-editor.timeline.history-cursor-row"] [data-timeline-effect-segment]'
-        )
-      ).toHaveCount(1);
-      const sparseRow = page.locator('[data-ui="cursorFocusPath.timelineKeys"]');
-      await expect(sparseRow).toBeVisible();
-      expect(
-        await sparseRow.locator('[data-cursor-focus-key], [data-cursor-focus-group]').count()
-      ).toBeLessThanOrEqual(3);
-      await page
-        .locator(
-          '[data-ui="video-editor.timeline.history-cursor-row"] [data-timeline-effect-segment]'
-        )
-        .first()
-        .click();
-      await page
-        .locator('nav')
-        .getByRole('button', {
-          name: label('videoEditor.sidebar.cursorFocusPathTitle'),
-          exact: true,
-        })
-        .click();
-      const inspector = page.locator('[data-ui="cursorFocusPath.inspector"]');
-      await expect(inspector).toBeVisible();
-      const keyRow = page.locator(
-        '[data-ui="video-editor.timeline.history-cursor-row"] [data-ui="cursorFocusPath.timelineKeys"]'
-      );
-      const firstRange = page
-        .locator(
-          '[data-ui="video-editor.timeline.history-cursor-row"] [data-timeline-effect-segment]'
-        )
-        .first();
-      const firstRangeBox = (await firstRange.boundingBox())!;
-      const rowBox = (await keyRow.boundingBox())!;
-      const addPosition = { x: firstRangeBox.x - rowBox.x + firstRangeBox.width / 2, y: 12 };
-      await keyRow.dblclick({ position: addPosition });
-      await expect(keyRow.locator('[data-authored="true"]')).toHaveCount(1);
-      await page.keyboard.press('Control+z');
-      await expect(keyRow.locator('[data-authored="true"]')).toHaveCount(0);
-      await keyRow.dblclick({ position: addPosition });
-      const x = inspector.getByRole('textbox', { name: 'X', exact: true });
-      await x.fill('0.35');
-      await x.blur();
-      const handle = page.locator('[data-ui="cursorFocusPath.overlay"]').getByRole('button', {
-        name: label('videoEditor.sidebar.cursorFocusPathTitle'),
-        exact: true,
-      });
-      await expect(handle).toBeVisible();
-      await verifyCursorHandleBounds(page, page.locator('body'), () =>
-        page.keyboard.press('Control+z')
-      );
-      await drag(page, handle, 30, 12, true);
-      await expect(x).toHaveValue('0.35');
-      await drag(page, handle, 32, 16, false);
-      await expect(x).not.toHaveValue('0.35');
-      await page.keyboard.press('Control+z');
-      await expect(x).toHaveValue('0.35');
-      await inspector
-        .getByText(label('videoEditor.sidebar.cursorFocusHandles'), { exact: true })
-        .click();
-      await inspector
-        .getByRole('textbox', {
-          name: `${label('videoEditor.sidebar.cursorFocusOutgoing')} X`,
-          exact: true,
-        })
-        .fill('0.6');
-      await x.focus();
-      await page.keyboard.press('Tab');
-      await page.locator('[data-ui="video-editor.viewer.scene"]').click();
-      await page
-        .locator('nav')
-        .getByRole('button', {
-          name: label('videoEditor.sidebar.cursorFocusPathTitle'),
-          exact: true,
-        })
-        .click();
-      const settings = page.locator('[data-ui="cursorFocusPath.settings"]');
-      await expect(settings.getByRole('textbox', { name: 'X', exact: true })).toHaveCount(0);
-      await settings
-        .getByRole('button', { name: label('videoEditor.sidebar.cursorFocusMode'), exact: true })
-        .click();
-      await page
-        .getByRole('option', { name: label('videoEditor.sidebar.cursorFocusFollow'), exact: true })
-        .click();
-      await expect.poll(async () => (await readProjectPath(page, project.id))?.mode).toBe('follow');
-      const authored = (await readProjectPath(page, project.id))?.segments
-        .flatMap((segment) => segment.keys)
-        .find((key) => key.anchor === 'manual');
-      await selectAuthoredKey(page, keyRow, authored!.id);
-      await page
-        .locator('nav')
-        .getByRole('button', {
-          name: label('videoEditor.sidebar.cursorFocusPathTitle'),
-          exact: true,
-        })
-        .click();
-      await inspector
-        .getByRole('button', { name: label('videoEditor.sidebar.cursorFocusKey'), exact: true })
-        .click();
-      await expect(
-        page.getByRole('option', {
-          name: label('videoEditor.sidebar.cursorFocusManualKey'),
-        })
-      ).toBeVisible();
-      await page.keyboard.press('Escape');
-      await inspector
-        .getByRole('button', { name: label('videoEditor.sidebar.cursorFocusNext'), exact: true })
-        .click();
-      await inspector
-        .getByRole('button', {
-          name: label('videoEditor.sidebar.cursorFocusPrevious'),
-          exact: true,
-        })
-        .click();
-      await expect(x).toHaveValue('0.35');
-      await page.screenshot({
-        path: info.outputPath('standalone-cursor-focus-inspector.png'),
-        fullPage: false,
-      });
-      await expect.poll(async () => (await readProjectPath(page, project.id))?.mode).toBe('follow');
-      const saved = (await readProjectPath(page, project.id))!;
-      const savedManual = saved.segments
-        .flatMap((segment) => segment.keys)
-        .find((key) => key.anchor === 'manual')!;
-      await page.reload();
-      await selectAuthoredKey(
-        page,
-        page.locator('[data-ui="cursorFocusPath.timelineKeys"]'),
-        savedManual.id
-      );
-      await page
-        .locator('nav')
-        .getByRole('button', {
-          name: label('videoEditor.sidebar.cursorFocusPathTitle'),
-          exact: true,
-        })
-        .click();
-      await expect(inspector.getByRole('textbox', { name: 'X', exact: true })).toHaveValue('0.35');
-      expect(await readProjectPath(page, project.id)).toEqual(saved);
-      await page.screenshot({
-        path: info.outputPath('standalone-cursor-focus-reopened.png'),
-        fullPage: false,
-      });
-      await verifyMontageCameraPolicy(page, info, project.id);
-      if (viewport.width < 1280) {
-        const scroll = page.locator('[data-ui="video-editor.workspace.root"]');
-        expect(await scroll.evaluate((node) => node.scrollWidth)).toBeGreaterThan(
-          await scroll.evaluate((node) => node.clientWidth)
-        );
-        await scroll.evaluate((node) => {
-          node.scrollLeft = node.scrollWidth - node.clientWidth;
-        });
-        await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-        await page.screenshot({
-          path: info.outputPath('standalone-cursor-focus-horizontal-scroll.png'),
-          fullPage: false,
-        });
-      }
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.server.close((error) => (error ? reject(error) : resolve()))
-      );
-    }
-  });
 }
 
 async function drag(page: Page, handle: Locator, dx: number, dy: number, cancel: boolean) {
@@ -674,34 +440,6 @@ async function seedCursor(page: Page) {
 
 async function readCursorPath(page: Page, recordingId: string) {
   return (await readReviewContent(page, recordingId))?.cursorFocusPath;
-}
-
-async function readProjectPath(page: Page, id: string) {
-  const raw = await page.evaluate(
-    async ({ databaseName, id }) => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const open = indexedDB.open(databaseName);
-        open.onsuccess = () => resolve(open.result);
-        open.onerror = () => reject(open.error);
-      });
-      try {
-        return await new Promise<unknown>((resolve, reject) => {
-          const tx = db.transaction('video_projects', 'readonly');
-          const request = tx.objectStore('video_projects').get(id);
-          let path: unknown;
-          request.onsuccess = () => {
-            path = request.result?.project?.cursorFocusPath;
-          };
-          tx.oncomplete = () => resolve(path);
-          tx.onabort = () => reject(tx.error);
-        });
-      } finally {
-        db.close();
-      }
-    },
-    { databaseName: betaV1Fixture.databaseName, id }
-  );
-  return parseCursorFocusPath(raw);
 }
 
 async function selectAuthoredKey(page: Page, row: Locator, id: string) {

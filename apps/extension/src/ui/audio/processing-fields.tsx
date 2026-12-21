@@ -10,6 +10,7 @@ import {
 } from '@sniptale/runtime-contracts/audio-effects';
 import {
   AUDIO_DSP_ASSETS,
+  audioEffectKinds,
   createAudioEffectInstance,
   getAudioEffectDefinition,
   unavailableAudioProcessor,
@@ -21,16 +22,6 @@ import '../compact-inspector-controls/disclosure.css';
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import type { CompactInspectorUnit } from '../compact-inspector-controls/shared';
 
-const effectKinds = [
-  'eq',
-  'highpass',
-  'lowpass',
-  'compressor',
-  'limiter',
-  'delay',
-  'reverb',
-  'saturation',
-] as const;
 const names: Record<AudioEffectSettings['kind'], TranslationKey> = {
   eq: 'audioProcessing.effects.eq',
   highpass: 'audioProcessing.effects.highpass',
@@ -96,7 +87,7 @@ export function AudioProcessingFields(props: {
     [effects[index], effects[target]] = [effects[target]!, effects[index]!];
     commit({ ...value, effects });
   };
-  const options = effectKinds.map((kind) => ({ value: kind, label: translate(names[kind]) }));
+  const options = audioEffectKinds.map((kind) => ({ value: kind, label: translate(names[kind]) }));
   const addDisabled = !!props.disabled || value.effects.length >= AUDIO_PROCESSING_MAX_EFFECTS;
   const add = (kind: AudioEffectSettings['kind']) => {
     if (addDisabled) return;

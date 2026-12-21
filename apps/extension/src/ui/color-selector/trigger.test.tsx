@@ -438,3 +438,15 @@ it('promotes native hex editing when the pointer bridge focuses before React poi
   });
   expect(input.value).toBe('#ABCDEF');
 });
+
+it('declares framed presentation only when the framed value actually exists', () => {
+  const trigger = () => container?.querySelector('[data-ui="shared.ui.color-selector.trigger"]');
+  renderTrigger({}, true);
+  expect(trigger()?.hasAttribute('data-framed-color')).toBe(true);
+  expect(trigger()?.querySelector('.sniptale-framed-color-value')).not.toBeNull();
+  renderTrigger({ pickerOnly: true }, true);
+  expect(trigger()?.hasAttribute('data-framed-color')).toBe(false);
+  expect(trigger()?.querySelector('.sniptale-framed-color-value')).toBeNull();
+  renderTrigger({}, false);
+  expect(trigger()?.hasAttribute('data-framed-color')).toBe(false);
+});

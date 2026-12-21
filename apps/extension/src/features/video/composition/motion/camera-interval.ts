@@ -1,10 +1,16 @@
+import { sampleQuickEditFocusKeySpan } from '../../project/motion/focus-keyframes';
 import { projectMotionSourcePhases } from '../../project/motion/source-binding';
 import { isCameraMotionRegion } from '../../project/motion/normalization';
 import { resolveMotionConnectionSource, resolveMotionConnectionVideo } from '../../project/motion';
 import { resolveMotionSourcePlayback } from '../../project/motion/source-playback';
 import { isVideoProjectUtilityLaneVisible } from '../../project/utility-lanes';
 import { VideoMotionFocusMode } from '../../project/types';
-import { motionTransitionSettings, getMotionAnimationTime } from '../../project/motion/timing';
+import {
+  motionTransitionSettings,
+  getMotionAnimationTime,
+  motionKeyPhase,
+  motionKeyProjectTime,
+} from '../../project/motion/timing';
 import type { VideoProject, VideoProjectMotionRegion } from '../../project/types';
 import { motionRegionBlurPhase } from './blur';
 import { resolveProjectCameraEdges } from './project-follow';
@@ -99,6 +105,20 @@ function phaseKey(project: VideoProject, span: CameraSpan, time: number) {
     span.destination.incomingConnection.easing === 'INSTANT'
   )
     return 'instant-link';
+  if (span.kind === 'region' && owner.keys?.[0]?.family === 'zoom') {
+    const phase = motionRegionBlurPhase(
+      owner,
+      time,
+      resolveProjectCameraEdges(project, owner),
+      project
+    );
+    if (phase !== 'hold') return phase;
+    const sampled = sampleQuickEditFocusKeySpan(
+      owner.keys,
+      motionKeyPhase(project, owner, time).phase
+    );
+    return 'key:' + sampled?.from.id;
+  }
   if (owner.motionBlur === undefined) {
     if (span.kind === 'link') return 'legacy';
     const edges = resolveProjectCameraEdges(project, owner);
@@ -117,6 +137,7 @@ function phaseKey(project: VideoProject, span: CameraSpan, time: number) {
 
 function cameraControlKey(region: VideoProjectMotionRegion) {
   return JSON.stringify({
+    keys: region.keys,
     focusMode: region.focusMode,
     focusPoint: region.focusPoint,
     focusArea: region.focusArea,
@@ -211,6 +232,10 @@ function cameraBoundaries(project: VideoProject) {
     const start = region.animation?.start ?? 0;
     const end = region.animation?.end ?? region.duration;
     const duration = region.animation?.duration ?? region.duration;
+    for (const key of region.keys ?? []) {
+      const time = motionKeyProjectTime(project, region, key.at);
+      if (time !== null) result.push(time);
+    }
     for (const edge of [
       Math.min(motionTransitionSettings(region, 'enter').duration, duration),
       Math.max(0, duration - motionTransitionSettings(region, 'exit').duration),

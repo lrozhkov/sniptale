@@ -4,8 +4,8 @@ This report is generated from `tooling/configs/qa/technical-debt.data.json`. Cha
 
 ## Registry summary
 
-- Classification: accepted-architecture=5, tool-noise=69.
-- Enforced source: codeql=7, gitleaks=62, license=2, scc=3.
+- Classification: accepted-architecture=5, tool-noise=73.
+- Enforced source: codeql=11, gitleaks=62, license=2, scc=3.
 
 ## Active decisions
 
@@ -83,3 +83,7 @@ This report is generated from `tooling/configs/qa/technical-debt.data.json`. Cha
 - `noise.codeql.raster-private-worker-message` — editor/raster-editing: A broad exception could hide public message ingress. This decision covers only the private dedicated-worker port. Action: Retain only this exact reviewed finding. Recheck source evidence and authority on any drift. Review: 2027-05-14.
 - `accepted.scc.editor-controller-raster-composition` — apps/extension/src/editor: An owner-edge allowance could conceal new module cycles or changes to controller history, currentness and native publication authority. This record binds only the two exact owner edges and does not bind the 21 reviewed module imports. Action: Keep only the exact controller/raster owner composition. Reassess module imports, state/runtime authority and cycles on change. Preserve canonical module-cycle checks. Review: 2027-05-14.
 - `accepted.license.faustwasm-0.20.2` — repository-owner: The fixed audio build uses a copyleft compiler. Packaging must exclude compiler code and retain notices for the distributed runtime subset. Action: Keep compiler inputs pinned and verify that release artifacts contain only the inventoried fixed processors and runtime subset. Review: 2027-05-12.
+- `noise.codeql.editor-client-loopback-input-fetch` — apps/editor: A broad request-forgery allowance could hide an untrusted URL sink or cross-origin request forgery. This record binds only this exact local loopback input fetch. Action: Retain only this exact reviewed location, source hash, and message hash. Reassess on any change to client.mjs, WebSocket admission, or privateCommand gating. Review: 2027-06-21.
+- `noise.codeql.project-resources-optional-sequence-read` — gallery/video-review: A broad missing-await allowance could hide an unawaited Promise used in a boolean or nullish branch. This record covers only optional-chained delegation inside async read. Action: Retain only this exact reviewed finding. Recheck semantics on any source or line drift. Review: 2027-06-21.
+- `noise.codeql.sequence-position-trailing-gap-scan` — composition/video-review: A broad index-out-of-bounds allowance could hide an unguarded off-by-one array dereference. This record covers only the guarded trailing-interval iteration. Action: Retain only this exact reviewed finding. Recheck bounds and guards on any source drift. Review: 2027-06-21.
+- `noise.codeql.effective-audio-trailing-gain-segment` — features/video/review/advanced: A broad index-out-of-bounds allowance could hide an unguarded off-by-one array dereference. This record covers only the guarded trailing gain-segment iteration. Action: Retain only this exact reviewed finding. Recheck bounds and guards on any source drift. Review: 2027-06-21.

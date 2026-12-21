@@ -37,7 +37,7 @@ vi.mock('../../../composition/persistence/image-workspaces/read', async (origina
   listImageProjectsForEditing: async () => [],
 }));
 
-vi.mock('../../video-review', () => ({
+vi.mock('../../../composition/video-review', () => ({
   VideoReview: (props: { aggregateId: string; onBack(): void }) => (
     <button data-test-review={props.aggregateId} onClick={props.onBack}>
       Back
@@ -584,7 +584,7 @@ it('offers gallery quick review only for a video media item with an available so
   );
 });
 
-it('groups quick edit and full video editor inside inspector actions', () => {
+it('offers overlay and new-tab controls in the video inspector', () => {
   const item = createItem({
     kind: 'recording',
     mimeType: 'video/webm',
@@ -594,7 +594,7 @@ it('groups quick edit and full video editor inside inspector actions', () => {
   expect(markup.indexOf('preview-actions-heading')).toBeLessThan(
     markup.indexOf('gallery.videoReview.enter')
   );
-  expect(markup).toContain('gallery.videoReview.openVideoEditor');
+  expect(markup).toContain('gallery.videoReview.newTab');
 });
 
 it('starts a routed video in quick edit and stays in preview after returning', () => {
@@ -676,17 +676,37 @@ it('keeps video menu arrow keys from navigating adjacent Gallery items', () => {
   expect(onNext).not.toHaveBeenCalled();
 });
 
-it('keeps video project editor action in the inspector, not over the preview', () => {
+it('explains why legacy montage projects are read-only and keeps their thumbnails', () => {
   const props = createProps({ item: createVideoProjectItem() });
   renderNode(<PreviewPanel {...props} />);
   expect(container?.querySelector('[data-ui="gallery.preview.project-thumbnail"]')).toBeTruthy();
-  const open = [...container!.querySelectorAll('button')].filter(
-    (button) => button.textContent === 'gallery.preview.openInEditor'
+  expect(container?.textContent).toContain('gallery.preview.legacyMontage');
+  expect(container?.textContent).not.toContain('gallery.preview.openInEditor');
+  expect(container?.querySelector('[data-ui="gallery.videoReview.enter"]')).toBeNull();
+});
+
+it('opens a saved Review from the inspector by project ID without mounting another Gallery', async () => {
+  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+  const item = createQuickEditProjectGalleryItem({
+    aggregateId: 'recording:quick-project:second',
+    sourceMediaId: 'recording:source',
+    revision: 1,
+    name: 'Saved review',
+    createdAt: 1,
+    updatedAt: 1,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    source: null,
+    unavailableReason: null,
+  });
+  const props = createProps({ item });
+  renderNode(<PreviewPanel {...props} />);
+  const open = container?.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.enter"]');
+  expect(open?.closest('aside')).toBeTruthy();
+  act(() => open?.click());
+  expect(container?.querySelector('[data-test-review]')?.getAttribute('data-test-review')).toBe(
+    item.entityId
   );
-  expect(open).toHaveLength(1);
-  expect(open[0]?.closest('aside')).toBeTruthy();
-  act(() => open[0]?.click());
-  expect(props.onEdit).toHaveBeenCalledOnce();
+  expect(props.onEdit).not.toHaveBeenCalled();
 });
 
 it('shows the exported file duration in the inspector when the catalogue has none', () => {
@@ -746,4 +766,37 @@ it('keeps decoded duration with its source and never transfers it to the next ex
   expect(inspector()).toContain('8.5 gallery.preview.durationSuffix');
   expect(first.duration).toBe(100);
   expect(second.duration).toBeNull();
+});
+
+it('uses neutral canvas without permanent navigation rails while keeping edge navigation zones', () => {
+  const onPrevious = vi.fn();
+  const onNext = vi.fn();
+  renderNode(
+    <PreviewMedia
+      {...createProps({
+        item: createItem({ kind: 'recording', mimeType: 'video/webm' }),
+        previewUrl: 'blob:video',
+        navigation: { current: 2, total: 5, hasPrevious: true, hasNext: true, onPrevious, onNext },
+      })}
+    />
+  );
+  const media = container!.querySelector<HTMLElement>('.gallery-preview-media')!;
+  expect(media.className).toContain('bg-[var(--sniptale-color-surface-canvas)]');
+  expect(media.className).not.toContain('accent-soft');
+  expect(
+    container!.querySelector('[data-ui="gallery.preview.navigationRail.previous"]')
+  ).toBeNull();
+  expect(container!.querySelector('[data-ui="gallery.preview.navigationRail.next"]')).toBeNull();
+  const prevZone = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.preview.navigationZone.previous"]'
+  )!;
+  const nextZone = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.preview.navigationZone.next"]'
+  )!;
+  expect(prevZone).not.toBeNull();
+  expect(nextZone).not.toBeNull();
+  act(() => prevZone.click());
+  act(() => nextZone.click());
+  expect(onPrevious).toHaveBeenCalledOnce();
+  expect(onNext).toHaveBeenCalledOnce();
 });

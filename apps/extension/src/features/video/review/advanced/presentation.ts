@@ -1,4 +1,5 @@
 import {
+  joinSeconds,
   parseCompositionJoinSettings,
   type CompositionJoinSettings,
 } from '../../project/scene/composition-join';
@@ -68,8 +69,16 @@ export function createNewWorkspacePresentationSettings(): QuickEditPresentationS
   const settings = createNeutralPresentationSettings();
   settings.fadeIn.enabled = true;
   settings.fadeOut.enabled = true;
-  settings.introTransition = { type: 'dissolve', before: 0.2, after: 0.2 };
-  settings.outroTransition = { type: 'dissolve', before: 0.2, after: 0.2 };
+  settings.introTransition = {
+    type: 'dissolve',
+    before: joinSeconds.initial,
+    after: joinSeconds.initial,
+  };
+  settings.outroTransition = {
+    type: 'dissolve',
+    before: joinSeconds.initial,
+    after: joinSeconds.initial,
+  };
   return settings;
 }
 
@@ -277,7 +286,7 @@ export function presentationEdgeControl(
     plain: { ...legacy, enabled: true },
     media: hasMedia
       ? legacy
-      : { enabled: false, duration: 0.4, color: '#000000ff', audioFade: false },
+      : { ...createPresentationFade(), color: '#000000ff', audioFade: false },
   };
 }
 
@@ -301,6 +310,14 @@ export function resolvePresentationSettings(
   return result;
 }
 
+export function presentationSlotDuration(slot: Slot) {
+  return slot.mode === 'image'
+    ? slot.image.duration
+    : slot.mode === 'video'
+      ? slot.video.trim.end - slot.video.trim.start
+      : 0;
+}
+
 /** Bounds authored join controls to their available neighbours without adding montage time. */
 export function constrainPresentationTiming(
   settings: QuickEditPresentationSettings,
@@ -309,14 +326,7 @@ export function constrainPresentationTiming(
   if (!Number.isFinite(mainDuration) || mainDuration <= 0) return settings;
   const active = resolvePresentationSettings(settings);
   const result = { ...settings };
-  const span = (side: 'intro' | 'outro') => {
-    const slot = active[side];
-    return slot.mode === 'image'
-      ? slot.image.duration
-      : slot.mode === 'video'
-        ? slot.video.trim.end - slot.video.trim.start
-        : 0;
-  };
+  const span = (side: 'intro' | 'outro') => presentationSlotDuration(active[side]);
   for (const side of ['intro', 'outro'] as const) {
     const length = span(side);
     const key = side === 'intro' ? 'introTransition' : 'outroTransition';

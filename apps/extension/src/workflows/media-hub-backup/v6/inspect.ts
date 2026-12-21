@@ -38,6 +38,8 @@ export interface InspectedMediaHubBackupV6 {
   manifest: MediaHubBackupManifestV6;
   rootKeys: string[];
   linkedProjectKinds?: ReadonlyMap<string, 'image' | 'video-review'>;
+  /** An editor launch rejects these projects before restoring anything from the archive. */
+  unsupportedReviews?: ReadonlySet<string>;
   thumbnailCount: number;
 }
 
@@ -92,7 +94,17 @@ function centralDirectoryIdentity(entries: readonly ArchiveEntryInfo[]) {
   }));
 }
 
+interface ArchiveSourceLink {
+  original: Pick<
+    PortableMediaMetadata['entry'],
+    'kind' | 'mimeType' | 'size' | 'source' | 'recordingGroup'
+  >;
+  path: string;
+  mediaId?: string;
+}
+
 interface InspectionAccumulator {
+  unsupportedReviews: Set<string>;
   directObjects: Map<string, { mimeType: string; size: number }>;
   sharedIds: Set<string>;
   expandedBytes: number;
@@ -103,12 +115,10 @@ interface InspectionAccumulator {
   canonicalRootKeys: Set<string>;
   librarySources: Map<
     string,
-    {
-      original: Pick<PortableMediaMetadata['entry'], 'kind' | 'mimeType' | 'size' | 'source'>;
-      path: string;
+    ArchiveSourceLink & {
       restoresToLibrary: boolean;
-      mediaId?: string;
       projectKind?: 'image' | 'video-review';
+      reviewSources: ArchiveSourceLink[];
     }
   >;
   rootsByProfile: MediaHubBackupManifestV6['totals']['rootsByProfile'];
@@ -120,6 +130,7 @@ interface InspectionAccumulator {
 
 function createInspectionAccumulator(): InspectionAccumulator {
   return {
+    unsupportedReviews: new Set(),
     directObjects: new Map(),
     sharedIds: new Set(),
     expandedBytes: 0,
@@ -204,7 +215,9 @@ async function inspectRoot(args: {
     const metadata = parsePortableMediaMetadata(decoded.envelope.metadata, {
       allowLibraryRelationships: true,
     });
-    const { kind, mimeType, size, source } = metadata.entry;
+    const { kind, mimeType, size, source, recordingGroup } = metadata.entry;
+    if (metadata.videoReview && metadata.videoReview.workspace.formatVersion !== 5)
+      args.state.unsupportedReviews.add(args.descriptor.rootId);
     const lifecycle = parseLibraryLifecycle(metadata.entry.lifecycle, {
       storageClass: 'library',
       updatedAt: metadata.entry.updatedAt,
@@ -213,8 +226,18 @@ async function inspectRoot(args: {
       ({ objectId }) => objectId === metadata.originalObjectId
     );
     if (!original) throw new Error('Archive Library original object is unavailable.');
+    if (metadata.videoReview?.primaryMediaId && !metadata.linkedSourceMediaId)
+      throw new Error('Archived sequence has no Library original.');
+    const paths = new Map(decoded.envelope.objects.map((object) => [object.objectId, object.path]));
+    const reviewSources = (metadata.reviewSources ?? []).map((item) => {
+      const path = paths.get(item.originalObjectId);
+      if (!path || !item.libraryMediaId)
+        throw new Error('Archived sequence source is unavailable.');
+      return { path, mediaId: item.libraryMediaId, original: item.entry };
+    });
     args.state.librarySources.set(args.descriptor.rootId, {
-      original: { kind, mimeType, size, source },
+      original: { kind, mimeType, size, source, ...(recordingGroup ? { recordingGroup } : {}) },
+      reviewSources,
       path: original.path,
       restoresToLibrary:
         lifecycle != null &&
@@ -327,8 +350,8 @@ async function inspectLinkedProjects(
     digests.set(path, sha256);
     return sha256;
   };
-  for (const [id, link] of state.librarySources) {
-    if (!link.mediaId || !link.projectKind) continue;
+  const checkLink = async (link: ArchiveSourceLink) => {
+    if (!link.mediaId) throw new Error('Archived project source is unresolved.');
     const source = state.librarySources.get(link.mediaId);
     if (
       !source ||
@@ -336,13 +359,20 @@ async function inspectLinkedProjects(
       source.original.kind !== link.original.kind ||
       source.original.mimeType !== link.original.mimeType ||
       source.original.size !== link.original.size ||
-      source.original.source.kind !== link.original.source.kind
+      source.original.source.kind !== link.original.source.kind ||
+      source.original.recordingGroup?.groupId !== link.original.recordingGroup?.groupId ||
+      source.original.recordingGroup?.role !== link.original.recordingGroup?.role
     )
       throw new Error('Linked project has no matching archive original.');
     if (!source.restoresToLibrary)
       throw new Error('Archived project original must be saved in the Library.');
     if (source.path !== link.path && (await digest(source.path)) !== (await digest(link.path)))
       throw new Error('Linked project and its archive original have different original bytes.');
+  };
+  for (const [id, link] of state.librarySources) {
+    if (!link.mediaId || !link.projectKind) continue;
+    await checkLink(link);
+    for (const source of link.reviewSources) await checkLink(source);
     projects.set(id, link.projectKind);
   }
   return projects;
@@ -394,6 +424,7 @@ export async function inspectMediaHubBackupV6(file: Blob): Promise<InspectedMedi
       manifest,
       rootKeys: state.rootKeys,
       ...(linkedProjectKinds.size ? { linkedProjectKinds } : {}),
+      ...(state.unsupportedReviews.size ? { unsupportedReviews: state.unsupportedReviews } : {}),
       thumbnailCount: state.thumbnailCount,
     };
   } finally {

@@ -5,15 +5,12 @@ import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { createSecureRandomUuid } from '@sniptale/platform/security/secure-random-id';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import { listImageProjectsForEditing } from '../../../composition/persistence/image-workspaces/read';
-import { listVideoProjectsForEditing } from '../../../composition/persistence/review-workspaces/summaries';
+import { openVideoEditorPage } from '../../../platform/navigation/extension-pages';
+import { videoProjects, type ReviewChoice as ProjectChoice } from '../review-target';
+import { reviewPlacementLabel } from '../../../composition/video-review/start-source';
+import { ReviewActionPair } from './review-actions';
 import { translate, type TranslationKey } from '../../../platform/i18n';
 import { formatDate } from '../ui';
-
-interface ProjectChoice {
-  id: string;
-  name: string;
-  updatedAt: number;
-}
 
 function ProjectActions(props: {
   label: TranslationKey;
@@ -23,12 +20,13 @@ function ProjectActions(props: {
   request?: string | undefined;
   onRequested?: ((request: string) => void) | undefined;
   load: () => Promise<ProjectChoice[]>;
+  onOpenTab?: (id?: string) => Promise<void>;
   onOpenExisting: (id: string) => void | Promise<void>;
   onOpenNew: () => void | Promise<void>;
 }) {
   const [choices, setChoices] = useState<ProjectChoice[] | null>(null);
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'load' | 'tab' | null>(null);
   const active = useRef(false);
   const running = useRef(false);
   const consumedRequest = useRef<string | undefined>(undefined);
@@ -39,25 +37,26 @@ function ProjectActions(props: {
     };
   }, []);
 
-  async function run(action: () => void | Promise<void>) {
+  async function run(action: () => void | Promise<void>, tab = false) {
     if (running.current) return;
     running.current = true;
     setPending(true);
-    setFailed(false);
+    setFailure(null);
     try {
       await action();
     } catch {
-      if (active.current) setFailed(true);
+      if (active.current) setFailure(tab ? 'tab' : 'load');
     } finally {
       running.current = false;
       if (active.current) setPending(false);
     }
   }
 
-  async function showProjects() {
+  async function showProjects(tab = false) {
     const result = await props.load();
     if (!active.current) return;
     if (result.length) setChoices(result);
+    else if (tab && props.onOpenTab) await props.onOpenTab();
     else await props.onOpenNew();
   }
 
@@ -70,51 +69,83 @@ function ProjectActions(props: {
 
   return (
     <>
-      <ProductActionButton
-        compact
-        tone="secondary"
-        type="button"
-        data-ui={props.dataUi}
-        className="gallery-preview-action"
-        disabled={pending}
-        aria-expanded={choices !== null}
-        aria-busy={pending}
-        onClick={() => (choices ? setChoices(null) : void run(showProjects))}
+      <ReviewActionPair
+        pending={pending}
+        openTab={
+          props.onOpenTab && !choices ? () => run(() => showProjects(true), true) : undefined
+        }
       >
-        {props.icon}
-        {translate(props.label)}
-      </ProductActionButton>
-      {choices?.map((project) => (
         <ProductActionButton
           compact
           tone="secondary"
           type="button"
-          className="gallery-preview-related"
-          key={project.id}
-          disabled={pending}
-          title={project.name}
-          onClick={() => void run(() => props.onOpenExisting(project.id))}
-        >
-          <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate">{project.name}</span>
-          <span className="shrink-0 text-xs">{formatDate(project.updatedAt)}</span>
-        </ProductActionButton>
-      ))}
-      {choices ? (
-        <ProductActionButton
-          compact
-          tone="secondary"
-          type="button"
+          data-ui={props.dataUi}
           className="gallery-preview-action"
           disabled={pending}
-          onClick={() => void run(props.onOpenNew)}
+          aria-expanded={choices !== null}
+          aria-busy={pending}
+          onClick={() => (choices ? setChoices(null) : void run(showProjects))}
         >
-          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-          {translate(props.newLabel)}
+          {props.icon}
+          {translate(props.label)}
         </ProductActionButton>
+      </ReviewActionPair>
+      {choices?.map((project) => (
+        <ReviewActionPair
+          key={project.id}
+          name={project.name}
+          pending={pending}
+          openTab={
+            props.onOpenTab ? () => run(() => props.onOpenTab?.(project.id), true) : undefined
+          }
+        >
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            className="gallery-preview-related"
+            disabled={pending}
+            title={project.name}
+            onClick={() => void run(() => props.onOpenExisting(project.id))}
+          >
+            {props.icon}
+            <span className="min-w-0">
+              <span className="block truncate">{project.name}</span>
+              <span className="block text-xs">{reviewPlacementLabel(project)}</span>
+            </span>
+            <span className="shrink-0 text-xs">{formatDate(project.updatedAt)}</span>
+          </ProductActionButton>
+        </ReviewActionPair>
+      ))}
+      {choices ? (
+        <ReviewActionPair
+          name={translate(props.newLabel)}
+          pending={pending}
+          openTab={props.onOpenTab ? () => run(() => props.onOpenTab?.(), true) : undefined}
+        >
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            className="gallery-preview-action"
+            disabled={pending}
+            onClick={() => void run(props.onOpenNew)}
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {translate(props.newLabel)}
+          </ProductActionButton>
+        </ReviewActionPair>
       ) : null}
       {pending ? <p role="status">{translate('gallery.preview.projectsLoading')}</p> : null}
-      {failed ? <p role="alert">{translate('gallery.preview.projectsUnavailable')}</p> : null}
+      {failure ? (
+        <p role="alert">
+          {translate(
+            failure === 'tab'
+              ? 'gallery.preview.reviewTabFailed'
+              : 'gallery.preview.projectsUnavailable'
+          )}
+        </p>
+      ) : null}
     </>
   );
 }
@@ -151,25 +182,29 @@ export function ImageEditorActions({
 export function VideoReviewActions({
   mediaId,
   onOpen,
+  request,
+  onRequested,
 }: {
   mediaId: string;
   onOpen: (projectId?: string) => void;
+  request?: string | undefined;
+  onRequested?: ((id: string) => void) | undefined;
 }) {
   return (
     <ProjectActions
+      key={mediaId}
+      request={request}
+      onRequested={onRequested}
       label="gallery.videoReview.enter"
       newLabel="videoEditor.app.newProjectAction"
       dataUi="gallery.videoReview.enter"
       icon={<Clapperboard className="h-4 w-4 shrink-0" aria-hidden="true" />}
-      load={async () =>
-        (await listVideoProjectsForEditing(mediaId)).map((project) => ({
-          id: project.aggregateId,
-          name: project.name,
-          updatedAt: project.updatedAt,
-        }))
-      }
+      load={() => videoProjects(mediaId)}
       onOpenExisting={onOpen}
       onOpenNew={() => onOpen()}
+      onOpenTab={(id) =>
+        openVideoEditorPage(id ? { kind: 'workspace', id } : { kind: 'media', id: mediaId })
+      }
     />
   );
 }

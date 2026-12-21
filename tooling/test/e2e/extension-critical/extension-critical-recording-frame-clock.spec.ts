@@ -14,6 +14,7 @@ import {
 import type { RecordingFrameClockAnchor } from '../../../../apps/extension/src/contracts/video/recording-frame-clock';
 import { resolveBrowserViewport } from '../support/browser-viewport';
 import { launchExtensionBrowser, closeExtensionBrowser } from '../support/extension-browser-launch';
+import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { installReviewModeChoice } from '../support/quick-editor-media-fixture';
 
 import {
@@ -686,17 +687,24 @@ for (const { resolution, fault, crop } of [
           });
           const editor = await context.newPage();
           await editor.setViewportSize(resolveBrowserViewport());
+          const id = new URL(gallery.url()).searchParams.get('mediaId');
+          if (!id?.startsWith('recording:quick-project:'))
+            throw new Error('The saved recording project has no identity');
+          await expect
+            .poll(async () =>
+              JSON.stringify((await readNativeReviewWorkspace(gallery, id))?.history)
+            )
+            .toContain('ripple');
           await editor.goto(
             `chrome-extension://${extensionId}/apps/extension/src/video-editor/index.html` +
-              `?id=${encodeURIComponent(recordingId)}`
+              `?workspaceId=${encodeURIComponent(id)}`
           );
-          await expect(editor.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-          await expect(editor.locator('[data-ui="history.timing"]')).toBeInViewport();
-          await expect(
-            editor.locator('[data-ui="video-editor.timeline.history-event"]')
-          ).toHaveCount(retained.length);
+          const events = editor.locator('[data-history-family="mouse"] button');
+          await expect(events.first()).toBeInViewport();
+          await expect(events).toHaveCount(retained.length);
+          await expect(editor.locator('[data-animated="true"]')).toHaveCount(1);
           await editor.screenshot({
-            path: info.outputPath('failed-calibration-montage.png'),
+            path: info.outputPath('failed-calibration-editor.png'),
             fullPage: false,
           });
           return;

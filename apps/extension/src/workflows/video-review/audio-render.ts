@@ -1,5 +1,7 @@
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
-import { createReviewProcessedClip } from './audio-clip-processing';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import type { ReviewOriginal } from './original-source';
+import { createReviewProcessedClip, hasReviewAudioProcessing } from './audio-clip-processing';
 import type { AudioProcessingRenderer } from '../../features/video/audio/effects/prepare';
 import { CANONICAL_AUDIO_RATE } from '../../features/video/audio/effects/source';
 import type { RecordingProjectActionAudioSource } from './recording-action-audio';
@@ -29,7 +31,17 @@ import {
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 import { createReviewAudioClipRenderer, type ReviewAudioClipRenderer } from './audio-clip-render';
 
+/** Borrowed revision and file reads. The transport or export owns the media view. */
+export interface ReviewSequenceAudio {
+  sequence: ReviewSequence;
+  media: {
+    read(sourceId: string, signal: AbortSignal): Promise<{ file: ReviewOriginal }>;
+  };
+}
+
 export interface ReviewExportClipPlan {
+  /** Sequence clips own the entire source mix, independent of the opening file's layout. */
+  sequenceMix?: true;
   /** Fragment-local entries: output time is already shifted into the fragment. */
   entries: readonly QuickEditAudioPlanEntry[];
   /** Compact globally admitted action cues; never expands a whole typing interval. */
@@ -134,7 +146,14 @@ export async function* renderReviewAudio(
   const renderer = clipRenderer ?? createReviewAudioClipRenderer();
   try {
     for (const part of reviewExportAudioParts(segment, muted, exportAudio)) {
-      yield* renderReviewAudioPart(track, part.segment, part.muted, signal, renderer, exportAudio);
+      yield* renderReviewAudioPart(
+        exportAudio?.sequenceMix ? null : track,
+        part.segment,
+        part.muted,
+        signal,
+        renderer,
+        exportAudio
+      );
     }
   } finally {
     if (!clipRenderer) renderer.dispose?.();
@@ -389,12 +408,13 @@ async function scheduleClipWindows(
     if (!buffer) {
       continue;
     }
-    const rate = entry.playbackRate ?? 1;
+    const direct =
+      (entry.playbackRate ?? 1) === 1 && !hasReviewAudioProcessing(entry.audioProcessing);
     const localFrom = Math.max(0, audibleFrom - entry.timelineStart);
     const localTo = Math.max(0, audibleTo - entry.timelineStart);
     let offset = entry.sourceOffset + localFrom;
     let prepared: AudioBuffer;
-    if (rate === 1 && 'read' in buffer) {
+    if (direct && 'read' in buffer) {
       const first = Math.floor((offset - leadSeconds) * buffer.sampleRate);
       const last = Math.ceil((entry.sourceOffset + localTo + leadSeconds) * buffer.sampleRate);
       const window = await buffer.read(first, last, args.signal);
@@ -405,7 +425,7 @@ async function scheduleClipWindows(
       });
       window.planes.forEach((plane, channel) => prepared.getChannelData(channel).set(plane));
       offset -= first / buffer.sampleRate;
-    } else if (rate === 1 && !('read' in buffer)) prepared = buffer;
+    } else if (direct && !('read' in buffer)) prepared = buffer;
     else prepared = await args.clipRenderer.render(entry, buffer, localFrom, localTo, args.signal);
     args.signal.throwIfAborted();
     const source = offline.createBufferSource();
@@ -418,11 +438,12 @@ async function scheduleClipWindows(
     // Envelope automation is clip-local; points beyond the audible window are
     // skipped so gain events stay chronological for the offline context.
     const windowEndAt = leadSeconds + (audibleTo - outStart);
-    if (rate !== 1) {
+    if (!direct) {
       const precedingGain = buildQuickEditClipEnvelope({
         entry,
         duration: entry.duration,
         elapsed: Math.max(0, localFrom - leadSeconds),
+        until: Math.max(0, localFrom - leadSeconds),
       })[0]![1];
       gain.gain.setValueAtTime(precedingGain, Math.max(0, audibleFrom - outStart));
     }
@@ -431,28 +452,32 @@ async function scheduleClipWindows(
         entry,
         duration: entry.duration,
         elapsed: Math.max(0, localAt(audibleFrom)),
+        until: localTo,
       }),
     ].sort(([left], [right]) => left - right);
     let first = true;
+    let previous = -Infinity;
     for (const [local, value] of points) {
       const at = leadSeconds + (entry.timelineStart + local - outStart);
       if (at < 0 || at > windowEndAt) continue;
-      if (first) {
+      if (first || local === previous) {
         gain.gain.setValueAtTime(value, Math.max(0, at));
         first = false;
       } else gain.gain.linearRampToValueAtTime(value, at);
+      previous = local;
     }
     const tailGain = buildQuickEditClipEnvelope({
       entry,
       duration: entry.duration,
       elapsed: Math.max(0, localAt(audibleTo)),
+      until: localTo,
     })[0]![1];
     if (first) gain.gain.setValueAtTime(tailGain, windowEndAt);
-    else gain.gain.linearRampToValueAtTime(tailGain, windowEndAt);
+    else if (!entry.sequenceGain) gain.gain.linearRampToValueAtTime(tailGain, windowEndAt);
     source.start(
-      (rate === 1 ? leadSeconds : 0) + (audibleFrom - outStart),
-      rate === 1 ? offset : 0,
-      audibleTo - audibleFrom + (rate === 1 ? 0 : 2 * leadSeconds)
+      (direct ? leadSeconds : 0) + (audibleFrom - outStart),
+      direct ? offset : 0,
+      audibleTo - audibleFrom + (direct ? 0 : 2 * leadSeconds)
     );
   }
 }

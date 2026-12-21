@@ -46,7 +46,6 @@ export const AUDIT_OWNER_MAPPINGS = [
     reason: 'Audit video runtime routes are covered by focused runtime suites.',
     testFiles: [
       'apps/extension/src/background/media/video/runtime/export-capabilities.test.ts',
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.test.ts',
       'apps/extension/src/background/media/video/runtime/handlers/state/offscreen-lifecycle.test.ts',
       'apps/extension/src/background/media/video/runtime/handlers/state/root.test.ts',
       'apps/extension/src/background/media/video/runtime/router.branches.test.ts',
@@ -99,13 +98,6 @@ export const AUDIT_OWNER_MAPPINGS = [
       'apps/extension/src/editor/inspector/document-actions/export-settings.test.tsx',
       'apps/extension/src/editor/inspector/document-actions/settings.test.ts',
     ],
-  },
-  {
-    owner: 'audit-offscreen-project-export',
-    productionPrefix: 'apps/extension/src/offscreen/project-export/',
-    exclusive: true,
-    reason: 'Offscreen project export changes are covered by focused export suites.',
-    testFiles: ['apps/extension/src/offscreen/project-export/service/lifecycle.test.ts'],
   },
   {
     owner: 'audit-security-boundaries',

@@ -110,6 +110,9 @@ it('separates codec, quality, route and complexity profiles within bounded numer
   } as const;
   const profile = createExportTimeProfile(settings);
   expect(profile).toBe('project-render-mp4-avc-p8-f30-qHIGH-c1');
+  expect(createExportTimeProfile({ ...settings, editor: 'review', estimatorRevision: 2 })).toBe(
+    'review-render-mp4-avc-p8-f30-qHIGH-c1-v2'
+  );
   expect(createExportTimeProfile({ ...settings, detailEnhancement: 'off' })).toBe(profile);
   expect(createExportTimeProfile({ ...settings, detailEnhancement: 'bicubic-sharpen' })).toBe(
     `${profile}-ebicubic-sharpen`

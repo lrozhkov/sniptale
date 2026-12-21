@@ -1,3 +1,6 @@
+import { expandAudioProcessing } from '../../audio/effects/catalog';
+import { sequenceFixture } from '../montage/test-support';
+import { createSequenceAudioPlan, detachSequenceSound } from '../montage/audio';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createQuickEditWatermark } from '../../project/scene/watermark';
 import { loadQuickEditAdvancedState, loadQuickEditAdvancedContentState } from './validation';
@@ -11,6 +14,7 @@ import { createQuickEditAdvancedContent, createQuickEditAdvancedState } from './
 import {
   hasSuppressedAdvancedEdits,
   hasSuppressedAdvancedFeatures,
+  musicGainPoints,
   resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveFeatures,
   resolveQuickEditEffectiveState,
@@ -32,6 +36,28 @@ import {
   anchorReviewVisualSource,
   type ReviewVisualPlacement,
 } from '../visual-anchor';
+
+it('mixes an independent voice using its own master and applies a linked take only on the result clock', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const base = sequenceFixture(4);
+  const voice = detachSequenceSound(base, 'screen', 'a1', 'voiceover', () => 'voice');
+  const sequence = { ...base, sounds: voice.sounds };
+  state.audio.laneVolumes = { voiceover: 0.3, music: 1 };
+  state.audio.original.mutes = [{ id: 'm', kind: 'range', start: 2, end: 3, volume: 0 }];
+  const mix = () =>
+    createSequenceAudioPlan(
+      sequence,
+      resolveQuickEditEffectiveState(state, undefined, sequence).sequenceMix
+    );
+  expect(mix()(1).map((part) => part.volume)).toEqual([1, 0.3]);
+  expect(mix()(2).map((part) => part.volume)).toEqual([0.3]);
+  state.audio.roleModes = { voiceover: 'solo' };
+  expect(mix()(1).map((part) => part.volume)).toEqual([0.3]);
+  state.audio.roleModes = { voiceover: 'mute' };
+  expect(mix()(1).map((part) => part.volume)).toEqual([1]);
+});
 
 it.each([false, true])(
   'projects keyed focus across the current cut with a saved audio map %s',
@@ -660,27 +686,21 @@ it('plans render requirements and audio-only processing from applied changes', (
   });
 });
 
-it('routes only effectively visible burn-in comments through frame rendering', () => {
+it('ignores legacy frame comments when choosing an export path', () => {
   const document = (renderToVideo: boolean, visible = true) => ({
     edits: [],
     canvasComments: [{ ...createCanvasComment({ id: 'c', at: 0 }), renderToVideo, visible }],
   });
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
-  expect(resolveQuickEditExportPlan({ document: document(true), advanced })).toMatchObject({
-    kind: 'ready',
-    video: 'render',
-    audio: 'copy',
-    reasons: ['comments'],
-  });
   expect(
     resolveQuickEditExportPlan({
       document: document(true),
       advanced,
       videoRenderAvailable: false,
     })
-  ).toMatchObject({ kind: 'unavailable', reasons: ['video-encoder'] });
-  for (const candidate of [document(false), document(true, false)])
+  ).toMatchObject({ kind: 'ready', video: 'copy', reasons: [] });
+  for (const candidate of [document(true), document(false), document(true, false)])
     expect(resolveQuickEditExportPlan({ document: candidate, advanced })).toMatchObject({
       kind: 'ready',
       video: 'copy',
@@ -2017,3 +2037,539 @@ it('does not block Simple-mode Cut when authored keyboard/mouse presses are pres
     })
   ).toBeNull();
 });
+
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+])('applies View=%s and Graphics=%s independently on the same frame', async (view, graphics) => {
+  const { createReviewRectangle } = await import('../annotation-effects/shape');
+  const { createQuickEditZoomRegion } = await import('./zoom');
+  const { createQuickEditSpotlight, createQuickEditBorder } =
+    await import('../../project/scene/focus-appearance');
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.zoom = view;
+  state.zoom.enabled = view;
+  state.ui.tracks.annotationEffects = graphics;
+  const region = (id: string) => createQuickEditZoomRegion({ id, at: 0, duration: 3 });
+  state.zoom.regions = [
+    region('zoom'),
+    { ...region('lens'), spotlight: createQuickEditSpotlight('lens') },
+    { ...region('camera'), effect: '3d' },
+    { ...region('border'), border: createQuickEditBorder() },
+    { ...region('highlight'), spotlight: createQuickEditSpotlight() },
+  ];
+  const lane = {
+    enabled: graphics,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 3, 0, true), createReviewRectangle(0, 3, 1)],
+  };
+  state.annotationEffects = lane;
+  const applied = resolveQuickEditEffectiveState(state);
+  expect(applied.zoomRegions.map((r) => r.id)).toEqual([
+    ...(view ? ['zoom', 'lens', 'camera'] : []),
+    ...(graphics ? ['border', 'highlight'] : []),
+  ]);
+  expect(applied.annotationEffects).toBe(graphics ? lane : undefined);
+  state.ui.mode = 'basic';
+  expect(resolveQuickEditEffectiveState(state).zoomRegions).toEqual([]);
+  expect(resolveQuickEditEffectiveState(state).annotationEffects).toBeUndefined();
+  expect(lane.shapeClips).toHaveLength(2);
+  expect(state.zoom.regions).toHaveLength(5);
+});
+
+it('applies independent role gains once and admits only music roles in current workspaces', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const clip = {
+    id: 'm',
+    assetId: 'asset',
+    sourceOffset: 0,
+    timelineStart: 0,
+    duration: 4,
+    volume: 0.5,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 1,
+  };
+  state.audio.music = [
+    clip,
+    { ...clip, id: 'fx', role: 'sfx' },
+    { ...clip, id: 'room', role: 'ambience' },
+  ];
+  state.audio.voiceover = [{ ...clip, id: 'voice' }];
+  state.audio.laneVolumes = { music: 0.5, voiceover: 1.5, sfx: 0, ambience: 0.25 };
+  const admitted = loadQuickEditAdvancedState(structuredClone(state));
+  if (!admitted) throw Error('Missing mix');
+  const applied = resolveQuickEditEffectiveState(admitted);
+  expect(buildQuickEditAudioPlan(applied).map((x) => [x.clipId, x.volume])).toEqual([
+    ['voice', 0.75],
+    ['m', 0.25],
+    ['fx', 0],
+    ['room', 0.125],
+  ]);
+  expect(admitted.audio).toEqual(state.audio);
+  admitted.audio.roleModes = { music: 'solo', ambience: 'solo', voiceover: 'mute' };
+  const solo = resolveQuickEditEffectiveState(admitted);
+  expect(buildQuickEditAudioPlan(solo).map((x) => x.volume)).toEqual([0, 0.25, 0, 0.125]);
+  expect(solo.originalAudio.muted).toBe(true);
+  expect(solo.actionAudioApplied).toBe(false);
+  expect(solo.actionsApplied).toBe(applied.actionsApplied);
+  expect(loadQuickEditAdvancedState({ ...admitted, schemaVersion: 52 })).toBeNull();
+  admitted.audio.roleModes = { music: 'mute' };
+  expect(
+    buildQuickEditAudioPlan(resolveQuickEditEffectiveState(admitted)).map((x) => x.volume)
+  ).toEqual([0.75, 0, 0, 0.125]);
+  admitted.audio.roleModes = { music: 'solo' };
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 51 })).toBeNull();
+  for (const patch of [
+    { roleModes: { unknown: 'mix' } },
+    { roleModes: { music: 'bad' } },
+    { music: [{ ...clip, role: 'other' }] },
+    { voiceover: [{ ...clip, role: 'sfx' }] },
+    { laneVolumes: { ...state.audio.laneVolumes, sfx: 2.1 } },
+  ])
+    expect(
+      loadQuickEditAdvancedState({ ...state, audio: { ...state.audio, ...patch } })
+    ).toBeNull();
+  admitted.ui.tracks.music = false;
+  expect(resolveQuickEditEffectiveState(admitted).hasAudioSolo).toBe(false);
+  admitted.ui.tracks.music = true;
+  admitted.audio.music = [];
+  expect(resolveQuickEditEffectiveState(admitted).hasAudioSolo).toBe(false);
+  expect(resolveQuickEditEffectiveState(admitted).music).toEqual([]);
+});
+
+it.each(['music', 'voiceover'] as const)(
+  'suspends %s solo on a complete cut and restores it with its placement',
+  (lane) => {
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks.audio = true;
+    const map = buildReviewTimeMap(12, []);
+    state.audio[lane] = [
+      anchorReviewVoiceover(
+        {
+          id: 'take',
+          assetId: 'asset',
+          timelineStart: 2,
+          sourceOffset: 0,
+          duration: 3,
+          volume: 1,
+          muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
+        },
+        map
+      ),
+    ];
+    state.audio.roleModes = { [lane]: 'solo' };
+    state.audio.voiceoverSegments = buildReviewTimeMap(12, [
+      { kind: 'cut', id: 'cut', start: 1, end: 8, requestedStart: 1, requestedEnd: 8 },
+    ]);
+    const cut = resolveQuickEditEffectiveState(state);
+    expect(cut[lane]).toEqual([]);
+    expect(cut.hasAudioSolo).toBe(false);
+    expect(cut.originalAudio.muted).toBe(false);
+    state.audio.voiceoverSegments = map;
+    expect(resolveQuickEditEffectiveState(state).hasAudioSolo).toBe(true);
+  }
+);
+
+it('applies only the selected role after clip processing and preserves authored chains', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const fx = expandAudioProcessing({ effects: [{ kind: 'eq' }] });
+  const role = expandAudioProcessing({ effects: [{ kind: 'highpass' }] });
+  const clip = {
+    id: 'take',
+    assetId: 'asset',
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 3,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  state.audio.roleProcessing = { music: role };
+  state.audio.music = [
+    { ...clip, audioProcessing: fx },
+    { ...clip, id: 'fx', role: 'sfx' },
+  ];
+  const admitted = loadQuickEditAdvancedState(state)!;
+  const plan = buildQuickEditAudioPlan(resolveQuickEditEffectiveState(admitted));
+  expect(plan[0]?.audioProcessing).toEqual({ ...fx, afterClip: role });
+  expect(plan[1]?.audioProcessing).toBeUndefined();
+  expect(admitted.audio.music[0]?.audioProcessing).toEqual(fx);
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 53 })).toBeNull();
+  for (const roleProcessing of [{ other: role }, { music: { ...role, afterClip: fx } }])
+    expect(
+      loadQuickEditAdvancedState({ ...state, audio: { ...state.audio, roleProcessing } })
+    ).toBeNull();
+  role.bypassed = true;
+  expect(resolveQuickEditEffectiveState(state).music[0]?.audioProcessing).toEqual(fx);
+});
+
+it('admits only ordered gain points on current external clips', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const gainPoints = [
+    { at: 0, gain: 1 },
+    { at: 2, gain: 0.25 },
+  ];
+  state.audio.music = [
+    {
+      id: 'm',
+      assetId: 'asset',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 3,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      gainPoints,
+    },
+  ];
+  const loaded = loadQuickEditAdvancedState(state)!;
+  expect(buildQuickEditAudioPlan(resolveQuickEditEffectiveState(loaded))[0]?.gainPoints).toEqual(
+    gainPoints
+  );
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 54 })).toBeNull();
+  gainPoints.reverse();
+  expect(loadQuickEditAdvancedState(state)).toBeNull();
+});
+
+it.each([false, true])(
+  'keeps moved objects on the previous output until the user switches Graphics (old View=%s)',
+  async (view) => {
+    const { createReviewRectangle } = await import('../annotation-effects/shape');
+    const { createQuickEditZoomRegion } = await import('./zoom');
+    const { createQuickEditBorder } = await import('../../project/scene/focus-appearance');
+    const { withReviewTrackEnabled } = await import('./track-controls');
+    const state = createQuickEditAdvancedState();
+    delete state.ui.independentGraphics;
+    state.ui.mode = 'advanced';
+    state.ui.tracks.zoom = view;
+    state.zoom.enabled = view;
+    state.ui.tracks.annotationEffects = !view;
+    state.zoom.regions = [
+      {
+        ...createQuickEditZoomRegion({ id: 'border', at: 0, duration: 3 }),
+        border: createQuickEditBorder(),
+      },
+    ];
+    const live = createReviewRectangle(0, 3, 0, true);
+    const shape = createReviewRectangle(0, 3, 1);
+    state.annotationEffects = { enabled: !view, instances: [], shapeClips: [live, shape] };
+    const old = resolveQuickEditEffectiveState(state);
+    expect(old.zoomRegions.length).toBe(view ? 1 : 0);
+    expect(old.annotationEffects?.shapeClips).toEqual(view ? [live] : [shape]);
+    const updated = withReviewTrackEnabled(state, 'annotationEffects', !view);
+    const next = resolveQuickEditEffectiveState(updated);
+    expect(next.zoomRegions.length).toBe(view ? 0 : 1);
+    expect(next.annotationEffects?.shapeClips).toEqual(view ? undefined : [live, shape]);
+  }
+);
+
+it(
+  'gates effective mix, actions, and export plan on outputVisibility' +
+    ' without mutating inclusion or clips',
+  async () => {
+    const { withReviewTrackOutputVisible } = await import('./track-controls');
+    const { patchReviewClicks } = await import('./click-animation');
+    const { patchReviewKeys } = await import('../../project/action-feedback/key-animation');
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks = {
+      ...state.ui.tracks,
+      actions: true,
+      keyboard: true,
+      mouse: true,
+      audio: true,
+      voiceover: true,
+      music: true,
+    };
+    state.clickAnimations = patchReviewClicks([], ['click-1'], { effect: 'ripple' });
+    state.keyAnimations = patchReviewKeys([], ['key-1'], { enabled: true });
+    state.audio.voiceover = [
+      {
+        id: 'v1',
+        assetId: 'asset:voice',
+        timelineStart: 0,
+        sourceOffset: 0,
+        duration: 2,
+        volume: 1,
+        muted: false,
+        fadeIn: 0,
+        fadeOut: 0,
+      },
+    ];
+    state.audio.music = [
+      {
+        id: 'm1',
+        assetId: 'asset:music',
+        timelineStart: 0,
+        sourceOffset: 0,
+        duration: 3,
+        volume: 1,
+        muted: false,
+        fadeIn: 0,
+        fadeOut: 0,
+      },
+    ];
+    const document = { edits: [], canvasComments: [] };
+
+    const mouseHidden = withReviewTrackOutputVisible(state, 'mouse', false);
+    const mouseHiddenPlan = resolveQuickEditExportPlan({ document, advanced: mouseHidden });
+    expect(mouseHiddenPlan).toMatchObject({ kind: 'ready', video: 'render' });
+    if (mouseHiddenPlan.kind === 'ready') {
+      expect(mouseHiddenPlan.reasons).not.toContain('click-animations');
+      expect(mouseHiddenPlan.reasons).toContain('key-animations');
+    }
+
+    const bothActionsHidden = withReviewTrackOutputVisible(mouseHidden, 'keyboard', false);
+    expect(resolveQuickEditEffectiveFeatures(bothActionsHidden).actionsApplied).toBe(false);
+    const audioHidden = withReviewTrackOutputVisible(
+      withReviewTrackOutputVisible(bothActionsHidden, 'voiceover', false),
+      'music',
+      false
+    );
+    const effectiveHidden = resolveQuickEditEffectiveState(audioHidden);
+    expect(effectiveHidden.voiceoverTrackVisible).toBe(true);
+    expect(effectiveHidden.musicTrackVisible).toBe(true);
+    expect(effectiveHidden.voiceoverApplied).toBe(false);
+    expect(effectiveHidden.musicApplied).toBe(false);
+    expect(effectiveHidden.voiceover).toEqual([]);
+    expect(effectiveHidden.music).toEqual([]);
+    expect(audioHidden.audio.voiceover[0]?.muted).toBe(false);
+    expect(audioHidden.audio.music[0]?.muted).toBe(false);
+    expect(resolveQuickEditExportPlan({ document, advanced: audioHidden })).toEqual({
+      kind: 'ready',
+      video: 'copy',
+      audio: 'copy',
+      reasons: [],
+    });
+  }
+);
+
+it('ducks music under voiceover, respects output visibility and role gates, and preserves clips', async () => {
+  const { withReviewTrackOutputVisible } = await import('./track-controls');
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks = { ...state.ui.tracks, audio: true, voiceover: true, music: true };
+  state.audio.music = [
+    {
+      id: 'm1',
+      assetId: 'asset:music',
+      timelineStart: 2,
+      sourceOffset: 10,
+      duration: 10,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      playbackRate: 2,
+    },
+    { ...musicStub(), id: 'sfx1', role: 'sfx' },
+    { ...musicStub(), id: 'muted-music', muted: true },
+    { ...musicStub(), id: 'dormant-music', dormant: true },
+  ];
+  state.audio.voiceover = [
+    { ...voiceClipStub(), id: 'before', timelineStart: 0, duration: 1 },
+    { ...voiceClipStub(), id: 'v1', timelineStart: 3, duration: 2 },
+    { ...voiceClipStub(), id: 'v2', timelineStart: 4, duration: 2 },
+    { ...voiceClipStub(), id: 'muted-voice', timelineStart: 7, duration: 1, muted: true },
+    { ...voiceClipStub(), id: 'after-end', timelineStart: 10, duration: 2 },
+  ];
+  const before = structuredClone(state.audio);
+
+  expect(musicGainPoints(state, 'm1', { underVoice: 0.25, resultEnd: 9 })).toEqual([
+    { at: 11.85, gain: 1 },
+    { at: 12, gain: 0.25 },
+    { at: 18, gain: 0.25 },
+    { at: 18.35, gain: 1 },
+  ]);
+  expect(state.audio).toEqual(before);
+
+  const voiceHidden = withReviewTrackOutputVisible(state, 'voiceover', false);
+  expect(musicGainPoints(voiceHidden, 'm1', { underVoice: 0.25, resultEnd: 9 })).toEqual([]);
+  const musicHidden = withReviewTrackOutputVisible(state, 'music', false);
+  expect(musicGainPoints(musicHidden, 'm1', { underVoice: 0.25, resultEnd: 9 })).toEqual([]);
+
+  expect(
+    musicGainPoints({ ...state, audio: { ...state.audio, roleModes: { music: 'mute' } } }, 'm1', {
+      underVoice: 0.25,
+      resultEnd: 9,
+    })
+  ).toEqual([]);
+  expect(
+    musicGainPoints(
+      { ...state, audio: { ...state.audio, roleModes: { voiceover: 'solo' } } },
+      'm1',
+      { underVoice: 0.25, resultEnd: 9 }
+    )
+  ).toEqual([]);
+  expect(
+    musicGainPoints(
+      { ...state, audio: { ...state.audio, laneVolumes: { voiceover: 0, music: 1 } } },
+      'm1',
+      {
+        underVoice: 0.25,
+        resultEnd: 9,
+      }
+    )
+  ).toEqual([]);
+
+  for (const skippedId of ['missing', 'sfx1', 'muted-music', 'dormant-music'])
+    expect(musicGainPoints(state, skippedId, { underVoice: 0.25, resultEnd: 9 })).toEqual([]);
+});
+
+it('derives music ducking from partially muted voice gain points, merges close ramps, and enforces limits', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks = { ...state.ui.tracks, audio: true, voiceover: true, music: true };
+  state.audio.music = [
+    {
+      ...musicStub(),
+      id: 'm1',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 20,
+    },
+  ];
+  state.audio.voiceover = [
+    {
+      ...voiceClipStub(),
+      id: 'v1',
+      timelineStart: 0,
+      sourceOffset: 2,
+      duration: 6,
+      playbackRate: 2,
+      gainPoints: [
+        { at: 2, gain: 0.5 },
+        { at: 4, gain: 0 },
+        { at: 8, gain: 0 },
+        { at: 10, gain: 1 },
+        { at: 12, gain: 0 },
+      ],
+    },
+    { ...voiceClipStub(), id: 'v2', timelineStart: 5.5, duration: 1 },
+  ];
+
+  expect(
+    musicGainPoints(state, 'm1', {
+      underVoice: 0.2,
+      attack: 0.25,
+      release: 0.5,
+      resultEnd: 20,
+    })
+  ).toEqual([
+    { at: 0, gain: 0.2 },
+    { at: 1, gain: 0.2 },
+    { at: 1.5, gain: 1 },
+    { at: 2.75, gain: 1 },
+    { at: 3, gain: 0.2 },
+    { at: 6.5, gain: 0.2 },
+    { at: 7, gain: 1 },
+  ]);
+
+  expect(() => musicGainPoints(state, 'm1', { underVoice: 1, resultEnd: 20 })).toThrow(
+    'invalid-ducking'
+  );
+  expect(() => musicGainPoints(state, 'm1', { underVoice: -0.1, resultEnd: 20 })).toThrow(
+    'invalid-ducking'
+  );
+  expect(() =>
+    musicGainPoints(state, 'm1', { underVoice: 0.2, attack: 0.005, resultEnd: 20 })
+  ).toThrow('invalid-ducking');
+  expect(() =>
+    musicGainPoints(state, 'm1', { underVoice: 0.2, release: 11, resultEnd: 20 })
+  ).toThrow('invalid-ducking');
+
+  const crowded = createQuickEditAdvancedState();
+  crowded.ui.mode = 'advanced';
+  crowded.ui.tracks = { ...crowded.ui.tracks, audio: true, voiceover: true, music: true };
+  crowded.audio.music = [{ ...musicStub(), id: 'long', timelineStart: 0, duration: 2000 }];
+  crowded.audio.voiceover = Array.from({ length: 513 }, (_, index) => ({
+    ...voiceClipStub(),
+    id: `v-${index}`,
+    timelineStart: index * 3,
+    duration: 1,
+  }));
+  expect(() =>
+    musicGainPoints(crowded, 'long', {
+      underVoice: 0.2,
+      attack: 0.1,
+      release: 0.1,
+      resultEnd: 2000,
+    })
+  ).toThrow('too-many-gain-points');
+});
+
+it(
+  'preserves legacy View/Graphics fallback until explicit Graphics output switch, ' +
+    'then keeps Graphics independent in both directions',
+  async () => {
+    const { createReviewRectangle } = await import('../annotation-effects/shape');
+    const { usesPreviousGraphicsSwitch, withReviewTrackOutputVisible } =
+      await import('./track-controls');
+    const { appliedReviewMotion } = await import('./effective');
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks = { ...state.ui.tracks, zoom: true, annotationEffects: true };
+    state.zoom.enabled = false;
+    delete state.ui.independentGraphics;
+    state.zoom.regions = [
+      {
+        ...createQuickEditZoomRegion({ id: 'moved-border', at: 0, duration: 3 }),
+        transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+        border: createQuickEditBorder(),
+      },
+    ];
+    state.annotationEffects = {
+      enabled: true,
+      instances: [],
+      shapeClips: [createReviewRectangle(0, 3, 0, true)],
+    };
+
+    // Before explicit Graphics switch, moved graphics follow View (off).
+    expect(usesPreviousGraphicsSwitch(state)).toBe(true);
+    expect(resolveQuickEditEffectiveFeatures(state).annotationEffectsApplied).toBe(false);
+    expect(resolveQuickEditEffectiveState(state).annotationEffects).toBeUndefined();
+    expect(appliedReviewMotion(state)).toEqual([]);
+
+    // Explicit Graphics disable establishes independentGraphics; View on does not reactivate.
+    const disabled = withReviewTrackOutputVisible(state, 'annotationEffects', false);
+    const disabledWithViewOn = withReviewTrackOutputVisible(disabled, 'zoom', true);
+    expect(disabledWithViewOn.ui.independentGraphics).toBe(true);
+    expect(usesPreviousGraphicsSwitch(disabledWithViewOn)).toBe(false);
+    expect(resolveQuickEditEffectiveFeatures(disabledWithViewOn).zoomApplied).toBe(true);
+    expect(resolveQuickEditEffectiveFeatures(disabledWithViewOn).annotationEffectsApplied).toBe(
+      false
+    );
+    expect(resolveQuickEditEffectiveState(disabledWithViewOn).annotationEffects).toBeUndefined();
+    expect(appliedReviewMotion(disabledWithViewOn)).toEqual([]);
+
+    // Explicit Graphics enable establishes independentGraphics; Graphics stays on while View is off.
+    const enabledWithViewOff = withReviewTrackOutputVisible(state, 'annotationEffects', true);
+    expect(enabledWithViewOff.ui.independentGraphics).toBe(true);
+    expect(usesPreviousGraphicsSwitch(enabledWithViewOff)).toBe(false);
+    expect(resolveQuickEditEffectiveFeatures(enabledWithViewOff).zoomApplied).toBe(false);
+    expect(resolveQuickEditEffectiveFeatures(enabledWithViewOff).annotationEffectsApplied).toBe(
+      true
+    );
+    expect(
+      resolveQuickEditEffectiveState(enabledWithViewOff).annotationEffects?.shapeClips
+    ).toHaveLength(1);
+    expect(appliedReviewMotion(enabledWithViewOff).map((region) => region.id)).toEqual([
+      'moved-border',
+    ]);
+  }
+);

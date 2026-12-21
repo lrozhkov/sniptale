@@ -35,7 +35,12 @@ const io = vi.hoisted(() => ({
   journals: vi.fn(),
   cleanup: vi.fn(),
   afterResource: vi.fn(),
+  deleteCache: vi.fn(async () => ({ removedCount: 0 })),
   busy: false,
+}));
+vi.mock('../video-preview-cache', () => ({
+  deleteVideoPreviewCacheProjectRecords: io.deleteCache,
+  deleteVideoPreviewCacheMediaRecords: io.deleteCache,
 }));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
@@ -630,6 +635,7 @@ it('deletes only the selected review and preserves its original and sibling arch
     generation: 2,
   });
   expect(f.table('video_workspaces').has(f.deletion.rootId)).toBe(false);
+  expect(io.deleteCache).toHaveBeenCalledWith(f.deletion.rootId);
   expect(f.table('media_library')).toEqual(source);
   expect(f.table('asset_refs')).toEqual(bytes);
   expect(f.table('asset_owners')).toEqual(owners);
@@ -656,6 +662,7 @@ it('restores a deleted review above its clock and refuses stale writers and dele
   });
   expect(f.current().revision).toBeGreaterThan(revision);
   const before = structuredClone(f.nativeRows);
+  io.deleteCache.mockClear();
   await expect(
     commitVideoWorkspace({
       aggregateId: f.deletion.rootId,
@@ -672,6 +679,7 @@ it('restores a deleted review above its clock and refuses stale writers and dele
     generation: 2,
   });
   expect(f.nativeRows).toEqual(before);
+  expect(io.deleteCache).not.toHaveBeenCalled();
 });
 
 it('rolls back a review deletion refusal and completes an exact retry', async () => {
@@ -961,4 +969,16 @@ it('refuses a remote tombstone when durable authorization is revoked before nati
   await expect(applyCatalogDeletionNative(input)).rejects.toThrow('admission refused');
   expect(f.table('media_library').get(input.rootId)).toBeDefined();
   expect(io.cleanup).not.toHaveBeenCalled();
+});
+
+it('retries cache cleanup from an admitted tombstone receipt without recreating a deleted review', async () => {
+  const f = await setupReview();
+  io.deleteCache.mockRejectedValueOnce(new Error('cache unavailable'));
+  await expect(applyCatalogDeletionNative(f.deletion)).rejects.toThrow('cache unavailable');
+  expect(f.table('video_workspaces').has(f.deletion.rootId)).toBe(false);
+  expect(await applyCatalogDeletionNative(f.deletion)).toEqual({
+    status: 'duplicate',
+    generation: 2,
+  });
+  expect(io.deleteCache).toHaveBeenCalledTimes(2);
 });

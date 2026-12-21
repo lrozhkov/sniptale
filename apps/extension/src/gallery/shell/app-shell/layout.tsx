@@ -1,4 +1,4 @@
-import { GalleryLoadingPanel } from './loading';
+import { LibraryLoadingPanel } from '../../../composition/library-loading';
 import { useRef, type Ref } from 'react';
 import { useGalleryLibraryShortcuts } from '../../library/keyboard/use-library-shortcuts';
 import { isGalleryListInteractionEnabled } from './list-interaction';
@@ -8,9 +8,10 @@ import { GalleryOverlays } from './overlays';
 import { GallerySidebar } from '../../library/sidebar';
 import { GalleryImportProgressCard } from '../../library/import-progress-card';
 import type { GalleryAppLayoutProps } from './types';
-import { GALLERY_MEDIA_IMPORT_ACCEPT } from '../../library/media-import-profile';
+import { MEDIA_IMPORT_ACCEPT } from '../../../features/media-hub/media-import-profile';
 import { GalleryImportDropTarget } from './import-drop-target';
 import { GalleryRecordingRecovery } from '../../recording-recovery';
+import { EditorSettingsButton } from '../../video-review/standalone-settings';
 
 function GalleryImportInput(props: GalleryAppLayoutProps) {
   return (
@@ -29,7 +30,7 @@ function GalleryMediaImportInput(props: GalleryAppLayoutProps) {
     <input
       ref={props.mediaImportInputRef as Ref<HTMLInputElement>}
       type="file"
-      accept={GALLERY_MEDIA_IMPORT_ACCEPT}
+      accept={MEDIA_IMPORT_ACCEPT}
       multiple
       className="hidden"
       onChange={(event) => props.onMediaImportFileChange(Array.from(event.target.files ?? []))}
@@ -162,7 +163,7 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
     onClearSelection: props.onClearSelection,
   });
   if (!props.state.storage.hasLoadedLibrarySnapshot && props.state.storage.isLoading) {
-    return <GalleryLoadingPanel />;
+    return <LibraryLoadingPanel />;
   }
   return (
     <GalleryImportDropTarget
@@ -182,6 +183,9 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-clip">
         <GalleryHeader
+          {...(import.meta.env.MODE === 'standalone'
+            ? { titleAction: <EditorSettingsButton /> }
+            : {})}
           searchNavigation={{
             inputRef: searchRef,
             onExit: () => props.gridViewportRef.current?.focus(),
@@ -227,7 +231,9 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
           storageInfo={props.state.storage.storageInfo}
           viewMode={props.viewMode}
         />
-        <GalleryRecordingRecovery disabled={props.state.storage.isBusy} />
+        {!Reflect.has(globalThis, 'sniptaleConnectedGallery') && (
+          <GalleryRecordingRecovery disabled={props.state.storage.isBusy} />
+        )}
         <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden">
           <GallerySidebarSection {...props} />
           <GalleryMainSection {...props} />

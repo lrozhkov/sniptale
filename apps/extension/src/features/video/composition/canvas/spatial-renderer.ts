@@ -2,7 +2,7 @@ import type { RenderResources, RenderCanvasLease } from './render-resources';
 import {
   quickEditPlaneProjection,
   invertQuickEditProjection,
-  quickEditRotationMatrix,
+  spatialDepthPlane,
   type QuickEditHomography,
 } from '../motion/spatial-geometry';
 import type { CameraSpatialFrame as QuickEditSpatialFrame } from '../../project/motion/spatial';
@@ -20,6 +20,8 @@ interface ReviewSpatialDrawRequest {
   source: HTMLCanvasElement;
   sourceRect: QuickEditRect;
   output: { width: number; height: number };
+  /** Optional live working surface; all projection coordinates remain in output pixels. */
+  workingOutput?: { width: number; height: number } | undefined;
   base: QuickEditRect;
   target: QuickEditRect;
   frame: QuickEditSpatialFrame;
@@ -81,6 +83,11 @@ function validateSpatialDraw(gl: WebGLRenderingContext, args: ReviewSpatialDrawR
     throw new Error('Perspective output size is unavailable.');
   validateSpatialSize(gl, 'source', source);
   validateSpatialSize(gl, 'output', output);
+  if (args.workingOutput) {
+    validateSpatialSize(gl, 'output', args.workingOutput);
+    if (args.workingOutput.width > output.width || args.workingOutput.height > output.height)
+      throw new Error('Perspective working output exceeds the selected raster.');
+  }
 }
 
 /** Compile one fixed program; the renderer shares its vertex storage across both variants. */
@@ -184,6 +191,7 @@ function setSpatialFrameUniforms(
     planeInverse?: QuickEditHomography;
     sharp: boolean;
     output: { width: number; height: number };
+    workingOutput: { width: number; height: number };
     sourceRect: QuickEditRect;
     sourceRasterSize: { width: number; height: number };
     inverse: QuickEditHomography;
@@ -209,6 +217,11 @@ function setSpatialFrameUniforms(
     );
   matrix('inverseProjection', inverse);
   gl.uniform2f(uniform('outputSize'), output.width, output.height);
+  gl.uniform2f(
+    uniform('outputPixelScale'),
+    output.width / args.workingOutput.width,
+    output.height / args.workingOutput.height
+  );
   const source = args.sourceRect;
   gl.uniform4f(uniform('sourceRect'), source.x, source.y, source.width, source.height);
   gl.uniform2f(
@@ -219,14 +232,14 @@ function setSpatialFrameUniforms(
   if (args.baseOnly) return;
   matrix('inversePlane', args.planeInverse ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]);
   gl.uniform4f(uniform('windowRect'), base.x, base.y, base.width, base.height);
-  const rotation = quickEditRotationMatrix(frame.rotation);
-  gl.uniform2f(uniform('depthAxis'), rotation[6]!, rotation[7]!);
+  const axis = spatialDepthPlane(frame, base);
+  gl.uniform2f(uniform('depthAxis'), axis.x, axis.y);
   const focuses = sharp ? [] : frame.focus;
   for (const [index, name] of ['focusA', 'focusB'].entries()) {
     const focus = focuses[index];
     gl.uniform4f(
       uniform(name),
-      focus?.settings.x ?? 0.5,
+      axis.offset ?? focus?.settings.x ?? 0.5,
       focus?.settings.y ?? 0.5,
       focus?.settings.width ?? 1,
       focus ? focus.settings.strength * focus.weight : 0
@@ -241,7 +254,7 @@ function setSpatialFrameUniforms(
   );
   gl.uniform2f(
     uniform('modes'),
-    focuses[0]?.settings.mode === 'depth' ? 1 : 0,
+    axis.offset !== undefined ? 2 : focuses[0]?.settings.mode === 'depth' ? 1 : 0,
     focuses[1]?.settings.mode === 'depth' ? 1 : 0
   );
 }
@@ -395,16 +408,33 @@ export function createReviewSpatialRenderer(
             frame.focus.some((focus) => focus.weight * focus.settings.strength > 0)
           )
             throw new Error('Depth renderer precision is unavailable.');
-          retained.resizeOutput(canvas, output);
-          if (gl.drawingBufferWidth !== output.width || gl.drawingBufferHeight !== output.height)
+          const workingOutput = args.workingOutput ?? output;
+          retained.resizeOutput(canvas, workingOutput);
+          if (
+            gl.drawingBufferWidth !== workingOutput.width ||
+            gl.drawingBufferHeight !== workingOutput.height
+          )
             throw new Error('Perspective output size is unavailable.');
           gl.viewport(0, 0, canvas.width, canvas.height);
           gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
           const inverse = spatialInverse(args);
+          const stepX = output.width / workingOutput.width;
+          const stepY = output.height / workingOutput.height;
+          const filterInverse: QuickEditHomography = [
+            inverse[0] * stepX,
+            inverse[1] * stepY,
+            inverse[2],
+            inverse[3] * stepX,
+            inverse[4] * stepY,
+            inverse[5],
+            inverse[6] * stepX,
+            inverse[7] * stepY,
+            inverse[8],
+          ];
           const levelCount = resolveReviewSpatialFilterLevels({
-            inverse,
-            output,
+            inverse: filterInverse,
+            output: workingOutput,
             precision,
             sourceScale: {
               x: source.width / sourceRect.width,
@@ -412,7 +442,7 @@ export function createReviewSpatialRenderer(
             },
             blurWeights: sharp
               ? []
-              : frame.focus.map((focus) => focus.settings.strength * focus.weight),
+              : frame.focus.map((focus) => focus.settings.strength * focus.weight * stepX),
           });
           const pipeline = levelCount === 1 ? baseProgram : filtered;
           const { program, position, uniform } = pipeline;
@@ -423,6 +453,7 @@ export function createReviewSpatialRenderer(
             frame,
             sharp,
             output,
+            workingOutput,
             sourceRect,
             sourceRasterSize: source,
             inverse,
@@ -442,7 +473,9 @@ export function createReviewSpatialRenderer(
           if (levelCount > 1) gl.uniform2fv(uniform('levelSize[0]'), levelSizes);
           gl.drawArrays(gl.TRIANGLES, 0, 6);
           if (gl.getError() !== gl.NO_ERROR) throw new Error('Perspective rendering failed.');
-          context.drawImage(canvas, 0, 0);
+          if (workingOutput.width === output.width && workingOutput.height === output.height)
+            context.drawImage(canvas, 0, 0);
+          else context.drawImage(canvas, 0, 0, output.width, output.height);
         } catch (error) {
           dispose();
           throw error;

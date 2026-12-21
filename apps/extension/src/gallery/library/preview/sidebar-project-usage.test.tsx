@@ -13,10 +13,14 @@ import { PreviewProjectUsage } from './sidebar-sections';
 
 const mocks = vi.hoisted(() => ({
   usage: vi.fn(),
+  summaries: vi.fn(),
   subscribe: vi.fn(),
   video: vi.fn(),
   scenario: vi.fn(),
   gallery: vi.fn(),
+}));
+vi.mock('../../../composition/persistence/review-workspaces/summaries', () => ({
+  listVideoWorkspaceSummaries: mocks.summaries,
 }));
 vi.mock('../../../composition/persistence/media-library/usage', () => ({
   listPreviewMediaAssetProjectUsage: mocks.usage,
@@ -37,6 +41,9 @@ let root: Root;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.summaries.mockImplementation(async (ids: string[]) =>
+    ids.map((aggregateId) => ({ aggregateId, lifecycle: {}, unavailableReason: null }))
+  );
   mocks.subscribe.mockReturnValue(() => undefined);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
@@ -69,11 +76,15 @@ function pendingUsage() {
 }
 
 it('shows loading until resolved and exposes all linked project navigation routes', async () => {
+  const open = vi.fn();
   const pending = pendingUsage();
   mocks.usage.mockReturnValue(pending.promise);
   await act(async () =>
     root.render(
-      <PreviewProjectUsage item={createMediaItem({ id: 'display-id', entityId: 'media-id' })} />
+      <PreviewProjectUsage
+        onReview={open}
+        item={createMediaItem({ id: 'display-id', entityId: 'media-id' })}
+      />
     )
   );
   await openUsage();
@@ -93,14 +104,55 @@ it('shows loading until resolved and exposes all linked project navigation route
   );
   const buttons = [...container.querySelectorAll('button')];
   expect(buttons.map((button) => button.textContent)).toEqual([
-    'Video project',
     'Scenario project',
     'Review workspace',
+    '',
   ]);
   await act(async () => buttons.forEach((button) => button.click()));
-  expect(mocks.video).toHaveBeenCalledExactlyOnceWith('video-1', null);
+  expect(mocks.video).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', id: 'review-1' });
+  expect(open).toHaveBeenCalledExactlyOnceWith('review-1');
+  expect(container.textContent).toContain('gallery.preview.legacyMontage');
   expect(mocks.scenario).toHaveBeenCalledExactlyOnceWith('scenario-1');
-  expect(mocks.gallery).toHaveBeenCalledExactlyOnceWith({ mediaId: 'review-1', quickEdit: true });
+  expect(mocks.gallery).not.toHaveBeenCalled();
+});
+
+it('separates retained history from editable project links and original removal', async () => {
+  const open = vi.fn();
+  const retained = { id: 'undo', name: 'First', kind: 'review', historyOnly: true };
+  mocks.usage.mockResolvedValueOnce([retained, { id: 'active', name: 'Second', kind: 'review' }]);
+  mocks.summaries.mockResolvedValueOnce(
+    ['undo', 'active'].map((aggregateId) => ({
+      aggregateId,
+      lifecycle: {},
+      unavailableReason: null,
+      placements: aggregateId === 'active' ? [{ mediaId: 'B', clips: 1, sounds: 1 }] : [],
+    }))
+  );
+  await act(async () =>
+    root.render(<PreviewProjectUsage item={createMediaItem({ entityId: 'B' })} onReview={open} />)
+  );
+  await openUsage();
+  expect(container.textContent).toContain('gallery.preview.reviewRetained');
+  const links = container.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.related"]'
+  );
+  expect(links).toHaveLength(1);
+  expect(links[0]?.textContent).toContain('gallery.preview.reviewSounds');
+  await act(async () => links[0]!.click());
+  expect(open).toHaveBeenCalledExactlyOnceWith('active');
+  mocks.usage.mockResolvedValue([retained]);
+  await act(async () =>
+    root.render(
+      <PreviewProjectUsage
+        item={createMediaItem({ entityId: 'A' })}
+        onReview={open}
+        onRemoveFromOriginals={vi.fn()}
+      />
+    )
+  );
+  await openUsage();
+  expect(container.textContent).toContain('gallery.preview.reviewRetained');
+  expect(container.querySelectorAll('button')).toHaveLength(0);
 });
 
 it('shows linked project names without navigation in Trash', async () => {
@@ -228,12 +280,16 @@ it('coalesces a burst of invalidations while a request is pending', async () => 
 });
 
 it('refreshes the primary quick-edit name after metadata invalidation while retaining its identity', async () => {
+  const open = vi.fn();
   mocks.usage
     .mockResolvedValueOnce([{ id: 'source', name: 'Original edit', kind: 'review', primary: true }])
     .mockResolvedValueOnce([{ id: 'source', name: 'Renamed edit', kind: 'review', primary: true }]);
   await act(async () =>
     root.render(
-      <PreviewProjectUsage item={createMediaItem({ id: 'source', entityId: 'source' })} />
+      <PreviewProjectUsage
+        onReview={open}
+        item={createMediaItem({ id: 'source', entityId: 'source' })}
+      />
     )
   );
   await openUsage();
@@ -242,7 +298,7 @@ it('refreshes the primary quick-edit name after metadata invalidation while reta
   expect(container.textContent).not.toContain('Original edit');
   expect(container.textContent).toContain('Renamed edit');
   await act(async () => container.querySelector('button')?.click());
-  expect(mocks.gallery).toHaveBeenCalledExactlyOnceWith({ mediaId: 'source', quickEdit: true });
+  expect(open).toHaveBeenCalledExactlyOnceWith('source');
 });
 
 it('defers project lookup until its disclosure opens', async () => {
@@ -306,4 +362,28 @@ it('offers removing an original only while the displayed source is independently
   );
   expect(removeButton()).toBeNull();
   expect(container.textContent).toContain('Saved edit');
+});
+
+it('retains the usage name but hides both actions until an auxiliary Review is restored', async () => {
+  const aggregateId = 'uses-this-material';
+  mocks.usage.mockResolvedValue([
+    { id: aggregateId, kind: 'review', name: 'Linked', primary: false },
+  ]);
+  mocks.summaries
+    .mockResolvedValueOnce([{ aggregateId, lifecycle: { trashedAt: 2 }, unavailableReason: null }])
+    .mockResolvedValueOnce([{ aggregateId, lifecycle: {}, unavailableReason: 'missing-source' }]);
+  await act(async () =>
+    root.render(
+      <PreviewProjectUsage item={createMediaItem({ entityId: 'active' })} onReview={vi.fn()} />
+    )
+  );
+  await openUsage();
+  expect(container.textContent).toContain('Linked');
+  expect(container.querySelectorAll('button')).toHaveLength(0);
+  expect(mocks.summaries).toHaveBeenCalledWith([aggregateId]);
+  const invalidate = mocks.subscribe.mock.calls[0]![0];
+  await act(async () => invalidate());
+  expect(container.querySelectorAll('button')).toHaveLength(0);
+  await act(async () => invalidate());
+  expect(container.querySelectorAll('button')).toHaveLength(2);
 });

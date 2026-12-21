@@ -6,7 +6,7 @@ import {
   VideoTransitionEasing,
 } from '../types/index';
 
-export interface TemplateVocabularyDefinition<TValue extends string> {
+interface TemplateVocabularyDefinition<TValue extends string> {
   labelKey: TranslationKey;
   value: TValue;
 }

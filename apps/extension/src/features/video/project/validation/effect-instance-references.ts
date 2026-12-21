@@ -28,6 +28,12 @@ export function hasValidEffectProjectReferences(
   const effectHosts = project.clips.filter(
     (clip): clip is VideoProjectEffectClip => clip.type === VideoProjectClipType.EFFECT
   );
+  if (
+    project.clips.some(
+      (clip) => clip.type === 'TEXT' && clip.title && !hasValidAttachment(clip, project)
+    )
+  )
+    return false;
   const hostByInstanceId = collectEffectHosts(effectHosts);
   if (!hostByInstanceId || !effectHosts.every((host) => hasValidAttachment(host, project)))
     return false;
@@ -80,13 +86,16 @@ function isValidStandaloneInstance(
 ): boolean {
   const host = context.hostByInstanceId.get(instance.id);
   return (
-    instance.kind === 'standalone' && host !== undefined && isEffectHostTimingValid(host, instance)
+    instance.kind === 'standalone' &&
+    host !== undefined &&
+    (!instance.phaseTempo || !!host.animationClock) &&
+    isEffectHostTimingValid(host, instance)
   );
 }
 
 /** Removed source placements are dormant; an attachment cannot select another material. */
 function hasValidAttachment(
-  host: VideoProjectEffectClip,
+  host: Pick<VideoProjectEffectClip, 'attachment' | 'sourceRange'>,
   project: VideoProjectEffectReferenceModel
 ): boolean {
   const bindings = [

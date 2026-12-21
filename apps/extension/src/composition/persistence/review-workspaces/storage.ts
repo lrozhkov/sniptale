@@ -100,14 +100,15 @@ export async function readWorkspaceEffectSnapshots(
         version !== 4 &&
         version !== 5 &&
         version !== 6 &&
-        version !== 7) ||
+        version !== 7 &&
+        version !== 8) ||
       typeof length !== 'number' ||
       !Number.isSafeInteger(length) ||
       length < 0 ||
       'effectSnapshots' in head
     )
       return null;
-    if (version === 7) {
+    if (version === 7 || version === 8) {
       if (typeof head['hasEffectSnapshotsRow'] !== 'boolean') return null;
       if (!head['hasEffectSnapshotsRow']) {
         if (Array.isArray(head['effectSchemas']) && head['effectSchemas'].length > 0) return null;
@@ -244,16 +245,18 @@ export async function replaceWorkspaceStorage(
   currentDocument?: ReviewDocument,
   lastDelta?: VideoWorkspaceLastDeltaReceipt
 ): Promise<VideoWorkspaceStorageFormatVersion> {
-  await deleteWorkspaceRows(tx, workspace.aggregateId);
-  const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
   const rows = workspaceStorageRows(workspace, 0, currentDocument);
-  for (const row of rows) await store.put(row);
   const currentRow = rows.find((row) => row.ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL);
   const resolvedCurrent =
     currentDocument ?? (currentRow && 'document' in currentRow ? currentRow.document : undefined);
   const head = workspaceStorageHead(workspace, usageReferenceKeys, 0, resolvedCurrent);
   const storedHead =
-    lastDelta !== undefined && head.formatVersion === 7 ? { ...head, lastDelta } : head;
+    lastDelta !== undefined && (head.formatVersion === 7 || head.formatVersion === 8)
+      ? { ...head, lastDelta }
+      : head;
+  await deleteWorkspaceRows(tx, workspace.aggregateId);
+  const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
+  for (const row of rows) await store.put(row);
   await tx.objectStore(VIDEO_WORKSPACES_STORE).put(storedHead);
   return head.formatVersion;
 }
@@ -292,13 +295,15 @@ async function writeCompleteWorkspaceDelta(
   args: Parameters<typeof writeWorkspaceStorage>[1]
 ): Promise<VideoWorkspaceStorageFormatVersion | null> {
   const { storage, previous, workspace, mode, usageReferenceKeys } = args;
-  const isFormat7 =
-    isRecord(storage.head) && storage.head['formatVersion'] === 7 && workspace.formatVersion === 4;
+  const separateEffects =
+    isRecord(storage.head) &&
+    ((storage.head['formatVersion'] === 7 && workspace.formatVersion === 4) ||
+      (storage.head['formatVersion'] === 8 && workspace.formatVersion === 5));
   const isFormat3 =
     isRecord(storage.head) && storage.head['formatVersion'] === 3 && workspace.formatVersion === 2;
   if (
     !isRecord(storage.head) ||
-    (!isFormat7 && !isFormat3) ||
+    (!separateEffects && !isFormat3) ||
     (mode === 'replace' && args.retentionStart === undefined)
   )
     return null;
@@ -331,7 +336,7 @@ async function writeCompleteWorkspaceDelta(
   }
   const putRows: VideoWorkspaceHistoryRow[] = [];
   let resolvedCurrentDocument = args.currentDocument;
-  if (isFormat7) {
+  if (separateEffects) {
     const previousEffectSnapshots = storage.rows.find(
       (row) => isRecord(row) && row['ordinal'] === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
     );
@@ -380,6 +385,12 @@ async function writeCompleteWorkspaceDelta(
   return head.formatVersion;
 }
 
+/** Legacy metadata and retention upgrades never change the project's clock. */
+function requireSameWorkspaceClock(previous: VideoWorkspace, next: VideoWorkspace) {
+  if ((previous.formatVersion === 5) !== (next.formatVersion === 5))
+    throw new Error('Unsupported workspace clock replacement.');
+}
+
 /** Applies an owner-selected delta only after complete before/candidate/redo admission. */
 export async function writeWorkspaceStorage(
   tx: WorkspaceStorageWriteTransaction,
@@ -394,6 +405,7 @@ export async function writeWorkspaceStorage(
   }
 ): Promise<VideoWorkspaceStorageFormatVersion> {
   const { storage, previous, workspace, usageReferenceKeys, mode } = args;
+  requireSameWorkspaceClock(previous, workspace);
   if (mode === 'cursor' && !storageValueEqual(previous.effectSnapshots, workspace.effectSnapshots))
     throw new Error('Invalid workspace cursor registry change.');
   if (mode === 'append') {
@@ -419,7 +431,8 @@ export async function writeWorkspaceStorage(
     mode === 'replace' ||
     !unchanged ||
     workspace.formatVersion === 2 ||
-    workspace.formatVersion === 4
+    workspace.formatVersion === 4 ||
+    workspace.formatVersion === 5
   ) {
     return replaceWorkspaceStorage(tx, workspace, usageReferenceKeys, args.currentDocument);
   }
@@ -500,8 +513,11 @@ export function createVideoWorkspaceStore(tx: WorkspaceStorageWriteTransaction) 
       const workspace = parseVideoWorkspace(value);
       if (!workspace) throw new Error('Invalid workspace replacement.');
       const stored = await readWorkspaceStorage(tx, workspace.aggregateId);
-      if (stored.logical !== undefined && !parseVideoWorkspace(stored.logical))
-        throw new Error('Invalid existing workspace replacement.');
+      if (stored.logical !== undefined) {
+        const previous = parseVideoWorkspace(stored.logical);
+        if (!previous) throw new Error('Invalid existing workspace replacement.');
+        requireSameWorkspaceClock(previous, workspace);
+      }
       const indexed = withReviewWorkspaceUsage(workspace);
       await replaceWorkspaceStorage(tx, workspace, indexed.usageReferenceKeys);
     },

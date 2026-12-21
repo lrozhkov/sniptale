@@ -1,5 +1,8 @@
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
-import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
+import {
+  sampleQuickEditWindow,
+  computeQuickEditSceneLayout,
+} from '../../features/video/review/advanced/scene';
 import {
   isQuickEditSourceStyleFamilyInherited,
   resolveQuickEditSourceAppearanceAtTime,
@@ -156,31 +159,58 @@ export function resolveReviewPreviewSceneForAppearance(
   return resolved;
 }
 
+const windows = new WeakMap<PreviewScene, { time: number; frame: PreviewScene }>();
+const windowOwners = new WeakMap<PreviewScene, PreviewScene>();
+
+/** One sample per immutable appearance. Time does not change the prepared paint or header identity. */
+export function reviewWindowFrame(base: PreviewScene, time: number): PreviewScene {
+  if (!base.background.motion?.keys) return base;
+  const cached = windows.get(base);
+  if (cached?.time === time) return cached.frame;
+  const background = sampleQuickEditWindow(base.background, time);
+  if (background === base.background) return base;
+  const frame = { ...base, background };
+  windows.set(base, { time, frame });
+  windowOwners.set(frame, base);
+  const appearance = resolvedAppearanceCache.get(base);
+  if (appearance) resolvedAppearanceCache.set(frame, appearance);
+  return frame;
+}
+export function reviewWindowOwner(scene: PreviewScene) {
+  return windowOwners.get(scene) ?? scene;
+}
+
 /** Resolves a cached scene view for one style-transition endpoint (`null` = track base). */
 export function resolveReviewPreviewSceneForSlice(
   scene: PreviewScene,
-  slice: QuickEditSourceStyleSlice | null
+  slice: QuickEditSourceStyleSlice | null,
+  resultTime?: number
 ): PreviewScene {
-  if (!scene.sourceStyles?.length && slice === null) return scene;
-  return resolveReviewPreviewSceneForAppearance(
-    scene,
-    resolveReviewPreviewAppearanceForSlice(scene, slice)
-  );
+  const resolved =
+    !scene.sourceStyles?.length && slice === null
+      ? scene
+      : resolveReviewPreviewSceneForAppearance(
+          scene,
+          resolveReviewPreviewAppearanceForSlice(scene, slice)
+        );
+  return resultTime === undefined ? resolved : reviewWindowFrame(resolved, resultTime);
 }
 
 /**
  * Returns a cached scene view with resolved appearance for `resultTime`.
- * Scenes without source styles return their exact input reference with zero allocation.
+ * Static scenes without local styles keep their exact input reference.
  */
 export function resolveReviewPreviewSceneAtTime(
   scene: PreviewScene,
   resultTime: number
 ): PreviewScene {
-  if (!scene.sourceStyles?.length) return scene;
-  return resolveReviewPreviewSceneForAppearance(
-    scene,
-    resolveReviewPreviewAppearance(scene, resultTime)
-  );
+  const resolved = !scene.sourceStyles?.length
+    ? scene
+    : resolveReviewPreviewSceneForAppearance(
+        scene,
+        resolveReviewPreviewAppearance(scene, resultTime)
+      );
+  return reviewWindowFrame(resolved, resultTime);
 }
 
 /** Backing raster dimensions for one appearance's window header inside fixed composition dimensions. */
@@ -238,8 +268,12 @@ export function reviewPreviewHeaderKeyForAppearance(
   appearance: AppearanceLike,
   dimensions: PreviewSceneDimensions
 ): string | null {
+  const cacheAppearance = normalizeHeaderCacheAppearance(
+    scene,
+    reviewWindowOwner(appearance as PreviewScene)
+  );
+  appearance = cacheAppearance;
   if (!appearance.windowHeader) return null;
-  const cacheAppearance = normalizeHeaderCacheAppearance(scene, appearance);
   let byAppearance = headerKeyCache.get(scene);
   const cached = byAppearance?.get(cacheAppearance);
   if (

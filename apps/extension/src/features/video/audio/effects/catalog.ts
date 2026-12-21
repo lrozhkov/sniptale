@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import {
   parseAudioProcessing,
+  AUDIO_PROCESSING_MAX_EFFECTS,
   type AudioEffectInstance,
   type AudioEffectSettings,
   type AudioProcessing,
+  type AudioPlacementProcessing,
   type AudioProcessorIdentity,
 } from '@sniptale/runtime-contracts/audio-effects';
 import generated from './catalog.generated.json' with { type: 'json' };
@@ -23,6 +25,56 @@ const kind = z.enum([
   'reverb',
   'saturation',
 ]);
+export const audioEffectKinds = kind.options;
+const compactChain = z.strictObject({
+  bypassed: z.boolean().optional(),
+  denoise: z.boolean().optional(),
+  pitch: z.number().min(-12).max(12).optional(),
+  effects: z
+    .array(
+      z.strictObject({
+        kind,
+        enabled: z.boolean().optional(),
+        wet: z.number().min(0).max(1).optional(),
+        parameters: z.record(z.string().regex(/^[a-z]+$/u), z.number().finite()).optional(),
+      })
+    )
+    .max(AUDIO_PROCESSING_MAX_EFFECTS)
+    .optional(),
+});
+
+/** Resolve agent shorthand against the same fixed definitions as the inspector. */
+export function expandAudioProcessing(value: unknown): AudioProcessing {
+  const chain = compactChain.parse(value);
+  const resolved = parseAudioProcessing({
+    version: 1,
+    bypassed: chain.bypassed ?? false,
+    ...(chain.denoise !== undefined
+      ? { denoise: { enabled: chain.denoise, processor: AUDIO_DSP_ASSETS.denoise.processor } }
+      : {}),
+    ...(chain.pitch !== undefined
+      ? {
+          pitch: {
+            enabled: true,
+            semitones: chain.pitch,
+            processor: AUDIO_DSP_ASSETS.pitch.processor,
+          },
+        }
+      : {}),
+    effects: (chain.effects ?? []).map((item) => {
+      const base = createAudioEffectInstance(item.kind, crypto.randomUUID());
+      return {
+        ...base,
+        enabled: item.enabled ?? base.enabled,
+        wet: item.wet ?? base.wet,
+        parameters: { ...base.parameters, ...item.parameters },
+      };
+    }),
+  });
+  if (!resolved) throw Error('invalid-processing');
+  return resolved;
+}
+
 const catalog = z
   .object({
     version: z.literal(1),
@@ -153,6 +205,30 @@ export function createAudioEffectInstance(
   const accepted = parsed?.effects[0];
   if (!accepted) throw new Error('Fixed audio defaults violate the processing contract.');
   return accepted;
+}
+
+export function activeProcessingChains(value: AudioPlacementProcessing) {
+  return (value.afterClip ? [value, value.afterClip] : [value]).filter((chain) => !chain.bypassed);
+}
+
+export function hasAudioProcessing(value: AudioProcessing | undefined) {
+  return (
+    !!value &&
+    !value.bypassed &&
+    (!!value.denoise?.enabled ||
+      (!!value.pitch?.enabled && value.pitch.semitones !== 0) ||
+      value.effects.some((effect) => effect.enabled && effect.wet > 0))
+  );
+}
+
+/** Keep the fast single-chain path, and never write this derived pair to a project. */
+export function placementProcessing(
+  clip: AudioProcessing | undefined,
+  track: AudioProcessing | undefined
+): AudioPlacementProcessing | undefined {
+  if (!track || !hasAudioProcessing(track)) return clip;
+  if (!clip || !hasAudioProcessing(clip)) return track;
+  return { ...clip, afterClip: track };
 }
 
 function sameProcessor(a: AudioProcessorIdentity, b: AudioProcessorIdentity): boolean {

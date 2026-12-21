@@ -1,8 +1,35 @@
-import type { GpuPreviewRenderer, GpuPreviewPresentationSurface } from './gpu-preview-types';
+import { beginGpuPreviewPhase } from './gpu-preview-timing';
+import type {
+  GpuPreviewPresentationMode,
+  GpuPreviewPresentationObserver,
+  GpuPreviewPresentationStep,
+  GpuPreviewPresentationSurface,
+  GpuPreviewRenderer,
+} from './gpu-preview-types';
 export type { GpuPreviewPresentationSurface } from './gpu-preview-types';
 
 type Request = Parameters<GpuPreviewRenderer['render']>[0];
 type Reservation = { release(): void };
+
+function beginPresentationStep(
+  observe: GpuPreviewPresentationObserver | undefined,
+  step: GpuPreviewPresentationStep
+) {
+  if (!observe) return undefined;
+  try {
+    const finish = observe.begin(step);
+    if (!finish) return undefined;
+    return (outcome: 'completed' | 'failed') => {
+      try {
+        finish(outcome);
+      } catch {
+        // Keep the frame outcome independent of the diagnostic receiver.
+      }
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 interface SurfaceEntry {
   canvas: HTMLCanvasElement;
@@ -161,6 +188,18 @@ export function createGpuPreviewPresentationOwner(options: {
         throw new Error('GPU presentation backing size changed.');
     };
     checkTarget();
+    if (request.observePresentation) {
+      const mode: GpuPreviewPresentationMode = entry.ownedBacking
+        ? entry.imageContext
+          ? 'offscreen-bitmap'
+          : 'offscreen-canvas'
+        : 'direct-canvas';
+      try {
+        request.observePresentation.mode(mode);
+      } catch {
+        // Keep the frame outcome independent of the diagnostic receiver.
+      }
+    }
     entry.pending = true;
     pending++;
     try {
@@ -169,7 +208,15 @@ export function createGpuPreviewPresentationOwner(options: {
         checkTarget();
         configure(entry, width, height);
         checkTarget();
-        const texture = entry.context.getCurrentTexture();
+        const finishAcquire = beginPresentationStep(request.observePresentation, 'acquireTexture');
+        let texture: GPUTexture;
+        try {
+          texture = entry.context.getCurrentTexture();
+          finishAcquire?.('completed');
+        } catch (error) {
+          finishAcquire?.('failed');
+          throw error;
+        }
         checkTarget();
         acquired = true;
         return texture;
@@ -177,21 +224,34 @@ export function createGpuPreviewPresentationOwner(options: {
       checkTarget();
       if (!acquired) throw new Error('GPU presentation destination was not acquired.');
       if (entry.ownedBacking && entry.imageContext) {
-        // Moving a standalone GPU backing avoids asynchronous placeholder publication.
-        const bitmap = entry.ownedBacking.transferToImageBitmap();
-        let transferred = false;
+        const finishHandoff = beginGpuPreviewPhase(request.observePhase, 'gpuHandoff');
+        const finishPresentationHandoff = beginPresentationStep(
+          request.observePresentation,
+          'handoff'
+        );
         try {
-          checkTarget();
-          if (receive) {
-            receive(bitmap);
-            transferred = true;
-          } else {
-            entry.imageContext.transferFromImageBitmap(bitmap);
-            entry.imageHeld = true;
-            entry.imageLeased = true;
+          // Moving a standalone GPU backing avoids asynchronous placeholder publication.
+          const bitmap = entry.ownedBacking.transferToImageBitmap();
+          let transferred = false;
+          try {
+            checkTarget();
+            if (receive) {
+              receive(bitmap);
+              transferred = true;
+            } else {
+              entry.imageContext.transferFromImageBitmap(bitmap);
+              entry.imageHeld = true;
+              entry.imageLeased = true;
+            }
+          } finally {
+            if (!transferred) bitmap.close();
           }
-        } finally {
-          if (!transferred) bitmap.close();
+          finishPresentationHandoff?.('completed');
+          finishHandoff?.('completed');
+        } catch (error) {
+          finishPresentationHandoff?.('failed');
+          finishHandoff?.('failed');
+          throw error;
         }
       }
     } finally {

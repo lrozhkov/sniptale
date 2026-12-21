@@ -1,4 +1,6 @@
+import { fetchEditorResource } from '../../../../platform/runtime-messaging/standalone';
 import { isAllowedAIProviderBaseUrl } from '@sniptale/runtime-contracts/ai/provider-base-url-policy';
+import { createPrivilegedCapabilityStore } from '../../../routing-contracts/capabilities/privileged-authority/state';
 
 const DEFAULT_LLM_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_LLM_RESPONSE_BYTES = 1_000_000;
@@ -187,6 +189,55 @@ async function readSdkResponseBytes(
   return bytes;
 }
 
+type StandaloneProviderGrant = {
+  readonly url: string;
+  readonly baseUrl: string;
+  readonly limit: number;
+};
+
+const grants = createPrivilegedCapabilityStore<StandaloneProviderGrant>({
+  domain: 'background.privileged.llm-provider-relay-grants',
+  policyId: 'llm-provider-relay-grants',
+  storageClass: 'memory-only',
+});
+
+function standaloneRequest(url: URL, options: ProviderSdkFetchOptions, signal?: AbortSignal) {
+  if (window !== window.top || !Reflect.has(window, 'sniptaleOpenReview'))
+    throw new Error('provider-unavailable');
+  if (!Reflect.has(window, 'sniptaleTakeProviderRequest')) {
+    Object.defineProperty(window, 'sniptaleTakeProviderRequest', {
+      value: (id: string) => {
+        const grant = grants.get(id);
+        grants.delete(id);
+        return grant;
+      },
+    });
+  }
+  const id = crypto.randomUUID();
+  grants.set(id, {
+    url: url.href,
+    baseUrl: options.baseUrl,
+    limit: options.maxResponseBytes ?? MAX_LLM_RESPONSE_BYTES,
+  });
+  const path = location.origin + '/provider/' + id;
+  const cancel = () => {
+    grants.delete(id);
+    void fetchEditorResource(path + '/cancel', {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+    }).catch(() => undefined);
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
+  return {
+    path,
+    dispose() {
+      grants.delete(id);
+      signal?.removeEventListener('abort', cancel);
+    },
+  };
+}
+
 /** Keeps SDK network effects inside the admitted destination and existing response budget. */
 export function createProviderSdkFetch(options: ProviderSdkFetchOptions): typeof globalThis.fetch {
   if (!isAllowedAIProviderBaseUrl(options.baseUrl)) throw new Error('provider-destination-invalid');
@@ -217,15 +268,21 @@ export function createProviderSdkFetch(options: ProviderSdkFetchOptions): typeof
     );
     const signal = signals.length ? AbortSignal.any(signals) : undefined;
     signal?.throwIfAborted();
+    const relay =
+      import.meta.env.MODE === 'standalone' ? standaloneRequest(url, options, signal) : undefined;
     try {
-      const response = await (options.transport ?? globalThis.fetch)(input, {
+      const transport = options.transport ?? globalThis.fetch;
+      const request: RequestInit = {
         ...init,
         redirect: 'error',
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
         cache: 'no-store',
         ...(signal ? { signal } : {}),
-      });
+      };
+      const response = relay
+        ? await fetchEditorResource(relay.path, request, transport)
+        : await transport(input, request);
       if (response.redirected || (response.status >= 300 && response.status < 400)) {
         await response.body?.cancel().catch(() => undefined);
         throw new Error('provider-redirect-refused');
@@ -245,6 +302,7 @@ export function createProviderSdkFetch(options: ProviderSdkFetchOptions): typeof
         }
       );
     } finally {
+      relay?.dispose();
       clearTimeout(timeout);
     }
   };

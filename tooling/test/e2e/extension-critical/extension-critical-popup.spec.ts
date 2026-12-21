@@ -65,6 +65,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         },
         storage: {
           'sniptale-theme-preference': theme,
+          'sniptale-locale-preference': 'ru',
           sniptale_popup_startup: {
             selection: 'video',
             lastPage: 'video',
@@ -95,22 +96,18 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         ).toBe(true);
       }
       const primary = page.getByRole('button', {
-        name: translate('popup.video.postRecordQuickEdit', 'ru'),
+        name: translate('popup.video.postRecordOpenEditor', 'ru'),
         exact: true,
       });
       await expect(primary).toBeVisible();
-      for (const key of [
-        'postRecordOpenGallery',
-        'postRecordDownload',
-        'postRecordClose',
-      ] as const) {
+      for (const key of ['postRecordDownload', 'postRecordClose'] as const) {
         const action = page.getByRole('button', {
           name: translate(`popup.video.${key}`, 'ru'),
           exact: true,
         });
         await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       }
-      for (const key of ['postRecordQuickEdit', 'postRecordOpenEditor'] as const) {
+      for (const key of ['postRecordOpenEditor', 'postRecordOpenGallery'] as const) {
         const action = page.getByRole('button', {
           name: translate(`popup.video.${key}`, 'ru'),
           exact: true,
@@ -975,24 +972,36 @@ test('popup video setup drives the recording lifecycle through typed runtime mes
   await driveRecordingControls(page);
 });
 
-test('popup video setup opens the video editor surface', async ({ page, hostOrigin }) => {
-  await applyHarnessBootstrap(page, {
-    apiBehavior: E2E_RUNTIME_SUCCESS_API_BEHAVIOR,
+test('popup main menu opens the video editor start page', async ({
+  page,
+  context,
+  extensionId,
+}, info) => {
+  const base = `chrome-extension://${extensionId}/apps/extension/src`;
+  await page.setViewportSize({ width: 420, height: 760 });
+  await page.goto(base + '/popup/index.html');
+  await page.locator('[data-ui="popup.app.tabs"] button[data-page="menu"]').click();
+  const action = page.locator('[data-ui="popup.menu.workspace"]').getByRole('button', {
+    name: /^(Video editor|Редактор видео)$/u,
   });
-  await openPopupHarness(page, hostOrigin);
-
-  await page.getByRole('button', { name: POPUP_VIDEO_TAB_LABEL, exact: true }).click();
-  await page.locator('[data-ui="popup.video-setup.video-editor-button"]').click();
-
-  await expect
-    .poll(async () => {
-      const tabs = await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []);
-      return tabs.length;
-    })
-    .toBe(1);
-
-  const [createdTab] = await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []);
-  expect(createdTab?.url).toContain('/apps/extension/src/video-editor/index.html');
+  await expect(action).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath('video-menu.png'),
+    fullPage: false,
+    animations: 'disabled',
+  });
+  const [editor] = await Promise.all([
+    context.waitForEvent('page', {
+      predicate: async (candidate) => {
+        await candidate.waitForLoadState('domcontentloaded');
+        return candidate.url() === base + '/video-editor/index.html';
+      },
+    }),
+    action.click(),
+  ]);
+  await expect(editor).toHaveURL(base + '/video-editor/index.html');
+  await expect(editor.locator('[data-ui="editor.start"]')).toBeVisible();
+  await expect(editor.locator('[data-ui="gallery.videoReview.dialog"]')).toHaveCount(0);
 });
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {

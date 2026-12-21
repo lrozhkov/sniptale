@@ -179,16 +179,6 @@ const validCompletions = [
     undefined,
     { result: 'accepted', success: true },
   ],
-  [
-    VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT,
-    'accepted',
-    { result: 'accepted', success: true },
-  ],
-  [
-    VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT,
-    'accepted',
-    { result: 'accepted', success: true },
-  ],
 ] as const;
 
 const invalidCompletions: readonly (readonly [HandledOffscreenRuntimeMessageType, unknown])[] = [
@@ -215,7 +205,7 @@ describe('offscreen command response serialization', () => {
   it.each([
     MessageType.OFFSCREEN_PRIVACY_ERASURE_PAGE_STORAGE,
     VideoMessageType.OFFSCREEN_START_RECORDING,
-    VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES,
+    VideoMessageType.OFFSCREEN_GET_RECORDING_CLOCK_TIMING,
   ] as const)('rejects serialization through the non-deferred %s response path', (type) => {
     expect(() => buildOffscreenCommandResponse(type, undefined)).toThrow(
       `Invalid ${type} completion`

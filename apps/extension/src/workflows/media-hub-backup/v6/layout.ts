@@ -102,7 +102,10 @@ export function assertImageHistoryLayout(value: unknown, layout: MediaHubBackupL
 function hasLinkedLibraryMetadata(value: unknown): boolean {
   return (
     isRecord(value) &&
-    (Object.hasOwn(value, 'linkedSourceMediaId') || Object.hasOwn(value, 'savedIndependently'))
+    (Object.hasOwn(value, 'linkedSourceMediaId') ||
+      Object.hasOwn(value, 'savedIndependently') ||
+      Object.hasOwn(value, 'reviewSources') ||
+      (isRecord(value['videoReview']) && Object.hasOwn(value['videoReview'], 'primaryMediaId')))
   );
 }
 

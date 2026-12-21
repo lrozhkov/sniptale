@@ -1,5 +1,5 @@
 import type { Gradient, GradientStop, GradientType, Paint, PaintStopIdFactory } from './contracts';
-import { MAX_GRADIENT_STOPS, MIN_GRADIENT_STOPS } from './contracts';
+import { gradientFields, MAX_GRADIENT_STOPS, MIN_GRADIENT_STOPS } from './contracts';
 import { getRepresentativeColor, sampleGradient } from './interpolate';
 import { clonePaint, normalizePaintColor } from './normalize';
 
@@ -7,7 +7,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 const base = (stops: GradientStop[]) => ({
   stops,
   interpolation: 'srgb' as const,
-  repeat: { enabled: false, span: 1 },
+  repeat: { enabled: false, span: gradientFields.span.initial },
 });
 
 function createGradientFromBase(
@@ -37,7 +37,7 @@ export function createGradientPaint(
     id: createId(),
     color: normalized,
     position,
-    midpoint: 0.5,
+    midpoint: gradientFields.midpoint.initial,
   }));
   const common = base(stops);
   return createGradientFromBase(common, type);
@@ -75,8 +75,8 @@ export function addGradientStop(
   const stop = {
     id: createId(),
     color: sampleGradient(gradient, position),
-    position: clamp(position, 0, 1),
-    midpoint: 0.5,
+    position: clamp(position, gradientFields.position.min, gradientFields.position.max),
+    midpoint: gradientFields.midpoint.initial,
   };
   return {
     ...structuredClone(gradient),
@@ -95,8 +95,24 @@ export function updateGradientStop(
           ...stop,
           ...patch,
           ...(patch.color ? { color: normalizePaintColor(patch.color) ?? stop.color } : {}),
-          ...(patch.position === undefined ? {} : { position: clamp(patch.position, 0, 1) }),
-          ...(patch.midpoint === undefined ? {} : { midpoint: clamp(patch.midpoint, 0.01, 0.99) }),
+          ...(patch.position === undefined
+            ? {}
+            : {
+                position: clamp(
+                  patch.position,
+                  gradientFields.position.min,
+                  gradientFields.position.max
+                ),
+              }),
+          ...(patch.midpoint === undefined
+            ? {}
+            : {
+                midpoint: clamp(
+                  patch.midpoint,
+                  gradientFields.midpoint.min,
+                  gradientFields.midpoint.max
+                ),
+              }),
         }
       : { ...stop }
   );

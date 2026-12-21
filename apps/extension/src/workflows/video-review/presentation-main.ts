@@ -1,3 +1,8 @@
+import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
+import { canvasCursorMotions } from '../../features/video/review/montage/events';
+import { createSequenceDrawing } from './sequence-draw';
+import { acquireSequenceFrame, type ReviewSequenceExecution } from './sequence-frames';
+import { originalSource, type ReviewOriginal } from './original-source';
 import type { ReviewRecordingRenderSource } from './recording-render';
 import { createPresentationDecoder } from './presentation-decoder';
 import {
@@ -7,7 +12,7 @@ import {
   type PreviewSourceBinding,
   type PreviewSourceLease,
 } from '../video/preview-source';
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type InputAudioTrack } from 'mediabunny';
+import { ALL_FORMATS, Input, VideoSampleSink, type InputAudioTrack } from 'mediabunny';
 import type { PresentationCandidate } from '../../features/video/review/presentation-sequence';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { buildReviewTimeMap, reviewSegmentSourceTime } from '../../features/video/review/timeline';
@@ -41,6 +46,9 @@ type RenderPrepared<Output extends RenderOutput> = (
   signal: AbortSignal
 ) => Promise<Output>;
 type Scene = Parameters<Renderer['prepare']>[0];
+export type ReviewAdvisorySceneOverride = Partial<
+  Pick<Scene, 'zoomRegions' | 'annotationEffects' | 'cursorMotions' | 'webcam'>
+>;
 type Frame = Parameters<Renderer['render']>[1];
 type SampleSink = ReturnType<typeof createReviewDecodedSampleSink>;
 type Camera = Awaited<ReturnType<typeof createReviewWebcamRenderer>>;
@@ -65,6 +73,7 @@ interface ActiveRenderJob {
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 
 export interface ReviewPresentationMainInput {
+  montage?: ReviewSequenceExecution;
   /** Advisory preview shares the existing global presentation envelope. */
   outerFadePlan?: Scene['outerFadePlan'] | undefined;
   /** Frame consumers release endpoints after completion; sequential export can retain one pair. */
@@ -79,9 +88,11 @@ export interface ReviewPresentationMainInput {
   /** An advisory consumer owns an independent position in the common preview decoder. */
   advisorySourceUrl?: string;
   prepareTransitions?: boolean;
+  /** Strict exports admit all endpoints used by their output schedule before rendering. */
+  validateTransitionEndpoints?: boolean;
   exportEnhancer?: ExportEnhancer;
   recordingHistory?: ReviewRecordingRenderSource;
-  file: Blob;
+  file: ReviewOriginal<Blob>;
   index: ReviewMediaIndex;
   edits: readonly ReviewEdit[];
   /** Full source edits keep standalone transition timing across temporary fragment cuts. */
@@ -153,6 +164,7 @@ class PresentationMain {
   private transitionSink: SampleSink | null = null;
   private decoder: ReturnType<typeof createPresentationDecoder> | null = null;
   private readonly advisoryProvider;
+  private readonly drawing;
   private advisorySourceTime: number | undefined;
   private advisoryUnsupported = false;
   private camera: Camera | null = null;
@@ -200,10 +212,12 @@ class PresentationMain {
       args.edits,
       args.transitionFragment
     );
-    this.input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
-    this.advisoryProvider = args.advisorySourceUrl
-      ? createPreviewSourceProvider({ preparedPlayback: true, bidirectional: true })
-      : undefined;
+    this.input = new Input({ source: originalSource(args.file), formats: ALL_FORMATS });
+    this.drawing = args.montage ? createSequenceDrawing({ readAsset: args.readAsset }) : undefined;
+    this.advisoryProvider =
+      args.advisorySourceUrl || args.montage
+        ? createPreviewSourceProvider({ preparedPlayback: true, bidirectional: true })
+        : undefined;
     this.renderer = createReviewPreviewRenderer({
       resources: this.resources,
       renderer: args.renderer ?? 'legacy',
@@ -238,6 +252,7 @@ class PresentationMain {
     let hasCameraBytes = false;
     let transitionBytes: readonly [number, number] | null = null;
     let directGpu = false;
+    let scene = this.scene;
     let resultTime = 0;
     let sourceTime = 0;
     for (const job of this.activeJobs) {
@@ -251,6 +266,7 @@ class PresentationMain {
       }
       if (job.transitionBytes) transitionBytes = job.transitionBytes;
       if (job.directGpuOutput) directGpu = true;
+      scene = job.scene;
       resultTime = job.resultTime;
       sourceTime = job.sourceTime;
     }
@@ -265,16 +281,17 @@ class PresentationMain {
       }
       if (this.capturingJob.transitionBytes) transitionBytes = this.capturingJob.transitionBytes;
       if (this.capturingJob.directGpuOutput) directGpu = true;
+      scene = this.capturingJob.scene;
       resultTime = this.capturingJob.resultTime;
       sourceTime = this.capturingJob.sourceTime;
     }
     return resolvePreviewRenderAllocation({
-      scene: this.scene,
+      scene,
       dimensions: this.args.dimensions,
       resultTime,
       sourceTime,
       sourceAllocationBytes: hasSourceBytes ? totalSourceBytes : null,
-      sourceBacking: this.scene.source,
+      sourceBacking: scene.source,
       camera: { retainedBytes: null, activeBytes: hasCameraBytes ? totalCameraBytes : null },
       transitionBytes: transitionBytes ?? this.retainedTransitionBytes,
       previousFront: front ? { width: front.canvas.width, height: front.canvas.height } : null,
@@ -296,20 +313,25 @@ class PresentationMain {
     signal.throwIfAborted();
     if (!video || video.codec !== this.args.index.videoCodec || !(await video.canDecode()))
       throw new QuickEditExportUnavailable(['video-encoder']);
-    const source = { width: await video.getDisplayWidth(), height: await video.getDisplayHeight() };
-    this.resolution = await video.getTimeResolution();
+    const source = this.args.montage?.canvas ?? {
+      width: await video.getDisplayWidth(),
+      height: await video.getDisplayHeight(),
+    };
+    this.resolution = this.args.montage ? 1000000 : await video.getTimeResolution();
     if (
       ![source.width, source.height, this.resolution].every(
         (value) => Number.isFinite(value) && value > 0
       )
     )
       throw new Error('Invalid main source dimensions or time resolution');
-    this.leadingSampleTime = await readPreviewSourceLeadingSampleTime(
-      video,
-      this.args.index.duration,
-      signal,
-      this.resolution
-    );
+    this.leadingSampleTime = this.args.montage
+      ? 0
+      : await readPreviewSourceLeadingSampleTime(
+          video,
+          this.args.index.duration,
+          signal,
+          this.resolution
+        );
     signal.throwIfAborted();
     const audio = await this.input.getPrimaryAudioTrack();
     signal.throwIfAborted();
@@ -341,8 +363,11 @@ class PresentationMain {
       watermark: effective.watermark,
       webcam: effective.webcam,
       cursorAppearance: effective.cursorAppearance,
-      cursorMotions: effective.cursorMotions,
-      recordedCursor: effective.recordedCursor,
+      cursorMotions: canvasCursorMotions(
+        this.args.montage?.layerContext?.sequence,
+        effective.cursorMotions
+      ),
+      recordedCursor: this.args.montage?.layerContext ? undefined : effective.recordedCursor,
       zoomRegions: effective.zoomRegions,
       comments: (this.args.comments ?? []).filter((comment) => comment.renderToVideo),
       keys: this.args.keyCues ?? [],
@@ -366,6 +391,7 @@ class PresentationMain {
           }
         : {}),
     };
+    this.scene = excludeLayerVisuals(this.scene, this.args.montage?.sequence);
     this.sink = createReviewDecodedSampleSink(
       new VideoSampleSink(video),
       signal,
@@ -376,7 +402,9 @@ class PresentationMain {
       signal,
       await video.getDecoderConfig()
     );
-    if (this.args.plannedCandidates || this.args.plannedMainTimes) {
+    if (this.args.validateTransitionEndpoints && this.transitions.length)
+      await this.validateTransitionEndpoints(signal);
+    if (!this.args.montage && (this.args.plannedCandidates || this.args.plannedMainTimes)) {
       this.decoder = createPresentationDecoder(this.sink, () => this.plannedSourceTimes(), signal);
     }
     if (effective.webcam) {
@@ -442,7 +470,67 @@ class PresentationMain {
   }
 
   private applyHistory(history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>) {
-    this.scene = this.resolveHistoryScene(history);
+    this.scene = excludeLayerVisuals(
+      this.resolveHistoryScene(history),
+      this.args.montage?.sequence
+    );
+  }
+
+  private applyAdvisorySceneOverride(scene: Scene, override?: ReviewAdvisorySceneOverride): Scene {
+    if (!override) return scene;
+    const zoomRegions =
+      override.zoomRegions !== undefined ? override.zoomRegions : scene.zoomRegions;
+    const annotationEffects =
+      'annotationEffects' in override ? override.annotationEffects : scene.annotationEffects;
+    const cursorMotions =
+      'cursorMotions' in override ? override.cursorMotions : scene.cursorMotions;
+    const webcam = 'webcam' in override ? override.webcam : scene.webcam;
+    if (
+      zoomRegions === scene.zoomRegions &&
+      annotationEffects === scene.annotationEffects &&
+      cursorMotions === scene.cursorMotions &&
+      webcam === scene.webcam
+    )
+      return scene;
+    const {
+      annotationEffects: _annotationEffects,
+      cursorMotions: _cursorMotions,
+      webcam: _webcam,
+      ...rest
+    } = scene;
+    return {
+      ...rest,
+      zoomRegions,
+      ...(annotationEffects !== undefined ? { annotationEffects } : {}),
+      ...(cursorMotions !== undefined ? { cursorMotions } : {}),
+      ...(webcam !== undefined ? { webcam } : {}),
+    };
+  }
+
+  private transitionUnavailable(plan: ReturnType<typeof planReviewCutTransitions>[number]) {
+    const edit = this.args.edits.find((item) => item.id === plan.id);
+    return new QuickEditExportUnavailable(['transition-frames'], [], [], {
+      resultTime: plan.seam + this.args.fragmentOffset,
+      sourceStart: edit?.start ?? plan.left.end,
+      sourceEnd: edit?.end ?? plan.right.start,
+    });
+  }
+
+  private async validateTransitionEndpoints(signal: AbortSignal) {
+    const needed = new Set<ReturnType<typeof planReviewCutTransitions>[number]>();
+    for (const position of this.plannedPositions()) {
+      signal.throwIfAborted();
+      const blend = reviewCutTransitionAt(position.localTime, this.transitions);
+      if (blend) needed.add(blend.plan);
+    }
+    const frames = createReviewTransitionFrames(this.transitionSink!, signal, this.resolution);
+    try {
+      for (const plan of needed) {
+        if (!(await frames.load(plan))) throw this.transitionUnavailable(plan);
+      }
+    } finally {
+      frames.dispose();
+    }
   }
 
   private *plannedSourceTimes() {
@@ -489,6 +577,16 @@ class PresentationMain {
       (part) => localTime >= part.resultStart && localTime < part.resultEnd
     );
     if (!Number.isFinite(localTime) || !segment) throw new Error('Invalid main source clock');
+    if (this.args.montage) {
+      const resultTime = this.args.fragmentOffset + localTime;
+      return {
+        sampleTime: resultTime,
+        sourceTime: resultTime,
+        sourceTimeGrid: undefined,
+        resultTime,
+        localTime,
+      };
+    }
     if (segment.kind === 'freeze') {
       const sourceTime = reviewSegmentSourceTime(segment, localTime);
       return {
@@ -506,7 +604,27 @@ class PresentationMain {
       segment.sourceEnd,
       this.resolution
     );
-    if (sourceTime === null) throw new Error('Main source interval has no representable tick');
+    if (sourceTime === null) {
+      // A sub-tick remainder between a freeze and a cut can still be covered by
+      // the original sample. Never round into the cut or borrow across a gap.
+      const hold = this.segments[this.segments.indexOf(segment) - 1];
+      if (
+        hold?.kind !== 'freeze' ||
+        hold.sourceEnd !== segment.sourceStart ||
+        hold.frameTime === undefined ||
+        hold.frameDuration === undefined ||
+        hold.frameTime > requested ||
+        requested >= hold.frameTime + hold.frameDuration
+      )
+        throw new Error('Main source interval has no representable tick');
+      return {
+        sampleTime: hold.frameTime,
+        sourceTime: requested,
+        sourceTimeGrid: undefined,
+        resultTime: this.args.fragmentOffset + localTime,
+        localTime,
+      };
+    }
     // Capture encoders can place the first video sample one frame after the media origin.
     // Decode that sample only inside the retained interval; scene and audio clocks keep their origin.
     const sampleTime =
@@ -629,7 +747,8 @@ class PresentationMain {
   async renderAdvisoryAtTime(
     localTime: number,
     signal: AbortSignal,
-    attach: (canvas: HTMLCanvasElement) => void
+    attach: (canvas: HTMLCanvasElement) => void,
+    sceneOverride?: ReviewAdvisorySceneOverride
   ) {
     this.liveOutput = true;
     return this.renderFrame(
@@ -654,7 +773,9 @@ class PresentationMain {
         }),
       undefined,
       true,
-      signal
+      signal,
+      false,
+      sceneOverride
     );
   }
 
@@ -783,7 +904,8 @@ class PresentationMain {
     plannedTick?: number,
     useCameraSchedule = true,
     requestSignal?: AbortSignal,
-    directGpuOutput = false
+    directGpuOutput = false,
+    sceneOverride?: ReviewAdvisorySceneOverride
   ) {
     const signal = requestSignal
       ? AbortSignal.any([this.controller.signal, requestSignal])
@@ -880,25 +1002,29 @@ class PresentationMain {
         sceneChanged = nextScene !== this.scene!;
         historyPrepared = true;
       }
-      const styleTransition = Boolean(
-        resolveReviewPreviewStyleTransitionAtTime(nextScene, resultTime)
+      const jobScene = excludeLayerVisuals(
+        this.applyAdvisorySceneOverride(nextScene, sceneOverride),
+        this.args.montage?.sequence
       );
-      const hasActiveDifferentScene = this.hasActiveSceneMismatch(nextScene);
+      const styleTransition = Boolean(
+        resolveReviewPreviewStyleTransitionAtTime(jobScene, resultTime)
+      );
+      const hasActiveDifferentScene = this.hasActiveSceneMismatch(jobScene);
       const preBarrier =
         this.maxInFlight === 1 ||
         !directGpuOutput ||
         sceneChanged ||
+        jobScene !== nextScene ||
         hasActiveDifferentScene ||
         Boolean(blend) ||
         styleTransition ||
         Boolean(this.camera) ||
-        Boolean(nextScene.webcam?.enabled);
+        Boolean(jobScene.webcam?.enabled);
       if (preBarrier && this.activeJobs.size > 0) {
         await this.waitForCondition(() => this.activeJobs.size === 0, signal);
         signal.throwIfAborted();
       }
       if (sceneChanged) this.scene = nextScene;
-      const jobScene = this.scene!;
       this.capturingJob = {
         ...initialCaptureJob,
         scene: jobScene,
@@ -924,9 +1050,19 @@ class PresentationMain {
         signal.throwIfAborted();
       }
       const readPrimary = async (): Promise<PrimaryCapture> => {
-        const lease = this.args.advisorySourceUrl
-          ? await this.readAdvisorySource(mapped, signal)
-          : null;
+        const lease = this.args.montage
+          ? await acquireSequenceFrame(
+              this.args.montage,
+              this.drawing!,
+              this.advisoryProvider!,
+              resultTime,
+              signal,
+              { discontinuity: !!this.args.advisorySourceUrl },
+              fps
+            )
+          : this.args.advisorySourceUrl
+            ? await this.readAdvisorySource(mapped, signal)
+            : null;
         if (lease) {
           const binding = lease.bindings.get('source');
           if (!binding) {
@@ -944,7 +1080,7 @@ class PresentationMain {
       const readEndpoints = async () => {
         const endpoints = blend ? await this.transitionFrames!.load(blend.plan) : null;
         signal.throwIfAborted();
-        if (blend && !endpoints) throw new QuickEditExportUnavailable(['transition-frames']);
+        if (blend && !endpoints) throw this.transitionUnavailable(blend.plan);
         return endpoints;
       };
       const prepareInputs = (transition?: Frame['transition']) => {
@@ -989,40 +1125,46 @@ class PresentationMain {
         await annotationInputs?.ready;
         return resolvedEndpoints;
       };
-      let endpoints: Awaited<ReturnType<typeof readEndpoints>>;
-      if (this.args.advisorySourceUrl) {
-        const webcam = this.args.effective.webcam;
+      const readPlannedCamera = () => {
+        const webcam = jobScene.webcam;
         const inputs = planReviewPreviewFrameInputs(
           sourceTime,
           resultTime,
           webcam ? { settings: webcam, duration: this.camera?.duration } : undefined,
           blend ?? null
         );
-        endpoints = await readParallelInputs(() =>
-          inputs.camera?.kind === 'sample'
-            ? this.camera?.readFrame(sourceTime, resultTime, undefined, inputs.camera.sample)
-            : null
-        );
+        return inputs.camera?.kind === 'sample'
+          ? this.camera?.readFrame(sourceTime, resultTime, undefined, inputs.camera.sample)
+          : null;
+      };
+      const hasWebcamOverride = sceneOverride !== undefined && 'webcam' in sceneOverride;
+      let endpoints: Awaited<ReturnType<typeof readEndpoints>>;
+      if (this.args.advisorySourceUrl) {
+        endpoints = await readParallelInputs(readPlannedCamera);
       } else if (awaitAnnotationRetirement) {
         endpoints = await readParallelInputs(() =>
-          this.camera
-            ? this.camera.readFrame(
-                sourceTime,
-                resultTime,
-                useCameraSchedule ? plannedTick : undefined
-              )
-            : null
+          hasWebcamOverride
+            ? readPlannedCamera()
+            : this.camera
+              ? this.camera.readFrame(
+                  sourceTime,
+                  resultTime,
+                  useCameraSchedule ? plannedTick : undefined
+                )
+              : null
         );
       } else {
         primaryCapture = await readPrimary();
         signal.throwIfAborted();
         endpoints = await readEndpoints();
         camera =
-          (await this.camera?.readFrame(
-            sourceTime,
-            resultTime,
-            useCameraSchedule ? plannedTick : undefined
-          )) ?? null;
+          (await (hasWebcamOverride
+            ? readPlannedCamera()
+            : this.camera?.readFrame(
+                sourceTime,
+                resultTime,
+                useCameraSchedule ? plannedTick : undefined
+              ))) ?? null;
       }
       signal.throwIfAborted();
       // The read functions commit their leases only after the exact sample has been obtained.
@@ -1233,6 +1375,7 @@ class PresentationMain {
     for (const front of this.fronts) front.release();
     this.fronts.clear();
     this.renderer.dispose();
+    this.drawing?.dispose();
     this.advisoryProvider?.dispose();
     this.resources.dispose();
     this.input.dispose();

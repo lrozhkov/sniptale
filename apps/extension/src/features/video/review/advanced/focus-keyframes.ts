@@ -1,23 +1,25 @@
-import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { isBoundedNumber, isUnitInterval } from '../../project/validation/primitives';
-import { parseMotionBlurSetting, type MotionBlurSetting } from '../../project/motion/blur';
-import { cameraTransitionProgress } from '../../project/motion/transitions';
+import { isUnitInterval } from '../../project/validation/primitives';
+import type { MotionBlurSetting } from '../../project/motion/blur';
+import {
+  MAX_QUICK_EDIT_FOCUS_KEYS,
+  MIN_FOCUS_KEY_GAP,
+  parseQuickEditFocusKeys,
+  isFocusKeyId,
+  sampleSpotlightFocusKeys,
+  sampleBorderFocusKeys,
+  sampleSpatialFocusKeys,
+  sampleZoomFocusKeys,
+} from '../../project/motion/focus-keyframes';
+export { MAX_QUICK_EDIT_FOCUS_KEYS, MIN_FOCUS_KEY_GAP, parseQuickEditFocusKeys };
 import {
   DEFAULT_CAMERA_PERSPECTIVE,
   cameraSpatialMotionPose,
-  hasCameraPerspective,
-  parseCameraDepth,
-  parseCameraPerspective,
-  parseCursorCompositionSettings,
   type CameraDepthOfField,
   type CameraPerspective,
   type CursorCompositionSettings,
 } from '../../project/motion/spatial';
 import {
-  createQuickEditBorder,
   createQuickEditSpotlight,
-  parseQuickEditBorder,
-  parseQuickEditSpotlight,
   type QuickEditBorder,
   type QuickEditSpotlight,
 } from '../../project/scene/focus-appearance';
@@ -27,17 +29,13 @@ import { projectReviewVisualAnchor, reviewVisualAnchorDuration } from '../visual
 import type { ReviewTimeSegment } from '../time-segment';
 import { quickEditFocusType } from './focus-layout';
 import type {
-  QuickEditBorderFocusKey,
   QuickEditBorderKeyPayload,
   QuickEditCameraTransform,
   QuickEditFocusKey,
   QuickEditFocusKeyEasing,
-  QuickEditLensFocusKey,
   QuickEditLensKeyPayload,
   QuickEditSpatialFocusKey,
-  QuickEditSpotlightFocusKey,
   QuickEditSpotlightKeyPayload,
-  QuickEditZoomFocusKey,
   QuickEditZoomRegion,
 } from './types';
 export type {
@@ -52,238 +50,6 @@ export type {
   QuickEditSpotlightKeyPayload,
   QuickEditZoomFocusKey,
 } from './types';
-
-export const MAX_QUICK_EDIT_FOCUS_KEYS = 256;
-export const MIN_FOCUS_KEY_GAP = 0.001;
-
-type QuickEditFocusFamily = 'zoom' | 'spotlight' | 'lens' | 'border' | '3d';
-const identity = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
-
-const isKeyEasing = (value: unknown): value is QuickEditFocusKeyEasing =>
-  value === 'linear' || value === 'ease-in-out' || value === 'hold';
-
-const hasOnlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) =>
-  Object.keys(value).every((key) => allowed.includes(key));
-
-const AREA_FIELDS: readonly string[] = ['x', 'y', 'width', 'height'];
-const TRANSFORM_FIELDS: readonly string[] = ['scale', 'centerX', 'centerY'];
-const MOTION_BLUR_FIELDS: readonly string[] = ['enabled', 'strength'];
-const SPOTLIGHT_FIELDS: readonly string[] = ['area', 'effect', 'strength', 'blur', 'roundness'];
-const LENS_FIELDS: readonly string[] = [
-  'area',
-  'magnification',
-  'lensOptics',
-  'lensShape',
-  'lensEdgeWidth',
-  'roundness',
-];
-const BORDER_FIELDS: readonly string[] = ['area', 'color', 'width', 'roundness', 'style'];
-const PERSPECTIVE_FIELDS: readonly string[] = [
-  'enabled',
-  'rotateX',
-  'rotateY',
-  'rotateZ',
-  'strength',
-];
-const DEPTH_FIELDS: readonly string[] = [
-  'enabled',
-  'mode',
-  'x',
-  'y',
-  'width',
-  'softness',
-  'strength',
-];
-const CURSOR_COMPOSITION_FIELDS: readonly string[] = ['mode', 'amount', 'smoothness'];
-
-const KEY_FIELDS: Record<QuickEditFocusFamily, readonly string[]> = {
-  zoom: ['id', 'at', 'family', 'transition', 'transform', 'motionBlur'],
-  spotlight: ['id', 'at', 'family', 'transition', 'spotlight'],
-  lens: ['id', 'at', 'family', 'transition', 'spotlight'],
-  border: ['id', 'at', 'family', 'transition', 'border'],
-  '3d': ['id', 'at', 'family', 'transition', 'perspective', 'depthOfField', 'cursorComposition'],
-};
-
-function parseZoomKeyTransform(value: unknown): QuickEditCameraTransform | null {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, TRANSFORM_FIELDS) ||
-    !isBoundedNumber(value['scale'], 1, 4) ||
-    !isUnitInterval(value['centerX']) ||
-    !isUnitInterval(value['centerY'])
-  )
-    return null;
-  return { scale: value['scale'], centerX: value['centerX'], centerY: value['centerY'] };
-}
-
-function parseSpotlightKeyPayload(value: unknown): QuickEditSpotlightKeyPayload | null {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, SPOTLIGHT_FIELDS) ||
-    !isRecord(value['area']) ||
-    !hasOnlyKeys(value['area'], AREA_FIELDS) ||
-    (value['effect'] !== 'dim' && value['effect'] !== 'blur')
-  )
-    return null;
-  const parsed = parseQuickEditSpotlight({ ...value, reveal: 'fade', exitReveal: 'fade' });
-  if (!parsed || (parsed.effect !== 'dim' && parsed.effect !== 'blur')) return null;
-  return {
-    area: parsed.area,
-    effect: parsed.effect,
-    strength: parsed.strength,
-    blur: parsed.blur,
-    roundness: parsed.roundness,
-  };
-}
-
-function parseLensKeyPayload(value: unknown): QuickEditLensKeyPayload | null {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, LENS_FIELDS) ||
-    !isRecord(value['area']) ||
-    !hasOnlyKeys(value['area'], AREA_FIELDS)
-  )
-    return null;
-  const defaults = createQuickEditSpotlight();
-  const parsed = parseQuickEditSpotlight({
-    ...value,
-    effect: 'magnify',
-    strength: defaults.strength,
-    blur: defaults.blur,
-    reveal: 'fade',
-    exitReveal: 'fade',
-  });
-  if (!parsed) return null;
-  return {
-    area: parsed.area,
-    ...(parsed.magnification === undefined ? {} : { magnification: parsed.magnification }),
-    ...(parsed.lensOptics === undefined ? {} : { lensOptics: parsed.lensOptics }),
-    ...(parsed.lensShape === undefined ? {} : { lensShape: parsed.lensShape }),
-    ...(parsed.lensEdgeWidth === undefined ? {} : { lensEdgeWidth: parsed.lensEdgeWidth }),
-    roundness: parsed.roundness,
-  };
-}
-
-function parseBorderKeyPayload(value: unknown): QuickEditBorderKeyPayload | null {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, BORDER_FIELDS) ||
-    !isRecord(value['area']) ||
-    !hasOnlyKeys(value['area'], AREA_FIELDS)
-  )
-    return null;
-  const defaults = createQuickEditBorder();
-  const parsed = parseQuickEditBorder({
-    ...value,
-    reveal: defaults.reveal,
-    exitReveal: defaults.exitReveal,
-    loop: defaults.loop,
-    motion: defaults.motion,
-    period: defaults.period,
-    segmentPercent: defaults.segmentPercent,
-  });
-  if (!parsed) return null;
-  return {
-    area: parsed.area,
-    color: parsed.color,
-    width: parsed.width,
-    roundness: parsed.roundness,
-    style: parsed.style,
-  };
-}
-
-/** Strict bounded parser for family-discriminated Focus keyframes. */
-export function parseQuickEditFocusKeys(
-  value: unknown,
-  expectedFamily: QuickEditFocusFamily
-): QuickEditFocusKey[] | undefined | null {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_QUICK_EDIT_FOCUS_KEYS)
-    return null;
-  const keys: QuickEditFocusKey[] = [];
-  const ids = new Set<string>();
-  let previousAt = -1;
-  const allowedFields = KEY_FIELDS[expectedFamily];
-  for (let index = 0; index < value.length; index++) {
-    const raw: unknown = value[index];
-    if (
-      !isRecord(raw) ||
-      !hasOnlyKeys(raw, allowedFields) ||
-      raw['family'] !== expectedFamily ||
-      !identity(raw['id']) ||
-      ids.has(raw['id']) ||
-      !isUnitInterval(raw['at']) ||
-      raw['at'] <= previousAt
-    )
-      return null;
-    const transition = raw['transition'];
-    const isTerminal = index === value.length - 1;
-    if (transition !== undefined && (isTerminal || !isKeyEasing(transition))) return null;
-    const base = {
-      id: raw['id'],
-      at: raw['at'],
-      ...(transition !== undefined ? { transition } : {}),
-    };
-    if (expectedFamily === 'zoom') {
-      const transform = parseZoomKeyTransform(raw['transform']);
-      if (!transform) return null;
-      const rawMotionBlur = raw['motionBlur'];
-      if (
-        rawMotionBlur !== undefined &&
-        (isTerminal || !isRecord(rawMotionBlur) || !hasOnlyKeys(rawMotionBlur, MOTION_BLUR_FIELDS))
-      )
-        return null;
-      const motionBlur = parseMotionBlurSetting(rawMotionBlur);
-      if (motionBlur === null) return null;
-      keys.push({
-        ...base,
-        family: 'zoom',
-        transform,
-        ...(motionBlur ? { motionBlur } : {}),
-      });
-    } else if (expectedFamily === 'spotlight') {
-      const spotlight = parseSpotlightKeyPayload(raw['spotlight']);
-      if (!spotlight) return null;
-      keys.push({ ...base, family: 'spotlight', spotlight });
-    } else if (expectedFamily === 'lens') {
-      const spotlight = parseLensKeyPayload(raw['spotlight']);
-      if (!spotlight) return null;
-      keys.push({ ...base, family: 'lens', spotlight });
-    } else if (expectedFamily === 'border') {
-      const border = parseBorderKeyPayload(raw['border']);
-      if (!border) return null;
-      keys.push({ ...base, family: 'border', border });
-    } else {
-      const rawPerspective = raw['perspective'];
-      const rawDepth = raw['depthOfField'];
-      const rawComposition = raw['cursorComposition'];
-      if (!isRecord(rawPerspective) || !hasOnlyKeys(rawPerspective, PERSPECTIVE_FIELDS))
-        return null;
-      if (rawDepth !== undefined && (!isRecord(rawDepth) || !hasOnlyKeys(rawDepth, DEPTH_FIELDS)))
-        return null;
-      if (
-        rawComposition !== undefined &&
-        (!isRecord(rawComposition) || !hasOnlyKeys(rawComposition, CURSOR_COMPOSITION_FIELDS))
-      )
-        return null;
-      const perspective = parseCameraPerspective(rawPerspective);
-      const depthOfField = parseCameraDepth(rawDepth);
-      const cursorComposition = parseCursorCompositionSettings(rawComposition);
-      if (!perspective || depthOfField === null || cursorComposition === null) return null;
-      keys.push({
-        ...base,
-        family: '3d',
-        perspective,
-        ...(depthOfField ? { depthOfField } : {}),
-        ...(cursorComposition ? { cursorComposition } : {}),
-      });
-    }
-    ids.add(base.id);
-    previousAt = base.at;
-  }
-  return keys;
-}
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
@@ -303,70 +69,23 @@ export function evaluateQuickEditFocusPhase(
   return clamp01(phaseTime / duration);
 }
 
-/** Samples the active key span at normalized phase u in [0, 1] without extrapolation. */
-function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
-  keys: readonly T[],
-  phase: number
-): { from: T; to: T; t: number } | null {
-  if (!keys.length) return null;
-  const u = clamp01(phase);
-  const first = keys[0]!;
-  if (keys.length === 1 || u <= first.at) return { from: first, to: first, t: 0 };
-  const last = keys[keys.length - 1]!;
-  if (u >= last.at) return { from: last, to: last, t: 0 };
-  let low = 0;
-  let high = keys.length - 1;
-  while (low + 1 < high) {
-    const mid = (low + high) >>> 1;
-    if (keys[mid]!.at <= u) low = mid;
-    else high = mid;
-  }
-  const from = keys[low]!;
-  const to = keys[low + 1]!;
-  if (from.transition === 'hold') return { from, to: from, t: 0 };
-  const span = to.at - from.at;
-  const raw = span > 0 ? (u - from.at) / span : 1;
-  const t = cameraTransitionProgress(raw, from.transition ?? 'ease-in-out');
-  return { from, to, t };
+function focusTrajectoryDuration(region: QuickEditZoomRegion) {
+  return (
+    (region.phaseClock ?? region.spatialClock ?? region.borderClock)?.duration ??
+    region.end - region.start
+  );
 }
 
-/** Translation in units of the unscaled camera window; clamping prevents empty camera edges. */
-export function cameraTranslation(camera: QuickEditCameraTransform) {
-  const offset = (center: number) =>
-    Math.max(0, Math.min(camera.scale - 1, center * camera.scale - 0.5));
-  return { x: offset(camera.centerX), y: offset(camera.centerY) };
-}
-
-/** Interpolates rendered translation before recovering a window-space center. */
-export function interpolateZoomCamera(
-  from: QuickEditCameraTransform,
-  to: QuickEditCameraTransform,
-  progress: number
-): QuickEditCameraTransform {
-  if (progress <= 0) return from;
-  if (progress >= 1) return to;
-  const scale = lerp(from.scale, to.scale, progress);
-  const start = cameraTranslation(from);
-  const end = cameraTranslation(to);
-  return {
-    scale,
-    centerX: (lerp(start.x, end.x, progress) + 0.5) / scale,
-    centerY: (lerp(start.y, end.y, progress) + 0.5) / scale,
-  };
-}
+export { cameraTranslation, interpolateZoomCamera } from '../../project/motion/focus-keyframes';
 
 /** Evaluates a zoom region's camera transform at normalized authored phase u in [0, 1]. */
 export function evaluateQuickEditZoomKeyAtPhase(
   region: QuickEditZoomRegion,
   phase: number
 ): QuickEditCameraTransform {
-  const zoomKeys = region.keys?.filter(
-    (key): key is QuickEditZoomFocusKey => key.family === 'zoom'
-  );
-  if (!zoomKeys?.length) return region.transform;
-  const span = sampleQuickEditFocusKeySpan(zoomKeys, phase);
-  if (!span) return region.transform;
-  return interpolateZoomCamera(span.from.transform, span.to.transform, span.t);
+  return region.keys?.length
+    ? (sampleZoomFocusKeys(region.keys, phase, focusTrajectoryDuration(region)) ?? region.transform)
+    : region.transform;
 }
 
 function lerpArea(
@@ -382,190 +101,17 @@ function lerpArea(
   };
 }
 
-export function materializeSpotlightFromKey(
-  base: QuickEditSpotlight,
-  key: QuickEditSpotlightFocusKey | QuickEditLensFocusKey
-): QuickEditSpotlight {
-  if (key.family === 'spotlight') {
-    return {
-      area: { ...key.spotlight.area },
-      effect: key.spotlight.effect,
-      strength: key.spotlight.strength,
-      blur: key.spotlight.blur,
-      roundness: key.spotlight.roundness,
-      reveal: base.reveal,
-      exitReveal: base.exitReveal,
-    };
-  }
-  return {
-    area: { ...key.spotlight.area },
-    effect: 'magnify',
-    ...(key.spotlight.magnification === undefined
-      ? {}
-      : { magnification: key.spotlight.magnification }),
-    ...(key.spotlight.lensOptics === undefined ? {} : { lensOptics: key.spotlight.lensOptics }),
-    ...(key.spotlight.lensShape === undefined ? {} : { lensShape: key.spotlight.lensShape }),
-    ...(key.spotlight.lensEdgeWidth === undefined
-      ? {}
-      : { lensEdgeWidth: key.spotlight.lensEdgeWidth }),
-    strength: base.strength,
-    blur: base.blur,
-    roundness: key.spotlight.roundness,
-    reveal: base.reveal,
-    exitReveal: base.exitReveal,
-  };
+export { materializeSpotlightFromKey } from '../../project/motion/focus-keyframes';
+
+export function evaluateQuickEditSpotlightKeyAtPhase(region: QuickEditZoomRegion, phase: number) {
+  return sampleSpotlightFocusKeys(region, phase, focusTrajectoryDuration(region));
 }
 
-/**
- * Evaluates spotlight or lens keyframes at normalized authored phase u in [0, 1].
- * Returns either a single resolved spotlight (when continuous) or a two-endpoint
- * blend span (when dim/blur or lens shape/optics cross-blend).
- */
-export function evaluateQuickEditSpotlightKeyAtPhase(
-  region: QuickEditZoomRegion,
-  phase: number
-):
-  | { kind: 'single'; spotlight: QuickEditSpotlight }
-  | { kind: 'blend'; from: QuickEditSpotlight; to: QuickEditSpotlight; t: number }
-  | null {
-  const base = region.spotlight;
-  if (!base) return null;
-  const family = quickEditFocusType(region);
-  if (family !== 'spotlight' && family !== 'lens') return { kind: 'single', spotlight: base };
-  const keys = region.keys?.filter(
-    (key): key is QuickEditSpotlightFocusKey | QuickEditLensFocusKey => key.family === family
-  );
-  if (!keys?.length) return { kind: 'single', spotlight: base };
-  const span = sampleQuickEditFocusKeySpan(keys, phase);
-  if (!span) return { kind: 'single', spotlight: base };
-  const from = materializeSpotlightFromKey(base, span.from);
-  if (span.t <= 0 || span.from === span.to) return { kind: 'single', spotlight: from };
-  const to = materializeSpotlightFromKey(base, span.to);
-  if (span.t >= 1) return { kind: 'single', spotlight: to };
-  if (from.effect !== to.effect || from.lensShape !== to.lensShape) {
-    return { kind: 'blend', from, to, t: span.t };
-  }
-  const optics = to.lensOptics ?? from.lensOptics;
-  return {
-    kind: 'single',
-    spotlight: {
-      ...to,
-      area: lerpArea(from.area, to.area, span.t),
-      strength: lerp(from.strength, to.strength, span.t),
-      blur: lerp(from.blur, to.blur, span.t),
-      roundness: lerp(from.roundness, to.roundness, span.t),
-      ...(from.effect === 'magnify'
-        ? {
-            ...(from.magnification === undefined && to.magnification === undefined
-              ? {}
-              : { magnification: lerp(from.magnification ?? 2, to.magnification ?? 2, span.t) }),
-            ...(optics === undefined ? {} : { lensOptics: optics }),
-            ...(from.lensEdgeWidth === undefined && to.lensEdgeWidth === undefined
-              ? {}
-              : { lensEdgeWidth: lerp(from.lensEdgeWidth ?? 8, to.lensEdgeWidth ?? 8, span.t) }),
-          }
-        : {}),
-    },
-  };
-}
-
-function lerpHexRgba(fromHex: string, toHex: string, t: number): string {
-  if (t <= 0) return fromHex;
-  if (t >= 1) return toHex;
-  let result = '#';
-  for (let offset = 1; offset < 9; offset += 2) {
-    const a = parseInt(fromHex.slice(offset, offset + 2), 16);
-    const b = parseInt(toHex.slice(offset, offset + 2), 16);
-    const channel = Math.max(0, Math.min(255, Math.round(lerp(a, b, t))));
-    result += channel.toString(16).padStart(2, '0');
-  }
-  return result;
-}
-
-/** Evaluates border keyframes at normalized phase u in [0, 1]; discrete style switches at t >= 1. */
 export function evaluateQuickEditBorderKeyAtPhase(
   region: QuickEditZoomRegion,
   phase: number
 ): QuickEditBorder {
-  const base = region.border!;
-  const keys = region.keys?.filter(
-    (key): key is QuickEditBorderFocusKey => key.family === 'border'
-  );
-  if (!keys?.length) return base;
-  const span = sampleQuickEditFocusKeySpan(keys, phase);
-  if (!span) return base;
-  const from = span.from.border;
-  if (span.t <= 0 || span.from === span.to) return { ...base, ...from };
-  const to = span.to.border;
-  if (span.t >= 1) return { ...base, ...to };
-  return {
-    ...base,
-    area: lerpArea(from.area, to.area, span.t),
-    color: lerpHexRgba(from.color, to.color, span.t),
-    width: lerp(from.width, to.width, span.t),
-    roundness: lerp(from.roundness, to.roundness, span.t),
-    style: from.style,
-  };
-}
-
-function normalizeRollAngle(angle: number): number {
-  const normalized = ((((angle + 180) % 360) + 360) % 360) - 180;
-  return normalized === -180 && angle > 0 ? 180 : normalized;
-}
-
-function interpolateSpatialPerspective(
-  from: CameraPerspective,
-  to: CameraPerspective,
-  t: number
-): CameraPerspective {
-  if (t <= 0) return from;
-  if (t >= 1) return to;
-  if (!from.enabled && !to.enabled) {
-    return { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
-  }
-  const a = from.enabled
-    ? from
-    : { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
-  const b = to.enabled ? to : { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
-  const rollDelta = ((((b.rotateZ - a.rotateZ + 540) % 360) + 360) % 360) - 180;
-  return {
-    enabled: true,
-    rotateX: lerp(a.rotateX, b.rotateX, t),
-    rotateY: lerp(a.rotateY, b.rotateY, t),
-    rotateZ: normalizeRollAngle(a.rotateZ + rollDelta * t),
-    strength: lerp(a.strength, b.strength, t),
-  };
-}
-
-function interpolateSpatialDepth(
-  from: CameraDepthOfField | undefined,
-  to: CameraDepthOfField | undefined,
-  t: number
-): CameraDepthOfField | undefined {
-  if (t <= 0) return from;
-  if (t >= 1) return to;
-  const fromEnabled = Boolean(from?.enabled);
-  const toEnabled = Boolean(to?.enabled);
-  if (!fromEnabled && !toEnabled) return from ?? to;
-  if (fromEnabled && toEnabled && from!.mode === to!.mode) {
-    return {
-      enabled: true,
-      mode: from!.mode,
-      x: lerp(from!.x, to!.x, t),
-      y: lerp(from!.y, to!.y, t),
-      width: lerp(from!.width, to!.width, t),
-      softness: lerp(from!.softness, to!.softness, t),
-      strength: lerp(from!.strength, to!.strength, t),
-    };
-  }
-  if (fromEnabled && !toEnabled) {
-    return { ...from!, strength: from!.strength * (1 - t) };
-  }
-  if (!fromEnabled && toEnabled) {
-    return { ...to!, strength: to!.strength * t };
-  }
-  // Mode switch ('area' <-> 'depth') holds the outgoing mode until the target key is reached.
-  return from;
+  return sampleBorderFocusKeys(region, phase, focusTrajectoryDuration(region));
 }
 
 /** Interpolates manual 3D pose. Automatic composition belongs to the interval. */
@@ -574,23 +120,12 @@ export function evaluateQuickEditSpatialKeyAtPhase(
   phase: number,
   projectPose?: (pose: QuickEditZoomRegion, keepPerspectiveWindow: boolean) => QuickEditZoomRegion
 ): QuickEditZoomRegion {
-  const keys = region.keys?.filter((key): key is QuickEditSpatialFocusKey => key.family === '3d');
-  const span = keys && sampleQuickEditFocusKeySpan(keys, phase);
-  if (!span) return projectPose ? projectPose(region, false) : region;
+  const sampled =
+    region.keys && sampleSpatialFocusKeys(region.keys, phase, focusTrajectoryDuration(region));
+  if (!sampled) return projectPose ? projectPose(region, false) : region;
   const { depthOfField: _depth, ...rest } = region;
-  const { from, to, t } = span;
-  const depthOfField = interpolateSpatialDepth(from.depthOfField, to.depthOfField, t);
-  const pose: QuickEditZoomRegion = {
-    ...rest,
-    perspective: interpolateSpatialPerspective(from.perspective, to.perspective, t),
-    ...(depthOfField ? { depthOfField } : {}),
-  };
-  // A pose can cross the neutral angle inside a span with spatial endpoints.
-  const keepPerspectiveWindow =
-    t > 0 &&
-    t < 1 &&
-    hasCameraPerspective(from.perspective) &&
-    hasCameraPerspective(to.perspective);
+  const { keepPerspectiveWindow, ...settings } = sampled;
+  const pose = { ...rest, ...settings };
   return projectPose ? projectPose(pose, keepPerspectiveWindow) : pose;
 }
 
@@ -636,12 +171,12 @@ function stripTerminalTransition(keys: readonly QuickEditFocusKey[]): QuickEditF
     if (index < keys.length - 1) return key;
     const hasTransition = key.transition !== undefined;
     const hasMotionBlur = key.family === 'zoom' && key.motionBlur !== undefined;
-    if (!hasTransition && !hasMotionBlur) return key;
+    if (!hasTransition && !hasMotionBlur && !key.speed) return key;
     if (key.family === 'zoom') {
-      const { transition: _transition, motionBlur: _motionBlur, ...terminal } = key;
+      const { speed: _speed, transition: _transition, motionBlur: _motionBlur, ...terminal } = key;
       return terminal;
     }
-    const { transition: _transition, ...terminal } = key;
+    const { speed: _speed, transition: _transition, ...terminal } = key;
     return terminal;
   });
 }
@@ -669,6 +204,7 @@ export function insertQuickEditFocusKey(
 
 export type QuickEditFocusKeyPatch = {
   transition?: QuickEditFocusKeyEasing | null;
+  speed?: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed | null;
   motionBlur?: MotionBlurSetting | null;
   transform?: QuickEditCameraTransform;
   spotlight?: QuickEditSpotlightKeyPayload | QuickEditLensKeyPayload;
@@ -695,12 +231,15 @@ export function updateQuickEditFocusKey(
   if (isTerminal && patch.motionBlur !== undefined && patch.motionBlur !== null) return null;
   const {
     transition: patchTransition,
+    speed: patchSpeed,
     motionBlur: patchMotionBlur,
     depthOfField: patchDepth,
     cursorComposition: patchComposition,
     ...payloadPatch
   } = patch;
   const nextBase: Record<string, unknown> = { ...current, ...payloadPatch };
+  if (patchSpeed === null || patchTransition !== undefined) delete nextBase['speed'];
+  if (patchSpeed) nextBase['speed'] = patchSpeed;
   if (patchTransition === null) {
     delete nextBase['transition'];
   } else if (patchTransition !== undefined) {
@@ -989,7 +528,7 @@ export function createQuickEditFocusKeyAtPhase(
   phase: number,
   id: string
 ): QuickEditFocusKey | null {
-  if (!isUnitInterval(phase) || !identity(id)) return null;
+  if (!isUnitInterval(phase) || !isFocusKeyId(id)) return null;
   const family = quickEditFocusType(region);
   if (family === 'zoom') {
     return {
@@ -1177,14 +716,24 @@ export function resolveQuickEditFirstFocusKeyPhase(
 export function authorQuickEditFocusKeyAtPhase(
   region: QuickEditZoomRegion,
   phase: number,
-  createId: () => string
+  createId: () => string,
+  segments?: readonly ReviewTimeSegment[]
 ): { region: QuickEditZoomRegion; keyId: string } | null {
   if (!canAuthorQuickEditFocusKeyAtPhase(region, phase)) return null;
   const family = quickEditFocusType(region);
   const existing = region.keys ?? [];
   if (existing.length > 0) {
     const keyId = createId();
-    const key = createQuickEditFocusKeyAtPhase(region, phase, keyId);
+    const duration = visibleFocusPhaseSlices(region, segments)[0]?.duration;
+    // Sample with the same authored duration as the projected scene; never store its derived clock.
+    const samplingRegion =
+      duration === undefined
+        ? region
+        : {
+            ...region,
+            phaseClock: { duration, offset: 0, rate: 1, enter: region.enter, exit: region.exit },
+          };
+    const key = createQuickEditFocusKeyAtPhase(samplingRegion, phase, keyId);
     if (!key) return null;
     const updated = insertQuickEditFocusKey(region, key);
     return updated ? { region: updated, keyId } : null;

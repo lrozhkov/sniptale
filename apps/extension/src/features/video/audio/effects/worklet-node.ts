@@ -1,15 +1,20 @@
 import { audioRuntimeAssetUrl, readAudioRuntimeAsset } from './browser-assets';
 import {
   AUDIO_WORKLET_SAMPLE_RATE,
-  parseAudioProcessing,
+  parseAudioPlacementProcessing,
   parseAudioWorkletProcessorMessage,
   type AudioProcessing,
   type AudioWorkletHostMessage,
 } from '@sniptale/runtime-contracts/audio-effects';
-import { AUDIO_DSP_ASSETS, getFaustModule, unavailableAudioProcessor } from './catalog';
+import {
+  activeProcessingChains,
+  AUDIO_DSP_ASSETS,
+  getFaustModule,
+  unavailableAudioProcessor,
+} from './catalog';
 import type { CanonicalAudioSource } from './source';
 
-export interface AudioProcessingWorklet {
+interface AudioProcessingWorklet {
   /** The caller connects its existing gain/fade/mix graph to this output. */
   readonly output: AudioNode;
   prime(startFrame: number): Promise<void>;
@@ -36,7 +41,22 @@ export function preloadAudioProcessingWorklet(context: AudioContext): Promise<vo
   const cached = moduleRegistrations.get(context);
   if (cached) return cached;
   const registration = Promise.resolve()
-    .then(() => context.audioWorklet.addModule(audioRuntimeAssetUrl('audio-effects/worklet.mjs')))
+    .then(async () => {
+      const url = audioRuntimeAssetUrl('audio-effects/worklet.mjs');
+      if (import.meta.env.MODE !== 'standalone' || !Reflect.has(globalThis, 'sniptalePreviewMix'))
+        return context.audioWorklet.addModule(url);
+      // The service intercepts page requests. Worklet requests bypass that fixed asset route.
+      const response = await fetch(url, { credentials: 'omit', redirect: 'error' });
+      if (!response.ok) throw new Error('Fixed audio asset is unavailable.');
+      const blob = URL.createObjectURL(
+        new Blob([await response.blob()], { type: 'text/javascript' })
+      );
+      try {
+        await context.audioWorklet.addModule(blob);
+      } finally {
+        URL.revokeObjectURL(blob);
+      }
+    })
     .catch((error: unknown) => {
       moduleRegistrations.delete(context);
       throw error;
@@ -53,10 +73,10 @@ export async function createAudioProcessingWorklet(
   signal.throwIfAborted();
   if (context.sampleRate !== AUDIO_WORKLET_SAMPLE_RATE || context.state !== 'running')
     throw new Error('Audio processing requires a running 48 kHz context.');
-  const processing = parseAudioProcessing(options.processing);
+  const processing = parseAudioPlacementProcessing(options.processing);
   if (
     !processing ||
-    unavailableAudioProcessor(processing) ||
+    activeProcessingChains(processing).some((chain) => unavailableAudioProcessor(chain)) ||
     !Number.isSafeInteger(options.generation) ||
     options.generation <= 0 ||
     !Number.isSafeInteger(options.durationFrames) ||
@@ -144,9 +164,9 @@ export async function createAudioProcessingWorklet(
   try {
     check();
     const paths = new Set<string>();
-    if (!processing.bypassed) {
-      if (processing.denoise?.enabled) paths.add('audio-effects/rnnoise.wasm');
-      for (const effect of processing.effects)
+    for (const chain of activeProcessingChains(processing)) {
+      if (chain.denoise?.enabled) paths.add('audio-effects/rnnoise.wasm');
+      for (const effect of chain.effects)
         if (effect.enabled && effect.wet > 0) paths.add(getFaustModule(effect.kind).path);
     }
     const assets: Record<string, Uint8Array<ArrayBuffer>> = {};

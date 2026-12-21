@@ -23,6 +23,7 @@ const PAGE_PROFILES: Readonly<Record<string, CatalogProfile | undefined>> = {
 interface RenderPageShellOptions {
   element: React.ReactNode;
   initializeTheme?: boolean;
+  captureRuntimeLog?: boolean;
   namespace: string;
   onRendered?: () => void;
   strictMode?: boolean;
@@ -105,7 +106,7 @@ function wrapBootstrapElement(
  * root lookup, and fatal render fallback stay consistent across extension pages.
  */
 export function renderPageShell(options: RenderPageShellOptions): Root | null {
-  installRuntimeLogCapture(options.namespace);
+  if (options.captureRuntimeLog ?? true) installRuntimeLogCapture(options.namespace);
   const logger = createLogger({ namespace: options.namespace });
 
   if (options.initializeTheme ?? true) {

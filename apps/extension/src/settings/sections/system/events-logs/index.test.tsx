@@ -235,3 +235,20 @@ it('separates refresh next to filters from the grouped download actions', async 
   expect(refreshButton?.textContent).toBe(translate('settings.eventsLogs.refresh'));
   expect(exportsGroup?.contains(refreshButton!)).toBe(false);
 });
+
+it('reads journal notifications and downloads server history without local storage', async () => {
+  const journal = vi.fn().mockResolvedValue([[], []]);
+  const journalFile = vi.fn().mockResolvedValue({ id: 'ticket' });
+  vi.stubGlobal('sniptaleConnectedGallery', { journal, journalFile });
+  await open();
+  expect(journal).toHaveBeenCalledOnce();
+  await act(async () => {
+    window.dispatchEvent(new Event('sniptale-journal-changed'));
+  });
+  expect(journal).toHaveBeenCalledTimes(2);
+  expect(mocks.read).not.toHaveBeenCalled();
+  await act(async () => button(translate('settings.eventsLogs.exportZip')).click());
+  expect(journalFile).toHaveBeenCalledOnce();
+  expect(mocks.download).toHaveBeenCalledOnce();
+  expect(mocks.exportZip).not.toHaveBeenCalled();
+});

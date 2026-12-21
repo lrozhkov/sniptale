@@ -234,6 +234,7 @@ export async function prepareReviewExportSourceSampling(args: {
       identity,
       source: raw,
       demands: plan.demands,
+      exposures: new Set(plan.exposures.map((e) => e.body.id)),
       fullSourceSupport: !!(
         args.scene.sourceFilters && hasSourceImageFilters(args.scene.sourceFilters)
       ),

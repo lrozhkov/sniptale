@@ -1,30 +1,55 @@
+import { suppressedMotionCopies } from './connections';
 import { isCameraMotionRegion } from './normalization';
 import type { VideoProject, VideoProjectMotionRegion } from '../types';
-import { resolveMotionConnectionSource } from './index';
+import { motionWindowConnectionClips, resolveMotionConnectionSource } from './index';
 
 type MotionRange = Pick<VideoProjectMotionRegion, 'startTime' | 'duration'>;
 const MIN_DURATION = 0.1;
 
-function occupiedRanges(project: VideoProject, movingId?: string): MotionRange[] {
-  return (project.motionRegions ?? []).filter(isCameraMotionRegion).flatMap((region) => {
-    if (region.duration <= 0) return [];
-    const ranges: MotionRange[] = region.id === movingId ? [] : [region];
-    const source = resolveMotionConnectionSource(project, region);
-    if (source && region.id !== movingId && source.id !== movingId) {
-      ranges.push({
-        startTime: source.startTime + source.duration,
-        duration: region.startTime - source.startTime - source.duration,
-      });
-    }
-    return ranges;
-  });
+function occupiedRanges(
+  project: VideoProject,
+  movingId?: string,
+  clipId?: string,
+  spatial = false
+): MotionRange[] {
+  const suppressed = suppressedMotionCopies(project);
+  return (project.motionRegions ?? [])
+    .filter((region) => (spatial ? region.effect === '3d' : isCameraMotionRegion(region)))
+    .flatMap((region) => {
+      if (suppressed.has(region.id) || region.duration <= 0 || region.sourceBinding?.dormant)
+        return [];
+      const local = clipId && region.sourceBinding?.coordinateSpace === 'source-window';
+      const ranges: MotionRange[] =
+        region.id === movingId || (local && region.sourceBinding?.clipId !== clipId)
+          ? []
+          : [region];
+      const source = resolveMotionConnectionSource(project, region);
+      if (
+        source &&
+        region.id !== movingId &&
+        source.id !== movingId &&
+        (!local ||
+          motionWindowConnectionClips(project, source, region)?.some((clip) => clip.id === clipId))
+      ) {
+        ranges.push({
+          startTime: source.startTime + source.duration,
+          duration: region.startTime - source.startTime - source.duration,
+        });
+      }
+      return ranges;
+    });
 }
 
 /** A zoom starts at the playhead and fits the free half-open interval following it. */
-export function getMotionInsertionRange(project: VideoProject, time: number): MotionRange | null {
+export function getMotionInsertionRange(
+  project: VideoProject,
+  time: number,
+  clipId?: string,
+  spatial = false
+): MotionRange | null {
   if (!Number.isFinite(time) || time < 0 || time >= project.duration) return null;
   let end = project.duration;
-  for (const range of occupiedRanges(project)) {
+  for (const range of occupiedRanges(project, undefined, clipId, spatial)) {
     if (time >= range.startTime && time < range.startTime + range.duration) return null;
     if (range.startTime > time) end = Math.min(end, range.startTime);
   }
@@ -41,7 +66,16 @@ export function constrainMotionTiming(
   const clip = project.clips.find((item) => item.id === region.sourceBinding?.clipId);
   let start = clip ? clip.startTime : 0;
   let end = clip ? clip.startTime + clip.duration : project.duration;
-  for (const range of isCameraMotionRegion(region) ? occupiedRanges(project, region.id) : []) {
+  for (const range of isCameraMotionRegion(region) || region.effect === '3d'
+    ? occupiedRanges(
+        project,
+        region.id,
+        region.sourceBinding?.coordinateSpace === 'source-window'
+          ? region.sourceBinding.clipId
+          : undefined,
+        region.effect === '3d'
+      )
+    : []) {
     if (range.startTime + range.duration <= region.startTime) {
       start = Math.max(start, range.startTime + range.duration);
     } else if (range.startTime >= region.startTime + region.duration) {

@@ -3,6 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createQuickEditProjectGalleryItem } from '../items/adapters';
 import { createScenarioItem, createVideoProjectItem } from '../actions/test-support/index';
 import { translate } from '../../../platform/i18n';
 import { createGridMetricsFixture } from '../test-support/items';
@@ -131,10 +132,24 @@ it('renders scenario rows as shared selectable items', () => {
   expect(container?.textContent).toContain('alpha');
 });
 
+function reviewProject() {
+  return createQuickEditProjectGalleryItem({
+    aggregateId: 'recording:quick-project:1',
+    sourceMediaId: 'recording:1',
+    name: 'Edited video',
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 2,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    source: null,
+    unavailableReason: null,
+  });
+}
+
 it.each(['compact-grid', 'large-grid', 'list'] as const)(
   'exposes project names, content and direct editor actions in %s',
   (viewMode) => {
-    const video = createVideoProjectItem();
+    const video = reviewProject();
     const scenario = createScenarioItem();
     const items = [video, scenario];
     const onProjectOpen = vi.fn();
@@ -163,11 +178,16 @@ it.each(['compact-grid', 'large-grid', 'list'] as const)(
         )
       )
     );
+    const labels = [
+      translate('gallery.preview.openReview'),
+      translate('gallery.preview.openInEditor'),
+    ];
     const actions = [...container!.querySelectorAll('button')].filter((button) =>
-      viewMode === 'list'
-        ? button.textContent === translate('gallery.preview.openInEditor')
-        : button.getAttribute('aria-label') === translate('gallery.preview.openInEditor')
+      labels.includes(
+        (viewMode === 'list' ? button.textContent : button.getAttribute('aria-label')) ?? ''
+      )
     );
+    expect(container!.querySelectorAll('[data-ui="gallery.videoReview.menu"]')).toHaveLength(1);
     expect(actions).toHaveLength(2);
     if (viewMode === 'list') {
       const header = container!.querySelector<HTMLElement>('[data-ui="gallery.list.header"]');
@@ -186,7 +206,7 @@ it.each(['compact-grid', 'large-grid', 'list'] as const)(
       ).toEqual(['true', 'true']);
     } else {
       expect(actions[0]?.className).toContain('w-8');
-      expect(actions[0]?.getAttribute('title')).toBe(translate('gallery.preview.openInEditor'));
+      expect(actions[0]?.getAttribute('title')).toBe(translate('gallery.preview.openReview'));
       expect(actions[0]?.textContent).toBe('');
       expect(
         [...container!.querySelectorAll('[data-ui="test.thumb"]')].map((thumb) =>
@@ -201,9 +221,8 @@ it.each(['compact-grid', 'large-grid', 'list'] as const)(
     expect(onProjectOpen.mock.calls).toEqual([[video], [scenario]]);
     expect(container!.textContent).toContain(video.filename);
     expect(container!.textContent).toContain(scenario.filename);
-    if (viewMode === 'list')
-      expect(container!.textContent).toContain(translate('gallery.preview.clips'));
-    else expect(container!.textContent).not.toContain(translate('gallery.preview.editableProject'));
+    expect(container!.textContent).not.toContain(translate('gallery.preview.clips'));
+    expect(container!.textContent).not.toContain(translate('gallery.preview.editableProject'));
   }
 );
 
@@ -211,7 +230,7 @@ it.each(['compact-grid', 'large-grid'] as const)(
   'keeps long project names and unavailable editor actions usable in %s',
   (viewMode) => {
     const filename = 'A very long project name that must not overlap its editor action.sniptale';
-    const item = { ...createVideoProjectItem(), filename, unavailableReason: 'invalid' as const };
+    const item = { ...reviewProject(), filename, unavailableReason: 'missing-source' as const };
     const onPreviewOpen = vi.fn();
     const onProjectOpen = vi.fn();
     act(() =>
@@ -233,7 +252,7 @@ it.each(['compact-grid', 'large-grid'] as const)(
       ...(container?.querySelectorAll<HTMLButtonElement>(`button[title="${filename}"]`) ?? []),
     ].at(-1);
     const editor = container?.querySelector<HTMLButtonElement>(
-      `button[aria-label="${translate('gallery.preview.openInEditor')}"]`
+      `button[aria-label="${translate('gallery.preview.openReview')}"]`
     );
     expect(name?.className).toContain('truncate');
     expect(viewMode === 'large-grid' ? name?.className : name?.parentElement?.className).toContain(

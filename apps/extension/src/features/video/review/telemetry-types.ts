@@ -9,6 +9,19 @@ export type ReviewActionSoundDescriptor =
   | { family: 'typing' };
 
 export interface ReviewTelemetryMarker {
+  /** Derived only. The physical key stays independent of the selected occurrence. */
+  sequenceEvent?: {
+    trackId: string;
+    clipId: string;
+    sourceId: string;
+    occurrenceId: string;
+    excluded?: true;
+    start: number;
+    end: number;
+    sourceStart: number;
+    sourceEnd: number;
+    ref: ReviewTelemetryMarker['ref'];
+  };
   timeDomain?: 'result';
   ref: { kind: 'action' | 'signal' | 'cursor'; id: string };
   eventType: string;

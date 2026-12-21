@@ -1,3 +1,5 @@
+import { syncProjectDuration } from '../project/timeline/basics';
+import { hydrateVideoProject } from '../project/hydration';
 import { expect, it } from 'vitest';
 import { createVideoProjectFromRecording } from '../project/factories/creation';
 import { hasCameraMediaAt, resolveCameraVisualClip } from '../project/camera/animation';
@@ -85,9 +87,21 @@ it('transfers mixed Freeze camera clocks as ordinary independent clips', () => {
   expect(inputs.at(-1)!.startTime + inputs.at(-1)!.duration).toBeCloseTo(
     input.source.duration + 0.5
   );
+
+  input.ui.mode = 'basic';
+  const basic = hydrateVideoProject(JSON.parse(JSON.stringify(prepared(input).project)));
+  expect(basic.tracks.find((track) => track.role === 'CAMERA')?.visible).toBe(false);
+  expect(syncProjectDuration(basic).duration).toBe(input.source.duration);
+  expect(cameras(basic).map((c) => c.duration)).toEqual([input.source.duration]);
+  expect(
+    basic.clips
+      .filter((c) => c.type === 'VIDEO')
+      .flatMap((c) => c.disabledFreezes ?? [])
+      .map((h) => h.shiftCamera)
+  ).toEqual([false, true]);
 });
 
-it('refuses a transfer whose valid camera phases would expand across too many retained clips', () => {
+it('keeps dense transition clocks local to speed segments without raising the camera budget', () => {
   const input = cameraFixture();
   const webcam = input.document.advancedContent.webcam!;
   const spans = Array.from({ length: 4096 }, (_, index) => ({
@@ -119,10 +133,39 @@ it('refuses a transfer whose valid camera phases would expand across too many re
       audio: 'speed',
     };
   });
-  expect(planReviewProjectConversion(input)).toMatchObject({
-    status: 'blocked',
-    issues: [{ kind: 'camera-resources' }],
-  });
+  for (const shift of [0, 1.125]) {
+    const edited = structuredClone(input);
+    for (const edit of edited.document.edits) {
+      edit.start -= shift;
+      edit.end -= shift;
+      edit.requestedStart -= shift;
+      edit.requestedEnd -= shift;
+    }
+    const before = structuredClone(edited);
+    const reopened = parseHydratableVideoProject(
+      JSON.parse(JSON.stringify(prepared(edited).project))
+    )!;
+    expect(isExportReadyVideoProject(reopened)).toBe(true);
+    const gallery = projectReviewWebcam(
+      edited.document.advancedContent.webcam,
+      buildReviewCameraTimeMap(edited.source.duration, edited.document.edits)
+    )!;
+    const placements = cameras(reopened);
+    expect(placements.length).toBeGreaterThan(64);
+    for (const clip of placements) {
+      for (const delta of [0, clip.duration / 2, clip.duration - 0.000001]) {
+        const time = clip.startTime + delta;
+        const source = getVideoClipSourceTime(clip, time);
+        const expected = quickEditWebcamFrameAt(gallery, source, 6, time);
+        const frame = resolveCameraVisualClip(reopened, clip, time);
+        if (!expected) continue;
+        if (frame.type !== 'VIDEO') throw new Error('Missing video');
+        expect(frame.transform.x / reopened.width).toBeCloseTo(expected.placement.x, 7);
+        expect(frame.cameraAppearance?.zoom).toBeCloseTo(expected.crop!.zoom, 7);
+      }
+    }
+    expect(edited).toEqual(before);
+  }
   input.document.edits = [];
   const project = prepared(input).project;
   const clip = cameras(project)[0]!;
@@ -504,7 +547,10 @@ it('requires Native 56 and bounded layout origins before admitting retained came
   expect(project.version).toBe(56);
   expect(parseHydratableVideoProject({ ...project, version: 55 })).toBeNull();
   expect(parseHydratableVideoProject({ ...project, version: 57 })).not.toBeNull();
-  expect(parseHydratableVideoProject({ ...project, version: 61 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 70 })).not.toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 71 })).not.toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 72 })).not.toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 73 })).toBeNull();
   for (const patch of [
     { time: Number.NaN },
     { time: -86401 },

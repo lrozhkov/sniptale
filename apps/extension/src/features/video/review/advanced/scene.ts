@@ -1,3 +1,9 @@
+import {
+  hasWindowKeys,
+  windowValues,
+  placeSourceWindow,
+  type WindowValues,
+} from '../../project/scene/window-motion';
 import { resolveQuickEditActiveFocusRegions } from './focus-layout';
 import {
   cameraTranslation,
@@ -6,7 +12,7 @@ import {
   interpolateZoomCamera,
 } from './focus-keyframes';
 import { cameraTransitionProgress } from '../../project/motion/transitions';
-import { insetMediaCanvas } from '../../project/window-geometry';
+import { resolveDecoratedMediaFrame, insetMediaCanvas } from '../../project/window-geometry';
 import { uncropMediaSourceRect } from '../../project/media-crop';
 import {
   evaluateReviewFollowCursor,
@@ -109,6 +115,7 @@ function cameraPerspectiveValues(
         resolved.perspective!.rotateY,
         ((resolved.perspective!.rotateZ + 540) % 360) - 180,
         resolved.perspective!.strength,
+        ...Object.values(resolved.perspective!.camera ?? {}),
       ]
     : [0, 0, 0, 0];
 }
@@ -482,7 +489,95 @@ export function computeQuickEditSceneSize(input: Omit<SceneInput, 'output' | 'ca
   return { width: base.width, height: base.height + headerHeight, headerHeight };
 }
 
-/** Source coordinates belong to videoRect; decoration and corner clipping belong to windowRect. */
+// The symbol lives only on sampled render inputs. Neither saved settings nor header cache keys include it.
+const placement = Symbol('window-placement');
+type WindowBackground = QuickEditBackgroundSettings & { [placement]?: WindowValues };
+
+export function sampleQuickEditWindow(
+  background: QuickEditBackgroundSettings,
+  time: number
+): WindowBackground {
+  if (!background.enabled || !hasWindowKeys(background.motion?.keys)) return background;
+  const pose = windowValues(background.layout, background.motion?.keys, time);
+  return {
+    ...background,
+    [placement]: pose,
+    layout: {
+      ...background.layout,
+      cornerRadius: pose.cornerRadius,
+      ...(background.layout.shadow ||
+      background.motion?.keys?.shadowIntensity ||
+      background.motion?.keys?.shadowColor
+        ? { shadow: { intensity: pose.shadowIntensity, color: pose.shadowColor } }
+        : {}),
+    },
+  };
+}
+
+/** Resolve a video and its header inside a fixed cell, including source-space overlays. */
+export function computeCompositionLayout(
+  input: SceneInput,
+  framing: { fit: 'contain' | 'cover'; zoom: number; panX: number; panY: number }
+): ReturnType<typeof computeQuickEditSceneLayout> {
+  const { source, output, camera, windowHeader } = input;
+  const frame = { x: 0, y: 0, width: output.width, height: output.height };
+  const fit = resolveDecoratedMediaFrame({
+    frame,
+    sourceWidth: source.width,
+    sourceHeight: source.height,
+    contentWidth: source.width,
+    contentHeight: source.height,
+    ...(windowHeader ? { windowHeader } : {}),
+    fit: framing.fit === 'contain' ? 'contain' : 'stretch',
+  });
+  const windowRect = { x: fit.x, y: fit.y, width: fit.width, height: fit.height };
+  const header = Math.min(fit.headerHeight, Math.max(0, fit.height - 1));
+  const visibleVideoRect = {
+    x: fit.x,
+    y: fit.y + header,
+    width: fit.width,
+    height: fit.height - header,
+  };
+  const scale =
+    Math.max(fit.width / source.width, visibleVideoRect.height / source.height) * framing.zoom;
+  const width = scale * source.width;
+  const height = scale * source.height;
+  const videoRect = {
+    x: fit.x + ((fit.width - width) * (1 + framing.panX)) / 2,
+    y: visibleVideoRect.y + ((visibleVideoRect.height - height) * (1 + framing.panY)) / 2,
+    width,
+    height,
+  };
+  const cropped = framing.zoom !== 1 || framing.fit === 'cover';
+  // A toolbar and its video share one exterior outline. Only the image is cropped.
+
+  return {
+    ...(camera.spatial
+      ? { spatial: { ...camera.spatial, fitWindow: true as const, windowMotion: 0 } }
+      : {}),
+    windowRect,
+    videoRect,
+    contentRect: windowRect,
+    ...(windowHeader ? { visibleVideoRect } : {}),
+    ...(cropped
+      ? {
+          visibleVideoRect,
+          sourceCrop: {
+            x: (fit.x - videoRect.x) / width,
+            y: (visibleVideoRect.y - videoRect.y) / height,
+            width: fit.width / width,
+            height: visibleVideoRect.height / height,
+          },
+          sourceHeaderRatio: windowHeader
+            ? windowHeaderGeometry(windowHeader, source).height / source.width
+            : 0,
+        }
+      : {}),
+    videoTransform: computeQuickEditVideoTransform({ videoRect, windowRect, camera }),
+  };
+}
+
+/** Source coordinates belong to videoRect. The header and clipping belong to windowRect. */
 export function computeQuickEditSceneLayout(input: SceneInput) {
   const base = input.canvas ?? input.source;
   const scale = input.output.width / Math.max(1, base.width);
@@ -509,12 +604,42 @@ export function computeQuickEditSceneLayout(input: SceneInput) {
     width: fitted.width,
     height: fitted.height,
   };
-  const videoRect = crop ? uncropMediaSourceRect(visibleVideoRect, crop) : visibleVideoRect;
-  const windowRect = {
+  let windowRect = {
     ...visibleVideoRect,
     y: visibleVideoRect.y - headerHeight,
     height: visibleVideoRect.height + headerHeight,
   };
+  const rendered: WindowBackground = input.background;
+  const pose = rendered[placement];
+  if (pose) {
+    windowRect = placeSourceWindow(
+      windowRect,
+      input.output,
+      pose,
+      !!background.motion?.keys?.padding,
+      scale
+    );
+    let top = 0;
+    if (input.windowHeader) {
+      const { headerHeight: rows, ...frame } = resolveDecoratedMediaFrame({
+        frame: windowRect,
+        fit: 'contain',
+        displayScale: scale,
+        windowHeader: input.windowHeader,
+        sourceWidth: input.source.width,
+        sourceHeight: input.source.height,
+        contentWidth: input.source.width * (crop?.width ?? 1),
+        contentHeight: input.source.height * (crop?.height ?? 1),
+      });
+      top = rows;
+      windowRect = frame;
+    }
+    visibleVideoRect.x = windowRect.x;
+    visibleVideoRect.y = windowRect.y + top;
+    visibleVideoRect.width = windowRect.width;
+    visibleVideoRect.height = windowRect.height - top;
+  }
+  const videoRect = crop ? uncropMediaSourceRect(visibleVideoRect, crop) : visibleVideoRect;
   return {
     ...(input.camera.spatial ? { spatial: input.camera.spatial } : {}),
     contentRect: {
@@ -671,22 +796,24 @@ export function sampleQuickEditFocusAtTime(
 } | null {
   const active = regions
     .filter((region) => !region.dormant)
-    .toSorted((a, b) => a.start - b.start || a.id.localeCompare(b.id));
-  for (let index = 0; index < active.length; index++) {
-    const region = active[index]!;
-    const next = resolveQuickEditFocusLink(topology, region.id)?.target;
-    const linkedNext = !!next;
-    const linkedPrevious = active.some(
-      (item) => resolveQuickEditFocusLink(topology, item.id)?.target.id === region.id
-    );
-    if (linkedNext && next && timelineTime >= region.end && timelineTime < next.start) {
+    .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
+  for (const region of active) {
+    // Both the region and its outgoing link start after this sample.
+    if (timelineTime < region.start) break;
+    const next = region.linkTo ? resolveQuickEditFocusLink(topology, region.id)?.target : undefined;
+    if (next && timelineTime >= region.end && timelineTime < next.start) {
       const progress = cameraTransitionProgress(
         (timelineTime - region.end) / (next.start - region.end),
         region.linkEasing ?? 'ease-in-out'
       );
       return { from: region, to: next, progress, phase: 'link' };
     }
-    if (timelineTime < region.start || timelineTime >= region.end) continue;
+    if (timelineTime >= region.end) continue;
+    const linkedPrevious = active.some(
+      (item) =>
+        item.linkTo === region.id &&
+        resolveQuickEditFocusLink(topology, item.id)?.target.id === region.id
+    );
     const clock = region.phaseClock;
     const scaled = clock
       ? { ...region, start: 0, end: clock.duration, enter: clock.enter, exit: clock.exit }
@@ -695,7 +822,7 @@ export function sampleQuickEditFocusAtTime(
       ? clock.offset + (timelineTime - region.start) * clock.rate
       : timelineTime;
     const entering = linkedPrevious ? 1 : cameraProgress(scaled, phaseTime, 'enter');
-    const exiting = linkedNext ? 1 : cameraProgress(scaled, phaseTime, 'exit');
+    const exiting = next ? 1 : cameraProgress(scaled, phaseTime, 'exit');
     return {
       from: null,
       to: region,

@@ -19,7 +19,7 @@ export interface QuickPreviewPreferences {
 export const DEFAULT_QUICK_PREVIEW_PREFERENCES: Readonly<QuickPreviewPreferences> = Object.freeze({
   renderer: 'gpu',
   rasterPreset: 'current',
-  frameRate: 'current',
+  frameRate: '30',
   pausedQuality: 'same',
   showFrameRate: false,
 });

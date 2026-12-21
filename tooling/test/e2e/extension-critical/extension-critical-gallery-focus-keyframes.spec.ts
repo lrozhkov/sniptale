@@ -38,14 +38,24 @@ async function openGalleryRecording(
   });
   await page.goto(`${origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
   await page.locator('[data-ui="gallery.page.root"]').waitFor();
-  await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 4 });
+  await seedReviewVideo(
+    page,
+    'review-vp8-opus.webm',
+    { width: 160, height: 90, duration: 4 },
+    false,
+    false,
+    undefined,
+    undefined,
+    { modeChoice: 'manual' }
+  );
   await page.reload();
   await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
   await page.locator('[data-ui="gallery.videoReview.enter"]').click();
   const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
   const button = (key: Parameters<typeof translate>[0], container = dialog) =>
     container.getByRole('button', { name: translate(key, locale), exact: true });
-  await button('gallery.videoReview.advancedEditing').click();
+  await dialog.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+  await expect(dialog.locator('[data-ui="gallery.videoReview.modeChoice"]')).toHaveCount(0);
   return { dialog, button, plane: dialog.locator('[data-ui="gallery.videoReview.timePlane"]') };
 }
 
@@ -115,7 +125,8 @@ async function addFocusFamily(
   const beforeIds = new Set(
     (await persistedReviewContent(page))?.zoom.regions.map((region) => region.id) ?? []
   );
-  await dialog.locator('[data-review-header-track="zoom"] [data-review-track-select]').click();
+  const track = kind === 'spotlight' || kind === 'border' ? 'annotationEffects' : 'zoom';
+  await dialog.locator(`[data-review-header-track="${track}"] [data-review-track-select]`).click();
   const tool = dialog.locator('[data-ui="gallery.videoReview.focusTools"]').getByRole('button', {
     name: translate(FOCUS_TOOL_LABELS[kind], locale),
     exact: true,
@@ -214,6 +225,43 @@ async function dragTrimGrip(page: Page, grip: Locator, deltaX: number, xFraction
 
 const pointDrawer = (inspector: Locator) =>
   inspector.locator('[data-ui="gallery.videoReview.pointDrawer"]');
+
+async function waitForPointDrawerSettled(drawer: Locator) {
+  await expect(drawer).toBeVisible();
+  await drawer.evaluate(async (node) => {
+    await document.fonts.ready;
+    await Promise.all(
+      node
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined))
+    );
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+  });
+  const placement = await drawer.evaluate((node) => {
+    const host = node.closest('.review-preset-host');
+    if (!host) return null;
+    const hostRect = host.getBoundingClientRect();
+    const drawerRect = node.getBoundingClientRect();
+    return {
+      leftDelta: Math.abs(drawerRect.left - hostRect.left),
+      rightDelta: Math.abs(drawerRect.right - hostRect.right),
+      topDelta: Math.abs(drawerRect.top - hostRect.top),
+      bottomDelta: Math.abs(drawerRect.bottom - hostRect.bottom),
+      widthDelta: Math.abs(drawerRect.width - hostRect.width),
+      heightDelta: Math.abs(drawerRect.height - hostRect.height),
+    };
+  });
+  expect(placement).not.toBeNull();
+  expect(placement!.leftDelta).toBeLessThanOrEqual(1);
+  expect(placement!.rightDelta).toBeLessThanOrEqual(1);
+  expect(placement!.topDelta).toBeLessThanOrEqual(1);
+  expect(placement!.bottomDelta).toBeLessThanOrEqual(1);
+  expect(placement!.widthDelta).toBeLessThanOrEqual(1);
+  expect(placement!.heightDelta).toBeLessThanOrEqual(1);
+}
 
 async function expectPointFormAlignment(drawer: Locator, locale: 'en' | 'ru') {
   const preview = drawer.locator('[data-ui="gallery.videoReview.zoomPreview"] > div:has(canvas)');
@@ -391,12 +439,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(second).toHaveCSS('opacity', '1');
       await clickVisibleKeyframeFirstHit(second);
 
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-        );
-      });
+      await waitForPointDrawerSettled(pointDrawer(inspector));
       await page.screenshot({
         path: info.outputPath('focus-keyframe-markers.png'),
         fullPage: false,
@@ -964,7 +1007,6 @@ test('fits the Focus drawer at 523/524/525px and handles Follow and Cut-hidden k
       locale,
       'light'
     );
-    const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
     const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
 
     // Add a Cursor Motion clip over [0.5, 2.5] so global Follow is genuinely available via UI.
@@ -1072,14 +1114,18 @@ test('fits the Focus drawer at 523/524/525px and handles Follow and Cut-hidden k
     // Cut-hidden keyframe shows notice/recovery, suppresses stage handles, and Undo restores it.
     await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
     await dragRulerRange(page, plane, 0.9, 1.5);
-    await button('gallery.videoReview.cutMode', toolbar).click();
+    const sequenceCut = dialog.locator('[data-ui="gallery.videoReview.sequenceCut"]');
+    await expect(sequenceCut).toBeEnabled();
+    await sequenceCut.click();
     const clearLoop = dialog.locator('[data-ui="gallery.videoReview.loopSummary"] button');
     if (await clearLoop.isVisible()) await clearLoop.click();
-    await expect
-      .poll(async () =>
-        Boolean((await persistedReviewDocument(page))?.edits.some((edit) => edit.kind === 'cut'))
-      )
-      .toBe(true);
+    const hasCut = async () => {
+      const doc = await persistedReviewDocument(page);
+      if (doc?.edits.some((edit) => edit.kind === 'cut')) return true;
+      const clips = doc?.sequence?.tracks[0]?.clips ?? [];
+      return clips.length > 1 || clips.some((clip) => Boolean(clip.cut));
+    };
+    await expect.poll(hasCut).toBe(true);
 
     await dialog.locator(`[data-review-removal-key="focus:${regionId}"]`).first().click();
     await backToPointList(inspector);
@@ -1094,8 +1140,11 @@ test('fits the Focus drawer at 523/524/525px and handles Follow and Cut-hidden k
     await expect(recover).toBeVisible();
     await expect(dialog.locator('[data-ui="gallery.videoReview.zoomTarget"]')).toHaveCount(0);
 
+    const cutDoc = await persistedReviewDocument(page);
+    const cutClips = cutDoc?.sequence?.tracks[0]?.clips ?? [];
+    const cutDuration = cutClips.length > 1 ? cutClips[1]!.sourceStart - cutClips[0]!.sourceEnd : 0;
     const visibleMarker = pill.locator(`[data-focus-key="${initialKeys[2]!.id}"]`);
-    const validPosition = await timelinePosition(plane, 2.1);
+    const validPosition = await timelinePosition(plane, 2.1 - cutDuration);
     const acrossCut = await timelinePosition(plane, 0.72);
     await visibleMarker.scrollIntoViewIfNeeded();
     const marker = (await visibleMarker.boundingBox())!;
@@ -1129,11 +1178,7 @@ test('fits the Focus drawer at 523/524/525px and handles Follow and Cut-hidden k
     await expect(hiddenRow).toHaveAttribute('data-keyframe-unreachable', 'true');
 
     await button('gallery.videoReview.undo').click();
-    await expect
-      .poll(async () =>
-        Boolean((await persistedReviewDocument(page))?.edits.some((edit) => edit.kind === 'cut'))
-      )
-      .toBe(false);
+    await expect.poll(hasCut).toBe(false);
     if (!(await hiddenRow.isVisible())) {
       await dialog.locator(`[data-review-removal-key="focus:${regionId}"]`).first().click();
     }
@@ -1159,8 +1204,19 @@ test('exports interpolated Focus keyframes over the same held source frame', asy
     await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
     await seek(page, plane, 1);
     await button('gallery.videoReview.freezeFrame').click();
-    const readFreeze = async () =>
-      (await persistedReviewDocument(page))?.edits.find((edit) => edit.kind === 'freeze');
+    const readFreeze = async () => {
+      const doc = await persistedReviewDocument(page);
+      const legacy = doc?.edits.find((edit) => edit.kind === 'freeze');
+      if (legacy) return { start: legacy.start, duration: legacy.duration };
+      return doc?.sequence?.tracks
+        .flatMap((track) => track.clips)
+        .flatMap((clip) =>
+          clip.holds.map((item) => ({
+            start: clip.start + (item.at - clip.sourceStart) / clip.rate,
+            duration: item.duration,
+          }))
+        )[0];
+    };
     await expect.poll(readFreeze).toBeTruthy();
     const freeze = (await readFreeze())!;
     const start = freeze.start;
@@ -2219,3 +2275,69 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
   );
 }
+
+for (const family of ['3d', 'zoom', 'spotlight', 'lens', 'border'] as const) {
+  test(`reopens Gallery keyed ${family} with both stored keys`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1920, height: 900 });
+    const host = await startHostServer();
+    try {
+      const { dialog, plane } = await openGalleryRecording(page, host.origin, 'en', 'light');
+      const id = await addFocusFamily(page, dialog, plane, 'en', family, 0.5, 2.5);
+      const { region } = await addTwoFocusKeys(
+        page,
+        dialog,
+        plane,
+        'en',
+        id,
+        family === 'border' ? 1.5 : 0.9,
+        1.8
+      );
+      await page.reload();
+      await expect(dialog).toBeVisible();
+      await expect
+        .poll(async () => (await persistedRegionById(page, id))?.keys)
+        .toEqual(region.keys);
+      await expect(dialog.locator(`[data-review-removal-key="focus:${id}"]`).first()).toBeVisible();
+      await expect(dialog.locator('canvas[data-preview-front="true"]').first()).toBeVisible();
+      await page.screenshot({ path: info.outputPath('focus-reopened.png'), fullPage: false });
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}
+
+test('preserves a suppressed Gallery zoom copy on reload', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const host = await startHostServer();
+  try {
+    const { dialog, plane } = await openGalleryRecording(page, host.origin, 'en', 'light');
+    const id = await addFocusFamily(page, dialog, plane, 'en', 'zoom', 0.5, 2.5);
+    const pill = dialog.locator(`[data-review-removal-key="focus:${id}"]`).first();
+    if ((await pill.getAttribute('aria-pressed')) !== 'true') await pill.click();
+    const duplicate = dialog.getByRole('button', {
+      name: translate('gallery.videoReview.focusDuplicate', 'en'),
+      exact: true,
+    });
+    await duplicate.click();
+    const readCopy = async () =>
+      (await persistedReviewContent(page))?.zoom.regions.find(
+        (item) => item.overlapPolicy === 'suppress'
+      );
+    await expect.poll(readCopy).toBeDefined();
+    const copy = (await readCopy())!;
+    await page.reload();
+    await expect(dialog).toBeVisible();
+    await expect.poll(readCopy).toEqual(copy);
+    await expect(
+      dialog.locator(`[data-review-removal-key="focus:${copy.id}"]`).first()
+    ).toBeVisible();
+    await expect(dialog.locator('canvas[data-preview-front="true"]').first()).toBeVisible();
+    await page.screenshot({ path: info.outputPath('suppressed-copy.png'), fullPage: false });
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});

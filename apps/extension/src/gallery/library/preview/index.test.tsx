@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -27,18 +27,46 @@ vi.mock('../ui', async (importOriginal) => ({
   formatDate: formatDateMock,
 }));
 
-vi.mock('../../video-review', () => ({
-  VideoReview: (props: { aggregateId: string }) => (
-    <div data-ui="preview.videoReview">{props.aggregateId}</div>
-  ),
+vi.mock('../../../composition/video-review', () => ({
+  VideoReview({
+    aggregateId,
+    sourceMediaId,
+    route,
+    onBack,
+  }: {
+    aggregateId: string;
+    sourceMediaId?: string;
+    onBack(): void;
+    route?: { publish(id: string): void; clear(id: string): void };
+  }) {
+    useEffect(() => {
+      if (!route) return;
+      route.publish(aggregateId);
+      return () => route.clear(aggregateId);
+    }, [route, aggregateId]);
+    return (
+      <button
+        type="button"
+        onClick={onBack}
+        data-ui="preview.videoReview"
+        data-original={sourceMediaId}
+      >
+        {aggregateId}
+      </button>
+    );
+  },
 }));
 
+let present: PreviewPanelProps['onPresented'];
 vi.mock('./media', () => ({
-  PreviewMedia: (props: Pick<PreviewPanelProps, 'item' | 'previewUrl'>) => (
-    <div data-ui="preview.media">
-      {props.item.filename}:{props.previewUrl ?? 'no-preview'}
-    </div>
-  ),
+  PreviewMedia: (props: Pick<PreviewPanelProps, 'item' | 'previewUrl' | 'onPresented'>) => {
+    present = props.onPresented;
+    return (
+      <div data-ui="preview.media">
+        {props.item.filename}:{props.previewUrl ?? 'no-preview'}
+      </div>
+    );
+  },
 }));
 
 vi.mock('./sidebar-sections', () => ({
@@ -55,7 +83,11 @@ vi.mock('./sidebar-sections', () => ({
         </button>
       </section>
     ) : (
-      <div data-ui="preview.actions" />
+      <div data-ui="preview.actions">
+        <button type="button" data-ui="gallery.videoReview.enter">
+          Edit
+        </button>
+      </div>
     ),
   PreviewMetadataCards: (props: Pick<PreviewPanelProps, 'item'>) => (
     <div data-ui="preview.metadata">{props.item.mimeType}</div>
@@ -464,6 +496,37 @@ it('keeps focus on Restore when navigating between Trash previews in one session
   );
 });
 
+it.each(['ready', 'changed focus', 'collapsed'])(
+  'restores focus on return from review when the inspector is %s',
+  async (scenario) => {
+    const item = createMediaItem({
+      id: 'video-b',
+      filename: 'video.webm',
+      kind: 'recording',
+      mimeType: 'video/webm',
+    });
+    render(
+      createProps({ item, initialMode: 'edit', inspectorCollapsed: scenario === 'collapsed' })
+    );
+    await act(async () =>
+      container!.querySelector<HTMLButtonElement>('[data-ui="preview.videoReview"]')!.click()
+    );
+    const controls = container!.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.preview.windowControls"] button'
+    );
+    const edit = container!.querySelector('[data-ui="gallery.videoReview.enter"]');
+    if (scenario !== 'collapsed') expect(edit?.closest('[inert]')).not.toBeNull();
+    if (scenario === 'changed focus') controls[1]!.focus();
+    await act(async () =>
+      present!({ requestRevision: 0, url: 'blob:preview', outcome: 'presented' })
+    );
+    expect(edit?.closest('[inert]')).toBeFalsy();
+    expect(document.activeElement).toBe(
+      scenario === 'changed focus' ? controls[1] : scenario === 'collapsed' ? controls[0] : edit
+    );
+  }
+);
+
 it('resets video review mode when the unkeyed preview changes items', () => {
   const video = createMediaItem({
     id: 'video-a',
@@ -578,6 +641,36 @@ it('allows editing the selected HTML export filename', () => {
   expect(input?.labels).toHaveLength(0);
 });
 
+it('keeps an incompatible edit intact until an explicit new project from its original', async () => {
+  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+  const item = createQuickEditProjectGalleryItem({
+    aggregateId: 'recording:quick-project:old',
+    legacyOriginalId: 'recording:original',
+    name: 'Old edit',
+    createdAt: 1,
+    updatedAt: 1,
+    revision: 1,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    source: null,
+    unavailableReason: 'unsupported-version',
+  });
+  const props = createProps({ item, initialMode: 'edit' });
+  render({ ...props, trashMode: true });
+  expect(container?.querySelector('[data-ui="gallery.videoReview.newFromOriginal"]')).toBeNull();
+  render(props);
+  expect(container?.textContent).toContain('gallery.preview.unavailableUnsupportedProject');
+  expect(container?.querySelector('[data-ui="preview.videoReview"]')).toBeNull();
+  await act(async () =>
+    container
+      ?.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.newFromOriginal"]')!
+      .click()
+  );
+  const editor = container?.querySelector('[data-ui="preview.videoReview"]');
+  expect(editor?.textContent).toMatch(/^recording:quick-project:/);
+  expect(editor?.textContent).not.toBe(item.entityId);
+  expect(editor?.getAttribute('data-original')).toBe('recording:original');
+});
+
 it('edits the active quick-edit project name and makes it read-only in Trash', async () => {
   const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
   const item = createQuickEditProjectGalleryItem({
@@ -657,4 +750,42 @@ it('closes a focused whitespace-only file stem without saving its extension alon
   act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.activeElement).toBe(input);
   expect(onClose).toHaveReturnedWith('');
+});
+
+it.each(['?managed', '?theme=dark'])('preserves standalone navigation for %s', (search) => {
+  vi.stubEnv('MODE', 'standalone');
+  const previous = location.href;
+  const item = createMediaItem({ kind: 'recording', mimeType: 'video/webm' });
+  try {
+    history.replaceState(null, '', search);
+    render(createProps({ item, initialMode: 'edit' }));
+    expect(container?.querySelector('[data-ui="preview.videoReview"]')).not.toBeNull();
+    if (search === '?managed') expect(location.search).toBe(search);
+    else expect(new URLSearchParams(location.search).get('mode')).toBe('edit');
+    act(() => root?.render(null));
+    expect(location.search).toBe(search);
+  } finally {
+    history.replaceState(null, '', previous);
+    vi.unstubAllEnvs();
+  }
+});
+
+it('protects unsaved Gallery metadata while a nested review is open', () => {
+  vi.stubEnv('MODE', 'standalone');
+  const item = createMediaItem({ kind: 'recording', mimeType: 'video/webm' });
+  const allowed = () =>
+    window.dispatchEvent(new Event('sniptale-before-navigation', { cancelable: true }));
+  try {
+    render(
+      createProps({ item, initialMode: 'edit', hasChanges: true, filenameDraft: 'renamed.webm' })
+    );
+    expect(container?.querySelector('[data-ui="preview.videoReview"]')).not.toBeNull();
+    expect(allowed()).toBe(false);
+    render(createProps({ item, initialMode: 'edit', hasChanges: false, tagDraft: 'pending' }));
+    expect(allowed()).toBe(false);
+    render(createProps({ item, initialMode: 'edit', hasChanges: false, tagDraft: '' }));
+    expect(allowed()).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

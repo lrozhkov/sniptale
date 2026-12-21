@@ -12,10 +12,17 @@ export const MAX_QUICK_EDIT_SOURCE_STYLE_TRANSITION_DURATION = 60;
 /** Matches `SOURCE_STYLE_EDGE_EPSILON` so touching slices coalesce without float gaps. */
 const STYLE_TRANSITION_EDGE_EPSILON = 1e-7;
 
+interface StyleSlice {
+  readonly styleId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly style: { enter?: QuickEditSourceStyleTransition; exit?: QuickEditSourceStyleTransition };
+}
+
 export type QuickEditSourceStyleTransitionEdge = 'enter' | 'exit';
 
 /** One planned half-open result-time transition window over projected source-style slices. */
-interface QuickEditSourceStyleTransitionWindow {
+interface QuickEditSourceStyleTransitionWindow<T extends StyleSlice = QuickEditSourceStyleSlice> {
   readonly styleId: string;
   readonly edge: QuickEditSourceStyleTransitionEdge;
   readonly start: number;
@@ -23,19 +30,21 @@ interface QuickEditSourceStyleTransitionWindow {
   readonly duration: number;
   readonly transition: QuickEditSourceStyleTransition;
   /** Outgoing side slice; `null` means the track base appearance. */
-  readonly fromSlice: QuickEditSourceStyleSlice | null;
+  readonly fromSlice: T | null;
   /** Incoming side slice; `null` means the track base appearance. */
-  readonly toSlice: QuickEditSourceStyleSlice | null;
+  readonly toSlice: T | null;
 }
 
 /** Evaluated source-style transition state at one result time. */
-export interface QuickEditSourceStyleTransitionEvaluation {
-  readonly window: QuickEditSourceStyleTransitionWindow;
+export interface QuickEditSourceStyleTransitionEvaluation<
+  T extends StyleSlice = QuickEditSourceStyleSlice,
+> {
+  readonly window: QuickEditSourceStyleTransitionWindow<T>;
   readonly transition: QuickEditSourceStyleTransition;
   /** Outgoing side slice; `null` means the track base appearance. */
-  readonly fromSlice: QuickEditSourceStyleSlice | null;
+  readonly fromSlice: T | null;
   /** Incoming side slice; `null` means the track base appearance. */
-  readonly toSlice: QuickEditSourceStyleSlice | null;
+  readonly toSlice: T | null;
   /** Eased blend progress in `[0, 1)`. */
   readonly progress: number;
   /** True on the first half of the window (before the fade-black appearance switch). */
@@ -44,18 +53,18 @@ export interface QuickEditSourceStyleTransitionEvaluation {
   readonly fadeOpacity: number;
 }
 
-interface ContiguousStyleRun {
+interface ContiguousStyleRun<T extends StyleSlice> {
   readonly styleId: string;
-  readonly slice: QuickEditSourceStyleSlice;
+  readonly slice: T;
   readonly start: number;
   end: number;
 }
 
-const EMPTY_WINDOWS: readonly QuickEditSourceStyleTransitionWindow[] = Object.freeze([]);
+const EMPTY_WINDOWS: readonly never[] = Object.freeze([]);
 
 const plannedWindowsBySlices = new WeakMap<
-  readonly QuickEditSourceStyleSlice[],
-  readonly QuickEditSourceStyleTransitionWindow[]
+  readonly StyleSlice[],
+  readonly QuickEditSourceStyleTransitionWindow<StyleSlice>[]
 >();
 
 /**
@@ -104,8 +113,8 @@ export function parseQuickEditSourceStyleTransition(
   };
 }
 
-function buildContiguousRuns(slices: readonly QuickEditSourceStyleSlice[]): ContiguousStyleRun[] {
-  const runs: ContiguousStyleRun[] = [];
+function buildContiguousRuns<T extends StyleSlice>(slices: readonly T[]): ContiguousStyleRun<T>[] {
+  const runs: ContiguousStyleRun<T>[] = [];
   for (const slice of slices) {
     if (!Number.isFinite(slice.start) || !Number.isFinite(slice.end) || slice.end <= slice.start) {
       continue;
@@ -131,9 +140,9 @@ function buildContiguousRuns(slices: readonly QuickEditSourceStyleSlice[]): Cont
   return runs;
 }
 
-function buildTransitionWindows(
-  slices: readonly QuickEditSourceStyleSlice[]
-): readonly QuickEditSourceStyleTransitionWindow[] {
+function buildTransitionWindows<T extends StyleSlice>(
+  slices: readonly T[]
+): readonly QuickEditSourceStyleTransitionWindow<T>[] {
   let hasAnyTransition = false;
   for (const slice of slices) {
     if (slice.style.enter !== undefined || slice.style.exit !== undefined) {
@@ -146,7 +155,7 @@ function buildTransitionWindows(
   const runs = buildContiguousRuns(slices);
   if (!runs.length) return EMPTY_WINDOWS;
 
-  const windows: QuickEditSourceStyleTransitionWindow[] = [];
+  const windows: QuickEditSourceStyleTransitionWindow<T>[] = [];
   for (let i = 0; i < runs.length; i += 1) {
     const run = runs[i]!;
     const runDuration = run.end - run.start;
@@ -218,22 +227,23 @@ function buildTransitionWindows(
  * Plans compact non-overlapping Enter/Exit transition windows across contiguous touching
  * result slices of each source style. Results are cached by immutable `slices` identity.
  */
-export function planQuickEditSourceStyleTransitions(
-  slices: readonly QuickEditSourceStyleSlice[]
-): readonly QuickEditSourceStyleTransitionWindow[] {
+export function planQuickEditSourceStyleTransitions<T extends StyleSlice>(
+  slices: readonly T[]
+): readonly QuickEditSourceStyleTransitionWindow<T>[] {
   if (!slices.length) return EMPTY_WINDOWS;
   const cached = plannedWindowsBySlices.get(slices);
-  if (cached) return cached;
+  // The key is the same immutable slice collection that supplied every cached endpoint.
+  if (cached) return cached as readonly QuickEditSourceStyleTransitionWindow<T>[];
   const planned = buildTransitionWindows(slices);
   plannedWindowsBySlices.set(slices, planned);
   return planned;
 }
 
 /** Half-open `[start, end)` lookup for the planned transition window at result time. */
-export function resolveQuickEditSourceStyleTransitionWindowAtTime(
-  slices: readonly QuickEditSourceStyleSlice[],
+export function resolveQuickEditSourceStyleTransitionWindowAtTime<T extends StyleSlice>(
+  slices: readonly T[],
   time: number
-): QuickEditSourceStyleTransitionWindow | null {
+): QuickEditSourceStyleTransitionWindow<T> | null {
   if (!Number.isFinite(time) || !slices.length) return null;
   const windows = planQuickEditSourceStyleTransitions(slices);
   if (!windows.length) return null;
@@ -257,10 +267,10 @@ export function resolveQuickEditSourceStyleTransitionWindowAtTime(
  * Resolves and evaluates any active source-style Enter/Exit transition at result time
  * using the canonical `evaluateCompositionJoin` profile.
  */
-export function resolveQuickEditSourceStyleTransitionAtTime(
-  slices: readonly QuickEditSourceStyleSlice[],
+export function resolveQuickEditSourceStyleTransitionAtTime<T extends StyleSlice>(
+  slices: readonly T[],
   time: number
-): QuickEditSourceStyleTransitionEvaluation | null {
+): QuickEditSourceStyleTransitionEvaluation<T> | null {
   const window = resolveQuickEditSourceStyleTransitionWindowAtTime(slices, time);
   if (!window) return null;
   const half = (window.end - window.start) / 2;

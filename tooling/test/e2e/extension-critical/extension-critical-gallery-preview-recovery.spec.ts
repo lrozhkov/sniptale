@@ -14,7 +14,7 @@ import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critic
 import { translate } from '../support/catalog-fixture';
 import { configureGpuPreviewProofBrowser } from '../support/gpu-preview-proof';
 import { startHostServer } from '../support/host-server';
-import { replaceNativeReviewWorkspace } from '../support/native-review-workspace';
+import { seedNativeReviewWorkspace } from '../support/native-review-workspace';
 import { witnessPreviewGraphics } from '../support/preview-visible-frames';
 import { readFixtureReviewWorkspace, seedReviewVideo } from '../support/quick-editor-media-fixture';
 
@@ -123,7 +123,7 @@ async function openMaskedPreview(page: Page, origin: string, duration = 40) {
     cursor: history.length,
   });
   if (!workspace) throw new Error('The protected Gallery project did not pass admission.');
-  await replaceNativeReviewWorkspace(page, workspace.aggregateId, workspace);
+  await seedNativeReviewWorkspace(page, workspace);
   await page.goto(projectUrl);
   await expect(dialog.locator('[data-ui="gallery.videoReview.stage"]')).toBeVisible();
   return dialog;
@@ -312,11 +312,11 @@ for (const failure of ['unavailable', 'device-loss'] as const) {
               return typeof count === 'function' ? Number(count()) : 0;
             });
           await expect.poll(frontContext).toBe('2d');
-          await button('gallery.videoReview.previewSettings').click();
+          await button('gallery.videoReview.projectSettings').click();
           await expect(
             dialog.getByText(label('editor.scene.previewRendererFailed'), { exact: true })
           ).toBeVisible();
-          await button('gallery.videoReview.previewSettings').click();
+          await button('gallery.videoReview.projectSettings').click();
           const time = await playbackTime(clock);
           const before = await countDevices();
           const playStarted = performance.now();

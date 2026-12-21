@@ -4,10 +4,12 @@ export type {
   AudioEffectSettings,
   AudioEffectInstance,
   AudioProcessing,
+  AudioPlacementProcessing,
   AudioProcessingPreset,
 } from './types.js';
 export {
   parseAudioProcessing,
+  parseAudioPlacementProcessing,
   parseAudioProcessingPreset,
   parseAudioProcessingPresetJson,
 } from './validation.js';

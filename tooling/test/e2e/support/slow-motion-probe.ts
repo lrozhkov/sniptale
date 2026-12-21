@@ -18,7 +18,7 @@ import { writeReviewPackets } from '../../../../apps/extension/src/workflows/vid
 import { writeReviewFrames } from '../../../../apps/extension/src/workflows/video-review/render-export';
 import { createQuickEditAdvancedState } from '../../../../apps/extension/src/features/video/review/advanced/defaults';
 import { resolveQuickEditEffectiveState } from '../../../../apps/extension/src/features/video/review/advanced/effective';
-import { useReviewPlayback } from '../../../../apps/extension/src/gallery/video-review/use-playback';
+import { useReviewPlayback } from '../../../../apps/extension/src/composition/video-review/use-playback';
 import type { ReviewEdit } from '../../../../apps/extension/src/features/video/review/types';
 
 export const rates = [1, 0.5, 0.25, 0.125, 0.0625] as const;

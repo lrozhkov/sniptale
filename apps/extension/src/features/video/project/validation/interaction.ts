@@ -1,3 +1,8 @@
+import {
+  validCameraMode,
+  parseQuickEditFocusKeys,
+  motionFocusFamily,
+} from '../motion/focus-keyframes';
 import { parseCameraSpatialMotion } from '../motion/spatial';
 import { isMotionFocusArea } from '../motion/focus-area';
 import { isCursorTrajectoryDescriptor } from '../cursor-trajectory/records';
@@ -297,10 +302,14 @@ export function isMotionRegion(value: unknown): boolean {
   const phaseTransitions = parseMotionPhaseTransitions(value['phaseTransitions']);
   return (
     phaseTransitions !== null &&
+    (value['overlapPolicy'] === undefined || value['overlapPolicy'] === 'suppress') &&
     (value['effect'] === undefined ||
       (value['effect'] === '3d' &&
         value['border'] === undefined &&
         value['spotlight'] === undefined)) &&
+    (value['keys'] === undefined ||
+      (!(isRecord(value['spatialMotion']) && value['spatialMotion']['enabled']) &&
+        parseQuickEditFocusKeys(value['keys'], motionFocusFamily(value)) !== null)) &&
     parseCameraSpatialMotion(value['spatialMotion']) !== null &&
     (value['spatialMotion'] === undefined || value['effect'] === '3d') &&
     (!isRecord(value['sourceBinding']) ||
@@ -321,6 +330,7 @@ export function isMotionRegion(value: unknown): boolean {
             value['spotlightTarget'] === 'source-scene') &&
             value['sourceBinding'] !== undefined))) &&
     parseCursorCompositionSettings(value['cursorComposition']) !== null &&
+    validCameraMode(value) &&
     parseCameraPerspective(value['perspective']) !== null &&
     parseCameraDepth(value['depthOfField']) !== null &&
     parseMotionSpatialReference(value['spatialReference']) !== null &&

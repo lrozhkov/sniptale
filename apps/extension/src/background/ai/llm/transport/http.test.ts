@@ -323,3 +323,146 @@ it('does not dispatch SDK requests after authorization refusal or cancellation',
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(transport).not.toHaveBeenCalled();
 });
+
+it('grants one relay destination after admission and cancels outstanding requests', async () => {
+  const { createProviderSdkFetch } = await import('./http');
+  const baseUrl = 'https://provider.test/v1';
+  const url = baseUrl + '/models';
+  const origin = 'http://127.0.0.1:41419';
+  vi.stubEnv('MODE', 'standalone');
+  const page: Record<string, unknown> = {};
+  page['top'] = page;
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('location', { origin });
+  try {
+    await expect(createProviderSdkFetch({ baseUrl })(url)).rejects.toThrow('provider-unavailable');
+    page['sniptaleOpenReview'] = true;
+    const lifetime = new AbortController();
+    vi.stubGlobal('sniptaleResourceSignal', lifetime.signal);
+    vi.stubGlobal('sniptaleResourceToken', 'private-session');
+    const controller = new AbortController();
+    fetchMock.mockResolvedValue(new Response());
+    const transport: typeof fetch = async (path, init) => {
+      expect(new Headers(init?.headers).get('x-sniptale-session')).toBe('private-session');
+      const id = String(path).split('/').at(-1)!;
+      expect(path).toBe(origin + '/provider/' + id);
+      const take = page['sniptaleTakeProviderRequest'] as (key: string) => unknown;
+      expect(take(id)).toEqual({ url, baseUrl, limit: 8 });
+      expect(take(id)).toBeUndefined();
+      controller.abort();
+      throw new Error('cancelled');
+    };
+    await expect(
+      createProviderSdkFetch({
+        baseUrl,
+        transport,
+        maxResponseBytes: 8,
+        signal: controller.signal,
+      })(url)
+    ).rejects.toThrow('cancelled');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/cancel$/),
+      expect.objectContaining({ method: 'POST' })
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('aborts pending relay work and blocks provider credentials after disconnect', async () => {
+  const { createProviderSdkFetch } = await import('./http');
+  const lifetime = new AbortController();
+  const page: Record<string, unknown> = { sniptaleOpenReview: true };
+  page['top'] = page;
+  vi.stubEnv('MODE', 'standalone');
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('location', { origin: 'http://127.0.0.1:41419' });
+  vi.stubGlobal('sniptaleResourceToken', 'paired');
+  vi.stubGlobal('sniptaleResourceSignal', lifetime.signal);
+  try {
+    const started = Promise.withResolvers<void>();
+    const transport = vi.fn<typeof fetch>(async (_input, init) => {
+      started.resolve();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('cancelled')));
+      });
+    });
+    const baseUrl = 'https://provider.test/v1';
+    const send = createProviderSdkFetch({ baseUrl, transport });
+    const request = () =>
+      send(baseUrl + '/models', { headers: { authorization: 'Bearer fixture' } });
+    const pending = request();
+    await started.promise;
+    lifetime.abort();
+    await expect(pending).rejects.toThrow('cancelled');
+    await expect(request()).rejects.toThrow('unavailable');
+    vi.stubGlobal('sniptaleResourceToken', null);
+    await expect(request()).rejects.toThrow('unavailable');
+    expect(transport).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('retains active relay grants until consumed, aborted, or disposed', async () => {
+  const { createProviderSdkFetch } = await import('./http');
+  const baseUrl = 'https://provider.test/v1';
+  const url = baseUrl + '/models';
+  const origin = 'http://127.0.0.1:41419';
+  const page: Record<string, unknown> = { sniptaleOpenReview: true };
+  page['top'] = page;
+  vi.stubEnv('MODE', 'standalone');
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('location', { origin });
+  const lifetime = new AbortController();
+  vi.stubGlobal('sniptaleResourceSignal', lifetime.signal);
+  vi.stubGlobal('sniptaleResourceToken', 'private-session');
+  fetchMock.mockResolvedValue(new Response());
+  try {
+    let activeId = '';
+    await createProviderSdkFetch({
+      baseUrl,
+      timeoutMs: 90_000,
+      transport: async (path) => {
+        activeId = String(path).split('/').at(-1)!;
+        const take = page['sniptaleTakeProviderRequest'] as (key: string) => unknown;
+        expect(take('missing-grant-id')).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(take(activeId)).toEqual({ url, baseUrl, limit: 1_000_000 });
+        expect(take(activeId)).toBeUndefined();
+        return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+      },
+    })(url);
+
+    let disposedId = '';
+    await createProviderSdkFetch({
+      baseUrl,
+      transport: async (path) => {
+        disposedId = String(path).split('/').at(-1)!;
+        return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+      },
+    })(url);
+    const take = page['sniptaleTakeProviderRequest'] as (key: string) => unknown;
+    expect(take(disposedId)).toBeUndefined();
+
+    const controller = new AbortController();
+    let cancelledId = '';
+    await expect(
+      createProviderSdkFetch({
+        baseUrl,
+        signal: controller.signal,
+        transport: async (path) => {
+          cancelledId = String(path).split('/').at(-1)!;
+          controller.abort();
+          expect(take(cancelledId)).toBeUndefined();
+          throw new Error('aborted');
+        },
+      })(url)
+    ).rejects.toThrow('aborted');
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});

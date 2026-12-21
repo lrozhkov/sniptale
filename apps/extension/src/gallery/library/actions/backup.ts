@@ -1,4 +1,11 @@
 import {
+  downloadArchive,
+  backupConnection,
+  inspectConnectedArchive,
+  restoreConnectedArchive,
+  discardConnectedArchive,
+} from './connected-backup';
+import {
   planRetainedLibrary,
   RetainedLibraryNotReadyError,
   prepareLibraryBackup,
@@ -113,6 +120,12 @@ export function createExportBackupAction(
       async () => {
         try {
           const options = createInitialBackupExportOptions(controller);
+          const connection = backupConnection();
+          if (connection) {
+            const summary = await connection.read({ kind: 'archive-summary', options });
+            controller.actions.surface.setPendingExport({ options, summary });
+            return;
+          }
           const preparation = await planRetainedLibrary(options);
           if (preparation) {
             controller.actions.surface.setPendingExport({ options, summary: null, preparation });
@@ -140,27 +153,37 @@ export function createConfirmExportBackupAction(controller: GalleryBackupExportC
         let omittedRootCount = 0;
         try {
           const preparation = controller.state.storage.pendingExport?.preparation;
-          await runWithAssetResourceRead(async () => {
-            const prepared = await prepareLibraryBackup(
-              options,
-              abortController.signal,
-              preparation?.authorization
-            );
-            if (!prepared) {
-              const summary = await inspectLocalMediaHubBackup(options);
-              abortController.signal.throwIfAborted();
-              controller.actions.surface.setPendingExport({ options, summary });
-            }
-            abortController.signal.throwIfAborted();
+          const connection = backupConnection();
+          if (connection) {
             phase = 'write';
-            await exportMediaHubBackup(options, {
-              signal: abortController.signal,
-              onOmittedRoots: (count) => {
-                omittedRootCount = count;
-              },
-              ...(prepared ? { requirePreparedNative: true } : {}),
+            omittedRootCount = await downloadArchive(
+              connection,
+              options,
+              'library',
+              abortController.signal
+            );
+          } else
+            await runWithAssetResourceRead(async () => {
+              const prepared = await prepareLibraryBackup(
+                options,
+                abortController.signal,
+                preparation?.authorization
+              );
+              if (!prepared) {
+                const summary = await inspectLocalMediaHubBackup(options);
+                abortController.signal.throwIfAborted();
+                controller.actions.surface.setPendingExport({ options, summary });
+              }
+              abortController.signal.throwIfAborted();
+              phase = 'write';
+              await exportMediaHubBackup(options, {
+                signal: abortController.signal,
+                onOmittedRoots: (count) => {
+                  omittedRootCount = count;
+                },
+                ...(prepared ? { requirePreparedNative: true } : {}),
+              });
             });
-          });
           if (abortController.signal.aborted) {
             return;
           }
@@ -190,7 +213,9 @@ export function createClosePendingExportAction(controller: GalleryBackupExportCo
 }
 
 export function createInspectExportBackupAction() {
-  return async (options: MediaHubBackupExportOptions) => inspectLocalMediaHubBackup(options);
+  return async (options: MediaHubBackupExportOptions) =>
+    backupConnection()?.read({ kind: 'archive-summary', options }) ??
+    inspectLocalMediaHubBackup(options);
 }
 
 export function createImportSelectedFileAction(controller: GalleryImportController) {
@@ -206,6 +231,13 @@ export function createImportSelectedFileAction(controller: GalleryImportControll
     await withBusy(
       async () => {
         try {
+          const connection = backupConnection();
+          if (connection) {
+            controller.actions.surface.setPendingImport(
+              await inspectConnectedArchive(connection, file)
+            );
+            return;
+          }
           const summary = await inspectMediaHubBackup(file);
           const resumable = (await listResumableMediaHubRestores()).find(
             (session) => session.archiveFingerprint === summary.archiveFingerprint
@@ -270,20 +302,45 @@ export function createImportAction(controller: GalleryImportController) {
               current?.id === runId ? { ...current, progress } : current
             );
           };
-          const result = pendingImport.resumeOperationId
-            ? await resumeMediaHubBackupImport({
-                file: pendingImport.file,
-                operationId: pendingImport.resumeOperationId,
-                onProgress,
-                signal: abortController.signal,
-              })
-            : await importMediaHubBackup(pendingImport.file, strategy, {
-                onSessionCreated: (createdOperationId) => {
-                  operationId = createdOperationId;
-                },
-                onProgress,
-                signal: abortController.signal,
-              });
+          const connection = backupConnection();
+          const restored = connection
+            ? await restoreConnectedArchive(
+                connection,
+                pendingImport.file,
+                strategy,
+                abortController.signal,
+                onProgress
+              )
+            : undefined;
+          if (restored?.failed || (restored && !restored.result)) {
+            controller.actions.surface.setActiveImport((current) =>
+              current?.id === runId
+                ? {
+                    ...current,
+                    ...(restored.result ? { result: restored.result } : {}),
+                    status: abortController.signal.aborted ? 'cancelled' : 'failed',
+                  }
+                : current
+            );
+            await controller.actions.storage.refresh();
+            return;
+          }
+          const result =
+            restored?.result ??
+            (pendingImport.resumeOperationId
+              ? await resumeMediaHubBackupImport({
+                  file: pendingImport.file,
+                  operationId: pendingImport.resumeOperationId,
+                  onProgress,
+                  signal: abortController.signal,
+                })
+              : await importMediaHubBackup(pendingImport.file, strategy, {
+                  onSessionCreated: (createdOperationId) => {
+                    operationId = createdOperationId;
+                  },
+                  onProgress,
+                  signal: abortController.signal,
+                }));
           if (abortController.signal.aborted) {
             controller.actions.surface.setActiveImport((current) =>
               current?.id === runId ? { ...current, result, status: 'cancelled' } : current
@@ -304,7 +361,7 @@ export function createImportAction(controller: GalleryImportController) {
                 skipped: number;
               }
             | undefined;
-          if (operationId) {
+          if (operationId && !backupConnection()) {
             const session = await readMediaHubRestoreSummary(operationId).catch(() => null);
             if (session) {
               partialResult = {
@@ -337,6 +394,8 @@ export function createImportAction(controller: GalleryImportController) {
 
 export function createClosePendingImportAction(controller: GalleryImportController) {
   return () => {
+    const file = controller.state.storage.pendingImport?.file;
+    if (file) discardConnectedArchive(file);
     controller.actions.surface.setPendingImport(null);
   };
 }

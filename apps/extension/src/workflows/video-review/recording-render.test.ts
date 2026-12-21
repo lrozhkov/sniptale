@@ -6,6 +6,7 @@ import {
 import { createVideoProjectFromRecording } from '../../features/video/project/factories/creation';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/project/action-feedback/validation';
+import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
 import { attachReviewRecordingWindow } from '../../features/video/review/telemetry';
 import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cursor';
 import type { RecordingTelemetryEntry } from '../../composition/persistence/recordings/contracts';
@@ -216,4 +217,147 @@ it('caches two distant cursor windows, serializes concurrent reads, and disposes
   cache.dispose();
   expect(reader.dispose).toHaveBeenCalledOnce();
   expect(await cache.read(1)).toBeNull();
+});
+
+it('filters hidden mouse/keyboard output in recording render while keeping cursor and siblings', async () => {
+  const cursorTrack = {
+    captureMode: 'separate' as const,
+    skin: normalizeVideoProjectCursorSkin(undefined),
+    samples: [
+      {
+        id: 'cursor-500',
+        time: 500,
+        x: 0.4,
+        y: 0.6,
+        visible: true,
+        recordingPoint: { x: 0.4, y: 0.6 },
+        captureSegment: 0,
+      },
+    ],
+  };
+  const runCase = async (
+    configure: (advanced: ReturnType<typeof createQuickEditAdvancedState>) => void
+  ) => {
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.mode = 'advanced';
+    advanced.ui.tracks = { ...advanced.ui.tracks, actions: true, keyboard: true, mouse: true };
+    advanced.clickAnimations = [
+      {
+        ...REVIEW_CLICK_DEFAULT,
+        id: 'click',
+        effect: 'ripple',
+        before: 0,
+        after: 5,
+        offset: 2,
+        x: 0.5,
+        y: 0.5,
+      },
+    ];
+    advanced.keyAnimations = [
+      {
+        ...REVIEW_KEY_DEFAULT,
+        id: 'key',
+        enabled: true,
+        before: 0,
+        after: 4,
+        offset: 0,
+      },
+    ];
+    configure(advanced);
+    const before = structuredClone(advanced);
+    const reader = {
+      read: vi.fn(async () => ({
+        project,
+        telemetry: attachReviewRecordingWindow(
+          { ...telemetry, cursorTrack },
+          {
+            markers: [
+              {
+                ref: { kind: 'action' as const, id: 'click' },
+                eventType: 'CLICK',
+                start: 500,
+                end: 500,
+                focusPoint: { x: 0.5, y: 0.5 },
+              },
+              {
+                ref: { kind: 'action' as const, id: 'key' },
+                eventType: 'KEY',
+                start: 500,
+                end: 500,
+                target: 'Cmd+K',
+              },
+            ],
+          }
+        ),
+      })),
+      covers: () => true,
+      dispose: vi.fn(),
+    };
+    const owner = createReviewRecordingRenderSource(
+      {
+        project,
+        source,
+        telemetry: { ...telemetry, cursorTrack },
+        advanced,
+        edits: [
+          {
+            id: 'speed',
+            kind: 'speed',
+            start: 0,
+            end: 1000,
+            requestedStart: 0,
+            requestedEnd: 1000,
+            rate: 4,
+            audio: 'speed',
+          },
+        ],
+      },
+      { createReader: () => reader }
+    );
+    try {
+      const result = await owner.read(500, 125, { width: 160, height: 90, frameDuration: 1 / 30 });
+      expect(advanced).toEqual(before);
+      expect(result.telemetry.cursorTrack?.samples).toHaveLength(1);
+      return result;
+    } finally {
+      owner.dispose();
+    }
+  };
+
+  const normal = await runCase(() => undefined);
+  expect(normal.clickCues).toHaveLength(1);
+  expect(normal.clickCues[0]).toMatchObject({ anchor: 127, start: 127, end: 132 });
+  expect(normal.keyCues).toHaveLength(1);
+  expect(normal.keyCues[0]).toMatchObject({
+    label: 'Cmd+K',
+    start: 125,
+    end: 129,
+    settings: expect.objectContaining({ id: 'key' }),
+  });
+
+  const mouseHidden = await runCase((advanced) => {
+    advanced.ui.outputVisibility = { mouse: false };
+  });
+  expect(mouseHidden.clickCues).toEqual([]);
+  expect(mouseHidden.keyCues).toHaveLength(1);
+
+  const keyboardHidden = await runCase((advanced) => {
+    advanced.ui.outputVisibility = { keyboard: false };
+  });
+  expect(keyboardHidden.keyCues).toEqual([]);
+  expect(keyboardHidden.clickCues).toHaveLength(1);
+
+  const legacyActionsDisabled = await runCase((advanced) => {
+    advanced.actionsEnabled = false;
+  });
+  expect(legacyActionsDisabled.clickCues).toEqual([]);
+  expect(legacyActionsDisabled.keyCues).toEqual([]);
+
+  const legacyTracksDisabled = await runCase((advanced) => {
+    advanced.ui.tracks = { ...advanced.ui.tracks, actions: false };
+    delete advanced.ui.tracks.keyboard;
+    delete advanced.ui.tracks.mouse;
+  });
+  expect(legacyTracksDisabled.clickCues).toEqual([]);
+  expect(legacyTracksDisabled.keyCues).toEqual([]);
 });

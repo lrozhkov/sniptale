@@ -1,3 +1,4 @@
+import { perspectiveScale } from '@sniptale/runtime-contracts/video/spatial';
 import type {
   CameraSpatialFrame as QuickEditSpatialFrame,
   SpatialQuaternion as SpatialQuaternion,
@@ -61,23 +62,57 @@ export function quickEditRotationMatrix([x, y, z, w]: SpatialQuaternion) {
   ];
 }
 
-/** Base window to zoomed, rotated window. Bounded inverse focal length keeps every corner in front. */
+/** Shared by WebGL and WebGPU. A signed offset preserves defocus even for a front view. */
+export function spatialDepthPlane(frame: QuickEditSpatialFrame, window: QuickEditRect) {
+  const camera = frame.camera;
+  if (!camera || frame.manualFocus) {
+    const rotation = quickEditRotationMatrix(frame.rotation);
+    return { x: rotation[6]!, y: rotation[7]!, offset: undefined };
+  }
+  const rotation = quickEditRotationMatrix(frame.rotation);
+  const x = -rotation[6]! || 0;
+  const y = -rotation[7]! || 0;
+  return {
+    x,
+    y,
+    offset:
+      camera.distance -
+      camera.focusDistance -
+      (camera.targetX * window.width * x + camera.targetY * window.height * y) /
+        Math.hypot(window.width, window.height),
+  };
+}
+
+/** One projection for all poses. Strength runs from orthographic to the usable perspective. */
 export function quickEditPlaneProjection(
   base: QuickEditRect,
   target: QuickEditRect,
   spatial: QuickEditSpatialFrame
 ): QuickEditHomography {
+  const { camera } = spatial;
   const r = quickEditRotationMatrix(spatial.rotation);
-  const scale = target.width / base.width;
-  const cx = base.x + base.width / 2,
-    cy = base.y + base.height / 2;
-  const tx = target.x + target.width / 2,
-    ty = target.y + target.height / 2;
-  const focal = (0.7 * spatial.perspective) / Math.hypot(base.width, base.height);
+  const diagonal = Math.hypot(base.width, base.height);
+  const scale = camera
+    ? Math.hypot(target.width, target.height) /
+      (2 * Math.tan((camera.fov * Math.PI) / 360) * camera.distance * diagonal)
+    : target.width / base.width;
+  const cx = base.x + base.width * (camera?.targetX ?? 0.5);
+  const cy = base.y + base.height * (camera?.targetY ?? 0.5);
+  const tx = target.x + target.width / 2;
+  const ty = target.y + target.height / 2;
+  // Reserve positive depth at the nearest corner even when the eye leaves the window.
+  const nearest = camera
+    ? (r[6]! * base.width * (r[6]! > 0 ? 1 - camera.targetX : -camera.targetX) +
+        r[7]! * base.height * (r[7]! > 0 ? 1 - camera.targetY : -camera.targetY)) /
+      diagonal
+    : 0;
+  const focal =
+    (perspectiveScale * spatial.perspective) /
+    (diagonal * Math.max(camera?.distance ?? 1, nearest + 0.01));
   const g = -focal * r[6]!,
     h = -focal * r[7]!,
     i = 1 - g * cx - h * cy;
-  return [
+  const projection: QuickEditHomography = [
     scale * r[0]! + tx * g,
     scale * r[1]! + tx * h,
     tx * i - scale * (r[0]! * cx + r[1]! * cy),
@@ -88,6 +123,29 @@ export function quickEditPlaneProjection(
     h,
     i,
   ];
+  if (!spatial.fitWindow || !(base.width > 0 && base.height > 0)) return projection;
+  // Keep the cell centre stationary. A single uniform scale preserves perspective
+  // and guarantees the projected edges stay inside the layer raster.
+  const x = base.x + base.width / 2;
+  const y = base.y + base.height / 2;
+  let extent = 1;
+  for (const u of [base.x, base.x + base.width]) {
+    for (const v of [base.y, base.y + base.height]) {
+      const corner = projectQuickEditPoint(projection, { x: u, y: v });
+      if (!corner) return projection;
+      extent = Math.max(
+        extent,
+        (2 * Math.abs(corner.x - x)) / base.width,
+        (2 * Math.abs(corner.y - y)) / base.height
+      );
+    }
+  }
+  if (extent <= 1) return projection;
+  const fit = 1 / extent;
+  return multiplyQuickEditProjections(
+    [fit, 0, x * (1 - fit), 0, fit, y * (1 - fit), 0, 0, 1],
+    projection
+  );
 }
 
 /** Inverse pointer projection; null denotes a degenerate or behind-camera point. */

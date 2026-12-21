@@ -9,17 +9,20 @@ import { isReviewSpeedRate } from './speed';
 import { CANVAS_COMMENT_LIMITS } from './comments';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import { buildReviewTimeMap } from './timeline';
+import { parseReviewSequence, parseSequenceOperation } from './montage/parser';
+import { reviewHistoryContent } from './history-value';
+import { sequenceBindingsFit } from './montage/anchors';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type {
   CanvasComment,
-  ReviewAnchor,
+  ReviewNoteContext,
   ReviewAnnotation,
   ReviewEdit,
+  ReviewTimelineStep,
   ReviewEditBatchDeleteStep,
   ReviewEditPolicyFlags,
   ReviewOperation,
   ReviewRegion,
-  ReviewSource,
   ReviewDocument,
 } from './types';
 
@@ -38,7 +41,8 @@ export function parseReviewDocumentBaseline(
   if (
     !isRecord(value) ||
     Object.keys(value).some(
-      (key) => !['annotations', 'edits', 'canvasComments', 'advancedContent'].includes(key)
+      (key) =>
+        !['annotations', 'edits', 'canvasComments', 'advancedContent', 'sequence'].includes(key)
     )
   )
     return null;
@@ -47,13 +51,18 @@ export function parseReviewDocumentBaseline(
   const canvasComments = value['canvasComments'];
   if (!Array.isArray(annotations) || !Array.isArray(edits) || !Array.isArray(canvasComments))
     return null;
+  const sequence = 'sequence' in value ? parseReviewSequence(value['sequence']) : undefined;
+  if (sequence === null || (sequence && edits.length > 0)) return null;
   const advancedContent = loadQuickEditAdvancedContentState(value['advancedContent']);
-  if (!advancedContent) return null;
+  if (!advancedContent || (sequence && !sequenceBindingsFit(sequence, advancedContent)))
+    return null;
+  // A free note can outlive a shortened track. New anchors are bounded at their own revision.
+  const retainedTime = sequence ? Number.MAX_SAFE_INTEGER : duration;
   const annotationValues: ReviewAnnotation[] = [];
   const editValues: ReviewEdit[] = [];
   const commentValues: CanvasComment[] = [];
   for (const raw of annotations) {
-    const parsed = parseReviewAnnotation(raw, duration);
+    const parsed = parseReviewAnnotation(raw, retainedTime);
     if (!parsed) return null;
     annotationValues.push(parsed);
   }
@@ -63,7 +72,7 @@ export function parseReviewDocumentBaseline(
     editValues.push(parsed);
   }
   for (const raw of canvasComments) {
-    const parsed = parseCanvasComment(raw, duration);
+    const parsed = parseCanvasComment(raw, retainedTime);
     if (!parsed) return null;
     commentValues.push(parsed);
   }
@@ -83,6 +92,7 @@ export function parseReviewDocumentBaseline(
     items.sort((left, right) => left.id.localeCompare(right.id));
   }
   return {
+    ...(sequence ? { sequence } : {}),
     annotations: annotationValues,
     edits: editValues,
     canvasComments: commentValues,
@@ -90,46 +100,26 @@ export function parseReviewDocumentBaseline(
   };
 }
 
-function isVideoMimeType(value: unknown): value is string {
-  if (typeof value !== 'string' || value.includes('\r') || value.includes('\n')) return false;
-  const separator = value.indexOf(';');
-  const essence = separator < 0 ? value : value.slice(0, separator);
-  return /^video\/[a-z0-9.+-]+$/i.test(essence);
-}
+export { parseReviewSource, sameReviewVideoContainer } from './source-identity';
 
-/** Associates decoder MIME facts with original bytes without discarding stored codec parameters. */
-export function sameReviewVideoContainer(inspected: string, original: string): boolean {
-  return (
-    isVideoMimeType(inspected) &&
-    isVideoMimeType(original) &&
-    inspected.split(';', 1)[0]!.toLowerCase() === original.split(';', 1)[0]!.toLowerCase()
-  );
-}
-
-/** Parses immutable media facts at the review boundary. */
-export function parseReviewSource(value: unknown): ReviewSource | null {
+function parseAnchor(value: unknown, duration: number): ReviewNoteContext | null {
   if (!isRecord(value)) return null;
-  const { duration, width, height, mimeType, size } = value;
-  if (
-    !finite(duration) ||
-    duration <= 0 ||
-    !finite(width) ||
-    !Number.isSafeInteger(width) ||
-    width <= 0 ||
-    !finite(height) ||
-    !Number.isSafeInteger(height) ||
-    height <= 0 ||
-    !isVideoMimeType(mimeType) ||
-    !finite(size) ||
-    !Number.isSafeInteger(size) ||
-    size <= 0
-  )
+  if (value['kind'] === 'project') return { kind: 'project' };
+  if (value['kind'] === 'element' && identity(value['id'])) {
+    const type = value['type'];
+    if (
+      type === 'text' ||
+      type === 'title' ||
+      type === 'zoom' ||
+      type === 'edit' ||
+      type === 'voiceover' ||
+      type === 'music' ||
+      type === 'effect' ||
+      type === 'canvas-comment'
+    )
+      return { kind: 'element', type, id: value['id'] };
     return null;
-  return { duration, width, height, mimeType, size };
-}
-
-function parseAnchor(value: unknown, duration: number): ReviewAnchor | null {
-  if (!isRecord(value)) return null;
+  }
   if (value['kind'] === 'point' && time(value['time'], duration)) {
     return { kind: 'point', time: value['time'] };
   }
@@ -401,9 +391,10 @@ export function parseReviewOperation(
   freezeOperationValue(detached);
   // Register only deeply frozen before/after roots (O(1) WeakSet entries per operation);
   // marking every nested node bloats V8 ephemeron tables and regresses freeze/GC latency.
-  if (detached.target === 'advancedContent' || detached.target === 'timelineDeleteBatch') {
-    admittedImmutableValues.add(detached.before);
-    admittedImmutableValues.add(detached.after);
+  const content = reviewHistoryContent(detached);
+  if (content) {
+    admittedImmutableValues.add(content.before);
+    admittedImmutableValues.add(content.after);
   }
   admittedOperations.set(detached, { operation: detached, duration });
   return detached;
@@ -462,6 +453,11 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
   )
     return null;
   if (
+    value['preserveHeldResultText'] !== undefined &&
+    (value['preserveHeldResultText'] !== true || value['preserveResultText'] !== true)
+  )
+    return null;
+  if (
     (value['normalizeVoiceoverTempo'] !== undefined && value['normalizeVoiceoverTempo'] !== true) ||
     (value['normalizeVoiceoverTempo'] === true && value['preserveVoiceoverAnchors'] !== true)
   )
@@ -486,6 +482,7 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
       : {}),
     ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
     ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
+    ...(value['preserveHeldResultText'] === true ? { preserveHeldResultText: true as const } : {}),
     ...(value['normalizeVoiceoverTempo'] === true
       ? { normalizeVoiceoverTempo: true as const }
       : {}),
@@ -519,6 +516,7 @@ function parseReviewEditBatchDeleteSteps(
 function parseReviewOperationValue(value: unknown, duration: number): ReviewOperation | null {
   if (!isRecord(value) || !identity(value['id']) || !finite(value['at']) || value['at'] < 0)
     return null;
+  if (value['target'] === 'sequence') return parseSequenceOperation(value);
   const metadata = { id: value['id'], at: value['at'] };
   if (value['target'] === 'annotation') {
     const before =
@@ -562,6 +560,38 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       operations,
       ...flags,
     };
+  }
+  if (value['target'] === 'timelineInsertBatch') {
+    const flags = parseReviewEditPolicyFlags(value);
+    const raw = value['edits'];
+    if (!flags || !Array.isArray(raw) || !raw.length || raw.length > 512) return null;
+    const edits: ReviewTimelineStep[] = [];
+    const ids = new Set<string>();
+    for (const input of raw) {
+      if (isRecord(input) && input['kind'] === 'replace') {
+        const before = parseEdit(input['before'], duration);
+        const after = input['after'] === null ? null : parseEdit(input['after'], duration);
+        if (
+          !before ||
+          ids.has(before.id) ||
+          !flags.preserveUnderCuts ||
+          (!after && input['after'] !== null) ||
+          (after && (after.id !== before.id || after.kind !== before.kind))
+        )
+          return null;
+        edits.push({ kind: 'replace', before, after });
+        ids.add(before.id);
+        continue;
+      }
+      const edit = parseEdit(input, duration);
+      if (!edit || ids.has(edit.id)) return null;
+      ids.add(edit.id);
+      edits.push(edit);
+    }
+    const before = loadQuickEditAdvancedContentState(value['before']);
+    const after = loadQuickEditAdvancedContentState(value['after']);
+    if (!before || !after) return null;
+    return { ...metadata, target: 'timelineInsertBatch', edits, before, after, ...flags };
   }
   if (value['target'] === 'timelineDeleteBatch') {
     const flags = parseReviewEditPolicyFlags(value);

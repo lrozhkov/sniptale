@@ -1,7 +1,7 @@
 import type { VideoProjectExportTimeEstimate } from '../types/export';
 
 /** A timeline interval with a relative rendering cost; no frames or media are retained. */
-export interface ExportTimeWorkInterval {
+interface ExportTimeWorkInterval {
   start: number;
   end: number;
   cost: number;
@@ -44,7 +44,8 @@ export function createExportTimeEstimator(
   now: () => number = () => performance.now(),
   transform: (
     raw: VideoProjectExportTimeEstimate | null
-  ) => VideoProjectExportTimeEstimate | null = (raw) => raw
+  ) => VideoProjectExportTimeEstimate | null = (raw) => raw,
+  excludedRanges: readonly { start: number; end: number }[] = []
 ) {
   let plan = initialPlan.slice(0, MAX_INTERVALS);
   let completed = plan[0]?.start ?? 0;
@@ -71,13 +72,25 @@ export function createExportTimeEstimator(
     routeIndex[item.route ?? 'composite'] * 64 +
     Math.min(64, Math.max(4, Math.round(item.cost * 4)));
 
+  // The caller supplies chronologically ordered, disjoint completed ranges.
+  // Keep their original timeline coordinates; only remove their render-work units.
+  function activeUnits(start: number, end: number) {
+    if (end <= start) return 0;
+    let units = end - start;
+    for (const range of excludedRanges) {
+      if (range.start >= end) break;
+      units -= Math.max(0, Math.min(end, range.end) - Math.max(start, range.start));
+    }
+    return Math.max(0, units);
+  }
+
   function snapshot(): VideoProjectExportTimeEstimate | null {
     if (elapsed < MIN_MEASURED_MS || observations < 3 || measuredUnits < 0.5 || base.units <= 0)
       return transform(null);
     const baseRate = base.elapsedMs / base.units;
     let remainingMs = additionalRemainingMs;
     for (const item of plan) {
-      const units = Math.max(0, item.end - Math.max(item.start, completed));
+      const units = activeUnits(Math.max(item.start, completed), item.end);
       const learned = rates.get(costClass(item));
       const confidence = Math.min(1, (learned?.units ?? 0) / 1);
       const rate =
@@ -90,6 +103,12 @@ export function createExportTimeEstimator(
 
   return {
     snapshot,
+    /** Completed checkpoint work did not measure this attempt's render throughput. */
+    skipTo(position: number) {
+      if (Number.isFinite(position))
+        completed = Math.max(completed, Math.min(position, plan.at(-1)?.end ?? completed));
+      previous = now();
+    },
     /** Excludes setup or separately measured audio work from video throughput. */
     resume() {
       previous = now();
@@ -111,7 +130,7 @@ export function createExportTimeEstimator(
       const portions: Array<Pick<ExportTimeWorkInterval, 'cost' | 'route'> & { units: number }> =
         [];
       for (const item of plan) {
-        const units = Math.max(0, Math.min(end, item.end) - Math.max(completed, item.start));
+        const units = activeUnits(Math.max(completed, item.start), Math.min(end, item.end));
         if (units > 0) {
           portions.push({ units, cost: item.cost, ...(item.route ? { route: item.route } : {}) });
           weighted += units * priorCost(item.cost);
@@ -137,5 +156,3 @@ export function createExportTimeEstimator(
     },
   };
 }
-
-export type ExportTimeEstimator = ReturnType<typeof createExportTimeEstimator>;

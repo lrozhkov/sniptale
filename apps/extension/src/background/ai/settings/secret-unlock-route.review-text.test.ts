@@ -104,7 +104,9 @@ it.each([
       documentId: `${page}-document`,
       frameId: 0,
       id: 'extension-id',
-      url: `chrome-extension://extension-id/apps/extension/src/${page}/index.html`,
+      url:
+        `chrome-extension://extension-id/apps/extension/src/${page}/index.html` +
+        (page === 'video-editor' ? '?workspaceId=video' : ''),
     };
     const started = await route(
       { type: MessageType.AI_SECRET_UNLOCK, operation: 'start', purpose },
@@ -168,3 +170,23 @@ it.each([
     expect(unlockProtection).toHaveBeenCalledTimes(1);
   }
 );
+
+it('refuses a content picker unlock from an editor tab', () => {
+  const sender = {
+    id: 'extension-id',
+    tab: { id: 4 } as chrome.tabs.Tab,
+    documentId: 'editor',
+    frameId: 0,
+    url: 'chrome-extension://extension-id/apps/extension/src/video-editor/index.html?workspaceId=video',
+  };
+  expect(
+    authorizeAISecretUnlockSender(
+      {
+        type: MessageType.AI_SECRET_UNLOCK,
+        operation: 'start',
+        purpose: 'content-ai-pick',
+      },
+      sender
+    )
+  ).toBeTruthy();
+});

@@ -77,7 +77,10 @@
     "tooling/simplify-lab/README.md",
     "tooling/test/e2e/live/README.md"
   ],
-  "skillDocuments": [],
+  "skillDocuments": [
+    "apps/editor/skills/sniptale-editor/SKILL.md",
+    "apps/editor/skills/sniptale-editor/references/editing-style.md"
+  ],
   "productDocuments": [],
   "requiredIndexContractFragments": [
     "## Documentation policy",

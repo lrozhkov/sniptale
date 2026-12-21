@@ -86,6 +86,8 @@ async function collectMediaRoles(
   reader: ArchiveReader | null
 ) {
   body(metadata.originalObjectId, metadata.entry.mimeType, metadata.entry.size);
+  for (const source of metadata.reviewSources ?? [])
+    body(source.originalObjectId, source.entry.mimeType, source.entry.size);
   for (const attachment of [
     metadata.recording?.cursorAttachment,
     metadata.recording?.eventsAttachment,

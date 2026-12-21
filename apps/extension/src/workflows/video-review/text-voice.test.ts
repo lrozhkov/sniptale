@@ -22,7 +22,10 @@ import {
   reviewAdvancedContentBaseline,
 } from '../../features/video/review/document';
 import { parseReviewOperation } from '../../features/video/review/validation';
-import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import {
+  projectReviewVoiceover,
+  reviewVoiceoverNativeTime,
+} from '../../features/video/review/voiceover-edits';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
 
@@ -504,7 +507,12 @@ it('places source-authored narration through Speed while keeping its natural pla
     document.advancedContent.audio.voiceover,
     buildReviewTimeMap(10, document.edits)
   );
-  expect(slices[0]).toMatchObject({ timelineStart: 0.5, duration: 2, playbackRate: 1 });
+  expect(slices[0]).toMatchObject({ timelineStart: 0.5, duration: 2 });
+  const take = document.advancedContent.audio.voiceover[0]!;
+  const map = buildReviewTimeMap(10, document.edits);
+  expect(reviewVoiceoverNativeTime(take, 0.5, map)).toBe(0);
+  expect(reviewVoiceoverNativeTime(take, 1.5, map)).toBe(1);
+  expect(reviewVoiceoverNativeTime(take, 2.5, map)).toBe(2);
   expect(document.advancedContent.text?.fragments[0]).toMatchObject({
     start: 1,
     end: 2,

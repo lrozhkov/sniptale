@@ -1,6 +1,8 @@
 import { translate } from '../platform/i18n';
 import {
-  DEFAULT_CURSOR_COMPOSITION,
+  manualCursorComposition,
+  cursorModes,
+  cursorRange,
   type CursorCompositionSettings,
 } from '../features/video/project/motion/spatial';
 import { SegmentedRow } from './compact-inspector-controls';
@@ -49,11 +51,6 @@ export function CameraFollowTargetControls(props: {
   );
 }
 
-const unchangedComposition: CursorCompositionSettings = {
-  ...DEFAULT_CURSOR_COMPOSITION,
-  mode: 'off',
-};
-
 /** A short automatic camera surface keeps authored manual angles outside its transaction. */
 export function CameraCompositionControls(props: {
   value?: CursorCompositionSettings | undefined;
@@ -61,7 +58,7 @@ export function CameraCompositionControls(props: {
   onChange(value: CursorCompositionSettings): void;
   onPreview?(value: CursorCompositionSettings | null): void;
 }) {
-  const value = props.value ?? unchangedComposition;
+  const value = props.value ?? manualCursorComposition;
   const labels = {
     off: 'editor.scene.cameraCompositionOff',
     orbit: 'editor.scene.cameraCompositionOrbit',
@@ -80,9 +77,9 @@ export function CameraCompositionControls(props: {
       value={value[key] * 100}
       previewValue={props.previewValue ? props.previewValue[key] * 100 : undefined}
       unit="%"
-      min={0}
-      max={100}
-      step={1}
+      min={cursorRange.min * 100}
+      max={cursorRange.max * 100}
+      step={cursorRange.step * 100}
       precision={0}
       onPreview={(next) =>
         props.onPreview?.(next === null ? null : { ...value, [key]: next / 100 })
@@ -97,7 +94,7 @@ export function CameraCompositionControls(props: {
         ariaLabel={translate('editor.scene.cameraComposition')}
         label={translate('editor.scene.cameraComposition')}
         value={value.mode}
-        options={(['off', 'orbit', 'left', 'right'] as const).map((mode) => ({
+        options={cursorModes.map((mode) => ({
           value: mode,
           label: translate(labels[mode]),
         }))}

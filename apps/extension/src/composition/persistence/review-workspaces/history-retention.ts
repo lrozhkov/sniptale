@@ -68,7 +68,7 @@ export function compactVideoWorkspaceHistory(workspace: VideoWorkspace) {
   );
   const next: VideoWorkspace = {
     ...workspace,
-    formatVersion: workspace.project ? 4 : 2,
+    formatVersion: workspace.formatVersion === 5 ? 5 : workspace.project ? 4 : 2,
     baseline,
     advanced: {
       ...baseline.advancedContent,

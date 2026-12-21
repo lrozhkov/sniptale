@@ -85,13 +85,13 @@ export const SUPPORT_RUNTIME_STATE_AUTHORITY_FLOWS = [
     correlationKeys: ['jobId', 'projectId', 'ownerDocumentId', 'ownerSenderUrl'],
     disposableState: ['ledger write queue', 'offscreen export command response channel'],
     flowId: 'project-export',
-    freshnessReplayPolicy: 'owner-scoped capabilities and ledger status reject stale controls',
+    freshnessReplayPolicy: 'retired project controls fail for every sender',
     name: 'project export job',
     ownerModule: 'apps/extension/src/composition/persistence/export-ledger/index.ts',
     proofModules: [
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.capability-reissue.test.ts',
+      'apps/extension/src/background/media/video/runtime/handlers/export/reconcile.test.ts',
     ],
-    restartBehavior: 'export jobs reconcile through the ledger and reissue owner-scoped controls',
+    restartBehavior: 'startup reconciles the retired export ledger and refuses controls',
     writeFailurePolicy: 'ledger writes own status transitions and failure surfacing',
   },
   {

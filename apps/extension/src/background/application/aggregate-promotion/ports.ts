@@ -6,35 +6,18 @@ import {
 } from '../../../contracts/aggregate-promotion';
 import { registerAggregateEditorPresence } from './presence-registry';
 
-function isAuthorizedAggregateEditor(
-  kind: 'image' | 'scenario' | 'video-project',
-  senderUrl: string
-): boolean {
-  const path =
-    kind === 'image'
-      ? 'apps/extension/src/editor/index.html'
-      : kind === 'scenario'
-        ? 'apps/extension/src/scenario-editor/index.html'
-        : 'apps/extension/src/video-editor/index.html';
-  return isOwnedExtensionPagePath(senderUrl, path);
-}
-
 function senderOwnsAggregate(
   aggregate: { id: string; kind: 'image' | 'scenario' | 'video-project' },
   senderUrl: string
 ): boolean {
-  try {
-    const search = new URL(senderUrl).searchParams;
-    const ownedId =
-      aggregate.kind === 'image'
-        ? search.get('assetId')
-        : aggregate.kind === 'scenario'
-          ? search.get('projectId')
-          : search.get('project');
-    return ownedId === aggregate.id;
-  } catch {
-    return false;
-  }
+  if (aggregate.kind === 'video-project') return false;
+  const image = aggregate.kind === 'image';
+  const path = image
+    ? 'apps/extension/src/editor/index.html'
+    : 'apps/extension/src/scenario-editor/index.html';
+  if (!isOwnedExtensionPagePath(senderUrl, path)) return false;
+  const search = new URL(senderUrl).searchParams;
+  return search.get(image ? 'assetId' : 'projectId') === aggregate.id;
 }
 
 export function registerAggregateEditorPresencePorts(): () => void {
@@ -60,12 +43,7 @@ export function registerAggregateEditorPresencePorts(): () => void {
       if (message?.type !== 'register') return;
       const documentId = port.sender?.documentId;
       const senderUrl = port.sender?.url;
-      if (
-        !documentId ||
-        !senderUrl ||
-        !isAuthorizedAggregateEditor(message.aggregate.kind, senderUrl) ||
-        !senderOwnsAggregate(message.aggregate, senderUrl)
-      ) {
+      if (!documentId || !senderUrl || !senderOwnsAggregate(message.aggregate, senderUrl)) {
         stop(true);
         return;
       }

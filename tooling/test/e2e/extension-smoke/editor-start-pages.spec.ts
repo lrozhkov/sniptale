@@ -1,3 +1,5 @@
+import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
+import { translate } from '../support/catalog-fixture';
 import { test, expect } from '../support/extension-fixture';
 
 const VIEWPORT = { width: 1280, height: 720 };
@@ -12,11 +14,15 @@ for (const [name, path] of [
   ['scenario', '/apps/extension/src/scenario-editor/index.html'],
 ] as const) {
   for (const appearance of CASES) {
-    test(`${name} editor starts and creates at HD in ${appearance.locale}/${appearance.theme}`, async ({
+    const action =
+      name === 'video' ? 'opens and cancels video selection' : 'starts and creates at HD';
+    test(`${name} editor ${action} in ${appearance.locale}/${appearance.theme}`, async ({
       page,
       extensionId,
     }, testInfo) => {
-      await page.setViewportSize(VIEWPORT);
+      const viewport =
+        appearance.locale === 'ru' ? PRIMARY_BROWSER_VIEWPORTS[0] : PRIMARY_BROWSER_VIEWPORTS[1];
+      await page.setViewportSize(name === 'video' ? viewport.size : VIEWPORT);
       await page.goto(`chrome-extension://${extensionId}${path}`);
       await page.evaluate(async ({ locale, theme }) => {
         await chrome.storage.local.set({
@@ -31,6 +37,32 @@ for (const [name, path] of [
       await expect(page.locator('[data-ui="editor.start"] button').first()).toBeVisible();
       await expect(page.locator('[data-ui="editor.start"] button').nth(1)).toBeVisible();
       await expect(page.locator('[data-ui="editor.start"] h1')).toBeVisible();
+      if (name === 'video') {
+        const start = page.locator('[data-ui="editor.start"]');
+        await expect(start.locator('h1')).toHaveText(
+          translate('gallery.videoReview.editorTitle', appearance.locale)
+        );
+        await expect(page.locator('[data-ui="editor.start.project"]')).toHaveCount(0);
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: testInfo.outputPath('start.png'), fullPage: false });
+        await start
+          .getByRole('button', {
+            name: translate('gallery.videoReview.startChooseVideo', appearance.locale),
+          })
+          .click();
+        const picker = page.locator('[data-ui="video.start.picker"]');
+        await expect(picker).toBeVisible();
+        await page.screenshot({
+          path: testInfo.outputPath('picker.png'),
+          fullPage: false,
+          animations: 'disabled',
+        });
+        await page.keyboard.press('Escape');
+        await expect(picker).toBeHidden();
+        await expect(start).toBeVisible();
+        await expect(page.locator('[data-ui="gallery.videoReview.dialog"]')).toHaveCount(0);
+        return;
+      }
       await testInfo.attach(`${name}-${appearance.locale}-${appearance.theme}-hd`, {
         body: await page.screenshot(),
         contentType: 'image/png',
@@ -39,8 +71,6 @@ for (const [name, path] of [
         await expect(page.locator('[data-ui="editor.page.root"]')).toBeVisible();
         await expect(page.locator('[data-ui="editor.canvas.layer"]')).toBeAttached();
       }
-      if (name === 'video')
-        await expect(page.locator('[data-ui="video-editor.workspace"]')).toHaveCount(0);
       if (name === 'scenario') await expect(page.locator('.guide-page-header')).toHaveCount(0);
       await page.locator('[data-ui="editor.start"] button').first().click();
       await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
@@ -48,19 +78,42 @@ for (const [name, path] of [
   }
 }
 
-for (const [name, path] of [
-  ['video', '/apps/extension/src/video-editor/index.html'],
-  ['scenario', '/apps/extension/src/scenario-editor/index.html'],
-] as const) {
-  test(`${name} recent project reopens from the start page`, async ({ page, extensionId }) => {
-    await page.setViewportSize(VIEWPORT);
-    await page.goto(`chrome-extension://${extensionId}${path}`);
-    await expect(page.locator('[data-ui="editor.start"]')).toBeVisible();
-    await page.locator('[data-ui="editor.start"] button').first().click();
-    await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
-    await page.goto(`chrome-extension://${extensionId}${path}`);
-    await expect(page.locator('[data-ui="editor.start"] section button').first()).toBeVisible();
-    await page.locator('[data-ui="editor.start"] section button').first().click();
-    await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
-  });
-}
+test('scenario recent project reopens from the start page', async ({ page, extensionId }) => {
+  const path = '/apps/extension/src/scenario-editor/index.html';
+  await page.setViewportSize(VIEWPORT);
+  await page.goto(`chrome-extension://${extensionId}${path}`);
+  await expect(page.locator('[data-ui="editor.start"]')).toBeVisible();
+  await page.locator('[data-ui="editor.start"] button').first().click();
+  await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
+  await page.goto(`chrome-extension://${extensionId}${path}`);
+  await expect(page.locator('[data-ui="editor.start"] section button').first()).toBeVisible();
+  await page.locator('[data-ui="editor.start"] section button').first().click();
+  await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
+});
+
+test('video editor recovers from a retired link and scrolls below minimum width', async ({
+  page,
+  extensionId,
+}, info) => {
+  const path = `chrome-extension://${extensionId}/apps/extension/src/video-editor/index.html`;
+  await page.setViewportSize(PRIMARY_BROWSER_VIEWPORTS[0].size);
+  await page.goto(path + '?project=old');
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
+  await page.getByRole('button').click();
+  await expect(page).toHaveURL(path);
+  const surface = page.locator('.sniptale-compact-workspace').first();
+  const start = page.locator('[data-ui="editor.start"]');
+  await expect(start).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1279, 1280, 1281, 1130]) {
+    await page.setViewportSize({ width, height: 560 });
+    const right = await surface.evaluate((node) => {
+      node.scrollLeft = node.scrollWidth;
+      return node.scrollLeft;
+    });
+    expect(right).toBe(Math.max(0, 1280 - width));
+    await expect(start.locator('button').last()).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('start-' + width + '.png'), fullPage: false });
+  }
+});

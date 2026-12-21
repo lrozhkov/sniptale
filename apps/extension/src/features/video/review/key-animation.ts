@@ -25,7 +25,7 @@ export function scheduleReviewKeys(
   let keptRuns: ReturnType<typeof buildReviewKeptRuns> | undefined;
   return markers.flatMap((marker) => {
     const style = isReviewKey(marker) ? styles.get(marker.ref.id) : undefined;
-    if (!style?.enabled || !marker.target) return [];
+    if (!style?.enabled || !marker.target || marker.sequenceEvent?.excluded) return [];
     const visualAnchor = reviewMarkerVisualAnchor(marker);
     if (visualAnchor) {
       keptRuns ??= buildReviewKeptRuns(segments);
@@ -47,7 +47,8 @@ export function scheduleReviewKeys(
       marker.timeDomain
     );
     if (!window) return [];
-    const { start, end } = window;
+    const start = Math.max(window.start, marker.sequenceEvent?.start ?? window.start);
+    const end = Math.min(window.end, marker.sequenceEvent?.end ?? window.end);
     return end > start ? [{ label: marker.target, settings: style, start, end }] : [];
   });
 }

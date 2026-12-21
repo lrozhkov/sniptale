@@ -6,12 +6,16 @@ import {
   moveReviewVoiceover,
   trimReviewVoiceover,
 } from '../voiceover-edits';
-import type { QuickEditAudioClip, QuickEditAudioState, QuickEditOriginalAudio } from './types';
+import {
+  audioClipFields,
+  type QuickEditAudioClip,
+  type QuickEditAudioState,
+  type QuickEditOriginalAudio,
+} from './types';
 import type { createReviewDisplayMap, ReviewTimeSegment } from '../timeline';
 
 /** Renderer-consistent clip bounds, matching the persisted validation. */
-const MIN_CLIP_SECONDS = 0.001;
-const MAX_CLIP_VOLUME = 2;
+const MIN_CLIP_SECONDS = audioClipFields.duration.min;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 /** One clip reference; assetId resolves through the shared media library. */
@@ -47,8 +51,10 @@ export function updateQuickEditAudioClip(
     timelineStart: Math.max(0, next.timelineStart),
     duration: Math.max(MIN_CLIP_SECONDS, next.duration),
     sourceOffset: Math.max(0, next.sourceOffset),
-    ...(next.tempo === undefined ? {} : { tempo: clamp(next.tempo, 0.25, 4) }),
-    volume: clamp(next.volume, 0, MAX_CLIP_VOLUME),
+    ...(next.tempo === undefined
+      ? {}
+      : { tempo: clamp(next.tempo, audioClipFields.tempo.min, audioClipFields.tempo.max) }),
+    volume: clamp(next.volume, audioClipFields.volume.min, audioClipFields.volume.max),
     fadeIn: clamp(next.fadeIn, 0, MAX_AUDIO_FADE_SECONDS),
     fadeOut: clamp(next.fadeOut, 0, MAX_AUDIO_FADE_SECONDS),
   };
@@ -65,7 +71,11 @@ export function clampQuickEditAudioClip(
     0,
     Math.max(0, timelineDuration - MIN_CLIP_SECONDS)
   );
-  const duration = clamp(clip.duration, MIN_CLIP_SECONDS, timelineDuration - timelineStart);
+  const duration = clamp(
+    clip.duration,
+    MIN_CLIP_SECONDS,
+    (timelineDuration - timelineStart) * (clip.tempo ?? 1)
+  );
   return { ...clip, timelineStart, duration };
 }
 
@@ -98,14 +108,15 @@ export function trimQuickEditAudioClip(
       assetDuration,
       voiceoverSegments
     );
+  const tempo = clip.tempo ?? 1;
   if (edge === 'start') {
-    const minStart = Math.max(0, clip.timelineStart - clip.sourceOffset);
+    const minStart = Math.max(0, clip.timelineStart - clip.sourceOffset / tempo);
     const nextStart = clamp(
       timelineTime,
       minStart,
-      clip.timelineStart + clip.duration - MIN_CLIP_SECONDS
+      clip.timelineStart + (clip.duration - MIN_CLIP_SECONDS) / tempo
     );
-    const shift = nextStart - clip.timelineStart;
+    const shift = (nextStart - clip.timelineStart) * tempo;
     return normalizeFades(
       clampQuickEditAudioClip(
         {
@@ -122,8 +133,12 @@ export function trimQuickEditAudioClip(
     assetDuration === undefined
       ? clip.duration
       : Math.max(MIN_CLIP_SECONDS, assetDuration - clip.sourceOffset);
-  const maxDuration = Math.min(assetMax, timelineDuration - clip.timelineStart);
-  const duration = clamp(timelineTime - clip.timelineStart, MIN_CLIP_SECONDS, maxDuration);
+  const maxDuration = Math.min(assetMax, (timelineDuration - clip.timelineStart) * tempo);
+  const duration = clamp(
+    (timelineTime - clip.timelineStart) * tempo,
+    MIN_CLIP_SECONDS,
+    maxDuration
+  );
   return normalizeFades(clampQuickEditAudioClip({ ...clip, duration }, timelineDuration));
 }
 
@@ -138,7 +153,11 @@ export function moveQuickEditAudioClip(
     return moveReviewVoiceover(clip, requestedStart, timelineDuration, voiceoverSegments);
   return {
     ...clip,
-    timelineStart: clamp(requestedStart, 0, Math.max(0, timelineDuration - clip.duration)),
+    timelineStart: clamp(
+      requestedStart,
+      0,
+      Math.max(0, timelineDuration - clip.duration / (clip.tempo ?? 1))
+    ),
   };
 }
 

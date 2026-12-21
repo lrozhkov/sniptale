@@ -493,7 +493,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       });
       await expect(confirmation).toBeVisible();
       const cancelConfirmation = confirmation.getByRole('button', { name: 'Cancel', exact: true });
-      await expect(cancelConfirmation).toBeFocused();
+      await expect(confirmation).toBeFocused();
       expect(await cancelConfirmation.evaluate((button) => button.matches(':focus-visible'))).toBe(
         false
       );

@@ -13,7 +13,6 @@ const profiles = [
   'components',
   'image-inspector',
   'content-preparation',
-  'audio-preview',
 ] as const;
 type Profile = (typeof profiles)[number];
 type Candidate = {
@@ -21,7 +20,6 @@ type Candidate = {
   width: number | null;
   height: number | null;
   backupRootKey?: string;
-  review?: { revision: number; createdAt: number; sourceAssetId: string };
 };
 type Inventory = {
   image: Candidate[];
@@ -88,7 +86,6 @@ export function devSurfaceProfileFromUrl(url: URL): Profile | null {
   if (url.pathname === '/tooling/test/harness/editor.html') return 'image-inspector';
   if (url.pathname === '/tooling/test/harness/content-preparation.html')
     return 'content-preparation';
-  if (url.pathname.includes('/preview-audio-diagnostic.html')) return 'audio-preview';
   if (url.pathname.includes('/editor/')) return 'image-editor';
   if (url.pathname.includes('/gallery/'))
     return url.searchParams.get('mode') === 'edit' ? 'gallery-editor' : 'library';
@@ -110,17 +107,14 @@ export function parseDevSurfaceConfig(value: unknown, url: URL): DevSurfaceConfi
     throw new SurfacePreparationError('Development surface locale or theme is unsupported.');
   const identityParameter =
     profile === 'video-editor'
-      ? 'project'
+      ? 'workspaceId'
       : profile === 'image-editor'
         ? 'assetId'
         : profile === 'gallery-editor'
           ? 'mediaId'
           : 'projectId';
   const id = optionalText(
-    url.searchParams.get(identityParameter) ??
-      (profile === 'video-editor' ? url.searchParams.get('review') : null) ??
-      url.searchParams.get('id') ??
-      value['id']
+    url.searchParams.get(identityParameter) ?? url.searchParams.get('id') ?? value['id']
   );
   const fixtureUrl = optionalText(value['fixtureUrl']);
   const fixtureDigest = optionalText(value['fixtureDigest']);
@@ -248,7 +242,6 @@ async function prepareCatalogs(config: DevSurfaceConfig): Promise<void> {
     components: 'design-system',
     'image-inspector': 'editor',
     'content-preparation': 'content',
-    'audio-preview': null,
   };
   const profile = catalogProfiles[config.profile];
   if (profile) await prepareTranslations(profile);
@@ -256,20 +249,17 @@ async function prepareCatalogs(config: DevSurfaceConfig): Promise<void> {
 async function readInventory(): Promise<Inventory> {
   const [
     { listMediaLibrary },
-    { listVideoProjectEntries },
     { listScenarioProjectSummaries },
     { listVideoWorkspaceSummaries },
     { readVideoWorkspace },
   ] = await Promise.all([
     import('../../../apps/extension/src/composition/persistence/media-library'),
-    import('../../../apps/extension/src/composition/persistence/projects'),
     import('../../../apps/extension/src/composition/persistence/scenario/store/public'),
     import('../../../apps/extension/src/composition/persistence/review-workspaces/summaries'),
     import('../../../apps/extension/src/composition/persistence/review-workspaces/store'),
   ]);
-  const [media, projects, scenarios, reviews] = await Promise.all([
+  const [media, scenarios, reviews] = await Promise.all([
     listMediaLibrary(),
-    listVideoProjectEntries(),
     listScenarioProjectSummaries(),
     listVideoWorkspaceSummaries(),
   ]);
@@ -292,14 +282,7 @@ async function readInventory(): Promise<Inventory> {
       backupRootKey: `media:library-item:${workspace.sourceMediaId ?? workspace.aggregateId}`,
     };
     gallery.push(candidate);
-    reviewProjects.push({
-      ...candidate,
-      review: {
-        revision: workspace.revision,
-        createdAt: workspace.createdAt,
-        sourceAssetId: workspace.sourceAssetId,
-      },
-    });
+    reviewProjects.push(candidate);
   }
   for (const item of visibleMedia.filter((item) => item.mimeType.startsWith('video/')))
     if (!gallery.some((candidate) => candidate.id === item.id))
@@ -319,17 +302,7 @@ async function readInventory(): Promise<Inventory> {
         backupRootKey: `media:library-item:${id}`,
       })),
     gallery,
-    video: [
-      ...projects
-        .filter((item) => item.lifecycle?.trashedAt === undefined)
-        .map((item) => ({
-          id: item.id,
-          width: item.project.width,
-          height: item.project.height,
-          backupRootKey: `video-project:${item.id}`,
-        })),
-      ...reviewProjects,
-    ],
+    video: reviewProjects,
     scenario: scenarios
       .filter(
         (item) => item.availability === 'available' && item.lifecycle?.trashedAt === undefined
@@ -409,7 +382,7 @@ function setPage(profile: Profile, selected: Candidate | null) {
   url.searchParams.delete('id');
   const key =
     profile === 'video-editor'
-      ? 'project'
+      ? 'workspaceId'
       : profile === 'image-editor'
         ? 'assetId'
         : profile === 'gallery-editor'
@@ -417,23 +390,8 @@ function setPage(profile: Profile, selected: Candidate | null) {
           : profile === 'scenario-editor'
             ? 'projectId'
             : null;
-  if (profile === 'video-editor' && selected?.review) {
-    url.searchParams.delete('project');
-    url.searchParams.set('review', selected.id);
-    url.searchParams.set('reviewRevision', String(selected.review.revision));
-    url.searchParams.set('reviewCreatedAt', String(selected.review.createdAt));
-    url.searchParams.set('reviewSourceAssetId', selected.review.sourceAssetId);
-  } else if (key && selected) {
-    url.searchParams.set(key, selected.id);
-    if (profile === 'video-editor')
-      for (const parameter of [
-        'review',
-        'reviewRevision',
-        'reviewCreatedAt',
-        'reviewSourceAssetId',
-      ])
-        url.searchParams.delete(parameter);
-  }
+  if (profile === 'video-editor') url.search = '';
+  if (key && selected) url.searchParams.set(key, selected.id);
   if (profile === 'gallery-editor') url.searchParams.set('mode', 'edit');
   if (profile === 'library')
     for (const parameter of ['mode', 'mediaId', 'recordingId']) url.searchParams.delete(parameter);
@@ -470,19 +428,6 @@ async function mount(profile: Profile) {
       await import('../../../apps/extension/src/popup/shell/app/startup.css');
       await import('../../../apps/extension/src/popup/index');
       break;
-    case 'audio-preview': {
-      const root = document.getElementById('root')!;
-      const button = document.createElement('button');
-      button.id = 'run-preview-audio-diagnostic';
-      button.type = 'button';
-      button.textContent = 'Run preview audio diagnostic';
-      const output = document.createElement('pre');
-      output.id = 'preview-audio-diagnostic-output';
-      output.setAttribute('aria-live', 'polite');
-      root.replaceChildren(button, output);
-      await import('./preview-audio-diagnostic');
-      break;
-    }
   }
 }
 /** The browser exposes only safe preparation status to local diagnostics. */
@@ -520,20 +465,6 @@ export async function startDevSurface() {
     });
     Object.assign(status, prepared, { status: 'ready' });
     console.info('[dev-surface] Preparation ready.');
-    if (config.profile === 'video-editor') {
-      const { useVideoEditorStore } =
-        await import('../../../apps/extension/src/video-editor/state/store');
-      const update = () => {
-        const project = useVideoEditorStore.getState().project;
-        if (project) {
-          status.selectedId = project.id;
-          status.composition = { width: project.width, height: project.height };
-        }
-      };
-      update();
-      const unsubscribe = useVideoEditorStore.subscribe(update);
-      import.meta.hot?.dispose(unsubscribe);
-    }
     if (feedback) feedback.hidden = true;
   } catch (error) {
     console.error('[dev-surface] Preparation failed:', error);

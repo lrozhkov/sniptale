@@ -79,11 +79,14 @@ export function classifyAdvisoryFindings(findings, { mode = 'checkpoint' } = {})
   return buckets;
 }
 
+// The run record is a bounded projection. The full log and counters consume the original buckets.
+const RUN_ADVISORY_LIMIT = 500;
+
 export function createAdvisoryAnalysis(buckets) {
   return Object.fromEntries(
     Object.entries(buckets).map(([key, findings]) => [
       key,
-      findings.map(({ id, file, line, reason, severity }) => ({
+      findings.slice(0, RUN_ADVISORY_LIMIT).map(({ id, file, line, reason, severity }) => ({
         id,
         file,
         line: line ?? null,

@@ -42,7 +42,13 @@ const defaultDeps: VoiceInputClientDeps = {
   },
 };
 
+let editorFactory: (() => VoiceInputClient) | undefined;
+export function installEditorVoiceFactory(factory: () => VoiceInputClient) {
+  if (import.meta.env.MODE !== 'standalone' || editorFactory) throw new Error('unavailable');
+  editorFactory = factory;
+}
 export function createVoiceInputClient(deps: Partial<VoiceInputClientDeps> = {}): VoiceInputClient {
+  if (import.meta.env.MODE === 'standalone' && editorFactory) return editorFactory();
   const resolvedDeps = { ...defaultDeps, ...deps };
   const listeners = new Set<VoiceInputClientListener>();
   let port: chrome.runtime.Port | null = null;

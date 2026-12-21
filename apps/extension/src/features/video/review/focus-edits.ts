@@ -1,11 +1,16 @@
+import { videoItemOwner } from './montage/links';
+import type { ReviewSequence } from './montage/model';
 import {
   anchorReviewVisual,
+  anchorReviewVisualBounded,
+  MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   anchorReviewVisualSource,
   projectReviewVisualAnchor,
   reviewVisualAnchorDuration,
 } from './visual-anchor';
 import { projectReviewVisualRange, retimeReviewResultRange } from './timeline-placement';
 import {
+  quickEditFocusType,
   resolveQuickEditActiveFocusRegions,
   resolveQuickEditFocusLink,
 } from './advanced/focus-layout';
@@ -31,6 +36,104 @@ export function reviewFocusSourceRange(
     start: first.sourceStart + (region.start - first.resultStart) * first.rate,
     end: last.sourceStart + (region.end - last.resultStart) * last.rate,
   };
+}
+
+// Compare on the result clock. An authored recording range can be hidden or split by cuts.
+export function hasReviewBindingConflict(
+  regions: readonly QuickEditZoomRegion[],
+  map: readonly ReviewTimeSegment[],
+  sequence?: ReviewSequence
+) {
+  const reserved = regions.filter(
+    (r) => !r.dormant && !r.overlapPolicy && ['zoom', '3d'].includes(quickEditFocusType(r))
+  );
+  if (!reserved.some((r) => r.binding === 'timeline')) return false;
+  const visible = reserved.flatMap((region) => {
+    if (region.binding === 'timeline') return [region];
+    const slices = projectReviewFocus([region], map);
+    const first = slices[0],
+      last = slices.at(-1);
+    return first && last ? [{ ...region, start: first.start, end: last.end }] : [];
+  });
+  const groups = new Map<string, typeof visible>();
+  for (const shot of visible) {
+    const family = shot.effect === '3d' ? '3d' : 'zoom';
+    const key = family + ':' + (sequence ? videoItemOwner(sequence, 'focus', shot.id) : '');
+    const group = groups.get(key) ?? [];
+    group.push(shot);
+    groups.set(key, group);
+  }
+  for (const shots of groups.values()) {
+    shots.sort((a, b) => a.start - b.start);
+    const indices = new Map(shots.map((shot, index) => [shot.id, index]));
+    for (const [index, shot] of shots.entries()) {
+      if (!shot.linkTo) continue;
+      const target = indices.get(shot.linkTo);
+      if (target === undefined) continue;
+      if (shot.binding === 'timeline' || shots[target]?.binding === 'timeline') {
+        if (target !== index + 1 || shots[target]!.start <= shot.end) return true;
+      } else if (
+        target > index + 1 &&
+        shots.slice(index + 1, target).some((r) => r.binding === 'timeline')
+      )
+        return true;
+    }
+    let fixed = 0,
+      moving = 0;
+    for (const shot of shots) {
+      if (shot.binding === 'timeline') {
+        if (shot.start < Math.max(fixed, moving) - 1e-7) return true;
+        fixed = shot.end;
+      } else {
+        if (shot.start < fixed - 1e-7) return true;
+        moving = Math.max(moving, shot.end);
+      }
+    }
+  }
+  return false;
+}
+
+export function bindReviewFocus(
+  region: QuickEditZoomRegion,
+  binding: 'timeline' | 'recording',
+  segments: readonly ReviewTimeSegment[],
+  edges: { start?: number; end?: number } = {}
+): QuickEditZoomRegion | null {
+  if ((region.binding ?? 'recording') === binding) return region;
+  const slices = projectReviewFocus([region], segments);
+  const start = edges.start ?? slices[0]?.start;
+  const end = edges.end ?? slices.at(-1)?.end;
+  if (start === undefined || end === undefined) return null;
+  const placed = placeReviewFocus({ ...region, binding }, { start, end }, segments);
+  if (!placed || binding === 'timeline') return placed;
+  const anchored = anchorReviewVisualBounded(placed, segments, MAX_REVIEW_VISUAL_ANCHOR_SPANS);
+  return anchored?.spanCount ? anchored.item : null;
+}
+
+/** Move on the result clock. An explicit display drag can include hidden source spans. */
+export function placeReviewFocus(
+  region: QuickEditZoomRegion,
+  range: Pick<QuickEditZoomRegion, 'start' | 'end' | 'visualAnchor'>,
+  segments: readonly ReviewTimeSegment[]
+): QuickEditZoomRegion | null {
+  const { start, end } = range;
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end <= start ||
+    (!range.visualAnchor && end > (segments.at(-1)?.resultEnd ?? 0))
+  )
+    return null;
+  const { sourceAnchor, visualAnchor, dormant: _dormant, ...base } = region;
+  const placement = { ...base, start, end, timeDomain: 'result' as const };
+  if (region.binding === 'timeline')
+    return end <= (segments.at(-1)?.resultEnd ?? 0) ? fitQuickEditZoomTransitions(placement) : null;
+  if (range.visualAnchor)
+    return fitQuickEditZoomTransitions({ ...placement, visualAnchor: range.visualAnchor });
+  if (!sourceAnchor && !visualAnchor) return fitQuickEditZoomTransitions(placement);
+  const anchored = anchorReviewVisualBounded(placement, segments, MAX_REVIEW_VISUAL_ANCHOR_SPANS);
+  return anchored?.spanCount ? fitQuickEditZoomTransitions(anchored.item) : null;
 }
 
 function resultBoundary(time: number, segments: readonly ReviewTimeSegment[], end: boolean) {
@@ -67,7 +170,7 @@ export function reconcileReviewFocus(args: {
           )
         : undefined;
     return args.regions.map((region) => {
-      if (region.visualAnchor) return region;
+      if (region.binding === 'timeline' || region.visualAnchor) return region;
       if (args.preserveVisualAnchors) {
         if (region.timeDomain === 'result') return anchorReviewVisual(region, previous);
         if (region.sourceAnchor && frozenSourceMap) {
@@ -136,6 +239,30 @@ export function projectReviewFocus(
 }
 
 /** Keeps projected slices together for render and Native link continuity. */
+export function reviewFocusLinkPositions(
+  regions: readonly QuickEditZoomRegion[],
+  map?: readonly ReviewTimeSegment[]
+) {
+  if (!map) return regions;
+  return reviewFocusLinkLayout(regions, (region) => projectReviewFocus([region], map));
+}
+
+export function reviewFocusLinkLayout(
+  regions: readonly QuickEditZoomRegion[],
+  slices: (region: QuickEditZoomRegion, index: number) => readonly QuickEditZoomRegion[] | undefined
+) {
+  if (!regions.some((r) => r.binding === 'timeline')) return regions;
+  return regions.flatMap((region, index) => {
+    const parts = slices(region, index);
+    if (!parts) return [region];
+    const first = parts[0],
+      last = parts.at(-1);
+    if (!first || !last) return [];
+    const { visualAnchor: _visual, sourceAnchor: _source, ...base } = region;
+    return [{ ...base, start: first.start, end: last.end }];
+  });
+}
+
 export function projectReviewFocusGroups(
   regions: readonly QuickEditZoomRegion[],
   map?: readonly ReviewTimeSegment[]
@@ -259,9 +386,10 @@ export function projectReviewFocusGroups(
     active.filter((_region, index) => visible[index]!.length).map(({ id }) => id)
   );
   if (active.some((region) => region.visualAnchor)) {
+    const layout = reviewFocusLinkLayout(active, (_, index) => visible[index]);
     for (const region of active) {
       if (!region.linkTo || !visibleIds.has(region.id) || !visibleIds.has(region.linkTo)) continue;
-      const link = resolveQuickEditFocusLink(active, region.id, { sourceTime: true });
+      const link = resolveQuickEditFocusLink(layout, region.id, { sourceTime: true });
       if (!link) continue;
       outgoing.add(region.id);
       incoming.add(link.target.id);

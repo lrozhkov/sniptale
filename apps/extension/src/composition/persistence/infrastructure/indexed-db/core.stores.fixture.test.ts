@@ -360,7 +360,7 @@ it('admits derived image workspace summary store without rewriting version 93 ro
     expect(
       PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'mediaLibrary')
     ).toMatchObject({
-      schemaVersion: 71,
+      schemaVersion: 73,
       stores: expect.arrayContaining([
         { storeName: 'image_workspace_summaries', dataClass: 'derived-rebuildable' },
       ]),

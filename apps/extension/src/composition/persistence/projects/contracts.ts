@@ -89,15 +89,6 @@ export type VideoProjectWorkspaceReadResult =
           };
     });
 
-export function resolveVideoProjectReadResult(result: VideoProjectReadResult): VideoProject | null {
-  if (result.status === 'ready') return result.project;
-  if (result.status === 'notFound') return null;
-  if (result.status === 'unsupported') {
-    throw new UnsupportedEngine1VideoProjectError(result.metadata);
-  }
-  throw new InvalidVideoProjectError();
-}
-
 export interface ProjectAssetEntry {
   /** Private acquisition keeps insertion identity before a placement is durably saved. */
   originMediaId?: string;

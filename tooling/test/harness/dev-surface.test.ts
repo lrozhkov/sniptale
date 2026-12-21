@@ -162,10 +162,10 @@ it('derives profile before runtime configuration and preserves explicit URL over
     parseDevSurfaceConfig(
       config,
       new URL(
-        'http://localhost/apps/extension/src/video-editor/index.html?project=converted&id=source-recording'
+        'http://localhost/apps/extension/src/video-editor/index.html?workspaceId=review-a&id=source-recording'
       )
     )
-  ).toMatchObject({ id: 'converted' });
+  ).toMatchObject({ id: 'review-a' });
 });
 it('rejects changed ZIP bytes before archive import can mutate local data', async () => {
   const blob = new Blob(['fixture']);

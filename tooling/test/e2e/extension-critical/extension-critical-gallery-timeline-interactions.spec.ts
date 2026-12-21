@@ -601,6 +601,88 @@ async function withTrackTimeline(
   }
 }
 
+test('Gallery toolbar mutation does not recalculate the whole timeline', async ({ page }) => {
+  await withTrackTimeline(
+    page,
+    { width: 1920, height: 900, locale: 'en', theme: 'dark' },
+    async (dialog, command) => {
+      await command('gallery.videoReview.trackSettings').click();
+      const toolbar = dialog.locator('[data-ui="gallery.videoReview.toolbar"]');
+      const timeline = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+      await expect(toolbar).toBeVisible();
+      await expect(timeline).toBeVisible();
+      const session = await page.context().newCDPSession(page);
+      type TraceEvent = {
+        name: string;
+        ts: number;
+        pid: number;
+        tid: number;
+        args?: { elementCount?: number };
+      };
+      const events: TraceEvent[] = [];
+      session.on('Tracing.dataCollected', ({ value }) => events.push(...value));
+      const complete = new Promise<void>((resolve) =>
+        session.once('Tracing.tracingComplete', () => resolve())
+      );
+      try {
+        await session.send('Tracing.start', {
+          categories: 'devtools.timeline,disabled-by-default-devtools.timeline,blink.user_timing',
+        });
+        try {
+          await timeline.evaluate((plane) => {
+            const controls = document.querySelector('[data-ui="gallery.videoReview.toolbar"]')!;
+            const denseLane = document.createElement('div');
+            denseLane.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+            for (let index = 0; index < 512; index++) {
+              denseLane.append(document.createElement('span'));
+            }
+            plane.append(denseLane);
+            plane.getBoundingClientRect();
+
+            const control = document.createElement('span');
+            control.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+            try {
+              performance.mark('review-style-probe-start');
+              controls.append(control);
+              plane.getBoundingClientRect();
+              control.remove();
+              plane.getBoundingClientRect();
+              performance.mark('review-style-probe-end');
+            } finally {
+              control.remove();
+              denseLane.remove();
+            }
+          });
+        } finally {
+          await session.send('Tracing.end');
+          await complete;
+        }
+        const start = events.find((event) => event.name === 'review-style-probe-start');
+        const end = events.find((event) => event.name === 'review-style-probe-end');
+        expect(start).toBeDefined();
+        expect(end).toBeDefined();
+        const recalculations = events
+          .filter(
+            (event) =>
+              event.name === 'UpdateLayoutTree' &&
+              event.pid === start!.pid &&
+              event.tid === start!.tid &&
+              event.ts >= start!.ts &&
+              event.ts <= end!.ts
+          )
+          .map((event) => event.args?.elementCount ?? 0);
+        expect(recalculations.length).toBeGreaterThan(0);
+        expect(Math.max(...recalculations)).toBeGreaterThan(0);
+        // A local toolbar mutation may restyle nearby controls, not the 512 unrelated nodes.
+        // Element count, unlike elapsed time, does not depend on CPU or worker load.
+        expect(Math.max(...recalculations)).toBeLessThan(256);
+      } finally {
+        await session.detach();
+      }
+    }
+  );
+});
+
 for (const variant of [
   { width: 1280, height: 560, locale: 'ru', theme: 'light' },
   { width: 1920, height: 900, locale: 'en', theme: 'dark' },

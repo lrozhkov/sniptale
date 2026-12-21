@@ -61,7 +61,7 @@ export async function inspectReviewWebcamMetadata(
 export function drawReviewWebcam(
   context: CanvasRenderingContext2D,
   output: Size,
-  webcam: QuickEditWebcam,
+  webcam: Pick<QuickEditWebcam, 'appearance' | 'mirrored' | 'shadow' | 'shadowDirection'>,
   placement: QuickEditWebcamPlacement,
   source: Size,
   drawable: WebcamDrawable,

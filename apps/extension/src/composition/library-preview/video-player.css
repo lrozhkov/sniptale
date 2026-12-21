@@ -1,27 +1,64 @@
+[data-ui='gallery.preview.player'] {
+  --sniptale-player-track: rgba(24, 24, 27, 0.14);
+  --sniptale-player-hover: rgba(24, 24, 27, 0.24);
+  --sniptale-player-fill: #27272a;
+  --sniptale-player-thumb: #18181b;
+  --sniptale-player-thumb-halo: rgba(255, 255, 255, 0.9);
+  --sniptale-player-focus: var(--sniptale-color-focus-ring, #27272a);
+  --sniptale-player-primary-bg: #18181b;
+  --sniptale-player-primary-bg-hover: #27272a;
+  --sniptale-player-primary-fg: #fafafa;
+}
+
+:root[data-theme='dark'] [data-ui='gallery.preview.player'],
+[data-theme='dark'] [data-ui='gallery.preview.player'],
+[data-ui='gallery.preview.player'][data-fullscreen='true'],
+[data-ui='gallery.preview.player.controls'][data-fullscreen='true'] {
+  --sniptale-player-track: rgba(255, 255, 255, 0.22);
+  --sniptale-player-hover: rgba(255, 255, 255, 0.36);
+  --sniptale-player-fill: #f4f4f5;
+  --sniptale-player-thumb: #ffffff;
+  --sniptale-player-thumb-halo: rgba(0, 0, 0, 0.56);
+  --sniptale-player-focus: #fafafa;
+  --sniptale-player-primary-bg: #f4f4f5;
+  --sniptale-player-primary-bg-hover: #ffffff;
+  --sniptale-player-primary-fg: #18181b;
+}
+
 [data-ui='gallery.preview.player'][data-fullscreen='true'],
 [data-ui='gallery.preview.player'][data-fullscreen='true'] video {
   background: #000;
 }
 
+/* Integrated edge-to-edge neutral bottom transport strip in fullscreen (shared by native and editor). */
 [data-ui='gallery.preview.player.controls'][data-fullscreen='true'] {
-  --sniptale-color-text-primary: #fff;
-  --sniptale-color-text-primary-strong: #fff;
-  --sniptale-text-main: #fff;
-  --sniptale-color-text-muted: rgba(255, 255, 255, 0.85);
-  --sniptale-color-text-secondary: rgba(255, 255, 255, 0.85);
-  --sniptale-color-text-dim: rgba(255, 255, 255, 0.7);
-  --sniptale-color-surface-panel: rgba(24, 24, 28, 0.8);
-  --sniptale-color-surface-input: rgba(255, 255, 255, 0.12);
-  --sniptale-color-surface-hover: rgba(255, 255, 255, 0.18);
-  --sniptale-color-border-soft: rgba(255, 255, 255, 0.24);
+  --sniptale-color-text-primary: #fafafa;
+  --sniptale-color-text-primary-strong: #ffffff;
+  --sniptale-text-main: #fafafa;
+  --sniptale-color-text-muted: rgba(250, 250, 250, 0.72);
+  --sniptale-color-text-secondary: rgba(250, 250, 250, 0.8);
+  --sniptale-color-text-dim: rgba(250, 250, 250, 0.65);
+  --sniptale-color-surface-panel: #141417;
+  --sniptale-color-surface-input: rgba(255, 255, 255, 0.1);
+  --sniptale-color-surface-hover: rgba(255, 255, 255, 0.14);
+  --sniptale-color-border-soft: rgba(255, 255, 255, 0.14);
+  --sniptale-color-focus-ring: #fafafa;
   position: absolute;
-  inset-inline: 12px;
-  bottom: 12px;
+  inset-inline: 0;
+  bottom: 0;
+  width: 100%;
   z-index: 30;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-lg);
-  background: rgba(24, 24, 28, 0.8);
-  backdrop-filter: blur(12px);
+  border: 0;
+  border-radius: 0;
+  padding: 16px 20px 12px;
+  background: linear-gradient(
+    to top,
+    rgba(10, 10, 12, 0.84) 0%,
+    rgba(10, 10, 12, 0.56) 52%,
+    rgba(10, 10, 12, 0) 100%
+  );
+  backdrop-filter: none;
+  box-shadow: none;
   transition: opacity 160ms ease;
 }
 
@@ -30,10 +67,355 @@
   pointer-events: none;
 }
 
+/* Hide the pointer in native fullscreen strictly while the shared control deck is auto-hidden. */
+[data-ui='gallery.preview.player'][data-fullscreen='true']:has(
+    [data-ui='gallery.preview.player.controls'][data-visible='false']
+  ),
+[data-ui='gallery.preview.player'][data-fullscreen='true']:has(
+    [data-ui='gallery.preview.player.controls'][data-visible='false']
+  )
+  *,
+[data-ui='gallery.videoReview.previewFrame'][data-fullscreen='true']:has(
+    [data-ui='gallery.preview.player.controls'][data-visible='false']
+  ),
+[data-ui='gallery.videoReview.previewFrame'][data-fullscreen='true']:has(
+    [data-ui='gallery.preview.player.controls'][data-visible='false']
+  )
+  * {
+  cursor: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  [data-ui='gallery.preview.player.controls'][data-fullscreen='true'] {
+    padding-top: 12px;
+    background: #141417;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-ui='gallery.preview.player.controls'][data-fullscreen='true'] {
     transition: none;
   }
+}
+
+/* Neutral volume slider without accent orange. */
+.sniptale-range.sniptale-video-volume {
+  --sniptale-range-shell-height: 28px;
+  --sniptale-range-track-height: 4px;
+  --sniptale-range-thumb-size: 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sniptale-range.sniptale-video-volume:hover,
+.sniptale-range.sniptale-video-volume:focus-visible,
+.sniptale-range.sniptale-video-volume:active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.sniptale-range.sniptale-video-volume::-webkit-slider-runnable-track {
+  height: var(--sniptale-range-track-height);
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--sniptale-player-fill) 0%,
+    var(--sniptale-player-fill) var(--sniptale-range-fill-ratio, 0%),
+    var(--sniptale-player-track) var(--sniptale-range-fill-ratio, 0%),
+    var(--sniptale-player-track) 100%
+  );
+}
+
+.sniptale-range.sniptale-video-volume::-moz-range-track {
+  height: var(--sniptale-range-track-height);
+  border-radius: 999px;
+  background: var(--sniptale-player-track);
+}
+
+.sniptale-range.sniptale-video-volume::-moz-range-progress {
+  height: var(--sniptale-range-track-height);
+  border-radius: 999px;
+  background: var(--sniptale-player-fill);
+}
+
+.sniptale-range.sniptale-video-volume::-webkit-slider-thumb {
+  width: var(--sniptale-range-thumb-size);
+  height: var(--sniptale-range-thumb-size);
+  border: 0;
+  border-radius: 999px;
+  background: var(--sniptale-player-thumb);
+  box-shadow: 0 0 0 1.5px var(--sniptale-player-thumb-halo);
+  margin-top: calc((var(--sniptale-range-track-height) - var(--sniptale-range-thumb-size)) / 2);
+}
+
+.sniptale-range.sniptale-video-volume::-moz-range-thumb {
+  width: var(--sniptale-range-thumb-size);
+  height: var(--sniptale-range-thumb-size);
+  border: 0;
+  border-radius: 999px;
+  background: var(--sniptale-player-thumb);
+  box-shadow: 0 0 0 1.5px var(--sniptale-player-thumb-halo);
+}
+
+.sniptale-range.sniptale-video-volume:focus-visible {
+  outline: 2px solid var(--sniptale-player-focus);
+  outline-offset: 2px;
+}
+
+/* Quiet legible borderless player select triggers. */
+[data-ui='gallery.preview.player.controls'] .sniptale-video-select {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 6px !important;
+  color: var(--sniptale-color-text-primary) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  line-height: 18px !important;
+}
+
+@container player (max-width: 440px) {
+  [data-ui='gallery.preview.player.controls'] .sniptale-video-select {
+    border-radius: 4px !important;
+    font-size: 12px !important;
+    line-height: 16px !important;
+  }
+}
+
+[data-ui='gallery.preview.player.controls'] .sniptale-video-select.sniptale-video-select-active {
+  background: var(--sniptale-color-surface-hover) !important;
+  color: var(--sniptale-color-text-primary) !important;
+}
+
+[data-ui='gallery.preview.player.controls'] .sniptale-video-select:hover:not(:disabled),
+[data-ui='gallery.preview.player.controls'] .sniptale-video-select[aria-expanded='true'] {
+  border-color: transparent !important;
+  background: var(--sniptale-color-surface-hover) !important;
+  color: var(--sniptale-color-text-primary) !important;
+}
+
+[data-ui='gallery.preview.player.controls'] .sniptale-video-select:focus-visible {
+  outline: 2px solid var(--sniptale-player-focus) !important;
+  outline-offset: 1px !important;
+  box-shadow: none !important;
+}
+
+/* Scoped neutral, single-line portaled menus for player speed and scale selects. */
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu {
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option {
+  min-height: 32px;
+  gap: 8px;
+  padding: 6px 10px;
+  border-color: transparent;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--sniptale-color-text-primary);
+}
+
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu-speed
+  .sniptale-select-option {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-value-label-menu {
+  display: block;
+  white-space: nowrap;
+  word-break: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+}
+
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option:hover,
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option-active,
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option-selected {
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-primary-strong);
+}
+
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option-selected {
+  border-color: transparent;
+}
+
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option-check {
+  width: 14px;
+  height: 14px;
+  color: var(--sniptale-color-text-primary);
+}
+
+[data-floating-ui-root='true'].sniptale-select-menu.sniptale-video-select-menu
+  .sniptale-select-option:focus-visible {
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: -2px;
+}
+
+/* Scoped borderless modal chrome for Fragment Quick Preview only. */
+dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-header,
+dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-header-sm {
+  border-bottom: 0;
+  padding: 14px 16px 10px;
+  min-height: 52px;
+  background: transparent;
+}
+
+dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-close {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 6px;
+}
+
+dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-footer,
+dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-footer-sm {
+  border-top: 0;
+  padding: 10px 16px 14px;
+  min-height: 56px;
+  background: transparent;
+}
+
+dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-title-sm {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+/* Player transport button surfaces override CommandPress chrome transparency cleanly in the same cascade layer. */
+@layer utilities {
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn,
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn:focus-visible {
+    border-radius: 6px !important;
+    border-color: transparent !important;
+    background: transparent !important;
+    color: var(--sniptale-color-text-secondary) !important;
+    box-shadow: none !important;
+  }
+
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn:enabled:hover {
+    background: var(--sniptale-color-surface-hover) !important;
+    color: var(--sniptale-color-text-primary) !important;
+  }
+
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn:enabled:active {
+    background: var(--sniptale-color-surface-input) !important;
+    color: var(--sniptale-color-text-primary) !important;
+  }
+
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn.sniptale-player-btn-primary,
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn.sniptale-player-btn-primary:focus-visible {
+    border-radius: 9999px !important;
+    border-color: transparent !important;
+    background: var(--sniptale-player-primary-bg) !important;
+    color: var(--sniptale-player-primary-fg) !important;
+    box-shadow: none !important;
+  }
+
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn.sniptale-player-btn-primary:enabled:is(
+      :hover,
+      :active
+    ) {
+    background: var(--sniptale-player-primary-bg-hover) !important;
+    color: var(--sniptale-player-primary-fg) !important;
+  }
+}
+
+[data-ui='gallery.preview.player.controls']
+  button.sniptale-btn.sniptale-btn-compact.sniptale-player-btn-primary
+  svg {
+  width: 18px;
+  height: 18px;
+}
+
+[data-ui='gallery.preview.player.controls']
+  button.sniptale-btn.sniptale-btn-compact.sniptale-player-btn-primary
+  svg:not(.animate-spin) {
+  fill: currentColor;
+}
+
+@container player (max-width: 440px) {
+  [data-ui='gallery.preview.player.controls']
+    button.sniptale-btn.sniptale-btn-compact.sniptale-player-btn-primary
+    svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+
+:root:not([data-sniptale-input-modality='pointer'])
+  [data-ui='gallery.preview.player.controls']
+  button.sniptale-btn.sniptale-btn-utility:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 2px solid var(--sniptale-player-focus);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+:root:not([data-sniptale-input-modality='pointer'])
+  [data-ui='gallery.preview.player.controls']
+  button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn-primary:focus-visible:not(
+    [data-focus-restoration='pointer']
+  ) {
+  outline: 2px solid var(--sniptale-player-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.sniptale-player-skip-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+[data-ui='gallery.preview.player.controls']
+  button.sniptale-btn.sniptale-btn-compact
+  .sniptale-player-skip-icon
+  svg {
+  width: 20px;
+  height: 20px;
+}
+
+.sniptale-player-skip-step {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 1px;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  pointer-events: none;
 }
 
 /* Playback preserves focus and Tab position without incidental keyboard paint. */

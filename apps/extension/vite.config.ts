@@ -142,7 +142,15 @@ function copyDevExtensionFonts(): Plugin {
 
 function createRollupOptions(mode: string) {
   return {
-    input: extensionRollupInputs(BUILD_LAYOUT, mode),
+    cwd: BUILD_LAYOUT.repositoryRoot,
+    input:
+      mode === 'standalone'
+        ? {
+            gallery: join(APP_ROOT, 'apps/extension/src/gallery/index.html'),
+            settings: join(APP_ROOT, 'apps/extension/src/settings/index.html'),
+            effects: join(APP_ROOT, 'apps/extension/src/effect-runtime-sandbox/index.html'),
+          }
+        : extensionRollupInputs(BUILD_LAYOUT, mode),
     output: {
       charset: 'utf8' as const,
       entryFileNames: 'assets/[name].js',
@@ -196,7 +204,10 @@ function buildHarnessPages(mode: string): Plugin {
             },
           },
         ],
-        worker: { format: 'iife' },
+        worker: {
+          format: 'iife',
+          rollupOptions: { cwd: BUILD_LAYOUT.repositoryRoot },
+        },
         build: {
           outDir: dir,
           emptyOutDir: false,
@@ -206,7 +217,11 @@ function buildHarnessPages(mode: string): Plugin {
           target: CHROME_BUILD_TARGET,
           chunkSizeWarningLimit: layoutPolicy.chunkSizeWarningLimitKb,
           sourcemap: shouldEmitBuildSourcemaps(mode),
-          rollupOptions: { input, output: { charset: 'utf8' } },
+          rollupOptions: {
+            cwd: BUILD_LAYOUT.repositoryRoot,
+            input,
+            output: { charset: 'utf8' },
+          },
         },
       });
     },
@@ -232,14 +247,47 @@ export default defineConfig(({ mode }) => ({
     copyDevExtensionFonts(),
     tailwindcss(),
     createReactTransformPlugins(),
-    crx({ manifest: buildManifestForMode(manifest, mode) }),
-    buildContentRuntime(mode),
-    buildContentRuntimeShim(mode),
-    buildHarnessPages(mode),
+    ...(mode === 'standalone'
+      ? [
+          {
+            name: 'sniptale:editor-services',
+            transformIndexHtml: {
+              order: 'pre' as const,
+              handler(html: string, context: { filename: string }) {
+                if (!context.filename.replaceAll('\\', '/').endsWith('/gallery/index.html'))
+                  return html;
+                return [
+                  {
+                    tag: 'script',
+                    attrs: { type: 'module', src: '../offscreen/voice-input/standalone.ts' },
+                    injectTo: 'head' as const,
+                  },
+                  {
+                    tag: 'script',
+                    attrs: { type: 'module', src: '../background/ai/standalone.ts' },
+                    injectTo: 'head' as const,
+                  },
+                ];
+              },
+            },
+          },
+        ]
+      : [
+          crx({ manifest: buildManifestForMode(manifest, mode) }),
+          buildContentRuntime(mode),
+          buildContentRuntimeShim(mode),
+          buildHarnessPages(mode),
+        ]),
   ],
-  define: buildDefines(mode),
+  define: {
+    ...buildDefines(mode === 'standalone' ? 'release' : mode),
+    __SNIPTALE_EDITOR_VERSION__: JSON.stringify(mode === 'standalone' ? manifest.version : null),
+  },
   build: {
     outDir: BUILD_LAYOUT.outputRoot,
+    ...(mode === 'standalone'
+      ? { outDir: resolvePath(BUILD_LAYOUT.repositoryRoot, '.tmp/editor-web') }
+      : {}),
     ...(mode === 'test-e2e'
       ? { outDir: resolvePath(BUILD_LAYOUT.repositoryRoot, '.tmp/e2e-builds/test') }
       : mode === 'security-e2e'
@@ -252,11 +300,12 @@ export default defineConfig(({ mode }) => ({
     modulePreload: false,
     chunkSizeWarningLimit: layoutPolicy.chunkSizeWarningLimitKb,
     target: CHROME_BUILD_TARGET,
-    sourcemap: shouldEmitBuildSourcemaps(mode),
+    sourcemap: mode !== 'standalone' && shouldEmitBuildSourcemaps(mode),
     rollupOptions: createRollupOptions(mode),
   },
   worker: {
     format: 'iife',
+    rollupOptions: { cwd: BUILD_LAYOUT.repositoryRoot },
   },
   resolve: {
     alias: BUILD_ALIASES,

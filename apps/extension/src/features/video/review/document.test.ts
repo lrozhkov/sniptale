@@ -1,3 +1,6 @@
+import { sequenceFixture } from './montage/test-support';
+import { editSequence } from './montage/commands';
+import { planSequenceEdit } from './montage/history';
 import { projectReviewFocus } from './focus-edits';
 import {
   projectReviewAnnotationEffect,
@@ -34,7 +37,7 @@ import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type { QuickEditAdvancedContent } from './advanced/types';
 import { createCanvasComment } from './comments';
 import { parseReviewOperation } from './validation';
-import type { ReviewAnnotation, ReviewOperation, ReviewSource } from './types';
+import type { ReviewAnnotation, ReviewDocument, ReviewOperation, ReviewSource } from './types';
 
 const source: ReviewSource = {
   duration: 12,
@@ -3924,4 +3927,247 @@ it('avoids redundant immutability and equality walks on ordinary non-audio advan
       after: structuredClone(before),
     })
   ).toBeNull();
+});
+
+it('keeps timeline audio intact across cuts, speed, holds and retry after overflow', () => {
+  const baseline = createQuickEditAdvancedContent();
+  const clip = {
+    id: 'song',
+    assetId: 'track',
+    timelineStart: 2,
+    sourceOffset: 0.25,
+    duration: 8.69,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    binding: 'timeline' as const,
+    timeDomain: 'result' as const,
+  };
+  baseline.audio.music = [clip];
+  baseline.audio.voiceover = [{ ...clip, id: 'speech', tempo: 1.25 }];
+  const recording = { ...source, duration: 16 };
+  const operation = (after: ReviewDocument['edits'][number]): ReviewOperation => ({
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    id: 'change',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after,
+  });
+  const range = (start: number, end: number) => ({
+    id: 'part',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+  });
+  const before = structuredClone(baseline);
+  const tooLong = operation({ kind: 'cut', ...range(2, 8) });
+  expect(() => replayReviewHistory([tooLong], 1, recording, baseline)).toThrow(
+    'audio-outside-timeline'
+  );
+  expect(baseline).toEqual(before);
+  for (const start of [0.5, 3]) {
+    const interval = range(start, start === 3 ? 7.85 : 1.5);
+    for (const change of [
+      operation({ kind: 'cut', ...interval }),
+      operation({ kind: 'speed', ...interval, rate: 2, audio: 'speed' }),
+      operation({
+        kind: 'freeze',
+        ...range(start, start),
+        duration: 2,
+        frameTime: start - 0.02,
+        frameDuration: 0.04,
+      }),
+    ]) {
+      for (const cursor of [1, 0, 1]) {
+        const { audio } = replayReviewHistory(
+          [change],
+          cursor,
+          recording,
+          baseline
+        ).advancedContent;
+        expect(audio.music).toEqual([clip]);
+        expect(audio.voiceover).toEqual(before.audio.voiceover);
+        expect(projectReviewVoiceover(audio.voiceover, audio.voiceoverSegments)).toMatchObject([
+          { timelineStart: 2, duration: 8.69 / 1.25, playbackRate: 1.25, sourceOffset: 0.25 },
+        ]);
+      }
+    }
+  }
+});
+
+it('keeps timeline focus fixed across cuts, speed, holds and retry after overflow', () => {
+  const baseline = createQuickEditAdvancedContent();
+  const camera = {
+    ...createQuickEditZoomRegion({ id: 'camera', at: 2, duration: 4 }),
+    timeDomain: 'result' as const,
+    binding: 'timeline' as const,
+  };
+  baseline.zoom.regions = [camera];
+  const recording = { ...source, duration: 10 };
+  const operation = (after: ReviewDocument['edits'][number]): ReviewOperation => ({
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    id: 'change',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after,
+  });
+  const range = (start: number, end: number) => ({
+    id: 'part',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+  });
+  const apply = (change: ReviewOperation, cursor: number) =>
+    replayReviewHistory([change], cursor, recording, baseline).advancedContent.zoom.regions;
+  const before = structuredClone(camera);
+  expect(() => apply(operation({ kind: 'cut', ...range(1, 7) }), 1)).toThrow(
+    'focus-outside-timeline'
+  );
+  for (const change of [
+    operation({ kind: 'cut', ...range(0, 1) }),
+    operation({ kind: 'speed', ...range(3, 5), rate: 2, audio: 'speed' }),
+    operation({
+      kind: 'freeze',
+      ...range(3, 3),
+      duration: 2,
+      frameTime: 2.98,
+      frameDuration: 0.04,
+    }),
+  ])
+    for (const cursor of [1, 0, 1]) expect(apply(change, cursor)).toEqual([before]);
+});
+
+it.each([false, true])(
+  'refuses a recut that moves a recording shot into a fixed shot (3D %s)',
+  (spatial) => {
+    const baseline = createQuickEditAdvancedContent();
+    const region = (id: string, at: number) => ({
+      ...createQuickEditZoomRegion({ id, at, duration: 2 }),
+      timeDomain: 'result' as const,
+      ...(spatial ? { effect: '3d' as const } : {}),
+    });
+    baseline.zoom.regions = [{ ...region('fixed', 2), binding: 'timeline' }, region('moving', 5)];
+    const cut: ReviewOperation = {
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      id: 'change',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: { kind: 'cut', id: 'part', start: 0, end: 2, requestedStart: 0, requestedEnd: 2 },
+    };
+    expect(() => replayReviewHistory([cut], 1, { ...source, duration: 10 }, baseline)).toThrow(
+      'focus-binding-conflict'
+    );
+  }
+);
+
+it('keeps timeline graphics through cuts, speed, holds and undo and refuses overflow', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { createReviewRectangle } = await import('./annotation-effects/shape');
+  const baseline = createQuickEditAdvancedContent();
+  baseline.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [{ ...createReviewRectangle(2, 6, 0), binding: 'timeline' }],
+    textClips: [
+      { ...createReviewAnnotationTextClip('fixed', 'Title', 2, 6, 1), binding: 'timeline' },
+    ],
+  };
+  const recording = { ...source, duration: 10 };
+  const operation = (after: ReviewDocument['edits'][number]): ReviewOperation => ({
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    id: 'change',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after,
+  });
+  const range = (start: number, end: number) => ({
+    id: 'part',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+  });
+  const apply = (change: ReviewOperation, cursor: number) =>
+    replayReviewHistory([change], cursor, recording, baseline).advancedContent.annotationEffects;
+  const before = structuredClone(baseline.annotationEffects);
+  expect(() => apply(operation({ kind: 'cut', ...range(1, 7) }), 1)).toThrow(
+    expect.objectContaining({ reason: 'text-invalid' })
+  );
+  for (const change of [
+    operation({ kind: 'cut', ...range(0, 1) }),
+    operation({ kind: 'speed', ...range(3, 5), rate: 2, audio: 'speed' }),
+    operation({
+      kind: 'freeze',
+      ...range(3, 3),
+      duration: 2,
+      frameTime: 2.98,
+      frameDuration: 0.04,
+    }),
+  ])
+    for (const cursor of [1, 0, 1]) expect(apply(change, cursor)).toEqual(before);
+});
+
+it('admits timeline focus to the end of B after A and retains it across a shortened baseline', () => {
+  const a = sequenceFixture();
+  const sequence = editSequence(
+    a,
+    {
+      kind: 'insert',
+      newTrack: false,
+      trackId: 'screen',
+      time: 12,
+      ripple: true,
+      source: { ...a.sources[0]!, duration: 4, id: 'B', assetId: 'other', mediaId: 'media-B' },
+    },
+    () => crypto.randomUUID()
+  );
+  const before = createQuickEditAdvancedContent();
+  const base = {
+    advancedContent: before,
+    canvasComments: [],
+    annotations: [],
+    edits: [],
+    sequence,
+  };
+  const add = (start: number): ReviewOperation => ({
+    target: 'advancedContent',
+    id: 'focus',
+    at: 1,
+    before,
+    after: {
+      ...before,
+      zoom: {
+        ...before.zoom,
+        regions: [
+          {
+            ...createQuickEditZoomRegion({ id: 'in-B', at: start, duration: 1 }),
+            binding: 'timeline',
+          },
+        ],
+      },
+    },
+  });
+  expect(() => applyReviewOperation(base, add(16), source)).toThrow('focus-outside-timeline');
+  const longer = applyReviewOperation(base, add(14), source);
+  const clip = sequence.tracks[0]!.clips[1]!;
+  const removed = planSequenceEdit(
+    sequence,
+    { kind: 'remove', trackId: 'screen', clipId: clip.id, ripple: false },
+    () => crypto.randomUUID()
+  )!;
+  const shorter = applyReviewOperation(
+    longer,
+    { target: 'sequence', action: 'remove', id: 'shorten', at: 2, change: removed.change },
+    source
+  );
+  expect(replayReviewHistory([], 0, source, shorter)).toEqual(shorter);
+  expect(shorter.advancedContent.zoom.regions[0]!.start).toBe(14);
+  expect(source.duration).toBe(12);
 });

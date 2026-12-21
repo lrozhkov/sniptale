@@ -1,26 +1,88 @@
 import type { CSSProperties, RefObject } from 'react';
 import { useCallback, useLayoutEffect, useState } from 'react';
 
+export type GlassSelectPlacement = 'auto' | 'top' | 'bottom';
+
+const VIEWPORT_PADDING = 8;
+const MENU_OFFSET = 8;
+const FALLBACK_MENU_HEIGHT = 200;
+
 interface GlassSelectLayoutOptions {
   portal: boolean;
   isOpen: boolean;
   containerRef: RefObject<HTMLDivElement | null>;
   menuRef: RefObject<HTMLDivElement | null>;
-  placement?: 'auto' | 'bottom';
+  placement?: GlassSelectPlacement;
   menuWidth?: number;
 }
 
 function getNextMenuPosition(
   containerRect: DOMRect,
   menuHeight: number,
-  placement: 'auto' | 'bottom'
-) {
+  placement: GlassSelectPlacement
+): 'bottom' | 'top' {
   if (placement === 'bottom') {
     return 'bottom';
+  }
+  if (placement === 'top') {
+    return 'top';
   }
   const spaceBelow = window.innerHeight - containerRect.bottom;
   const spaceAbove = containerRect.top;
   return spaceBelow < menuHeight && spaceAbove > spaceBelow ? 'top' : 'bottom';
+}
+
+function measureMenuHeight(menu: HTMLDivElement): number {
+  const rectHeight = menu.getBoundingClientRect().height;
+  if (Number.isFinite(rectHeight) && rectHeight > 0) {
+    return rectHeight;
+  }
+  if (Number.isFinite(menu.offsetHeight) && menu.offsetHeight > 0) {
+    return menu.offsetHeight;
+  }
+  return FALLBACK_MENU_HEIGHT;
+}
+
+function measureMenuWidth(menu: HTMLDivElement): number {
+  const rectWidth = menu.getBoundingClientRect().width;
+  if (Number.isFinite(rectWidth) && rectWidth > 0) {
+    return rectWidth;
+  }
+  if (Number.isFinite(menu.offsetWidth) && menu.offsetWidth > 0) {
+    return menu.offsetWidth;
+  }
+  return 0;
+}
+
+function resolveTopOffset(containerRect: DOMRect, menuHeight: number): number {
+  const maxTop = window.innerHeight - menuHeight - VIEWPORT_PADDING;
+  return Math.max(VIEWPORT_PADDING, Math.min(containerRect.top - menuHeight - MENU_OFFSET, maxTop));
+}
+
+function resolvePortalWidth(
+  containerRect: DOMRect,
+  placement: GlassSelectPlacement,
+  preferredWidth: number | undefined,
+  maxViewportWidth: number
+): number {
+  if (preferredWidth !== undefined) {
+    return Math.min(preferredWidth, maxViewportWidth);
+  }
+  return placement === 'top'
+    ? Math.min(containerRect.width, maxViewportWidth)
+    : containerRect.width;
+}
+
+function preparePortalMenuForMeasurement(menu: HTMLDivElement, width: number): void {
+  if (menu.style.position !== 'fixed') {
+    menu.style.position = 'fixed';
+  }
+  if (Number.isFinite(width) && width >= 0) {
+    const nextWidth = `${width}px`;
+    if (menu.style.width !== nextWidth) {
+      menu.style.width = nextWidth;
+    }
+  }
 }
 
 function useGlassSelectWindowListeners(
@@ -65,34 +127,58 @@ export function useGlassSelectLayout({
 }: GlassSelectLayoutOptions) {
   const preferredWidth =
     menuWidth !== undefined && Number.isFinite(menuWidth) && menuWidth > 0 ? menuWidth : undefined;
-  const [menuPosition, setMenuPosition] = useState<'bottom' | 'top'>('bottom');
+  const [menuPosition, setMenuPosition] = useState<'bottom' | 'top'>(
+    placement === 'top' ? 'top' : 'bottom'
+  );
   const [portalStyle, setPortalStyle] = useState<CSSProperties>({});
 
   const updatePortalStyle = useCallback(
-    (containerRect: DOMRect, menuHeight: number, nextPosition: 'bottom' | 'top') => {
+    (
+      containerRect: DOMRect,
+      width: number,
+      maxViewportWidth: number,
+      menuHeight: number,
+      measuredMenuWidth: number,
+      nextPosition: 'bottom' | 'top'
+    ) => {
       if (!portal) {
         return;
       }
 
-      const width =
-        preferredWidth === undefined
-          ? containerRect.width
-          : Math.min(preferredWidth, Math.max(0, window.innerWidth - 16));
-      setPortalStyle({
+      const shouldClampHorizontal = preferredWidth !== undefined || placement === 'top';
+      const horizontalExtent = Math.min(Math.max(width, measuredMenuWidth), maxViewportWidth);
+      const left = shouldClampHorizontal
+        ? Math.max(
+            VIEWPORT_PADDING,
+            Math.min(containerRect.left, window.innerWidth - horizontalExtent - VIEWPORT_PADDING)
+          )
+        : containerRect.left;
+      const top =
+        placement === 'bottom'
+          ? containerRect.bottom + MENU_OFFSET
+          : nextPosition === 'top'
+            ? resolveTopOffset(containerRect, menuHeight)
+            : Math.min(
+                window.innerHeight - menuHeight - VIEWPORT_PADDING,
+                containerRect.bottom + MENU_OFFSET
+              );
+
+      const nextStyle: CSSProperties = {
         position: 'fixed',
-        left:
-          preferredWidth === undefined
-            ? containerRect.left
-            : Math.max(8, Math.min(containerRect.left, window.innerWidth - width - 8)),
-        top:
-          placement === 'bottom'
-            ? containerRect.bottom + 8
-            : nextPosition === 'top'
-              ? Math.max(8, containerRect.top - menuHeight - 8)
-              : Math.min(window.innerHeight - menuHeight - 8, containerRect.bottom + 8),
+        left,
+        top,
         width,
         zIndex: 80,
-      });
+      };
+      setPortalStyle((current) =>
+        current.position === nextStyle.position &&
+        current.left === nextStyle.left &&
+        current.top === nextStyle.top &&
+        current.width === nextStyle.width &&
+        current.zIndex === nextStyle.zIndex
+          ? current
+          : nextStyle
+      );
     },
     [placement, portal, preferredWidth]
   );
@@ -103,20 +189,28 @@ export function useGlassSelectLayout({
     }
 
     const containerRect = containerRef.current.getBoundingClientRect();
-    const menuHeight = menuRef.current.offsetHeight || 200;
+    const maxViewportWidth = Math.max(0, window.innerWidth - VIEWPORT_PADDING * 2);
+    const width = resolvePortalWidth(containerRect, placement, preferredWidth, maxViewportWidth);
+    if (portal) {
+      preparePortalMenuForMeasurement(menuRef.current, width);
+    }
+
+    const menuHeight = measureMenuHeight(menuRef.current);
+    const measuredMenuWidth = measureMenuWidth(menuRef.current);
     const nextPosition = getNextMenuPosition(containerRect, menuHeight, placement);
 
     setMenuPosition(nextPosition);
-    updatePortalStyle(containerRect, menuHeight, nextPosition);
-  }, [containerRef, menuRef, placement, updatePortalStyle]);
+    updatePortalStyle(
+      containerRect,
+      width,
+      maxViewportWidth,
+      menuHeight,
+      measuredMenuWidth,
+      nextPosition
+    );
+  }, [containerRef, menuRef, placement, portal, preferredWidth, updatePortalStyle]);
 
-  useGlassSelectWindowListeners(
-    isOpen,
-    updateMenuLayout,
-    menuRef,
-    containerRef,
-    portal && preferredWidth !== undefined
-  );
+  useGlassSelectWindowListeners(isOpen, updateMenuLayout, menuRef, containerRef, portal);
 
   return {
     menuPosition,

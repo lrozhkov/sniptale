@@ -2,11 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   createUnhandledRouteResultMock,
-  handleCancelProjectExportMock,
   handleDownloadRecordingMock,
   handleDownloadProjectExportMock,
   handleDownloadRecordingSidecarMock,
-  handleGetProjectExportCapabilitiesMock,
   handleInternalVideoSignalMock,
   handleOffscreenErrorMock,
   handleOffscreenReadyMock,
@@ -18,15 +16,12 @@ const {
   handleRecordingDurationUpdatedMock,
   handleRecordingStateMock,
   handleRecordingTabIdMock,
-  handleStartProjectExportMock,
   handleVideoSavedToIdbMock,
 } = vi.hoisted(() => ({
   createUnhandledRouteResultMock: vi.fn(),
-  handleCancelProjectExportMock: vi.fn(),
   handleDownloadRecordingMock: vi.fn(),
   handleDownloadProjectExportMock: vi.fn(),
   handleDownloadRecordingSidecarMock: vi.fn(),
-  handleGetProjectExportCapabilitiesMock: vi.fn(),
   handleInternalVideoSignalMock: vi.fn(),
   handleOffscreenErrorMock: vi.fn(),
   handleOffscreenReadyMock: vi.fn(),
@@ -38,7 +33,6 @@ const {
   handleRecordingDurationUpdatedMock: vi.fn(),
   handleRecordingStateMock: vi.fn(),
   handleRecordingTabIdMock: vi.fn(),
-  handleStartProjectExportMock: vi.fn(),
   handleVideoSavedToIdbMock: vi.fn(),
 }));
 
@@ -58,11 +52,6 @@ vi.mock('./handlers/state/recording-state', () => ({
 vi.mock('./handlers/state/recording-state-response', () => ({
   handleAcknowledgePostRecordResult: vi.fn(),
   handleRecordingState: handleRecordingStateMock,
-}));
-vi.mock('./handlers/export/project-export', () => ({
-  handleCancelProjectExport: handleCancelProjectExportMock,
-  handleGetProjectExportCapabilities: handleGetProjectExportCapabilitiesMock,
-  handleStartProjectExport: handleStartProjectExportMock,
 }));
 vi.mock('./handlers/state/offscreen-lifecycle', () => ({
   createUnhandledRouteResult: createUnhandledRouteResultMock,

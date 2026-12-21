@@ -105,6 +105,7 @@ export async function parsePortableSyncRoot(value: unknown, reviewSourceMediaId?
         'originalObjectId',
         'videoReview',
         'reviewAssets',
+        'reviewSources',
         'thumbnail',
       ]);
       if (Array.isArray(raw['reviewAssets']))
@@ -384,6 +385,7 @@ export function portableSyncEditingObjectIds(
   if (parsed.kind === 'video-review')
     return [
       parsed.metadata.originalObjectId,
+      ...(parsed.metadata.reviewSources ?? []).map((item) => item.originalObjectId),
       ...(parsed.metadata.reviewAssets ?? []).map((asset) => asset.objectId),
       ...(!omitPresentation && parsed.metadata.thumbnail
         ? [parsed.metadata.thumbnail.objectId]
@@ -583,6 +585,7 @@ export function portableSyncDependencyIds(
   const needed = new Set<string>();
   if (parsed.kind === 'video-review') {
     needed.add(parsed.sourceMediaId);
+    for (const item of parsed.metadata.reviewSources ?? []) needed.add(item.entry.id);
     for (const asset of parsed.metadata.reviewAssets ?? []) {
       if (asset.libraryMediaId) needed.add(asset.libraryMediaId);
       if (asset.entry.originMediaId) needed.add(asset.entry.originMediaId);

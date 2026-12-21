@@ -450,3 +450,43 @@ for (const viewport of [
     }
   });
 }
+
+test('a new cursor motion inherits the recorded track appearance after reload', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  const host = await startHostServer();
+  try {
+    const editor = await prepareRecordedEditor(page, host.origin, 'en');
+    const { dialog, label } = editor;
+    const track = await editor.openTrackAppearance();
+    await track
+      .getByRole('button', {
+        name: label('gallery.videoReview.cursorAppearanceFixed'),
+        exact: true,
+      })
+      .click();
+    await track
+      .getByRole('button', { name: label('gallery.videoReview.cursorShapeCrosshair') })
+      .click();
+    await editor.seek(7);
+    await editor.button('gallery.videoReview.cursorMotionAdd').click();
+    await expect
+      .poll(async () => (await persistedReviewContent(page))?.cursorMotions?.[0]?.inherit)
+      .toEqual({ appearance: true });
+    await page.reload();
+    await expect(dialog).toBeVisible();
+    await expect
+      .poll(async () => (await persistedReviewContent(page))?.cursorMotions?.[0]?.inherit)
+      .toEqual({ appearance: true });
+    await expect(
+      dialog.locator('[data-review-removal-key^="cursor-motion:"]').first()
+    ).toBeVisible();
+    await expect(dialog.locator('canvas[data-preview-front="true"]').first()).toBeVisible();
+    await page.screenshot({ path: info.outputPath('cursor-inheritance.png'), fullPage: false });
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});

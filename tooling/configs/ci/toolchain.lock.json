@@ -4,7 +4,7 @@
   "node": {
     "version": "24.21.0",
     "npmVersion": "12.2.1",
-    "npmLockSha256": "44e12def44e0b692a76c9a00f4c7fc218d85f585f0af61aec788821303d780d8",
+    "npmLockSha256": "a7d64e7f17c9fcd7b14a397466f4220fa3a69c2960893ed0d8abf76bf35ff768",
     "image": "node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20",
     "baseDebianSnapshot": "20261008T000000Z"
   },
@@ -112,6 +112,6 @@
   },
   "mutationRunner": {
     "packageJsonSha256": "7a82686e41fe2d05ff9e3bf08136d19f649ac9ffce78b03ed2896e0e9bca7404",
-    "packageLockSha256": "a0d049373c08ec7fc8bb02877fe1dfcae6a9f66f950819ea95e2583706273b22"
+    "packageLockSha256": "46304c2136ccf8dfa6c781f07fa522cf34aadddd37ce4fa7f1aa5de54dc4b39f"
   }
 }

@@ -1,4 +1,3 @@
-import { expectLibraryDrawerPlacement } from '../extension-smoke/video-editor-layout.test-support';
 import { expect, type Locator } from '@playwright/test';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import { verifyGuideAppearance } from './scenario-editor-visual.appearance-steps';
@@ -1149,25 +1148,6 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     issues.assertClean();
   });
 }
-
-test('shared library navigation stays aligned in the built video editor', async ({
-  context,
-  extensionId,
-}, testInfo) => {
-  const page = await context.newPage();
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`chrome-extension://${extensionId}/apps/extension/src/video-editor/index.html`);
-  await page.evaluate(() => chrome.storage.local.set({ 'sniptale-locale-preference': 'en' }));
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
-  await expect(page.locator('[data-ui="video-editor.materials.library"]')).toBeVisible();
-  await expectLibraryDrawerPlacement(page);
-  await page.locator('[data-ui="video-editor.materials.library"]').click();
-  await testInfo.attach('video-editor-shared-library', {
-    body: await page.screenshot(),
-    contentType: 'image/png',
-  });
-  await page.close();
-});
 
 for (const theme of SCENARIO_VISUAL_THEMES) {
   test(`right inspector keeps Russian controls and document scope clear in ${theme}`, async ({

@@ -17,7 +17,7 @@ async function bundle() {
 }
 
 for (const kind of ['recording', 'export'] as const)
-  test(`native ${kind} insertion shares immutable bytes across two Montage projects`, async ({
+  test(`native ${kind} bindings share immutable bytes across two saved projects`, async ({
     page,
   }) => {
     const host = await startHostServer();

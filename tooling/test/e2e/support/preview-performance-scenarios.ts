@@ -169,7 +169,7 @@ interface PerformanceScenario {
   cameraShadowDirection?: NonNullable<QuickEditWebcam['shadowDirection']>['mode'];
 }
 
-/** Add a descriptor to retain a found workload; both video editor adapters consume it. */
+/** Add a descriptor to retain a measured Gallery workload. */
 const authoredScenarios = [
   { id: 'plain', release: true },
   { id: 'source-trim-head', release: true },

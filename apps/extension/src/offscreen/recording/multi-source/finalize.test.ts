@@ -12,7 +12,6 @@ const {
   notifySavedMock,
   notifyStoppedMock,
   saveBatchMock,
-  updateOutboxMock,
   loadSettingsMock,
 } = vi.hoisted(() => ({
   commitProjectMock: vi.fn(),
@@ -20,7 +19,6 @@ const {
   notifySavedMock: vi.fn(),
   notifyStoppedMock: vi.fn(),
   saveBatchMock: vi.fn(),
-  updateOutboxMock: vi.fn(),
   loadSettingsMock: vi.fn(),
 }));
 
@@ -45,15 +43,6 @@ vi.mock('../../../workflows/media-hub/store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../workflows/media-hub/store')>()),
   saveRecordingsBatchWithCompletionSafely: saveBatchMock,
 }));
-vi.mock(
-  '../../../composition/persistence/recordings/completion-outbox',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('../../../composition/persistence/recordings/completion-outbox')
-    >()),
-    updateVideoRecordingCompletionOutbox: updateOutboxMock,
-  })
-);
 vi.mock('./messages', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./messages')>()),
   notifyMultiSourceSaved: notifySavedMock,
@@ -115,19 +104,34 @@ function createSession(id: string): MultiSourceSession {
   };
 }
 
+function addWebcam(session: MultiSourceSession) {
+  const webcam = createRecorder(session.recordingId + '-webcam', 3);
+  session.webcamRecorder = {
+    artifact: webcam.artifact,
+    artifactSession: webcam.artifactSession,
+    filenameSuffix: '-webcam',
+    kind: 'webcam',
+    recorder: webcam.recorder,
+    recordingId: webcam.recordingId,
+    release: vi.fn(),
+    sourceLabel: 'Desk camera',
+    stream: webcam.stream,
+    trackSettings: webcam.trackSettings,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   saveBatchMock.mockResolvedValue(undefined);
   commitProjectMock.mockResolvedValue(undefined);
   notifySavedMock.mockResolvedValue(undefined);
   notifyStoppedMock.mockResolvedValue(undefined);
-  updateOutboxMock.mockResolvedValue(undefined);
   loadSettingsMock.mockRejectedValue(new Error('settings unavailable'));
 });
 
 describe('multi-source finalization', () => {
   it.each(['temporary', 'library'] as const)(
-    'commits every required artifact in one batch before project creation and staging deletion',
+    'commits every required artifact and completion once before staging deletion',
     async (recordingDestination) => {
       const session = createSession('multi-batch');
       loadSettingsMock.mockResolvedValueOnce({
@@ -164,23 +168,14 @@ describe('multi-source finalization', () => {
         projectId: null,
         recordingId: 'multi-batch',
       });
-      expect(commitProjectMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'project-1' }), {
-        baseRevision: null,
-      });
-      expect(saveBatchMock.mock.invocationCallOrder[0]).toBeLessThan(
-        commitProjectMock.mock.invocationCallOrder[0]!
-      );
+      expect(createProjectMock).not.toHaveBeenCalled();
+      expect(commitProjectMock).not.toHaveBeenCalled();
       expect(saveBatchMock.mock.invocationCallOrder[0]).toBeLessThan(
         vi.mocked(session.staging.delete).mock.invocationCallOrder[0]!
       );
-      expect(updateOutboxMock).toHaveBeenCalledWith({
-        primaryRecordingId: 'multi-batch-window-1',
-        projectId: 'project-1',
-        recordingId: 'multi-batch',
-      });
-      expect(updateOutboxMock.mock.invocationCallOrder[0]).toBeLessThan(
-        notifySavedMock.mock.invocationCallOrder[0]!
-      );
+      expect(notifySavedMock).toHaveBeenCalledExactlyOnceWith(saveBatchMock.mock.calls[0]?.[1]);
+      expect(saveBatchMock).toHaveBeenCalledBefore(notifySavedMock);
+      expect(notifyStoppedMock).toHaveBeenCalledExactlyOnceWith('multi-batch');
     }
   );
 
@@ -200,46 +195,52 @@ describe('multi-source finalization', () => {
     );
   });
 
-  it('publishes projectId null when optional project creation fails after media commit', async () => {
-    const session = createSession('multi-project-failure');
-    commitProjectMock.mockRejectedValueOnce(new Error('project failed'));
-
-    await expect(finalizeSession(session)).resolves.toBeUndefined();
-    expect(saveBatchMock).toHaveBeenCalledOnce();
-    expect(session.staging.delete).toHaveBeenCalledOnce();
-    expect(notifySavedMock).toHaveBeenCalledWith({
-      primaryRecordingId: 'multi-project-failure-window-1',
-      projectId: null,
-      recordingId: 'multi-project-failure',
-    });
-    expect(updateOutboxMock).not.toHaveBeenCalled();
-  });
+  it.each(['missing', 'empty', 'dimensions'] as const)(
+    'rejects %s camera input before group publication',
+    async (failure) => {
+      const session = createSession('camera');
+      addWebcam(session);
+      const camera = session.webcamRecorder!;
+      if (failure === 'missing') camera.artifact = null;
+      if (failure === 'empty') camera.artifact = { ...camera.artifact!, size: 0 };
+      if (failure === 'dimensions') camera.trackSettings = {};
+      await expect(finalizeSession(session)).rejects.toThrow(
+        failure === 'dimensions' ? 'dimensions' : 'no finalized media'
+      );
+      expect(saveBatchMock).not.toHaveBeenCalled();
+      expect(notifySavedMock).not.toHaveBeenCalled();
+    }
+  );
 
   it('marks display, microphone, and webcam members with stable group roles and order', async () => {
     const session = createSession('multi-role');
     session.audioRecorder = createRecorder('multi-role-microphone', 2);
-    const webcam = createRecorder('multi-role-webcam', 3);
-    session.webcamRecorder = {
-      artifact: webcam.artifact,
-      artifactSession: webcam.artifactSession,
-      filenameSuffix: '-webcam',
-      kind: 'webcam',
-      recorder: webcam.recorder,
-      recordingId: webcam.recordingId,
-      release: vi.fn(),
-      sourceLabel: 'Desk camera',
-      stream: webcam.stream,
-      trackSettings: webcam.trackSettings,
-    };
-
+    addWebcam(session);
     await finalizeSession(session);
 
     const inputs = saveBatchMock.mock.calls[0]?.[0] ?? [];
+    expect(inputs.map((input: { id: string }) => input.id)).toEqual([
+      'multi-role-window-1',
+      'multi-role-window-2',
+      'multi-role-microphone',
+      'multi-role-webcam',
+    ]);
+    expect(
+      inputs.every(
+        (input: { recordingGroup: { groupId: string } }) =>
+          input.recordingGroup.groupId === session.recordingId
+      )
+    ).toBe(true);
     expect(inputs.map((input: { recordingGroup?: unknown }) => input.recordingGroup)).toEqual([
       expect.objectContaining({ order: 0, role: 'display' }),
       expect.objectContaining({ order: 1, role: 'display' }),
       expect.objectContaining({ order: 2, role: 'microphone' }),
-      expect.objectContaining({ order: 3, role: 'webcam', sourceLabel: 'Desk camera' }),
+      expect.objectContaining({
+        order: 3,
+        role: 'webcam',
+        sourceLabel: 'Desk camera',
+        dimensions: { width: 1280, height: 720 },
+      }),
     ]);
   });
 
@@ -252,12 +253,12 @@ describe('multi-source finalization', () => {
     expect(session.staging.delete).not.toHaveBeenCalled();
   });
 
-  it('continues project and result publication when post-commit staging cleanup fails', async () => {
+  it('still notifies the original group when post-commit staging cleanup fails', async () => {
     const session = createSession('multi-cleanup-failure');
     vi.mocked(session.staging.delete).mockRejectedValueOnce(new Error('cleanup failed'));
 
     await expect(finalizeSession(session)).resolves.toBeUndefined();
-    expect(commitProjectMock).toHaveBeenCalledOnce();
+    expect(commitProjectMock).not.toHaveBeenCalled();
     expect(notifySavedMock).toHaveBeenCalledWith(
       expect.objectContaining({ recordingId: 'multi-cleanup-failure' })
     );

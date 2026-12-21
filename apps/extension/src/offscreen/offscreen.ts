@@ -24,6 +24,7 @@ import {
 } from '../platform/i18n';
 import { registerOffscreenVoiceInputMessageListener } from './voice-input/runtime';
 import '@sniptale/ui/styles';
+import '../features/video/composition/draw/annotation-text-fonts.css';
 import '../features/highlighter/frame-annotation/callout/font.css';
 
 function applyOffscreenDocumentMetadata(): void {

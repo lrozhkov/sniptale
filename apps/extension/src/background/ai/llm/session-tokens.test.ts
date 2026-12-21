@@ -313,7 +313,10 @@ it('binds review-text tokens separately to owned Gallery and editor documents', 
     documentId: 'same-document',
     url: 'chrome-extension://extension-id/apps/extension/src/gallery/index.html',
   };
-  const editor = { ...gallery, url: gallery.url.replace('gallery', 'video-editor') };
+  const editor = {
+    ...gallery,
+    url: gallery.url.replace('gallery', 'video-editor') + '?workspaceId=a',
+  };
   const issue = (sender: chrome.runtime.MessageSender) =>
     issueLlmSessionToken({ purpose: 'review-text', sender, egressAuthority });
   const consume = (token: string, sender: chrome.runtime.MessageSender) =>
@@ -324,6 +327,11 @@ it('binds review-text tokens separately to owned Gallery and editor documents', 
     expect(consume(token!, sender)).toBe(true);
     expect(consume(token!, sender)).toBe(false);
   }
+  const changedWorkspace = issue(editor)!;
+  expect(consume(changedWorkspace, { ...editor, url: editor.url + 'b' })).toBe(false);
+  expect(consume(changedWorkspace, editor)).toBe(false);
+  expect(issue({ ...editor, documentLifecycle: 'cached' })).toBeNull();
+  expect(issue({ ...editor, url: editor.url.replace('workspaceId', 'project') })).toBeNull();
   const token = issue(editor)!;
   expect(consume(token, gallery)).toBe(false);
   expect(consume(token, editor)).toBe(false);
@@ -396,4 +404,23 @@ it('binds image-editor tokens to owned standalone and embedded editor documents'
   expect(
     consumeLlmSessionToken({ purpose: 'image-editor', sender, egressAuthority: authority, token })
   ).toBe(false);
+});
+
+it('never treats a video editor tab as a content picker', () => {
+  const page = 'chrome-extension://extension-id/apps/extension/src/video-editor/index.html';
+  const base = createContentSender({
+    tabId: 7,
+    frameId: 0,
+    documentId: 'editor',
+    url: page + '?workspaceId=a',
+  });
+  for (const sender of [base, { ...base, url: page + '?project=old' }, { ...base, frameId: 1 }]) {
+    expect(
+      issueLlmSessionToken({
+        purpose: 'content-ai-pick',
+        sender,
+        egressAuthority: createContentAuthority(),
+      })
+    ).toBeNull();
+  }
 });

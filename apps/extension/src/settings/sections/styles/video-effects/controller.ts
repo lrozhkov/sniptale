@@ -18,6 +18,12 @@ import type { EffectBundleCatalogListItem } from '../../../../features/video/pro
 import { translate } from '../../../../platform/i18n';
 
 export function useVideoEffectsSettings() {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | {
+        catalog(): Promise<EffectBundleCatalogListItem[]>;
+        effect(change: unknown): Promise<void>;
+      }
+    | undefined;
   const [entries, setEntries] = useState<EffectBundleCatalogListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -39,7 +45,7 @@ export function useVideoEffectsSettings() {
     const owner = lifetime.current;
     const revision = ++owner.revision;
     try {
-      const loaded = await listEffectBundles();
+      const loaded = connection ? await connection.catalog() : await listEffectBundles();
       if (owner.active && owner.revision === revision) {
         setEntries(loaded);
         setLoading(false);
@@ -51,7 +57,7 @@ export function useVideoEffectsSettings() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [connection]);
   useEffect(() => {
     const owner: typeof lifetime.current = { active: true, revision: 0, copy: null };
     lifetime.current = owner;
@@ -88,6 +94,15 @@ export function useVideoEffectsSettings() {
       if (owner.active) setBusy(false);
     }
   };
+  function selected(packId: string) {
+    const item = entries.find((item) => item.packId === packId);
+    if (item?.status !== 'ready') throw Error('stale');
+    return item.entry;
+  }
+  async function change(packId: string, fields: Record<string, unknown>) {
+    const { sourceSha256, createdAt } = selected(packId);
+    await connection!.effect({ ...fields, id: packId, sourceSha256, createdAt });
+  }
   return {
     mapping,
     closeMapping: () => {
@@ -102,7 +117,7 @@ export function useVideoEffectsSettings() {
       return run(
         async () => {
           const owner = lifetime.current;
-          const catalog = await getEffectBundle(packId);
+          const catalog = connection ? selected(packId) : await getEffectBundle(packId);
           if (!catalog || catalog.source === 'builtin')
             throw new Error('Animation package unavailable');
           const loaded = await readVerifiedCatalogDocument(catalog, documentId);
@@ -153,8 +168,13 @@ export function useVideoEffectsSettings() {
         if (owner.active) setResults(imported);
       }),
     toggle: (packId: string, documentId: string, enabled: boolean) =>
-      run(() => setEffectDocumentEnabled(packId, documentId, enabled)),
-    remove: (id: string) => run(() => deleteEffectBundle(id)),
+      run(() =>
+        connection
+          ? change(packId, { action: 'animation', documentId, enabled })
+          : setEffectDocumentEnabled(packId, documentId, enabled)
+      ),
+    remove: (id: string) =>
+      run(() => (connection ? change(id, { action: 'delete-animation' }) : deleteEffectBundle(id))),
     download: (packId: string) =>
       run(
         async () => {
@@ -162,7 +182,17 @@ export function useVideoEffectsSettings() {
           const entry = entries.find((item) => item.packId === packId);
           if (!entry || entry.status !== 'ready' || entry.source === 'builtin')
             throw new Error('Animation pack unavailable.');
-          const result = await exportEffectCatalog(entry.entry);
+          const catalog = entry.entry;
+          const documents = [];
+          for (const document of catalog.documents) {
+            const resolved = catalog.materializeDocument
+              ? await catalog.materializeDocument(document.id)
+              : catalog;
+            const source = resolved.documents.find((item) => item.id === document.id);
+            if (!source || source.sha256 !== document.sha256) throw Error('stale');
+            documents.push(source);
+          }
+          const result = await exportEffectCatalog({ ...catalog, documents });
           if (!owner.active) return;
           const url = URL.createObjectURL(result.blob);
           try {

@@ -18,12 +18,7 @@ export default defineConfig({
   testIgnore: [],
   testMatch: local
     ? 'local-errors.spec.ts'
-    : [
-        'scenario-text.spec.ts',
-        'gallery-recognition.spec.ts',
-        'montage-recognition.spec.ts',
-        'gallery-speech.spec.ts',
-      ],
+    : ['scenario-text.spec.ts', 'gallery-recognition.spec.ts', 'gallery-speech.spec.ts'],
   outputDir: `../../../../.tmp/live-e2e/${runId}/results`,
   reporter: [['line']],
   workers: 1,

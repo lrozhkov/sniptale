@@ -1,5 +1,5 @@
 import { ArrowUp, ArrowDown, ChevronDown, Trash2 } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import {
@@ -80,7 +80,7 @@ const ranges: Record<
   gain: { min: 0, max: 4, step: 0.01, labelKey: 'videoEditor.sidebar.sourceFiltersGain' },
 };
 /** Controlled fields only. Each editor retains command, history, preview and persistence authority. */
-export function SourceImageFilterFields(props: {
+type FilterProps = {
   value: SourceImageFilterStack | undefined;
   disabled?: boolean | undefined;
   onChange(value: SourceImageFilterStack | undefined): void;
@@ -89,7 +89,43 @@ export function SourceImageFilterFields(props: {
     disabled: boolean;
     add(kind: SourceImageFilter['kind']): void;
   }): ReactNode;
-}) {
+};
+
+function appendSourceFilter(
+  value: SourceImageFilterStack | undefined,
+  kind: SourceImageFilter['kind']
+) {
+  const filters = value?.filters ?? [];
+  if (filters.length >= 16) return null;
+  const entry = createSourceImageFilter(kind, crypto.randomUUID());
+  return parseSourceImageFilterStack({ version: 1, filters: [...filters, entry] });
+}
+
+function SourceImageFilterPicker(props: FilterProps) {
+  const filters = props.value?.filters ?? [];
+  const options = kinds.map((kind) => ({ value: kind, label: translate(addNames[kind]) }));
+  const disabled = !!props.disabled || filters.length >= 16;
+  const add = (kind: SourceImageFilter['kind']) => {
+    if (disabled) return;
+    const stack = appendSourceFilter(props.value, kind);
+    if (stack) props.onChange(stack);
+  };
+  if (props.renderAdd) return props.renderAdd({ options, disabled, add });
+  return (
+    <div className="px-2">
+      <CompactSelect
+        aria-label={translate('videoEditor.sidebar.sourceFiltersAdd')}
+        placeholder={translate('videoEditor.sidebar.sourceFiltersAdd')}
+        value=""
+        disabled={disabled}
+        options={options}
+        onChange={add}
+      />
+    </div>
+  );
+}
+
+export function SourceImageFilterFields(props: FilterProps & { revealId?: string | undefined }) {
   const filters = props.value?.filters ?? [];
   const publish = (next: unknown) => {
     if (props.disabled) return;
@@ -107,27 +143,9 @@ export function SourceImageFilterFields(props: {
     next[index + delta] = from;
     publish(next);
   };
-  const options = kinds.map((kind) => ({ value: kind, label: translate(addNames[kind]) }));
-  const disabled = !!props.disabled || filters.length >= 16;
-  const add = (kind: SourceImageFilter['kind']) => {
-    if (!disabled) publish([...filters, createSourceImageFilter(kind, crypto.randomUUID())]);
-  };
   return (
     <fieldset className="sniptale-parameter-stack" data-ui="shared.ui.source-image-filter-fields">
-      {props.renderAdd ? (
-        props.renderAdd({ options, disabled, add })
-      ) : (
-        <div className="px-2">
-          <CompactSelect
-            aria-label={translate('videoEditor.sidebar.sourceFiltersAdd')}
-            placeholder={translate('videoEditor.sidebar.sourceFiltersAdd')}
-            value=""
-            disabled={disabled}
-            options={options}
-            onChange={add}
-          />
-        </div>
-      )}
+      <SourceImageFilterPicker {...props} />
       {filters.length === 0 ? (
         <p className="px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate('videoEditor.sidebar.sourceFiltersEmpty')}
@@ -137,6 +155,7 @@ export function SourceImageFilterFields(props: {
         <SourceFilterStage
           key={entry.id}
           filter={entry}
+          reveal={props.revealId === entry.id}
           disabled={!!props.disabled}
           first={index === 0}
           last={index === filters.length - 1}
@@ -203,6 +222,7 @@ export function SourceImageFilterFields(props: {
 
 function SourceFilterStage(props: {
   filter: SourceImageFilter;
+  reveal: boolean;
   disabled: boolean;
   first: boolean;
   last: boolean;
@@ -211,13 +231,18 @@ function SourceFilterStage(props: {
   onRemove(): void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(props.reveal);
+  const stage = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (props.reveal) stage.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [props.reveal]);
   const bodyId = useId();
   const { filter, disabled } = props;
   const label = translate(names[filter.kind]);
   return (
     <section
       className="min-w-0 border-t border-[var(--sniptale-color-border-subtle)] pt-2"
+      ref={stage}
       data-source-filter-id={filter.id}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1 px-2">

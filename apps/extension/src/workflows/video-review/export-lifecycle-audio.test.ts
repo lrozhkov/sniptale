@@ -7,6 +7,7 @@ import { createReviewExportFixture as fixture } from './export-lifecycle.test-su
 import { exportReviewedVideo, buildReviewExportClipPlan } from './export-lifecycle';
 import { quickEditAudioSourceKey } from '../../features/video/review/advanced/audio-plan';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import {
   buildReviewActionAudioPlan,
   ReviewActionAudioUnavailable,
@@ -27,6 +28,119 @@ function nativeActionBuffer(): AudioBuffer {
     },
   };
 }
+
+it('exports the audible B of a silent A project with a single project mute on its second occurrence', async () => {
+  const { args, deps, result } = fixture();
+  const base = sequenceFixture(2);
+  const track = base.tracks[0]!;
+  const a = base.sources[0]!;
+  const b = { ...track.clips[0]!, sourceId: 'B', start: 2, id: 'b', occurrenceId: 'first-b' };
+  const sequence = {
+    ...base,
+    sources: [
+      { ...a, hasAudio: false },
+      { ...a, id: 'B', assetId: 'b-file' },
+    ],
+    tracks: [
+      {
+        ...track,
+        clips: [...track.clips, b, { ...b, start: 4, id: 'b2', occurrenceId: 'next-b' }],
+      },
+    ],
+  };
+  const advanced = args.snapshot.workspace.advanced;
+  advanced.audio.original.mutes = [{ id: 'quiet', kind: 'range', start: 4, end: 5, volume: 0 }];
+  const read = vi.fn(async (_id: string) => ({ file: result }));
+  const plan = await buildReviewExportClipPlan(
+    {
+      advanced,
+      signal: args.signal,
+      fragmentOffset: 0,
+      sequenceAudio: { sequence, media: { read } },
+      readProjectAsset: deps.readProjectAsset,
+    },
+    deps
+  );
+  expect(read.mock.calls.map(([id]) => id)).toEqual(['B']);
+  expect(plan.entries.map((entry) => entry.sequenceGain)).toEqual([
+    [
+      [0, 1],
+      [2, 1],
+    ],
+    [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [2, 1],
+    ],
+  ]);
+  plan.dispose?.();
+});
+
+it('opens one decoder per sequence input for A → B → A, releases partial reads and retries', async () => {
+  const { args, deps, original, result } = fixture();
+  const initial = sequenceFixture(4);
+  const track = initial.tracks[0]!;
+  const clip = track.clips[0]!;
+  const sequence = {
+    ...initial,
+    sources: [...initial.sources, { ...initial.sources[0]!, id: 'B', assetId: 'other' }],
+    tracks: [
+      {
+        ...track,
+        clips: [
+          { ...clip, sourceEnd: 1 },
+          { ...clip, id: 'b', sourceId: 'B', occurrenceId: 'insert', start: 1, sourceEnd: 2 },
+          { ...clip, id: 'again', occurrenceId: 'again', start: 3 },
+        ],
+      },
+    ],
+  };
+  let missing = true;
+  const read = vi.fn(async (id: string) => {
+    if (missing && id === 'B')
+      throw Object.assign(new Error('B missing'), { name: 'ReviewSequenceMediaUnavailable' });
+    return { file: id === 'A' ? original : result };
+  });
+  const input = {
+    advanced: args.snapshot.workspace.advanced,
+    signal: args.signal,
+    sequenceAudio: { sequence, media: { read } },
+    fragmentOffset: 0.5,
+    readProjectAsset: deps.readProjectAsset,
+  };
+  await expect(buildReviewExportClipPlan(input, deps)).rejects.toMatchObject({
+    reasons: ['asset-missing'],
+  });
+  expect((await deps.openAudioSource.mock.results[0]!.value).dispose).toHaveBeenCalledOnce();
+  missing = false;
+  const plan = await buildReviewExportClipPlan(input, deps);
+  expect(plan).toMatchObject({ originalMuted: true, originalVolume: 0, sequenceMix: true });
+  expect(plan.entries.map((entry) => [entry.source, entry.timelineStart])).toEqual([
+    [{ kind: 'sequence', sourceId: 'A' }, -0.5],
+    [{ kind: 'sequence', sourceId: 'B' }, 0.5],
+    [{ kind: 'sequence', sourceId: 'A' }, 2.5],
+  ]);
+  expect(deps.readProjectAsset).not.toHaveBeenCalled();
+  expect(deps.openAudioSource.mock.calls.map(([file]) => file)).toEqual([
+    original,
+    original,
+    result,
+  ]);
+  expect(plan.buffers.size).toBe(2);
+  plan.dispose?.();
+  plan.dispose?.();
+  for (const opened of deps.openAudioSource.mock.results)
+    expect((await opened.value).dispose).toHaveBeenCalledOnce();
+  read.mockClear();
+  const onlyB = await buildReviewExportClipPlan(
+    { ...input, window: { start: 0.5, end: 2.5 } },
+    deps
+  );
+  expect(read.mock.calls.map(([id]) => id)).toEqual(['B']);
+  expect(onlyB.entries).toHaveLength(1);
+  onlyB.dispose?.();
+});
 
 it('admits compact action audio, clips fragment boundaries once and uses bundled resolution only', async () => {
   const { args, deps } = fixture();

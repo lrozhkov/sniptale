@@ -1,11 +1,16 @@
 import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
-import { projectReviewVisualAnchor, resolveReviewVisualAnchorTime } from '../visual-anchor';
+import {
+  projectReviewVisualAnchor,
+  resolveReviewVisualAnchorTime,
+  VISUAL_EDGE_TOLERANCE,
+} from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
 import {
   REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
   type ReviewAnnotationEffect,
   type ReviewAnnotationPhaseTempo,
+  type ReviewAnnotationPhaseKey,
   type ReviewAnnotationTextClip,
 } from './types';
 
@@ -126,6 +131,29 @@ export function resolveReviewAnnotationEffectPhases(
   return { enterEnd: legacy.enterEnd, exitStart: legacy.exitStart };
 }
 
+export function annotationPhaseKeys(
+  document: AnimationTemplate,
+  digest?: string
+): ReviewAnnotationPhaseKey[] {
+  const phases = resolveReviewAnnotationEffectPhases(document, digest);
+  if (!phases) return [];
+  const keys: ReviewAnnotationPhaseKey[] = [];
+  if (phases.enterEnd > document.animation.ip) keys.push('enter');
+  if (phases.exitStart > phases.enterEnd) keys.push('hold');
+  if (document.animation.op > phases.exitStart) keys.push('exit');
+  return keys;
+}
+export function changeAnnotationPhaseTempo(
+  current: ReviewAnnotationPhaseTempo | undefined,
+  phase: ReviewAnnotationPhaseKey,
+  value: number
+) {
+  const next = { ...current };
+  if (value === 1) delete next[phase];
+  else next[phase] = value;
+  return Object.keys(next).length ? next : undefined;
+}
+
 /** Resolves second-domain phase boundaries and tempo for a template, or undefined when unavailable. */
 export function resolveReviewAnnotationPhaseTiming(
   document: AnimationTemplate,
@@ -199,12 +227,30 @@ export function projectReviewAnnotationEffect(
   return { slices, duration };
 }
 
-function activeReviewAnnotationSlice(
+export function activeReviewAnnotationSlice(
   projection: ReturnType<typeof projectReviewAnnotationEffect>,
   resultTime: number
 ): ReviewAnnotationEffectSlice | undefined {
   if (projection.duration <= 0) return undefined;
   return projection.slices.find((slice) => resultTime >= slice.start && resultTime < slice.end);
+}
+
+export function projectAnchoredAnnotationSlices(
+  anchor: NonNullable<ReviewAnnotationTextClip['visualAnchor']>,
+  start: number,
+  segments: readonly ReviewTimeSegment[]
+) {
+  const slices = projectReviewVisualAnchor(anchor, segments);
+  const first = slices[0];
+  // Inverse speed mapping may have no source coordinate for the exact first frame.
+  if (
+    first &&
+    first.start < start &&
+    start < first.end &&
+    start - first.start <= VISUAL_EDGE_TOLERANCE
+  )
+    return [{ ...first, start }, ...slices.slice(1)];
+  return slices;
 }
 
 /** Projects a text clip onto the result clock without restarting animation across cuts. */
@@ -214,7 +260,7 @@ export function projectReviewAnnotationTextClip(
 ) {
   if (clip.visualAnchor && segments)
     return {
-      slices: projectReviewVisualAnchor(clip.visualAnchor, segments),
+      slices: projectAnchoredAnnotationSlices(clip.visualAnchor, clip.start, segments),
       duration: clip.end - clip.start,
     };
   return {
@@ -234,7 +280,13 @@ export function resolveReviewAnnotationTextTime(
   if (duration <= 0) return null;
   if (clip.visualAnchor && segments) {
     const elapsed = resolveReviewVisualAnchorTime(clip.visualAnchor, segments, resultTime);
-    return elapsed === null ? null : { elapsed, duration };
+    if (elapsed === null) return null;
+    // Only trim the validated interval. Expanding it could exceed the text paint budget.
+    if (resultTime < clip.start && clip.start - resultTime <= VISUAL_EDGE_TOLERANCE) {
+      const first = projectReviewAnnotationTextClip(clip, segments).slices[0];
+      if (first?.start === clip.start) return null;
+    }
+    return { elapsed, duration };
   }
   if (resultTime < clip.start || resultTime >= clip.end) return null;
   return {

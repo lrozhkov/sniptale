@@ -328,13 +328,9 @@ async function enroll(
   );
   const card = page.locator(`[data-gallery-keyboard-id="video-project:${seed.projectId}"]`);
   await expect(card).toBeVisible();
-  const opened = browser.context.waitForEvent('page');
-  await card.getByRole('button', { name: 'Open in editor', exact: true }).click();
-  const editor = await opened;
-  await editor.setViewportSize(viewport);
-  await expect(editor.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-  const title = editor.locator('[data-ui="video-editor.floating.document-bar"] input');
-  await expect(title).toHaveValue(projectTitle);
+  await expect(card).toHaveAttribute('aria-label', projectTitle);
+  await expect(card.getByRole('button', { name: 'Open in editor', exact: true })).toHaveCount(0);
+  expect(original.name).toBe(projectTitle);
   // The fixture contains independent Library roots as well as the selected project.
   await page.goto(
     `chrome-extension://${browser.extensionId}/${settingsPath}?section=saving&view=connection`
@@ -343,7 +339,7 @@ async function enroll(
   await expect
     .poll(async () => (await nativeState(page, seed.projectId)).scope, { timeout: 60000 })
     .toEqual({ unpublished: 0, pending: 0 });
-  return { seed, probe, editor, title, original };
+  return { seed, probe, original };
 }
 async function waitPublished(browser: Provider, rootId: string, expected: number, timeout = 60000) {
   await expect
@@ -368,7 +364,10 @@ async function changeAndWait(
   project: Awaited<ReturnType<typeof enroll>>,
   title: string
 ) {
-  await project.title.fill(title);
+  await project.probe.evaluate(
+    ({ id, title }) => window.webdavTransferHarness.portable.renameProject(id, title),
+    { id: project.seed.projectId, title }
+  );
   await expect
     .poll(async () => (await nativeState(browser.page, project.seed.projectId)).pending)
     .toBe(1);

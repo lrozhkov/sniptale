@@ -33,6 +33,12 @@ export { EffectBundlePersistenceError } from './errors';
 export const EFFECT_BUNDLE_CATALOG_RETAINED_BYTES_LIMIT = 512 * 1024 * 1024;
 const STORAGE_HEADROOM_BYTES = 64 * 1024 * 1024;
 
+export async function createTransientAnimationCatalog(
+  artifact: Extract<AnimationArtifactImportResult, { ok: true }>
+) {
+  return animationCatalogView(await createAnimationCatalogEntry(artifact, Date.now()));
+}
+
 /** Catalogue consumers receive a disposable view; only source-only packages are durable. */
 function animationCatalogView(entry: AnimationCatalogEntry): EffectBundleCatalogEntry {
   return {

@@ -6,6 +6,7 @@ import {
   resolveQuickEditEffectiveState,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
+import { reviewEffectiveActionVisibility } from '../../features/video/review/advanced/track-controls';
 import { resolveReviewCameraConflicts } from '../../features/video/review/advanced/scene';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewTelemetry } from '../../features/video/review/telemetry';
@@ -35,6 +36,7 @@ export function createReviewRecordingRenderSource(
   const source = structuredClone(args.source);
   const segments = buildReviewTimeMap(source.duration, args.edits);
   const applied = resolveQuickEditEffectiveFeatures(advanced).actionsApplied;
+  const effectiveActions = reviewEffectiveActionVisibility(advanced);
   const settings = [...(advanced.keyAnimations ?? []), ...(advanced.clickAnimations ?? [])];
   const reach =
     Math.max(
@@ -55,7 +57,7 @@ export function createReviewRecordingRenderSource(
       source.duration,
       false,
       advanced.interactionTimeline,
-      advanced.ui.tracks
+      effectiveActions
     ).markers;
     return {
       telemetry,

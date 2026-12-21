@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readPersistedSyncCatalogCards } from './catalog-view';
+import { isCurrentCatalogSelection, readPersistedSyncCatalogCards } from './catalog-view';
 import { hashSyncText } from './wire-record';
 const mocks = vi.hoisted(() => ({
   connection: vi.fn(),
@@ -404,4 +404,113 @@ it('hides a remote-only Image project in Trash while keeping its conflict visibl
   await expect(readPersistedSyncCatalogCards()).resolves.toEqual([
     expect.objectContaining({ kind: 'image-project', conflict: true }),
   ]);
+});
+
+function videoCatalogEntry(role: 'display' | 'webcam' = 'display') {
+  return {
+    id: 'recording:screen',
+    source: { kind: 'recording', recordingId: 'screen' },
+    kind: 'recording',
+    mimeType: 'video/webm',
+    recordingGroup: { groupId: 'group', role, order: 0, sourceLabel: 'Screen' },
+    filename: 'Screen.webm',
+    tags: [],
+    size: 3,
+    createdAt: 1,
+    updatedAt: 2,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+  };
+}
+
+it.each(['video', 'review'])(
+  'uses the %s owner for soft deletion, conflict visibility and restoration',
+  async (id) => {
+    const { roots } = installDisplayCatalog();
+    for (const key of roots.keys()) if (key !== id) roots.delete(key);
+    const root = roots.get(id)!;
+    const entry = videoCatalogEntry();
+    const trash = { ...entry.lifecycle, trashedAt: 2 };
+    const portable = (trashed: boolean) => {
+      const lifecycle = trashed ? trash : entry.lifecycle;
+      return id === 'video'
+        ? { kind: 'media', metadata: { entry: { ...entry, lifecycle }, savedIndependently: true } }
+        : {
+            kind: 'video-review',
+            metadata: {
+              entry: { ...entry, lifecycle: trashed ? entry.lifecycle : trash },
+              videoReview: { workspace: { project: { lifecycle } } },
+            },
+          };
+    };
+    mocks.portable.mockResolvedValue(portable(true));
+    await expect(readPersistedSyncCatalogCards()).resolves.toEqual([]);
+    root.conflict = true;
+    await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([{ conflict: true }]);
+    root.conflict = false;
+    mocks.portable.mockResolvedValue(portable(false));
+    await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([
+      { selection: { rootId: id }, conflict: false, deleted: false },
+    ]);
+  }
+);
+
+it('keeps a camera recording in the remote catalog without offering it as a screen', async () => {
+  const { roots } = installDisplayCatalog();
+  for (const key of roots.keys()) if (key !== 'video') roots.delete(key);
+  mocks.portable.mockResolvedValue({
+    kind: 'media',
+    metadata: { entry: videoCatalogEntry('webcam') },
+  });
+  await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([
+    { kind: 'video', auxiliaryRecording: true, unavailable: false },
+  ]);
+  mocks.portable.mockResolvedValue({ kind: 'media', metadata: { entry: videoCatalogEntry() } });
+  expect((await readPersistedSyncCatalogCards())[0]).not.toHaveProperty('auxiliaryRecording');
+});
+
+it('hides a trashed group microphone except for conflict resolution and restores it', async () => {
+  const { roots } = installDisplayCatalog();
+  for (const key of roots.keys()) if (key !== 'audio') roots.delete(key);
+  const root = roots.get('audio')!;
+  const entry = videoCatalogEntry();
+  const recording = {
+    ...entry,
+    mimeType: 'audio/webm',
+    recordingGroup: { ...entry.recordingGroup, role: 'microphone' },
+  };
+  const active = { kind: 'media', metadata: { entry: recording } };
+  mocks.portable.mockResolvedValue(active);
+  const before = await readPersistedSyncCatalogCards();
+  expect(before).toMatchObject([{ kind: 'audio', auxiliaryRecording: true }]);
+  mocks.portable.mockResolvedValue({
+    kind: 'media',
+    metadata: { entry: { ...recording, lifecycle: { ...entry.lifecycle, trashedAt: 3 } } },
+  });
+  await expect(readPersistedSyncCatalogCards()).resolves.toEqual([]);
+  root.conflict = true;
+  await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([{ conflict: true }]);
+  root.conflict = false;
+  mocks.portable.mockResolvedValue(active);
+  await expect(readPersistedSyncCatalogCards()).resolves.toEqual(before);
+});
+
+it('checks current materialization against the active profile before opening one remote selection', async () => {
+  const selection = {
+    rootKind: 'video-review' as const,
+    rootId: 'recording:screen',
+    operationId: 'operation',
+    sourceDigest: 'a'.repeat(64),
+  };
+  mocks.connection.mockResolvedValue(null);
+  await expect(isCurrentCatalogSelection(selection)).resolves.toBe(false);
+  expect(mocks.materialized).not.toHaveBeenCalled();
+  mocks.connection.mockResolvedValue({ binding: displayScope, phase: 'active' });
+  await expect(isCurrentCatalogSelection(selection)).resolves.toBe(false);
+  expect(mocks.materialized).toHaveBeenCalledExactlyOnceWith({
+    scope: displayScope,
+    selections: [selection],
+    forOpening: true,
+  });
+  mocks.materialized.mockResolvedValue([selection]);
+  await expect(isCurrentCatalogSelection(selection)).resolves.toBe(true);
 });

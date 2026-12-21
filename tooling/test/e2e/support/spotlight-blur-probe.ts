@@ -2,7 +2,7 @@ import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ReviewSpotlightOverlay } from '../../../../apps/extension/src/gallery/video-review/spotlight-overlay';
+import { ReviewSpotlightOverlay } from '../../../../apps/extension/src/composition/video-review/spotlight-overlay';
 import { createSceneSpotlightMasks } from '../../../../apps/extension/src/features/video/composition/draw/spotlight';
 import { drawReviewSceneFrame } from '../../../../apps/extension/src/workflows/video-review/scene-frame';
 import {

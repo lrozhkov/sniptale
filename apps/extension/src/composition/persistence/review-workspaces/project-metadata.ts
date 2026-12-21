@@ -39,6 +39,7 @@ export function materializeVideoWorkspaceProject(
   sourceName: string
 ): VideoWorkspace & { project: VideoWorkspaceProject } {
   if (workspace.project) return { ...workspace, project: workspace.project };
+  if (workspace.formatVersion === 5) throw new RangeError('missing-sequence-project');
   return {
     ...workspace,
     formatVersion: workspace.formatVersion === 2 ? 4 : 3,

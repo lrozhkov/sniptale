@@ -27,10 +27,6 @@ export interface MotionTransitionPhaseEdit {
   type?: CameraTransitionType;
   duration?: number;
 }
-export const DEFAULT_MOTION_PHASE_TRANSITIONS: MotionPhaseTransitions = {
-  enter: 'ease-in-out',
-  exit: 'ease-in-out',
-};
 
 /** The full editor retains its additional ease-out and instantaneous curves. */
 function isCameraTransitionType(value: unknown): value is CameraTransitionType {

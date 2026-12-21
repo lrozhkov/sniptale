@@ -1,3 +1,4 @@
+import { createMoveReduction } from './move-reduction';
 import { createObservationDelivery } from './delivery';
 import { createClosingObservationDrain } from './closing-batch';
 import {
@@ -38,6 +39,7 @@ export function createCursorObservationSource(options: {
   let terminal: PendingRecord | null = null;
   let barrier: Promise<void> = Promise.resolve();
   let batchSequence = 0;
+  const canExtendMove = createMoveReduction();
   let localSequence = 0;
   let closed = false;
 
@@ -130,7 +132,7 @@ export function createCursorObservationSource(options: {
       records,
     };
   }
-  const { pump, inFlight } = createObservationDelivery({
+  const { pump, schedule, cancelScheduled, inFlight } = createObservationDelivery({
     takeNext: packet,
     send: (value) => options.send(value),
     hasPending: () => !!(queue.length || loss || terminal),
@@ -141,7 +143,9 @@ export function createCursorObservationSource(options: {
     refill();
     if (loss || terminal || queue.length >= RECORDING_CURSOR_INPUT_QUEUE_CAPACITY) lost(input);
     else queue.push(input);
-    void pump();
+    if (input.record.kind === 'boundary' || queue.length >= RECORDING_CURSOR_PACKET_MAX_RECORDS)
+      void pump();
+    else schedule();
   }
   const flushClosing = options.sendFinal
     ? createClosingObservationDrain({
@@ -153,6 +157,7 @@ export function createCursorObservationSource(options: {
     : pump;
   return {
     flushClosing() {
+      cancelScheduled();
       closed = true;
       return flushClosing();
     },
@@ -167,12 +172,27 @@ export function createCursorObservationSource(options: {
       moment: CursorSourceMoment,
       sample: Omit<RecordingCursorPointObservation, 'kind' | 'localSequence' | 'activeTimeUs'>
     ): number {
-      const sequence = localSequence++;
-      append({
+      const next = {
         moment: snapshot(moment),
-        record: { ...sample, kind: 'sample', localSequence: sequence, activeTimeUs: 0 },
-      });
-      return sequence;
+        record: { ...sample, kind: 'sample' as const, localSequence, activeTimeUs: 0 },
+      };
+      const first = queue.at(-2);
+      const last = queue.at(-1);
+      if (
+        !closed &&
+        !loss &&
+        !terminal &&
+        first &&
+        last?.record.kind === 'sample' &&
+        canExtendMove(first, last, next)
+      ) {
+        next.record.localSequence = last.record.localSequence;
+        queue[queue.length - 1] = next;
+        return next.record.localSequence;
+      }
+      localSequence++;
+      append(next);
+      return next.record.localSequence;
     },
     boundary(
       moment: CursorSourceMoment,
@@ -185,6 +205,7 @@ export function createCursorObservationSource(options: {
       return closed && options.sendFinal ? flushClosing() : pump();
     },
     close() {
+      cancelScheduled();
       closed = true;
     },
     get pendingCount() {

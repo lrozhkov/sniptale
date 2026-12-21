@@ -47,3 +47,16 @@ export type PaintStopIdFactory = () => string;
 
 export const MIN_GRADIENT_STOPS = 2;
 export const MAX_GRADIENT_STOPS = 16;
+
+export const gradientTypes = [
+  'linear',
+  'radial',
+  'conic',
+] as const satisfies readonly GradientType[];
+export const gradientFields = {
+  position: { min: 0, max: 1, step: 0.01, unit: 'fraction' },
+  midpoint: { min: 0.01, max: 0.99, step: 0.01, initial: 0.5, unit: 'fraction' },
+  center: { min: 0, max: 1, step: 0.01, initial: 0.5, unit: 'fraction' },
+  radius: { min: 0.01, max: 1, step: 0.01, initial: 0.5, unit: 'fraction' },
+  span: { min: 0.01, max: 1, step: 0.01, initial: 1, unit: 'fraction' },
+} as const;

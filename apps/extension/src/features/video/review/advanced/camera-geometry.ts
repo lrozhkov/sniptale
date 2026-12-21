@@ -33,9 +33,12 @@ export function createReviewWorkingZoneCameraGeometry(input: {
 }): WorkingZoneCameraGeometry {
   const region = fitQuickEditZoomTransitions(input.region, input.region.end - input.region.start);
   const linkedPrevious = input.topology.some(
-    (item) => resolveQuickEditFocusLink(input.topology, item.id)?.target.id === region.id
+    (item) =>
+      item.linkTo === region.id &&
+      resolveQuickEditFocusLink(input.topology, item.id)?.target.id === region.id
   );
-  const linkedNext = resolveQuickEditFocusLink(input.topology, region.id) !== null;
+  const linkedNext =
+    !!region.linkTo && resolveQuickEditFocusLink(input.topology, region.id) !== null;
   const lockBackground = quickEditSpatialSpan(input.topology, (region.start + region.end) / 2);
   const follows =
     input.background.enabled && input.background.zoomBehavior === 'follow-video' && !lockBackground;

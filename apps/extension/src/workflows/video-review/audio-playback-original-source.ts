@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from './original-source';
 import type { openReviewAudioClipSource, ReviewAudioClipSource } from './audio-clip-source';
 
 type OpenSource = typeof openReviewAudioClipSource;
@@ -10,7 +11,7 @@ class PreparedOriginal {
   readonly ready: Promise<ReviewAudioClipSource | null>;
 
   constructor(
-    readonly file: Blob,
+    readonly file: ReviewOriginal<Blob>,
     open: OpenSource
   ) {
     const signal = this.controller.signal;
@@ -76,7 +77,7 @@ class PreparedOriginal {
 export function createReviewPlaybackOriginalSource(open: OpenSource) {
   let current: { source: PreparedOriginal; retire(): void } | undefined;
   return {
-    async preload(file: Blob, signal: AbortSignal) {
+    async preload(file: ReviewOriginal<Blob>, signal: AbortSignal) {
       signal.throwIfAborted();
       current?.retire();
       const source = new PreparedOriginal(file, open);
@@ -90,7 +91,7 @@ export function createReviewPlaybackOriginalSource(open: OpenSource) {
       signal.addEventListener('abort', retire, { once: true });
       if (!(await source.ready)) retire();
     },
-    async acquire(file: Blob, signal: AbortSignal) {
+    async acquire(file: ReviewOriginal<Blob>, signal: AbortSignal) {
       signal.throwIfAborted();
       if (current?.source.file === file) {
         const reader = await current.source.borrow(signal);

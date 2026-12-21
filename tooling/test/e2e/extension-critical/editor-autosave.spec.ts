@@ -8,12 +8,9 @@ import {
   applyHarnessBootstrap,
   EDITOR_HARNESS_PATH,
   GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
   SCENARIO_EDITOR_VISUAL_HARNESS_PATH,
 } from '../extension-critical.helpers';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
-import { createEmptyVideoProject } from '../../../../apps/extension/src/features/video/project/factories/creation';
-import { createTextClip } from '../../../../apps/extension/src/features/video/project/factories/overlay-clip';
 import { translate } from '../support/catalog-fixture';
 import { createInlineWorkerBundlePlugin } from '../support/inline-worker-bundle';
 
@@ -137,7 +134,7 @@ function revision(value: unknown): number {
 }
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
-  for (const owner of ['image', 'montage', 'scenario', 'gallery', 'gallery-nearcap'] as const) {
+  for (const owner of ['image', 'scenario', 'gallery', 'gallery-nearcap'] as const) {
     test(`actual ${owner} warm autosave and reopen at ${viewport.name}`, async ({
       page,
       context,
@@ -152,11 +149,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const store =
         owner === 'image'
           ? 'image_workspaces'
-          : owner === 'montage'
-            ? 'video_projects'
-            : owner === 'scenario'
-              ? 'scenario_projects'
-              : 'video_workspaces';
+          : owner === 'scenario'
+            ? 'scenario_projects'
+            : 'video_workspaces';
       try {
         await applyHarnessBootstrap(page, {
           preserveMediaLibrary: true,
@@ -170,26 +165,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           await page.locator('[data-ui="editor.floating.layers.mode.browser-frame"]').click();
           await page.getByRole('button', { name: 'Browser', exact: true }).click();
           await expect(page.getByRole('textbox', { name: 'Tab title', exact: true })).toBeVisible();
-        } else if (owner === 'montage') {
-          const project = createEmptyVideoProject('Native warm montage');
-          id = project.id;
-          project.duration = 120;
-          project.clips.push({
-            ...createTextClip(project.tracks[0]!.id, project.width, project.height, 0),
-            duration: 120,
-          });
-          await applyHarnessBootstrap(page, {
-            preserveMediaLibrary: true,
-            videoProjects: [project],
-            storage: { 'sniptale-locale-preference': 'en' },
-          });
-          await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${id}`);
-          const title = page.getByRole('textbox', {
-            name: label('videoEditor.app.title'),
-            exact: true,
-          });
-          await expect(title).toBeVisible();
-          await title.fill('Native cold montage');
         } else if (owner === 'scenario') {
           id = `native-autosave-${viewport.name}`;
           await page.goto(
@@ -277,17 +252,17 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
             for (let index = 0; index < 50; index++)
               await window.__sniptaleEditorHarness.applyBrowserFrameMutation();
           });
-        } else if (owner === 'montage' || owner === 'scenario') {
+        } else if (owner === 'scenario') {
           const title = page.getByRole('textbox', {
-            name: owner === 'montage' ? label('videoEditor.app.title') : 'Scenario',
+            name: 'Scenario',
             exact: true,
           });
           for (let index = 0; index < 50; index++) {
             await title.fill(`Cold action ${index}`);
-            if (owner === 'scenario') await title.press('Tab');
+            await title.press('Tab');
           }
         }
-        if (owner === 'image' || owner === 'montage' || owner === 'scenario')
+        if (owner === 'image' || owner === 'scenario')
           await expect
             .poll(async () => JSON.stringify(await readRoot(page, store, id)))
             .toContain(owner === 'image' ? 'change-50' : 'Cold action 49');
@@ -295,38 +270,21 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         await page.evaluate(() => document.fonts.ready);
         await expect.poll(async () => revision(await readRoot(page, store, id))).toBeGreaterThan(0);
         await page.waitForTimeout(3_200);
-        if (owner === 'montage' || owner.startsWith('gallery'))
+        if (owner.startsWith('gallery'))
           await page
             .getByRole('button', {
-              name: label(
-                owner === 'montage' ? 'videoEditor.timeline.play' : 'gallery.videoReview.play'
-              ),
+              name: label('gallery.videoReview.play'),
               exact: true,
             })
             .first()
             .click();
-        let previewOnly: Measurement | undefined;
-        if (owner === 'montage' && viewport.name === '1920x900') {
-          await startMeasurement(page);
-          for (let index = 0; index < 39; index++) {
-            await page.keyboard.press('Shift');
-            await page.waitForTimeout(130);
-          }
-          previewOnly = await page.evaluate(() => {
-            if (!window.__sniptaleAutosaveMeasure) throw new Error('Missing preview measurement');
-            return window.__sniptaleAutosaveMeasure();
-          });
-          expect(previewOnly.writes).toEqual([]);
-        }
         await startMeasurement(page);
         const revisions: number[] = [];
         const previewTimes: Array<Array<number | string | null>> = [];
-        const previewOwner = owner === 'montage' || owner.startsWith('gallery');
+        const previewOwner = owner.startsWith('gallery');
         const play = page
           .getByRole('button', {
-            name: label(
-              owner === 'montage' ? 'videoEditor.timeline.play' : 'gallery.videoReview.play'
-            ),
+            name: label('gallery.videoReview.play'),
             exact: true,
           })
           .first();
@@ -336,20 +294,16 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
                 .locator('dialog video')
                 .first()
                 .evaluate((video: HTMLVideoElement) => video.currentTime)
-            : owner === 'montage'
-              ? page.locator('[data-playback-counter="true"]').first().textContent()
-              : null;
+            : null;
         for (let index = 0; index < 5; index++) {
           const prior = revision(await readRoot(page, store, id));
           const field = page.getByRole('textbox', {
             name:
               owner === 'image'
                 ? 'Tab title'
-                : owner === 'montage'
-                  ? label('videoEditor.app.title')
-                  : owner === 'scenario'
-                    ? 'Scenario'
-                    : label('gallery.videoReview.volume'),
+                : owner === 'scenario'
+                  ? 'Scenario'
+                  : label('gallery.videoReview.volume'),
             exact: true,
           });
           await field.fill(
@@ -375,7 +329,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           await expect(field).toHaveValue(
             owner.startsWith('gallery') ? String(80 + index) : `Native warm ${index}`
           );
-          if (owner === 'montage' || owner === 'scenario') await expect(field).toBeFocused();
+          if (owner === 'scenario') await expect(field).toBeFocused();
         }
         const evidence = await page.evaluate(() => {
           if (!window.__sniptaleAutosaveMeasure) throw new Error('Missing measurement');
@@ -391,7 +345,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
               fixture,
               revisions,
               previewTimes,
-              previewOnly,
               inputToFrameP95Ms: sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)],
               ...evidence,
             },
@@ -400,13 +353,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           )
         );
         expect(revisions).toHaveLength(5);
-        if (owner === 'montage' || owner.startsWith('gallery')) {
+        if (owner.startsWith('gallery')) {
           for (const samples of previewTimes) expect(new Set(samples).size).toBeGreaterThan(1);
           const pause = page
             .getByRole('button', {
-              name: label(
-                owner === 'montage' ? 'videoEditor.timeline.pause' : 'gallery.videoReview.pause'
-              ),
+              name: label('gallery.videoReview.pause'),
               exact: true,
             })
             .first();
@@ -431,11 +382,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           name:
             owner === 'image'
               ? 'Tab title'
-              : owner === 'montage'
-                ? label('videoEditor.app.title')
-                : owner === 'scenario'
-                  ? 'Scenario'
-                  : label('gallery.videoReview.volume'),
+              : owner === 'scenario'
+                ? 'Scenario'
+                : label('gallery.videoReview.volume'),
           exact: true,
         });
         await failedField.fill(owner.startsWith('gallery') ? '90' : 'Uncommitted quota draft');

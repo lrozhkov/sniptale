@@ -34,12 +34,6 @@ export const AS_NEVER_REMOVAL_OWNER_MAPPINGS = [
     testFiles: ['apps/extension/src/background/offscreen-document/service.creation.test.ts'],
   },
   {
-    owner: 'project-export-renderer-clip-compatibility',
-    productionFile: 'apps/extension/src/offscreen/project-export/renderer/clip.ts',
-    reason: 'Project export clip compatibility layers are covered by renderer clip tests.',
-    testFiles: ['apps/extension/src/offscreen/project-export/renderer/clip.test.ts'],
-  },
-  {
     owner: 'popup-capture-mode-selector',
     productionFile:
       'apps/extension/src/popup/recording/video/setup/options/capture-mode-selector.tsx',

@@ -1,5 +1,4 @@
 import { readAudioRuntimeAsset } from '../../features/video/audio/effects/browser-assets';
-import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import {
   prepareAudioProcessing,
   type AudioDspPreparation,
@@ -15,16 +14,7 @@ import {
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 import { readReviewAudioClipRange, type ReviewAudioClipInput } from './audio-clip-source';
 
-/** Inactive authored values preserve the existing exact bypass and its native sample clock. */
-export function hasReviewAudioProcessing(value: AudioProcessing | undefined): boolean {
-  return Boolean(
-    value &&
-    !value.bypassed &&
-    (value.denoise?.enabled ||
-      (value.pitch?.enabled && value.pitch.semitones !== 0) ||
-      value.effects.some((effect) => effect.enabled && effect.wet > 0))
-  );
-}
+export { hasAudioProcessing as hasReviewAudioProcessing } from '../../features/video/audio/effects/catalog';
 
 /** Owns the processed placement; the caller retains decoder and project ownership. */
 export async function createReviewProcessedClip(

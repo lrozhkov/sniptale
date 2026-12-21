@@ -1,5 +1,7 @@
 # Persistence contracts
 
+The Montage sections describe the stored project format and how the former editor used it. Video Review does not open Montage projects.
+
 Explicit media backup v6 writes `library-folders-v4` when the admitted inventory includes quick-edit project metadata. Readers retain layouts `library-folders-v1`, `library-folders-v2` and `library-folders-v3`. V4 uses the V3 shared-object profile and resource limits. Legacy layouts cannot carry project metadata.
 
 Payload envelopes reference one declared JSON payload and bounded PNG objects for authored video-review and montage window-header favicons. Review history, including redo, and opaque legacy recovery keep their logical formats. Check JSON and favicon transport objects directly from ZIP.
@@ -21,6 +23,16 @@ Restore retains root-local OPFS staging and existing per-root claims. Thus, fail
 `apps/extension/src/composition/persistence/infrastructure/indexed-db/schema-contracts.ts` owns store ownership and data classes. Durable stores survive every supported beta migration. Rebuildable stores may be discarded. Operational stores define restart or recovery behavior.
 
 Keep one database because recording publication commits recording metadata, media, assets, and the completion outbox atomically.
+
+## Review projects with multiple video tracks
+
+Database version 101 sets the `mediaLibrary` contract to version 73. The upgrade preserves all existing records and files. Earlier database writers cannot open version 101.
+
+Review workspace format 5 requires project metadata and a complete baseline with a video sequence. The sequence owns clip times. The source edit list stays empty. Each sequence operation records the changes for one action. Replay applies the recorded changes without generating new identities.
+
+Physical format 8 keeps the current document at ordinal −1 and the baseline at ordinal 0. Positive ordinals contain history operations. Ordinal −2 contains the optional effect snapshots. The reader checks the current document against the result at the history cursor.
+
+Gallery lists active placements from the current document. Resource retention includes the baseline and both sides of each history operation. This includes operations after the cursor. An undo can restore a video that has no active placement.
 
 ## Retained raster documents
 
@@ -98,11 +110,11 @@ Formats 1 and 2 remain readable without project metadata. Their physical formats
 
 Project metadata stays outside content Undo/Redo history. Content saves preserve metadata from the currently admitted workspace, including buffered saves. Canonical workspace writers and portable restore preserve it. Admission rejects missing or invalid metadata and mixed logical/physical envelopes. Additive admission preserves existing heads, operations, recovery and source bytes. The [generated project facts](../engineering/project-facts.md) identify the current database version. Earlier writers cannot admit this database. The archive layout provides a separate admission fence.
 
-Document autosave adapters in Gallery, Scenario, Montage and standalone Image consume the data-only `features/autosave/policy.ts`: 1000 ms idle delay and 5000 ms maximum pending age. These are request deadlines while the page runtime is available. An acquired write, suspension, conflict or browser termination can delay or prevent completion. Timer publication does not seal an Undo action. Existing document owners retain serialized writes, latest-version acknowledgements, CAS and explicit save/discard authority.
+Document autosave adapters in Review, Scenario and standalone Image consume the data-only `features/autosave/policy.ts`: 1000 ms idle delay and 5000 ms maximum pending age. These are request deadlines while the page runtime is available. An acquired write, suspension, conflict or browser termination can delay or prevent completion. Timer publication does not seal an Undo action. Existing document owners retain serialized writes, latest-version acknowledgements, CAS and explicit save/discard authority.
 
 Hidden/pagehide requests are advisory. Beforeunload guards dirty state and never disposes the writer. Pageshow and visibility restoration recheck the live generation.
 
-Montage controlled transitions lease the mounted writer's latest barrier through the existing save-readiness owner and synchronously ingest its current controller-store project before waiting. Image automatic capture and presentation remain closed during document hydration. Only the current opening lease can perform the initial explicit save. Ordinary rename/promotion saves refuse while loading. A page-local hydration epoch also refuses queued explicit captures from a previous load of the same aggregate.
+Image automatic capture and presentation remain closed during document hydration. Only the current opening lease can perform the initial explicit save. Ordinary rename/promotion saves refuse while loading. A page-local hydration epoch also refuses queued explicit captures from a previous load of the same aggregate.
 
 Embedded Image retains Scenario as the sole durable Apply owner.
 
@@ -133,9 +145,13 @@ Resource, backup, and sync boundaries remain explicit:
 - Backup: Portable backup exports physical format 6 as logical format 4 and strips transient `storageFormatVersion` plus format 6 physical head fields (`historyBytes`, `historyOperationIds`, `effectSchemas`, `baselineSchemaVersion`, `currentDocumentDigest`, `referenceCounts`, `effectSnapshotReferenceCounts`, `lastDelta`). It refuses corrupted format 6 workspaces (such as missing ordinal `-1`) before export, and restore admits logical format 4 into physical format 6 without leaking transient metadata.
 - Sync: When deferred sync checkpoints are enabled (`checkpointIntervalMs` set), narrow delta publication defers the checkpoint without a full graph freeze (`deferEnrolledVideoReviewCheckpointInTransaction`) only when no references changed, the review root is actively enrolled (non-deleted) or has an active pending checkpoint, and live primary source ownership (`media`, backing record, `AssetRef`, and `body` `AssetOwner`) is verified. In that path, `checkpointReceipt` commits inside `lastDelta.ack` before writing the head. Otherwise, full `captureVideoReviewInTransaction` runs in the same transaction after writing rows and head and updates `lastDelta.ack` when a receipt exists.
 
+### Gallery timeline insertions
+
+The [current database version](../engineering/project-facts.md) admits `timelineInsertBatch` through a change to the media library contract. The migration preserves all project rows and media files. Earlier writers refuse the new database. One history entry applies source edits in order before it applies the optional change to advanced content. The editor checks the content against the result of the source edits. A failure rejects the complete entry.
+
 ### Gallery workspace format 7
 
-The database version in [generated project facts](../engineering/project-facts.md) advances `mediaLibrary` from 70 to 71 through a contract-only additive migration. The migration preserves existing rows, stores, indexes, and immutable objects. Earlier writers refuse the newer database.
+The format 7 migration changes only the `mediaLibrary` contract. The migration preserves existing rows, stores, indexes, and immutable objects. Earlier writers refuse the newer database.
 
 Physical format 7 extends physical format 6 by splitting immutable `effectSnapshots` out of ordinal `0` into an optional ordinal `-2` row in `video_workspace_history`. Ordinal `-2` stores `{ aggregateId, ordinal: -2, effectSnapshots }` when and only when `workspace.effectSnapshots !== undefined` (including an empty array `[]` after pruning). Ordinal `0` stores only `baseline` and optional `recoveryV1` and forbids `ui` and `effectSnapshots`. The compact head adds required boolean `hasEffectSnapshotsRow` (required to be `true` whenever `effectSchemas.length > 0`). Physical history row count is `historyLength + 2 + (hasEffectSnapshotsRow ? 1 : 0)`.
 

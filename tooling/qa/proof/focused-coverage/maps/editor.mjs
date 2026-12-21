@@ -1,5 +1,70 @@
 export const EDITOR_OWNER_MAPPINGS = [
   {
+    owner: 'gallery-live-region-follow',
+    productionFile: 'apps/extension/src/composition/video-review/live-region-follow.tsx',
+    reason: 'The shape inspector starts tracking and checks the active graphics lane.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/annotation-shape-inspector.test.tsx',
+      'apps/extension/src/workflows/video-review/track-region.test.ts',
+    ],
+  },
+  {
+    owner: 'review-source-access',
+    productionFile: 'apps/extension/src/workflows/video-review/source-access.ts',
+    reason: 'Tracking and raw frame reads enforce source masks and protected intervals.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/agent-output.test.ts',
+      'apps/extension/src/workflows/video-review/track-region.test.ts',
+    ],
+  },
+  {
+    owner: 'gallery-agent-session',
+    productionFile: 'apps/extension/src/gallery/video-review/agent-session.ts',
+    reason:
+      'Mounted sessions dispatch media, scene, preview and export commands with version checks.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/agent-session.test.ts',
+      'apps/extension/src/gallery/video-review/agent-media.test.ts',
+      'apps/extension/src/gallery/video-review/agent-scene.test.ts',
+      'apps/extension/src/gallery/video-review/agent-preview.test.ts',
+      'apps/extension/src/gallery/video-review/agent-output.test.ts',
+    ],
+  },
+  {
+    owner: 'gallery-agent-tracks',
+    productionFile: 'apps/extension/src/gallery/video-review/agent-tracks.ts',
+    reason: 'Agent sessions read effect catalogs and validate selections before insertion.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/agent-session.test.ts',
+      'apps/extension/src/gallery/video-review/agent-tracks.test.ts',
+    ],
+  },
+  {
+    owner: 'gallery-project-events',
+    productionFile: 'apps/extension/src/gallery/video-review/project-events.ts',
+    reason: 'Session tests replay history and verify notification and cursor changes.',
+    testFiles: ['apps/extension/src/gallery/video-review/agent-session.test.ts'],
+  },
+  {
+    owner: 'gallery-export-contract',
+    productionFile: 'apps/extension/src/composition/video-review/export-contract.ts',
+    reason: 'Server export tests exercise settings, destination and selection validation.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/project-export.test.ts',
+      'apps/extension/src/composition/video-review/use-connected-export.test.tsx',
+    ],
+  },
+  {
+    owner: 'gallery-review-write',
+    productionFile: 'apps/extension/src/composition/video-review/review-write.ts',
+    reason: 'Review commands and the mounted inbox cover task changes and stale revisions.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/project-review.test.ts',
+      'apps/extension/src/composition/video-review/review-inbox.test.tsx',
+    ],
+  },
+
+  {
     owner: 'editor-frame-annotation-export',
     productionFile:
       'apps/extension/src/editor/controller/public-api/document/frame-annotation-export.ts',
@@ -23,75 +88,75 @@ export const EDITOR_OWNER_MAPPINGS = [
   },
   {
     owner: 'gallery-camera-preview-gestures',
-    productionFile: 'apps/extension/src/gallery/video-review/camera-gesture.ts',
+    productionFile: 'apps/extension/src/composition/video-review/camera-gesture.ts',
     reason:
       'Mounted inspectors exercise pointer projection, keyboard edits, cancellation and accepted camera revisions.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/stage-focus.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview-canvas.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview.test.tsx',
-      'apps/extension/src/gallery/video-review/spotlight-preview.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-editor.revision.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview-gpu.test.ts',
+      'apps/extension/src/composition/video-review/stage-focus.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-canvas.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview.test.tsx',
+      'apps/extension/src/composition/video-review/spotlight-preview.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-editor.revision.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-gpu.test.ts',
     ],
   },
   {
     owner: 'gallery-transition-endpoint-owner',
-    productionFile: 'apps/extension/src/gallery/video-review/preview-transition-endpoints.ts',
+    productionFile: 'apps/extension/src/composition/video-review/preview-transition-endpoints.ts',
     reason:
       'Mounted consumers prove decoded pair admission, deadlines, retained borrows, cancellation and disposal.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/cut-transition-preview.test.tsx',
-      'apps/extension/src/gallery/video-review/preview-presentation-session.sources.test.ts',
+      'apps/extension/src/composition/video-review/cut-transition-preview.test.tsx',
+      'apps/extension/src/composition/video-review/preview-presentation-session.sources.test.ts',
     ],
   },
   {
     owner: 'gallery-presentation-admission',
-    productionFile: 'apps/extension/src/gallery/video-review/preview-presentation-admission.ts',
+    productionFile: 'apps/extension/src/composition/video-review/preview-presentation-admission.ts',
     reason:
       'Mounted presentation proves source, frame and camera reservations, failures and cleanup.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/use-preview-presentation.test.tsx',
-      'apps/extension/src/gallery/video-review/use-preview-presentation-captions.test.tsx',
-      'apps/extension/src/gallery/video-review/preview-presentation-frame.test.ts',
+      'apps/extension/src/composition/video-review/use-preview-presentation.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation-captions.test.tsx',
+      'apps/extension/src/composition/video-review/preview-presentation-frame.test.ts',
     ],
   },
   {
     owner: 'gallery-presentation-description',
-    productionFile: 'apps/extension/src/gallery/video-review/preview-presentation-state.ts',
+    productionFile: 'apps/extension/src/composition/video-review/preview-presentation-state.ts',
     reason:
       'Presentation and stage consumers prove draft identity, completed geometry, source timing and invalidation.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/use-preview-presentation.test.tsx',
-      'apps/extension/src/gallery/video-review/use-preview-presentation-captions.test.tsx',
-      'apps/extension/src/gallery/video-review/preview-presentation-frame.test.ts',
-      'apps/extension/src/gallery/video-review/stage-presentation.test.tsx',
-      'apps/extension/src/gallery/video-review/stage.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation-captions.test.tsx',
+      'apps/extension/src/composition/video-review/preview-presentation-frame.test.ts',
+      'apps/extension/src/composition/video-review/stage-presentation.test.tsx',
+      'apps/extension/src/composition/video-review/stage.test.tsx',
     ],
   },
   {
     owner: 'gallery-mini-gpu-artwork',
-    productionFile: 'apps/extension/src/gallery/video-review/zoom-preview-gpu-artwork.ts',
+    productionFile: 'apps/extension/src/composition/video-review/zoom-preview-gpu-artwork.ts',
     reason:
       'Renderer and mounted previews prove retained artwork, source replacement, effects and disposal.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/zoom-preview-gpu.test.ts',
-      'apps/extension/src/gallery/video-review/zoom-preview-canvas.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview.test.tsx',
-      'apps/extension/src/gallery/video-review/spotlight-preview.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-gpu.test.ts',
+      'apps/extension/src/composition/video-review/zoom-preview-canvas.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview.test.tsx',
+      'apps/extension/src/composition/video-review/spotlight-preview.test.tsx',
     ],
   },
   {
     owner: 'gallery-mini-presentation-queue',
-    productionFile: 'apps/extension/src/gallery/video-review/zoom-preview-paint-owner.ts',
+    productionFile: 'apps/extension/src/composition/video-review/zoom-preview-paint-owner.ts',
     reason:
       'Queue and mounted inspectors prove coalescing, stale cancellation, revisions, retries and publication.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/zoom-preview-gpu.test.ts',
-      'apps/extension/src/gallery/video-review/zoom-preview-canvas.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-editor.revision.test.tsx',
-      'apps/extension/src/gallery/video-review/spotlight-preview.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-gpu.test.ts',
+      'apps/extension/src/composition/video-review/zoom-preview-canvas.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-editor.revision.test.tsx',
+      'apps/extension/src/composition/video-review/spotlight-preview.test.tsx',
     ],
   },
   {
@@ -106,16 +171,6 @@ export const EDITOR_OWNER_MAPPINGS = [
       'apps/extension/src/workflows/video-review/render-preview.test.ts',
       'apps/extension/src/workflows/video-review/render-preview-performance.test.ts',
       'apps/extension/src/workflows/video-review/cut-transition-frames.test.ts',
-    ],
-  },
-  {
-    owner: 'video-preview-canvas-region-gestures',
-    productionFile: 'apps/extension/src/video-editor/preview/stage/canvas/effect-handles.tsx',
-    reason:
-      'Lottie object anchors retain arrow decoding, pointer preview, single commit and cancellation behavior.',
-    testFiles: [
-      'apps/extension/src/video-editor/preview/stage/canvas/root.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/canvas/index.test.tsx',
     ],
   },
   {
@@ -146,40 +201,36 @@ export const EDITOR_OWNER_MAPPINGS = [
     owner: 'scene-spotlight-paint',
     productionFile: 'apps/extension/src/features/video/composition/draw/spotlight.ts',
     allowCrossOwner: true,
-    reason: 'Mask projection, union coverage and allocation failure serve both editors.',
+    reason:
+      'Review rendering and spotlight previews cover masks, union coverage and allocation failure.',
     testFiles: [
       'apps/extension/src/workflows/video-review/render-spotlight.test.ts',
       'apps/extension/src/workflows/video-review/render-scene-overlays.test.ts',
-      'apps/extension/src/gallery/video-review/spotlight-preview.test.tsx',
+      'apps/extension/src/composition/video-review/spotlight-preview.test.tsx',
     ],
   },
   {
-    owner: 'native-focus-authoring',
+    owner: 'video-project-focus-authoring',
     productionFile: 'apps/extension/src/features/video/project/motion/focus-appearance.ts',
     allowCrossOwner: true,
-    reason: 'Current commands and disposable previews share strict partial focus edits.',
-    testFiles: [
-      'apps/extension/src/features/video/project/motion/focus-appearance.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.focus.test.ts',
-      'apps/extension/src/video-editor/runtime/controller/workspace-state.test.tsx',
-    ],
+    reason: 'The focus appearance suite checks partial edits and validation.',
+    testFiles: ['apps/extension/src/features/video/project/motion/focus-appearance.test.ts'],
   },
   {
-    owner: 'native-spotlight-frame',
+    owner: 'video-project-spotlight-frame',
     productionFile: 'apps/extension/src/features/video/composition/timeline/frame/spotlights.ts',
     allowCrossOwner: true,
-    reason: 'Native clocks, target coverage and compatible morphs enter scene and effect inputs.',
+    reason: 'Timeline frame tests cover target visibility and compatible morphs.',
     testFiles: [
       'apps/extension/src/features/video/composition/timeline/frame/spotlights.test.ts',
       'apps/extension/src/features/video/composition/timeline/frame/layers.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.focus.test.ts',
     ],
   },
   {
-    owner: 'native-spotlight-projection',
+    owner: 'video-project-spotlight-projection',
     productionFile: 'apps/extension/src/features/video/composition/draw/project-spotlight.ts',
     allowCrossOwner: true,
-    reason: 'Native source phases and attachment geometry share mask protection rules.',
+    reason: 'Project spotlight tests cover source phases and attachment geometry.',
     testFiles: ['apps/extension/src/features/video/composition/draw/project-spotlight.test.ts'],
   },
   {
@@ -190,6 +241,7 @@ export const EDITOR_OWNER_MAPPINGS = [
     testFiles: [
       'apps/extension/src/workflows/video-review/source-filters-render.test.ts',
       'apps/extension/src/features/video/composition/draw/video.test.ts',
+      'apps/extension/src/features/video/composition/draw/video-feedback-bounds.test.ts',
       'apps/extension/src/features/video/composition/draw/visual.test.ts',
       'apps/extension/src/features/video/composition/draw/visual.media-source.test.ts',
       'apps/extension/src/features/video/composition/draw/visual.scaling.test.ts',
@@ -225,7 +277,7 @@ export const EDITOR_OWNER_MAPPINGS = [
     owner: 'scene-border-paint',
     productionFile: 'apps/extension/src/features/video/composition/draw/border.ts',
     allowCrossOwner: true,
-    reason: 'Gallery and Native retain path, opacity, destination transforms and surface cleanup.',
+    reason: 'Review and export tests cover border paths, opacity, transforms and surface cleanup.',
     testFiles: [
       'apps/extension/src/workflows/video-review/render-border.test.ts',
       'apps/extension/src/workflows/video-review/render-export-focus.test.ts',
@@ -239,43 +291,16 @@ export const EDITOR_OWNER_MAPPINGS = [
     allowCrossOwner: true,
     reason:
       'Explicit targets retain source phase through split, rate and duplicate without moving the camera.',
-    testFiles: [
-      'apps/extension/src/features/video/composition/motion/border-isolation.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.focus.test.ts',
-    ],
+    testFiles: ['apps/extension/src/features/video/composition/motion/border-isolation.test.ts'],
   },
   {
     owner: 'focus-appearance-fields',
     productionPrefix: 'apps/extension/src/ui/focus-appearance/',
     allowCrossOwner: true,
-    reason: 'Shared controlled fields preserve Gallery gestures and Native inspector grouping.',
+    reason: 'The Review border and zoom inspectors exercise controlled appearance fields.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/border-inspector.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-inspector.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/motion.test.tsx',
-    ],
-  },
-  {
-    owner: 'native-focus-inspector',
-    productionFile:
-      'apps/extension/src/video-editor/workspace/sidebar/selection/motion/appearance.tsx',
-    allowCrossOwner: true,
-    reason: 'The inspector uses current commands and the existing disposable preview owner.',
-    testFiles: [
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/motion.test.tsx',
-      'apps/extension/src/video-editor/runtime/controller/workspace-state.test.tsx',
-      'apps/extension/src/video-editor/project/state/effects.focus.test.ts',
-    ],
-  },
-  {
-    owner: 'native-focus-area',
-    productionFile: 'apps/extension/src/video-editor/preview/stage/area-overlay/focus.tsx',
-    allowCrossOwner: true,
-    reason:
-      'Window projection and pointer cancellation preserve accepted data until one gesture commits.',
-    testFiles: [
-      'apps/extension/src/video-editor/preview/stage/area-overlay/focus.test.tsx',
-      'apps/extension/src/features/video/composition/draw/fitted-media.test.ts',
+      'apps/extension/src/composition/video-review/border-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-inspector.test.tsx',
     ],
   },
   {
@@ -308,39 +333,14 @@ export const EDITOR_OWNER_MAPPINGS = [
       'apps/extension/src/features/video/project/action-presentation.keys.test.ts',
       'apps/extension/src/features/video/review/standalone-key-interactions.test.ts',
       'apps/extension/src/features/video/composition/timeline/frame/keys.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.source-key.test.ts',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/key-feedback-fields.test.tsx',
       'apps/extension/src/workflows/media-hub-backup/v6/root-publication/video-project.action-feedback.test.ts',
-    ],
-  },
-  {
-    owner: 'native-source-feedback-command-adapter',
-    productionFile: 'apps/extension/src/video-editor/project/state/effects.ts',
-    reason: 'Legacy effects and captured click and key commands preserve their edit contracts.',
-    testFiles: [
-      'apps/extension/src/video-editor/project/state/effects.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.source-click.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.source-key.test.ts',
-    ],
-  },
-  {
-    owner: 'native-source-click-inspector-adapter',
-    productionFile:
-      'apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/action-feedback-fields.tsx',
-    reason:
-      'Sound, captured gestures and ordinary clicks use the same current project update port.',
-    testFiles: [
-      'apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/action-feedback-fields.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/\
-action-feedback-click-fields.test.tsx',
     ],
   },
   {
     owner: 'video-project-gesture-feedback',
     productionFile: 'apps/extension/src/features/video/review/project-action-audio.ts',
     allowCrossOwner: true,
-    reason:
-      'Native composition and portable backup prove retained source gesture appearance and identity.',
+    reason: 'Project actions and backup tests cover retained gesture appearance and identity.',
     testFiles: [
       'apps/extension/src/features/video/review/project-action-audio.test.ts',
       'apps/extension/src/features/video/composition/timeline/frame/actions.test.ts',
@@ -350,137 +350,68 @@ action-feedback-click-fields.test.tsx',
   },
   {
     owner: 'gallery-authored-speech-queue',
-    productionFile: 'apps/extension/src/gallery/video-review/use-text-voice.ts',
+    productionFile: 'apps/extension/src/composition/video-review/use-text-voice.ts',
     allowCrossOwner: true,
     reason: 'The active form and batch history prove generation policy, retention and publication.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/text-voice-panel.test.tsx',
-      'apps/extension/src/gallery/video-review/text-voice-batch-history.integration.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-panel.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-batch-history.integration.test.tsx',
     ],
   },
   {
     owner: 'shared-speech-queue',
     productionFile: 'apps/extension/src/workflows/audio-jobs/speech-queue.ts',
     allowCrossOwner: true,
-    reason:
-      'Both editors prove sequential generation, completed preview retention and cancellation.',
+    reason: 'Review and project speech queues cover generation order and cancellation.',
     testFiles: [
       'apps/extension/src/workflows/video-review/speech-queue.test.ts',
-      'apps/extension/src/gallery/video-review/text-voice-panel.test.tsx',
-      'apps/extension/src/gallery/video-review/text-voice-batch-history.integration.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-panel.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-batch-history.integration.test.tsx',
       'apps/extension/src/workflows/video/project-text-voice.test.ts',
       'apps/extension/src/workflows/video/project-text-voice-queue.test.ts',
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
     ],
   },
   {
     owner: 'gallery-speech-queue',
     productionFile: 'apps/extension/src/workflows/video-review/speech-queue.ts',
     allowCrossOwner: true,
-    reason:
-      'Both editors prove sequential generation, completed preview retention and cancellation.',
+    reason: 'Speech queue tests cover generation order and cancellation.',
     testFiles: [
       'apps/extension/src/workflows/video-review/speech-queue.test.ts',
       'apps/extension/src/workflows/video/project-text-voice.test.ts',
       'apps/extension/src/workflows/video/project-text-voice-queue.test.ts',
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
     ],
   },
   {
-    owner: 'montage-speech-generation',
+    owner: 'video-project-speech-generation',
     productionFile: 'apps/extension/src/workflows/video/project-text-voice.ts',
     allowCrossOwner: true,
-    reason:
-      'Both editors prove sequential generation, completed preview retention and cancellation.',
+    reason: 'Project and Review speech queues cover generation order and cancellation.',
     testFiles: [
       'apps/extension/src/workflows/video-review/speech-queue.test.ts',
       'apps/extension/src/workflows/video/project-text-voice.test.ts',
       'apps/extension/src/workflows/video/project-text-voice-queue.test.ts',
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
-    ],
-  },
-  {
-    owner: 'montage-recording-preview-playback',
-    productionFile:
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording-playback.ts',
-    allowCrossOwner: true,
-    reason:
-      'Mounted capture and its audio sinks prove range, cancellation and silent playback admission.',
-    testFiles: [
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/runtime/audio.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/runtime/audio-cleanup.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/runtime/effect-audio.test.ts',
-    ],
-  },
-  {
-    owner: 'montage-recording-preview-mute',
-    productionFile: 'apps/extension/src/video-editor/workspace/surface/canvas.tsx',
-    allowCrossOwner: true,
-    reason: 'Canvas consumer and media sync prove recording mute without changing project audio.',
-    testFiles: [
-      'apps/extension/src/video-editor/workspace/surface/main.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/runtime/audio.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/runtime/audio-cleanup.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/runtime/effect-audio.test.ts',
     ],
   },
   {
     owner: 'shared-recording-level-presentation',
     productionFile: 'apps/extension/src/composition/audio-recording/dialog/level-meter.tsx',
     allowCrossOwner: true,
-    reason: 'Compact inspector and existing Gallery consumers preserve complete meter status.',
+    reason: 'Recording and Review text voice tests verify the meter status.',
     testFiles: [
       'apps/extension/src/composition/audio-recording/dialog/level-meter.test.tsx',
-      'apps/extension/src/gallery/video-review/text-voice-recording.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-recording.test.tsx',
     ],
   },
   {
     owner: 'shared-recording-discard-placement',
     productionFile: 'apps/extension/src/composition/audio-recording/dialog/dismissal.tsx',
     allowCrossOwner: true,
-    reason: 'Inline and portaled consumers preserve recording admission, focus and take recovery.',
+    reason: 'Recording dialog and voice tests cover dismissal, focus and take recovery.',
     testFiles: [
       'apps/extension/src/composition/audio-recording/dialog/dismissal.test.tsx',
       'apps/extension/src/composition/audio-recording/dialog/index.test.tsx',
-      'apps/extension/src/gallery/video-review/text-voice-recording.test.tsx',
-      'apps/extension/src/video-editor/recording/audio-modal/dismissal.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-    ],
-  },
-  {
-    owner: 'mounted-microphone-session',
-    productionFile: 'apps/extension/src/video-editor/runtime/session/text-voice-recording.ts',
-    allowCrossOwner: true,
-    reason:
-      'Recording lifecycle and its actual consumers prove admission, preservation and suspension.',
-    testFiles: [
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
-      'apps/extension/src/workflows/video/project-voice-take.local.test.ts',
-    ],
-  },
-  {
-    owner: 'montage-microphone-view',
-    productionFile:
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text-voice-recording.tsx',
-    allowCrossOwner: true,
-    reason:
-      'Recording lifecycle and its actual consumers prove admission, preservation and suspension.',
-    testFiles: ['apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx'],
-  },
-  {
-    owner: 'montage-mounted-inspector-voice',
-    productionFile: 'apps/extension/src/video-editor/workspace/floating/inspector-stack.tsx',
-    allowCrossOwner: true,
-    reason:
-      'Recording lifecycle and its actual consumers prove admission, preservation and suspension.',
-    testFiles: [
-      'apps/extension/src/video-editor/workspace/floating/inspector-stack.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-recording.test.tsx',
     ],
   },
   {
@@ -493,10 +424,7 @@ action-feedback-click-fields.test.tsx',
       'apps/extension/src/composition/audio-recording/dialog/controller.test.tsx',
       'apps/extension/src/composition/audio-recording/dialog/controller.playback.test.tsx',
       'apps/extension/src/composition/audio-recording/dialog/index.test.tsx',
-      'apps/extension/src/gallery/video-review/text-voice-recording.test.tsx',
-      'apps/extension/src/video-editor/recording/audio-modal/index.test.tsx',
-      'apps/extension/src/video-editor/recording/audio-modal/dismissal.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-recording.test.tsx',
     ],
   },
   {
@@ -508,50 +436,13 @@ action-feedback-click-fields.test.tsx',
     testFiles: [
       'apps/extension/src/composition/audio-recording/dialog/controls.test.tsx',
       'apps/extension/src/composition/audio-recording/dialog/index.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
     ],
   },
   {
-    owner: 'workspace-recording-leave-admission',
-    productionFile: 'apps/extension/src/video-editor/runtime/controller/workspace-state.ts',
-    allowCrossOwner: true,
-    reason:
-      'Recording lifecycle and its actual consumers prove admission, preservation and suspension.',
-    testFiles: [
-      'apps/extension/src/video-editor/runtime/controller/workspace-state.test.tsx',
-      'apps/extension/src/video-editor/runtime/controller/composition/provider.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-    ],
-  },
-  {
-    owner: 'mounted-recording-context',
-    productionFile: 'apps/extension/src/video-editor/runtime/controller/composition/contexts.tsx',
-    allowCrossOwner: true,
-    reason:
-      'Recording lifecycle and its actual consumers prove admission, preservation and suspension.',
-    testFiles: [
-      'apps/extension/src/video-editor/runtime/controller/composition/provider.test.tsx',
-      'apps/extension/src/video-editor/runtime/controller/composition/hooks.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-    ],
-  },
-  {
-    owner: 'recording-provider-admission',
-    productionFile: 'apps/extension/src/video-editor/runtime/controller/composition/provider.tsx',
-    allowCrossOwner: true,
-    reason:
-      'Recording lifecycle and its actual consumers prove admission, preservation and suspension.',
-    testFiles: [
-      'apps/extension/src/video-editor/runtime/controller/composition/provider.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-    ],
-  },
-  {
-    owner: 'montage-local-voice-preparation',
+    owner: 'video-project-local-voice-preparation',
     productionFile: 'apps/extension/src/workflows/video/project-voice-take.ts',
     allowCrossOwner: true,
-    reason:
-      'Local recording bases preserve common acceptance and mounted AI and Library consumers.',
+    reason: 'Voice take and narration tests cover recording acceptance and batching.',
     testFiles: [
       'apps/extension/src/workflows/video/project-voice-take.local.test.ts',
       'apps/extension/src/workflows/video/project-voice-take.test.ts',
@@ -559,18 +450,6 @@ action-feedback-click-fields.test.tsx',
       'apps/extension/src/workflows/video/project-text-voice.test.ts',
       'apps/extension/src/workflows/video/project-text-voice-queue.test.ts',
       'apps/extension/src/features/video/project/text/voice-scope.test.ts',
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
-    ],
-  },
-  {
-    owner: 'montage-text-voice-panel',
-    productionFile:
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text-voice.tsx',
-    allowCrossOwner: true,
-    reason: 'Mounted voice sessions exercise the actual panel and its local and AI controls.',
-    testFiles: [
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text.test.tsx',
     ],
   },
   {
@@ -581,7 +460,7 @@ action-feedback-click-fields.test.tsx',
     testFiles: [
       'apps/extension/src/ui/media-library-header.test.tsx',
       'apps/extension/src/composition/background-resources/library.test.tsx',
-      'apps/extension/src/gallery/video-review/presentation-library.test.tsx',
+      'apps/extension/src/composition/video-review/presentation-library.test.tsx',
     ],
   },
   {
@@ -592,31 +471,14 @@ action-feedback-click-fields.test.tsx',
       'Shared selection and the Gallery adapter prove audition identity, cancellation and preparation.',
     testFiles: [
       'apps/extension/src/composition/audio-library/selection.test.tsx',
-      'apps/extension/src/gallery/video-review/text-voice-gallery.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-gallery.test.tsx',
     ],
   },
   {
-    owner: 'montage-text-voice-session',
-    productionFile: 'apps/extension/src/video-editor/runtime/session/text-voice.ts',
-    allowCrossOwner: true,
-    reason: 'Mounted local and AI consumers retain the common take acceptance and Save contracts.',
-    testFiles: [
-      'apps/extension/src/video-editor/runtime/session/text-voice.test.tsx',
-      'apps/extension/src/video-editor/runtime/session/text-voice-recording.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text.test.tsx',
-      'apps/extension/src/video-editor/workspace/floating/inspector-stack.test.tsx',
-      'apps/extension/src/workflows/video/project-voice-take.test.ts',
-      'apps/extension/src/workflows/video/project-voice-take.batch.test.ts',
-      'apps/extension/src/workflows/video/project-voice-take.local.test.ts',
-      'apps/extension/src/workflows/video/project-text-voice.test.ts',
-      'apps/extension/src/workflows/video/project-text-voice-queue.test.ts',
-    ],
-  },
-  {
-    owner: 'montage-voice-text-basis',
+    owner: 'video-project-voice-text-basis',
     productionFile: 'apps/extension/src/features/video/project/text/voice-scope.ts',
     allowCrossOwner: true,
-    reason: 'Canonical authorization and staging consumers prove the shared voice basis contract.',
+    reason: 'Authorization and staging tests cover the project voice basis contract.',
     testFiles: [
       'apps/extension/src/features/video/project/text/voice-scope.test.ts',
       'apps/extension/src/composition/persistence/projects/text-audio-scope.test.ts',
@@ -626,69 +488,87 @@ action-feedback-click-fields.test.tsx',
     ],
   },
   {
-    owner: 'montage-text-phrase-inspection',
-    productionFile:
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text-phrase.tsx',
-    reason: 'Mounted text consumers prove phrase editing, navigation and rewrite command behavior.',
+    owner: 'review-host-actions',
+    productionFile: 'apps/extension/src/composition/video-review/review-host.ts',
+    reason:
+      'Mounted editors and host adapters exercise settings, delivery, export and managed sessions.',
     testFiles: [
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text-rewrite.test.tsx',
+      'apps/extension/src/composition/video-review/index.test.tsx',
+      'apps/extension/src/composition/video-review/review-export.test.tsx',
+      'apps/extension/src/composition/video-review/review-inbox.test.tsx',
+      'apps/extension/src/composition/video-review/preview-frame.test.tsx',
+      'apps/extension/src/composition/video-review/start.test.tsx',
+      'apps/extension/src/gallery/shell/review-host.test.ts',
+      'apps/extension/src/video-editor/review-page.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-start-videos',
+    productionFile: 'apps/extension/src/composition/video-review/start-videos.tsx',
+    reason:
+      'Mounted start and catalog tests cover screen selection and project opening in both hosts.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/start.test.tsx',
+      'apps/extension/src/composition/video-review/start-catalog.test.ts',
+      'apps/extension/src/gallery/shell/connected-start.test.ts',
+      'apps/extension/src/video-editor/local-start.test.ts',
+      'apps/extension/src/video-editor/review-page.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-opening-and-feedback',
-    productionFile: 'apps/extension/src/gallery/video-review/index.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/index.tsx',
     reason:
       'Mounted shell and selection suites cover opening, navigation, tools and transient preview controls.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/review.test.tsx',
-      'apps/extension/src/gallery/video-review/index.test.tsx',
-      'apps/extension/src/gallery/video-review/review-selection.integration.test.tsx',
-      'apps/extension/src/gallery/video-review/review-selection-tools.integration.test.tsx',
+      'apps/extension/src/composition/video-review/review.test.tsx',
+      'apps/extension/src/composition/video-review/index.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection-tools.integration.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-opening-and-feedback',
-    productionFile: 'apps/extension/src/gallery/video-review/feedback.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/feedback.tsx',
     reason: 'The modal integration suite exercises opening, retry, feedback and editor navigation.',
-    testFiles: ['apps/extension/src/gallery/video-review/review.test.tsx'],
+    testFiles: ['apps/extension/src/composition/video-review/review.test.tsx'],
   },
   {
     owner: 'gallery-review-timeline-binding',
-    productionFile: 'apps/extension/src/gallery/video-review/timeline-binding.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/timeline-binding.tsx',
     reason:
       'Modal integration exercises source tools, focus, tracks and audio through the real timeline binding.',
-    testFiles: ['apps/extension/src/gallery/video-review/review.test.tsx'],
+    testFiles: ['apps/extension/src/composition/video-review/review.test.tsx'],
   },
   {
     owner: 'gallery-review-inspector-binding',
-    productionFile: 'apps/extension/src/gallery/video-review/inspector-binding.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/inspector-binding.tsx',
     reason: `The modal integration suite exercises inspector composition, note/report actions,
       selection and ordered close/recovery through the real binding.`,
-    testFiles: ['apps/extension/src/gallery/video-review/review.test.tsx'],
+    testFiles: ['apps/extension/src/composition/video-review/review.test.tsx'],
   },
   {
     owner: 'gallery-review-stage-presentation',
-    productionFile: 'apps/extension/src/gallery/video-review/stage-presentation.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/stage-presentation.tsx',
     reason:
       'Mounted stage tests cover scene feedback; direct feedback tests cover camera failure and retry.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/stage.test.tsx',
-      'apps/extension/src/gallery/video-review/stage-presentation.test.tsx',
+      'apps/extension/src/composition/video-review/stage.test.tsx',
+      'apps/extension/src/composition/video-review/stage-presentation.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-preview-presentation-session',
-    productionFile: 'apps/extension/src/gallery/video-review/preview-presentation-session.ts',
+    productionFile: 'apps/extension/src/composition/video-review/preview-presentation-session.ts',
     reason: `Mounted preview hooks exercise the session acquisition, source callbacks, stale
       results, publication, cancellation, failure diagnostics and retry lifecycle.`,
     testFiles: [
-      'apps/extension/src/gallery/video-review/preview-presentation-session.test.ts',
-      'apps/extension/src/gallery/video-review/preview-presentation-session.sources.test.ts',
-      'apps/extension/src/gallery/video-review/use-preview-presentation-camera.test.tsx',
-      'apps/extension/src/gallery/video-review/use-preview-presentation-performance.test.tsx',
-      'apps/extension/src/gallery/video-review/use-preview-presentation.test.tsx',
-      'apps/extension/src/gallery/video-review/use-preview-presentation-captions.test.tsx',
+      'apps/extension/src/composition/video-review/preview-presentation-session.test.ts',
+      'apps/extension/src/composition/video-review/preview-presentation-session.sources.test.ts',
+      'apps/extension/src/composition/video-review/use-preview-presentation-camera.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation-performance.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation-captions.test.tsx',
     ],
   },
   {
@@ -707,9 +587,9 @@ action-feedback-click-fields.test.tsx',
       'apps/extension/src/workflows/video-review/packet-export.test.ts',
       'apps/extension/src/workflows/video-review/decoded-video-sample.test.ts',
       'apps/extension/src/workflows/video-review/presentation-media.test.ts',
-      'apps/extension/src/gallery/video-review/use-export.test.tsx',
-      'apps/extension/src/gallery/video-review/use-preview-presentation.test.tsx',
-      'apps/extension/src/gallery/video-review/use-preview-presentation-captions.test.tsx',
+      'apps/extension/src/composition/video-review/use-export.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation-captions.test.tsx',
     ],
   },
   {
@@ -728,121 +608,139 @@ action-feedback-click-fields.test.tsx',
   },
   {
     owner: 'gallery-review-native-stage',
-    productionFile: 'apps/extension/src/gallery/video-review/stage-video.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/stage-video.tsx',
     reason: `The stage consumer suites exercise native video, header, selection geometry and
       composition parity through the mounted stage.`,
     testFiles: [
-      'apps/extension/src/gallery/video-review/stage.test.tsx',
-      'apps/extension/src/gallery/video-review/stage-geometry.test.tsx',
+      'apps/extension/src/composition/video-review/stage.test.tsx',
+      'apps/extension/src/composition/video-review/stage-geometry.test.tsx',
     ],
   },
 
   {
     owner: 'gallery-review-annotation-numeric',
-    productionFile: 'apps/extension/src/gallery/video-review/annotation-effects-numeric.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/annotation-effects-numeric.tsx',
     reason: `Actual inspector scrub proposals, local anchor bounds and cancellation are proved
       through presentation and canonical annotation history.`,
     testFiles: [
-      'apps/extension/src/gallery/video-review/annotation-effects-inspector.test.tsx',
-      'apps/extension/src/gallery/video-review/annotation-effects-editor.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-effects-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-effects-editor.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-timeline-hover',
-    productionFile: 'apps/extension/src/gallery/video-review/timeline-hover.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/timeline-hover.tsx',
     reason: `Real timeline hit-target tests exercise seek/draw cursor admission, snapped guides,
       item/control guards and capture cleanup.`,
-    testFiles: ['apps/extension/src/gallery/video-review/timeline-hit-targets.test.tsx'],
+    testFiles: ['apps/extension/src/composition/video-review/timeline-hit-targets.test.tsx'],
   },
   {
     owner: 'gallery-review-capture-coverage',
-    productionFile: 'apps/extension/src/gallery/video-review/action-history-coverage.ts',
+    productionFile: 'apps/extension/src/composition/video-review/action-history-coverage.ts',
     reason:
       'Available-empty, unavailable, unknown and mixed mouse coverage use the real timeline and history inspector.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/timeline-telemetry.test.tsx',
-      'apps/extension/src/gallery/video-review/action-history.test.tsx',
-      'apps/extension/src/gallery/video-review/use-review-wiring.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-telemetry.test.tsx',
+      'apps/extension/src/composition/video-review/action-history.test.tsx',
+      'apps/extension/src/composition/video-review/use-review-wiring.test.tsx',
     ],
   },
   {
     owner: 'video-project-source-authoring-retention',
     productionFile: 'apps/extension/src/features/video/project/source-interactions.ts',
     allowCrossOwner: true,
-    reason: `Real feature removal, editor Undo/Redo and selected portable backup/restore prove
-      source-bound authoring retention.`,
+    reason: 'Source removal and backup tests cover retention of project references.',
     testFiles: [
       'apps/extension/src/features/video/project/library-source-removal.test.ts',
-      'apps/extension/src/video-editor/project/state/actions.test.ts',
       'apps/extension/src/workflows/media-hub-backup/v6/root-publication/video-project.references.test.ts',
     ],
   },
   {
     owner: 'gallery-review-history-filters',
-    productionFile: 'apps/extension/src/gallery/video-review/action-history-filters.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/action-history-filters.tsx',
     reason:
       'History filter admission, element facets, intervals and selection are exercised by the owning history panel.',
-    testFiles: ['apps/extension/src/gallery/video-review/action-history.test.tsx'],
+    testFiles: ['apps/extension/src/composition/video-review/action-history.test.tsx'],
   },
   {
     owner: 'gallery-review-recorded-event-labels',
-    productionFile: 'apps/extension/src/gallery/video-review/controls.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/controls.tsx',
     reason:
       'Changed recorded-event labels and mouse-button hints are exercised by real history rows and action properties.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/timeline-telemetry.test.tsx',
-      'apps/extension/src/gallery/video-review/action-history.test.tsx',
-      'apps/extension/src/gallery/video-review/action-properties.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-telemetry.test.tsx',
+      'apps/extension/src/composition/video-review/action-history.test.tsx',
+      'apps/extension/src/composition/video-review/action-properties.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-cursor-inspection',
-    productionFile: 'apps/extension/src/gallery/video-review/cursor-path-editor.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/cursor-path-editor.tsx',
     reason: `The adjacent overlay suite renders this actual inspector and exercises source-point
       edits, tangents and global policy.`,
-    testFiles: ['apps/extension/src/gallery/video-review/cursor-path-overlay.test.tsx'],
+    testFiles: ['apps/extension/src/composition/video-review/cursor-path-overlay.test.tsx'],
   },
   {
     owner: 'gallery-review-focus-keyframe-inspector',
-    productionFile: 'apps/extension/src/gallery/video-review/focus-keyframe-panel.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/focus-keyframe-panel.tsx',
     reason: 'Mounted inspectors and editor commands prove pose isolation, selection and reset.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/selected-properties.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-editor.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/selected-properties.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-editor.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-inspector.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-keyframe-timeline-markers',
-    productionFile: 'apps/extension/src/gallery/video-review/keyframe-markers.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/keyframe-markers.tsx',
     reason: 'Focus and Cursor tracks prove marker gestures and exact result-time selection.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/cursor-motion-editor.test.tsx',
-      'apps/extension/src/gallery/video-review/review-selection.integration.test.tsx',
-      'apps/extension/src/gallery/video-review/use-review-selection.test.ts',
-      'apps/extension/src/gallery/video-review/zoom-track.test.tsx',
+      'apps/extension/src/composition/video-review/cursor-motion-editor.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/composition/video-review/use-review-selection.test.ts',
+      'apps/extension/src/composition/video-review/zoom-track.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-result-time-lane-adapters',
-    productionFile: 'apps/extension/src/gallery/video-review/timeline-lane-bindings.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/timeline-lane-bindings.tsx',
     reason: `Timeline binding and audio placement suites render these adapters with real
       source/result projection and command gates.`,
     testFiles: [
-      'apps/extension/src/gallery/video-review/timeline-binding.test.tsx',
-      'apps/extension/src/gallery/video-review/audio-track-placement.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-binding.test.tsx',
+      'apps/extension/src/composition/video-review/audio-track-placement.test.tsx',
     ],
   },
   {
     owner: 'gallery-review-editor-state',
-    productionFile: 'apps/extension/src/gallery/video-review/use-editor-state.ts',
+    productionFile: 'apps/extension/src/composition/video-review/use-editor-state.ts',
     reason:
-      'Native modal and selection integrations cover editor commands, recovery, persisted replay and contextual tools.',
+      'Mounted Review tests cover editor commands, recovery, persisted replay and contextual tools.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/review.test.tsx',
-      'apps/extension/src/gallery/video-review/review-selection.integration.test.tsx',
-      'apps/extension/src/gallery/video-review/review-selection-tools.integration.test.tsx',
-      'apps/extension/src/gallery/video-review/index.test.tsx',
+      'apps/extension/src/composition/video-review/review.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection-tools.integration.test.tsx',
+      'apps/extension/src/composition/video-review/index.test.tsx',
+    ],
+  },
+  {
+    owner: 'gallery-review-track-control-requests',
+    productionFile: 'apps/extension/src/composition/video-review/use-track-control-requests.ts',
+    allowCrossOwner: true,
+    reason:
+      'Track control queue order, projection, held menus, render isolation and persistence are proved.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/annotation-effects-editor.test.tsx',
+      'apps/extension/src/gallery/video-review/connected-edits.test.ts',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-binding.test.tsx',
+      'apps/extension/src/composition/video-review/track-row.test.tsx',
+      'apps/extension/src/composition/video-review/use-advanced.autosave.test.tsx',
+      'apps/extension/src/composition/video-review/use-advanced.test.tsx',
+      'apps/extension/src/workflows/video-review/session-buffer-autosave.test.ts',
+      'apps/extension/src/workflows/video-review/session.autosave.test.ts',
+      'apps/extension/src/workflows/video-review/session.project-purge.test.ts',
+      'apps/extension/src/workflows/video-review/session.test.ts',
     ],
   },
 

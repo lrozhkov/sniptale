@@ -26,10 +26,11 @@ export async function portableProbe(aggregateId: string) {
   const original = await readVideoWorkspace(aggregateId);
   if (!original?.workspace.effectSnapshots?.length)
     throw new Error('Native annotation source absent');
+  const sourceId = original.workspace.sourceMediaId ?? aggregateId;
   const before = JSON.stringify(original);
-  await moveStoredItemsToTrash([{ kind: 'media', id: aggregateId }]);
+  await moveStoredItemsToTrash([{ kind: 'media', id: sourceId }]);
   const trashed = await readVideoWorkspace(aggregateId);
-  await restoreStoredItemsFromTrash([{ kind: 'media', id: aggregateId }]);
+  await restoreStoredItemsFromTrash([{ kind: 'media', id: sourceId }]);
   const restored = await readVideoWorkspace(aggregateId);
   const plan = await buildMediaHubBackupExportPlanFromLibraryV6(
     createMediaHubBackupExportOptions({
@@ -72,7 +73,7 @@ export async function portableProbe(aggregateId: string) {
         embedded: snapshot.source.includes(resource.base64),
       });
   }
-  const discarded = await discardedSourceProbe(newIds[0]);
+  const discarded = await discardedSourceProbe(newIds[0], sourceId);
   return {
     discarded,
     archiveBytes: file.size,
@@ -102,7 +103,7 @@ export async function portableProbe(aggregateId: string) {
 }
 
 /** Source-only Undo and branch pruning leave unrelated physical rows intact. */
-async function discardedSourceProbe(aggregateId: string) {
+async function discardedSourceProbe(aggregateId: string, originalSourceId: string) {
   const { readVideoWorkspace, moveVideoWorkspaceHistory, commitVideoWorkspace } =
     await import('../../../../apps/extension/src/composition/persistence/review-workspaces/store');
   const { initDB, MEDIA_LIBRARY_STORE } =
@@ -114,6 +115,9 @@ async function discardedSourceProbe(aggregateId: string) {
   const db = await initDB();
   const adopted = await readVideoWorkspace(aggregateId);
   if (!adopted?.workspace.effectSnapshots?.length) throw new Error('Adopted source missing.');
+  const sourceId = adopted.workspace.sourceMediaId ?? aggregateId;
+  if (sourceId === originalSourceId || !(await db.get(MEDIA_LIBRARY_STORE, sourceId)))
+    throw new Error('Duplicated annotation source is not independent.');
   const snapshots = adopted.workspace.effectSnapshots;
   const embeddedResources = snapshots.flatMap((snapshot) => {
     const template = parseAnimationTemplateSource(snapshot.source).template;
@@ -151,8 +155,8 @@ async function discardedSourceProbe(aggregateId: string) {
     (resource) => !JSON.stringify(branch.workspace).includes(resource.base64)
   );
   await deleteVideoWorkspaceProject(aggregateId, branch.workspace.revision);
-  await deleteMediaAssetWithProjectCascade(aggregateId, []);
-  const parentPurged = (await db.get(MEDIA_LIBRARY_STORE, aggregateId)) === undefined;
+  await deleteMediaAssetWithProjectCascade(sourceId, []);
+  const parentPurged = (await db.get(MEDIA_LIBRARY_STORE, sourceId)) === undefined;
   const sourceAbsent = (await readVideoWorkspace(aggregateId)) === null;
   if (
     embeddedResources.length !== 3 ||

@@ -1,3 +1,15 @@
+import {
+  reviewLockableTracks,
+  reviewUiOutputVisibilityTracks,
+  type ReviewUiOutputVisibilityTrack,
+} from './types';
+import {
+  validCameraMode,
+  usesCameraLens,
+  usesFocusSpeed,
+} from '../../project/motion/focus-keyframes';
+import { isAudioMixMode } from '../../project/types/layout';
+import { reviewLedgerSchema } from '../ledger';
 import { parseReviewVisualAnchor } from '../visual-anchor';
 import type { QuickEditCursorMotion } from './types';
 import {
@@ -56,6 +68,8 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
   QUICK_EDIT_ADVANCED_SCHEMA_V1,
+  audioClipFields,
+  reviewMusicRoles,
   type QuickEditAdvancedContent,
   type QuickEditAdvancedState,
   type QuickEditAudioClip,
@@ -99,8 +113,8 @@ function parseStoredWindowHeader(value: unknown) {
 }
 
 /** Renderer-consistent camera magnification bounds, matching video project scale limits. */
-const MAX_QUICK_EDIT_CAMERA_SCALE = 4;
-const MIN_QUICK_EDIT_CAMERA_SCALE = 1;
+export const MAX_QUICK_EDIT_CAMERA_SCALE = 4;
+export const MIN_QUICK_EDIT_CAMERA_SCALE = 1;
 const MAX_QUICK_EDIT_ZOOM_REGIONS = 512;
 const MAX_QUICK_EDIT_AUDIO_CLIPS = 512;
 /** Quick-editor timeline coordinates are seconds, bounded like video project durations. */
@@ -150,9 +164,10 @@ function parseReviewCursorMotions(
 }
 
 const MAX_QUICK_EDIT_TIME = 86_400;
-const MAX_QUICK_EDIT_TRANSITION = 60;
-const MAX_QUICK_EDIT_BACKGROUND_SIZE = 4_096;
-const MAX_QUICK_EDIT_CLIP_VOLUME = 2;
+export const MAX_QUICK_EDIT_TRANSITION = 60;
+export const MAX_BACKGROUND_BLUR = 25;
+export const MAX_QUICK_EDIT_BACKGROUND_SIZE = 4_096;
+export const MAX_QUICK_EDIT_CLIP_VOLUME = audioClipFields.volume.max;
 
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
@@ -225,17 +240,7 @@ function parseLockedTracks(value: unknown): QuickEditUiState['lockedTracks'] | n
   if (value === undefined) return {};
   if (!isRecord(value) || Array.isArray(value)) return null;
   const locks: NonNullable<QuickEditUiState['lockedTracks']> = {};
-  for (const track of [
-    'source',
-    'actions',
-    'zoom',
-    'text',
-    'annotationEffects',
-    'webcam',
-    'originalAudio',
-    'voiceover',
-    'music',
-  ] as const) {
+  for (const track of [...reviewLockableTracks, 'actions', 'style', 'composition'] as const) {
     const locked = value[track];
     if (locked === undefined) continue;
     if (typeof locked !== 'boolean') return null;
@@ -244,10 +249,30 @@ function parseLockedTracks(value: unknown): QuickEditUiState['lockedTracks'] | n
   return locks;
 }
 
+function parseOutputVisibility(value: unknown): QuickEditUiState['outputVisibility'] | null {
+  if (value === undefined) return {};
+  if (!isRecord(value) || Array.isArray(value)) return null;
+  for (const key of Object.keys(value)) {
+    if (!reviewUiOutputVisibilityTracks.includes(key as ReviewUiOutputVisibilityTrack)) return null;
+  }
+  const visibility: NonNullable<QuickEditUiState['outputVisibility']> = {};
+  for (const track of reviewUiOutputVisibilityTracks) {
+    const visible = value[track];
+    if (visible === undefined) continue;
+    if (typeof visible !== 'boolean') return null;
+    visibility[track] = visible;
+  }
+  return visibility;
+}
+
 function parseUiState(value: unknown): QuickEditUiState | null {
   if (!isRecord(value) || (value['mode'] !== 'basic' && value['mode'] !== 'advanced')) return null;
+  const review = reviewLedgerSchema.optional().safeParse(value['review']);
+  if (!review.success) return null;
   const lockedTracks = parseLockedTracks(value['lockedTracks']);
   if (!lockedTracks) return null;
+  const outputVisibility = parseOutputVisibility(value['outputVisibility']);
+  if (!outputVisibility) return null;
   const initialized = value['advancedTracksInitialized'];
   if (initialized !== undefined && typeof initialized !== 'boolean') return null;
   const modeSelectionPending = value['modeSelectionPending'];
@@ -260,8 +285,11 @@ function parseUiState(value: unknown): QuickEditUiState | null {
   if (!tracks) return null;
   // Pre-overlay workspaces omit the display toggle; missing or invalid falls back on.
   return {
+    ...(review.data ? { review: review.data } : {}),
     ...(value['workspaceColors'] === undefined ? {} : { workspaceColors }),
+    ...(value['independentGraphics'] === true ? { independentGraphics: true } : {}),
     ...(value['lockedTracks'] === undefined ? {} : { lockedTracks }),
+    ...(value['outputVisibility'] === undefined ? {} : { outputVisibility }),
     mode: value['mode'],
     ...(typeof value['liveSeekEnabled'] === 'boolean'
       ? { liveSeekEnabled: value['liveSeekEnabled'] }
@@ -297,7 +325,7 @@ function parseCameraTransform(value: unknown): QuickEditCameraTransform | null {
   return { scale: value['scale'], centerX: value['centerX'], centerY: value['centerY'] };
 }
 
-function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
+export function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
   if (
     !isRecord(value) ||
     !identity(value['id']) ||
@@ -325,7 +353,7 @@ function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
   if (spatialMotion === null || (spatialMotion && value['effect'] !== '3d')) return null;
   const perspective = parseQuickEditPerspective(value['perspective']);
   const depthOfField = parseQuickEditDepth(value['depthOfField']);
-  if (perspective === null || depthOfField === null) return null;
+  if (!validCameraMode(value) || perspective === null || depthOfField === null) return null;
   const motionBlur = parseMotionBlurPhases(value['motionBlur']);
   if (motionBlur === null) return null;
   const spotlight =
@@ -344,6 +372,16 @@ function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
   if (!transform || !enter || !exit) return null;
   if (value['linkTo'] !== undefined && !identity(value['linkTo'])) return null;
   if (value['timeDomain'] !== undefined && value['timeDomain'] !== 'result') return null;
+  const binding = value['binding'];
+  if (binding !== undefined && binding !== 'timeline' && binding !== 'recording') return null;
+  if (
+    binding === 'timeline' &&
+    (value['timeDomain'] !== 'result' ||
+      value['sourceAnchor'] !== undefined ||
+      value['visualAnchor'] !== undefined ||
+      value['dormant'])
+  )
+    return null;
   const sourceAnchor = value['sourceAnchor'];
   if (
     sourceAnchor !== undefined &&
@@ -379,6 +417,7 @@ function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
   const keys = parseQuickEditFocusKeys(value['keys'], focusFamily);
   if (keys === null || (keys && spatialMotion?.enabled)) return null;
   return {
+    ...(binding ? { binding } : {}),
     ...(value['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(cameraFollow ? { cameraFollow } : {}),
@@ -442,7 +481,7 @@ function parseBackgroundLayout(value: unknown): QuickEditBackgroundLayout | null
   )
     return null;
   const blur = value['blur'];
-  if (blur !== undefined && !isBoundedNumber(blur, 0, 25)) return null;
+  if (blur !== undefined && !isBoundedNumber(blur, 0, MAX_BACKGROUND_BLUR)) return null;
   const blurSetting = blur === undefined ? {} : { blur };
   const shadow = value['shadow'];
   if (shadow !== undefined) {
@@ -458,7 +497,7 @@ function parseBackgroundLayout(value: unknown): QuickEditBackgroundLayout | null
   return { padding: value['padding'], cornerRadius: value['cornerRadius'], ...blurSetting };
 }
 
-function parseBackgroundSettings(value: unknown): QuickEditBackgroundSettings | null {
+export function parseBackgroundSettings(value: unknown): QuickEditBackgroundSettings | null {
   if (!isRecord(value)) return null;
   const animation =
     value['motion'] === undefined ? undefined : parseSceneBackgroundMotion(value['motion']);
@@ -632,6 +671,7 @@ function parseSourceStyles(value: unknown, allowV39Fields: boolean): QuickEditSo
 
 function parseAudioClips(
   value: unknown,
+  allowRole: boolean,
   budget: { remaining: number }
 ): QuickEditAudioClip[] | null {
   const clips = parseBoundedArray(value, MAX_QUICK_EDIT_AUDIO_CLIPS, (entry) => {
@@ -639,6 +679,11 @@ function parseAudioClips(
       allowRate: true,
       maxFreezePlacementSpans: budget.remaining,
     });
+    if (clip && isRecord(entry) && entry['role'] !== undefined) {
+      const role = reviewMusicRoles.find((item) => item === entry['role']);
+      if (!allowRole || !role) return null;
+      clip.role = role;
+    }
     budget.remaining -= clip?.freezePlacement?.length ?? 0;
     return clip;
   });
@@ -651,7 +696,7 @@ function parseAudioClips(
   return clips;
 }
 
-function parseOriginalAudio(value: unknown): QuickEditOriginalAudio | null {
+export function parseOriginalAudio(value: unknown): QuickEditOriginalAudio | null {
   if (
     !isRecord(value) ||
     typeof value['muted'] !== 'boolean' ||
@@ -688,10 +733,16 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
   const budget = {
     remaining: supportsAdvancedSchema(version, 48) ? MAX_TOTAL_AUDIO_ANCHOR_SPANS : 0,
   };
-  const voiceover = parseAudioClips(value['voiceover'], budget);
-  const music = parseAudioClips(value['music'], budget);
+  const voiceover = parseAudioClips(value['voiceover'], false, budget);
+  const music = parseAudioClips(value['music'], supportsAdvancedSchema(version, 52), budget);
   if (!original || !voiceover || !music) return null;
   const clips = [...voiceover, ...music];
+  if (!supportsAdvancedSchema(version, 60) && clips.some((clip) => clip.binding !== undefined))
+    return null;
+  if (!supportsAdvancedSchema(version, 56) && clips.some((clip) => clip.beatMarkers !== undefined))
+    return null;
+  if (!supportsAdvancedSchema(version, 55) && clips.some((clip) => clip.gainPoints !== undefined))
+    return null;
   const segments =
     value['voiceoverSegments'] === undefined
       ? undefined
@@ -703,7 +754,32 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
     music.some((clip) => clip.tempo !== undefined)
   )
     return null;
+  const chains = value['roleProcessing'];
+  const roleProcessing: NonNullable<QuickEditAudioState['roleProcessing']> = {};
+  if (chains !== undefined) {
+    if (!supportsAdvancedSchema(version, 54) || !isRecord(chains)) return null;
+    for (const [role, raw] of Object.entries(chains)) {
+      if (role !== 'voiceover' && role !== 'music' && role !== 'ambience' && role !== 'sfx')
+        return null;
+      const chain = parseAudioProcessing(raw);
+      if (!chain) return null;
+      roleProcessing[role] = chain;
+    }
+  }
+  const modes = value['roleModes'];
+  const roleModes: NonNullable<QuickEditAudioState['roleModes']> = {};
+  if (modes !== undefined) {
+    if (!supportsAdvancedSchema(version, 53) || !isRecord(modes)) return null;
+    for (const [role, mode] of Object.entries(modes)) {
+      if (role !== 'voiceover' && role !== 'music' && role !== 'sfx' && role !== 'ambience')
+        return null;
+      if (!isAudioMixMode(mode)) return null;
+      roleModes[role] = mode;
+    }
+  }
   const timing = {
+    ...(modes !== undefined ? { roleModes } : {}),
+    ...(chains !== undefined ? { roleProcessing } : {}),
     ...(segments ? { voiceoverSegments: segments } : {}),
     ...(originalSpeech ? { originalSpeech } : {}),
   };
@@ -713,6 +789,17 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
   if (!isRecord(gains)) return null;
   const voiceoverVolume = gains['voiceover'];
   const musicVolume = gains['music'];
+  const extra: Pick<NonNullable<QuickEditAudioState['laneVolumes']>, 'sfx' | 'ambience'> = {};
+  for (const role of ['sfx', 'ambience'] as const) {
+    const gain = gains[role];
+    if (gain === undefined) continue;
+    if (
+      !supportsAdvancedSchema(version, 52) ||
+      !isBoundedNumber(gain, 0, MAX_QUICK_EDIT_CLIP_VOLUME)
+    )
+      return null;
+    extra[role] = gain;
+  }
   if (
     !isBoundedNumber(voiceoverVolume, 0, MAX_QUICK_EDIT_CLIP_VOLUME) ||
     !isBoundedNumber(musicVolume, 0, MAX_QUICK_EDIT_CLIP_VOLUME)
@@ -722,7 +809,7 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
     original,
     voiceover,
     music,
-    laneVolumes: { voiceover: voiceoverVolume, music: musicVolume },
+    laneVolumes: { voiceover: voiceoverVolume, music: musicVolume, ...extra },
     ...timing,
   };
 }
@@ -829,6 +916,16 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     text === null ||
     captions === null ||
     annotationEffects === null ||
+    ((annotationEffects?.shapeClips?.some((c) => c.binding !== undefined) ||
+      annotationEffects?.textClips?.some((c) => c.binding !== undefined)) &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 63)) ||
+    (annotationEffects?.textClips?.some((c) => c.parent || c.clipToBox) &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 59)) ||
+    (annotationEffects?.shapeClips?.some((c) => c.kind !== 'rectangle') &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 57)) ||
+    (annotationEffects?.shapeClips?.some((c) => c.sourceX !== undefined) &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 51)) ||
+    (annotationEffects?.shapeClips?.length && !supportsAdvancedSchema(raw['schemaVersion'], 50)) ||
     (annotationEffects && !supportsAdvancedSchema(raw['schemaVersion'], 15)) ||
     (annotationEffects?.textClips?.length && !supportsAdvancedSchema(raw['schemaVersion'], 35)) ||
     (annotationEffects?.textClips?.some((clip) => clip.attachment !== undefined) &&
@@ -839,6 +936,15 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     return null;
   if (raw['webcam'] !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 3)) return null;
   const zoom = parseZoomState(raw['zoom'], supportsAdvancedSchema(raw['schemaVersion'], 3));
+  if (
+    zoom?.regions.some((r) => r.binding !== undefined) &&
+    !supportsAdvancedSchema(raw['schemaVersion'], 61)
+  )
+    return null;
+  if (zoom?.regions.some(usesFocusSpeed) && !supportsAdvancedSchema(raw['schemaVersion'], 62))
+    return null;
+  if (zoom?.regions.some(usesCameraLens) && !supportsAdvancedSchema(raw['schemaVersion'], 58))
+    return null;
   if (
     zoom?.regions.some((r) => r.keys !== undefined) &&
     !supportsAdvancedSchema(raw['schemaVersion'], 38)
@@ -880,6 +986,11 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   )
     return null;
   const background = parseBackgroundSettings(raw['background']);
+  if (
+    !supportsAdvancedSchema(raw['schemaVersion'], 50) &&
+    (background?.motion?.keys || sourceStyles?.some((style) => style.background?.motion?.keys))
+  )
+    return null;
   if (
     !supportsAdvancedSchema(raw['schemaVersion'], 28) &&
     (background?.motion !== undefined ||
@@ -1057,7 +1168,8 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+      50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

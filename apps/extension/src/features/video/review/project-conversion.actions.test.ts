@@ -303,9 +303,8 @@ it('maps authored interaction source data without silently dropping it', () => {
   expect(input.document).toEqual(before);
 });
 
-it('retains authored keyboard and mouse source intervals independently from captured facts', () => {
-  const { input } = actionFixture();
-  const timeline = {
+function authoredInteractionTimeline() {
+  return {
     presses: [
       {
         id: 'authored-key',
@@ -333,6 +332,11 @@ it('retains authored keyboard and mouse source intervals independently from capt
       { ref: { kind: 'action' as const, id: 'click' }, start: 2, end: 2.1, enabled: false },
     ],
   };
+}
+
+it('retains authored keyboard and mouse source intervals independently from captured facts', () => {
+  const { input } = actionFixture();
+  const timeline = authoredInteractionTimeline();
   input.document.advancedContent.interactionTimeline = timeline;
   const before = structuredClone(input);
   const result = planReviewProjectConversion(input);
@@ -348,6 +352,67 @@ it('retains authored keyboard and mouse source intervals independently from capt
     }))
   );
   expect(input).toEqual(before);
+});
+
+function convertedSourceInteractions() {
+  const { input } = actionFixture();
+  input.ui.tracks = { ...input.ui.tracks, mouse: true, keyboard: true };
+  input.document.advancedContent.interactionTimeline = authoredInteractionTimeline();
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error('Expected converted source interactions');
+  const project = result.project;
+  const occurrences = resolveVideoProjectActionOccurrences(project);
+  const click = occurrences.find((row) => row.event.label === 'Click');
+  const key = occurrences.find((row) => row.event.label === 'Cmd+K');
+  if (!click || !key) throw new Error('Expected both authored inputs');
+  return { project, click, key };
+}
+
+it('keeps the edited click position when clearing its presentation after reopen', () => {
+  const { project, click, key } = convertedSourceInteractions();
+  const before = structuredClone(project);
+  const point = { x: 0.75, y: 0.25 };
+  const edited = editProjectSourceInteraction(project, click.eventId, {
+    clipId: click.clipId,
+    presentation: { point, duration: 0.5 },
+  });
+  const reopened = parseHydratableVideoProject(JSON.parse(JSON.stringify(edited)));
+  if (!reopened) throw new Error('Expected the edited project to reopen');
+  const actions = resolveVideoProjectActionOccurrences(reopened);
+  expect(actions.find((row) => row.eventId === click.eventId)?.event).toMatchObject({ point });
+  expect(actions.find((row) => row.eventId === click.eventId)?.event.presentation).toEqual({
+    duration: 0.5,
+  });
+  expect(actions.find((row) => row.eventId === key.eventId)?.event).toEqual(key.event);
+  const reset = editProjectSourceInteraction(reopened, click.eventId, { presentation: null })!;
+  const restored = resolveVideoProjectActionOccurrences(reset).find(
+    (row) => row.eventId === click.eventId
+  );
+  expect(restored?.event.point).toEqual(point);
+  expect(restored?.event.presentation).toBeUndefined();
+  expect(reset.actionEvents).toEqual(before.actionEvents);
+  expect(project).toEqual(before);
+});
+
+it('refuses stale placements and invalid point edits without partially moving an input', () => {
+  const { project, click, key } = convertedSourceInteractions();
+  const before = structuredClone(project);
+  const point = { x: 0.5, y: 0.5 };
+  expect(editProjectSourceInteraction(project, project.actionEvents[0]!.id, { point })).toBeNull();
+  expect(editProjectSourceInteraction(project, key.eventId, { clipId: key.clipId, point })).toBe(
+    project
+  );
+  expect(editProjectSourceInteraction(project, click.eventId, { clipId: key.clipId, point })).toBe(
+    project
+  );
+  const edit = (patch: Parameters<typeof editProjectSourceInteraction>[2]) =>
+    editProjectSourceInteraction(project, click.eventId, { clipId: click.clipId, ...patch });
+  expect(edit({})).toBe(project);
+  expect(edit({ presentation: { duration: -1 } })).toBe(project);
+  expect(edit({ time: Number.NaN })).toBe(project);
+  expect(edit({ time: click.time + 0.25, point: { x: 0.5, y: 1.1 } })).toBe(project);
+  expect(edit({ point: null })).toBe(project);
+  expect(project).toEqual(before);
 });
 
 it.each(['recording', 'imported'] as const)(
@@ -1935,5 +2000,225 @@ it(
 
     runScenario(false);
     runScenario(true);
+  }
+);
+
+it(
+  'gates converted keyboard/mouse interaction visibility and action presentation' +
+    ' on ui.outputVisibility without mutating authored items',
+  () => {
+    const { input } = actionFixture();
+    input.document.advancedContent.interactionTimeline = {
+      presses: [
+        {
+          id: 'authored-key',
+          family: 'keyboard',
+          start: 1,
+          end: 1.5,
+          label: 'Cmd+K',
+          keys: ['Cmd', 'K'],
+          button: 0,
+          x: 0.4,
+          y: 0.5,
+        },
+      ],
+      overrides: [],
+    };
+    input.ui = {
+      ...input.ui,
+      mode: 'advanced',
+      tracks: { ...input.ui.tracks, actions: true, keyboard: true, mouse: true },
+      outputVisibility: { keyboard: false },
+    };
+    const keyboardHidden = planReviewProjectConversion(input);
+    expect(keyboardHidden.status).toBe('prepared');
+    if (keyboardHidden.status !== 'prepared') return;
+    expect(keyboardHidden.project.sourceInteractionDocuments?.[0]).toMatchObject({
+      keyboardEnabled: false,
+      mouseEnabled: true,
+    });
+    expect(keyboardHidden.project.actionPresentation?.enabled).toBe(true);
+    expect(keyboardHidden.project.sourceInteractionDocuments?.[0]?.timeline.presses).toHaveLength(
+      1
+    );
+
+    const bothHidden = planReviewProjectConversion({
+      ...input,
+      ui: { ...input.ui, outputVisibility: { keyboard: false, mouse: false } },
+    });
+    expect(bothHidden.status).toBe('prepared');
+    if (bothHidden.status !== 'prepared') return;
+    expect(bothHidden.project.sourceInteractionDocuments?.[0]).toMatchObject({
+      keyboardEnabled: false,
+      mouseEnabled: false,
+    });
+    expect(bothHidden.project.actionPresentation?.enabled).toBe(false);
+  }
+);
+
+it(
+  'applies independent keyboard/mouse output visibility to ordinary recordings without ' +
+    'authored interactionTimeline or cursor fields while preserving raw recorded facts',
+  () => {
+    const audioCues = (project: Parameters<typeof buildProjectActionAudioPlan>[0]) => {
+      const plan = buildProjectActionAudioPlan(project);
+      return [...iterateReviewActionAudioCues(plan, { start: 0, end: plan.duration })].flat();
+    };
+    const paintedLabels = (
+      project: Parameters<typeof resolveVideoCompositionActions>[0],
+      t: number
+    ) => {
+      const spy = createCaptionPaintSpy(1280, 720);
+      for (const state of resolveVideoCompositionActions(project, t)) {
+        drawActionCompositionState(spy.context, state, null, 1280 / REVIEW_KEY_VIEWPORT_WIDTH, {
+          x: 0,
+          y: 0,
+          width: 1280,
+          height: 720,
+        });
+      }
+      return spy.painted.map((entry) => entry.label);
+    };
+
+    const audibleActionFixture = () => {
+      const result = actionFixture();
+      result.input.document.advancedContent.actionAudio =
+        result.input.document.advancedContent.actionAudio!.map((setting) =>
+          setting.ref.kind !== 'action'
+            ? setting
+            : {
+                ref: setting.ref,
+                enabled: true,
+                presetId:
+                  setting.presetId === 'mouse-classic-paired-v2'
+                    ? ('mouse-classic-v1' as const)
+                    : ('keyboard-v1' as const),
+                volume: setting.volume,
+                offset: setting.offset,
+              }
+        );
+      return result;
+    };
+
+    // Baseline: both families enabled keeps ordinary conversion without sourceInteractionDocuments.
+    const baseline = audibleActionFixture().input;
+    expect(baseline.document.advancedContent.interactionTimeline).toBeUndefined();
+    expect(baseline.document.advancedContent.cursorAppearance).toBeUndefined();
+    expect(baseline.document.advancedContent.cursorMotions).toBeUndefined();
+    const baselinePlan = planReviewProjectConversion(baseline);
+    expect(baselinePlan.status).toBe('prepared');
+    if (baselinePlan.status !== 'prepared') return;
+    expect(baselinePlan.project.sourceInteractionDocuments).toBeUndefined();
+    const baselineAudio = audioCues(baselinePlan.project);
+    expect(baselineAudio.some((cue) => cue.ref.kind === 'action' && cue.ref.id === 'click')).toBe(
+      true
+    );
+    expect(baselineAudio.some((cue) => cue.ref.kind === 'action' && cue.ref.id === 'key')).toBe(
+      true
+    );
+    expect(baselineAudio.some((cue) => cue.ref.kind === 'signal' && cue.ref.id === 'typing')).toBe(
+      true
+    );
+
+    // Case 1: keyboard off, mouse on.
+    const { input: kbOffInput, signals } = audibleActionFixture();
+    kbOffInput.ui = {
+      ...kbOffInput.ui,
+      mode: 'advanced',
+      tracks: { ...kbOffInput.ui.tracks, actions: true, keyboard: true, mouse: true },
+      outputVisibility: { keyboard: false },
+    };
+    const kbOffPlan = planReviewProjectConversion(kbOffInput);
+    expect(kbOffPlan.status).toBe('prepared');
+    if (kbOffPlan.status !== 'prepared') return;
+    const kbOff = parseHydratableVideoProject(JSON.parse(JSON.stringify(kbOffPlan.project)));
+    if (!kbOff) throw new Error('Expected Native reopen for keyboard-off conversion');
+
+    expect(kbOff.actionPresentation?.enabled).toBe(true);
+    expect(kbOff.sourceInteractionDocuments).toHaveLength(1);
+    expect(kbOff.sourceInteractionDocuments![0]).toMatchObject({
+      keyboardEnabled: false,
+      mouseEnabled: true,
+      cursorEnabled: true,
+      timeline: { presses: [], overrides: [] },
+    });
+    expect(kbOff.sourceInteractionDocuments![0]!.feedback).toBeUndefined();
+    // Raw recorded facts, styles, signals, and audio settings remain preserved.
+    expect(kbOff.actionEvents).toHaveLength(3);
+    expect(kbOff.actionFeedback?.[0]).toMatchObject({
+      signals,
+      settings: kbOffInput.document.advancedContent.actionAudio,
+      gestureStyles: kbOffInput.document.advancedContent.clickAnimations,
+      keyStyles: kbOffInput.document.advancedContent.keyAnimations,
+    });
+    // Native projection suppresses keyboard visuals and audio while retaining mouse click.
+    expect(
+      projectSourceInteractionActions(kbOff, kbOff.actionEvents).map((event) => event.kind)
+    ).toEqual(['CLICK']);
+    expect(
+      resolveVideoProjectActionOccurrences(kbOff).map((row) =>
+        row.event.anchor.kind === 'recording-source' ? row.event.anchor.sourceEventId : ''
+      )
+    ).toEqual(['click']);
+    expect(paintedLabels(kbOff, 3.6)).toEqual([]);
+    expect(evaluateProjectGestureFeedback(kbOff, 1.1).length).toBeGreaterThan(0);
+    const kbOffAudio = audioCues(kbOff);
+    expect(kbOffAudio.length).toBeGreaterThan(0);
+    expect(kbOffAudio.every((cue) => cue.ref.kind === 'action' && cue.ref.id === 'click')).toBe(
+      true
+    );
+
+    // Case 2 (mirror): mouse off, keyboard on.
+    const { input: mouseOffInput } = audibleActionFixture();
+    mouseOffInput.ui = {
+      ...mouseOffInput.ui,
+      mode: 'advanced',
+      tracks: { ...mouseOffInput.ui.tracks, actions: true, keyboard: true, mouse: true },
+      outputVisibility: { mouse: false },
+    };
+    const mouseOffPlan = planReviewProjectConversion(mouseOffInput);
+    expect(mouseOffPlan.status).toBe('prepared');
+    if (mouseOffPlan.status !== 'prepared') return;
+    const mouseOff = parseHydratableVideoProject(JSON.parse(JSON.stringify(mouseOffPlan.project)));
+    if (!mouseOff) throw new Error('Expected Native reopen for mouse-off conversion');
+
+    expect(mouseOff.actionPresentation?.enabled).toBe(true);
+    expect(mouseOff.sourceInteractionDocuments).toHaveLength(1);
+    expect(mouseOff.sourceInteractionDocuments![0]).toMatchObject({
+      keyboardEnabled: true,
+      mouseEnabled: false,
+      cursorEnabled: true,
+      timeline: { presses: [], overrides: [] },
+    });
+    expect(mouseOff.sourceInteractionDocuments![0]!.feedback).toBeUndefined();
+    expect(mouseOff.actionEvents).toHaveLength(3);
+    expect(mouseOff.actionFeedback?.[0]).toMatchObject({
+      signals,
+      settings: mouseOffInput.document.advancedContent.actionAudio,
+      gestureStyles: mouseOffInput.document.advancedContent.clickAnimations,
+      keyStyles: mouseOffInput.document.advancedContent.keyAnimations,
+    });
+    // Native projection suppresses mouse visuals and audio while retaining keyboard/typing.
+    expect(
+      projectSourceInteractionActions(mouseOff, mouseOff.actionEvents).map((event) => event.kind)
+    ).toEqual(['KEY', 'KEY']);
+    expect(
+      resolveVideoProjectActionOccurrences(mouseOff).map((row) =>
+        row.event.anchor.kind === 'recording-source' ? row.event.anchor.sourceEventId : ''
+      )
+    ).toEqual(['key']);
+    expect(paintedLabels(mouseOff, 3.6)).toEqual(['Ctrl+K']);
+    expect(evaluateProjectGestureFeedback(mouseOff, 1.1)).toEqual([]);
+    const mouseOffAudio = audioCues(mouseOff);
+    expect(mouseOffAudio.length).toBeGreaterThan(0);
+    expect(mouseOffAudio.some((cue) => cue.ref.kind === 'action' && cue.ref.id === 'click')).toBe(
+      false
+    );
+    expect(mouseOffAudio.some((cue) => cue.ref.kind === 'action' && cue.ref.id === 'key')).toBe(
+      true
+    );
+    expect(mouseOffAudio.some((cue) => cue.ref.kind === 'signal' && cue.ref.id === 'typing')).toBe(
+      true
+    );
   }
 );

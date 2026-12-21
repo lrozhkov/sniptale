@@ -1,5 +1,12 @@
 import { parseVideoProjectEntry } from '../projects/read-guards';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import type { VideoWorkspace } from '../review-workspaces/contracts';
+import type { ReviewDocument } from '../../../features/video/review/types';
+import { replayReviewHistory } from '../../../features/video/review/document';
+import { collectSequenceReferences } from '../../../features/video/review/montage/references';
+import {
+  getAdmittedVideoWorkspaceDocument,
+  parseVideoWorkspace,
+} from '../review-workspaces/parser';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import { collectVideoProjectWorkspaceSources } from '../projects/history-contracts';
 
@@ -24,18 +31,39 @@ export function withVideoProjectUsage<T extends object>(
   return { ...value, usageReferenceKeys: [...keys] };
 }
 
-/** Retained undo/redo and recovery references participate in the same advisory index. */
+/** Video placement is distinct from the physical dependencies of Undo and Redo. */
+export function activeReviewMedia(
+  workspace: VideoWorkspace,
+  current?: ReviewDocument
+): ReadonlySet<string> {
+  if (workspace.formatVersion !== 5)
+    return new Set([workspace.sourceMediaId ?? workspace.aggregateId]);
+  const document =
+    current ??
+    getAdmittedVideoWorkspaceDocument(workspace) ??
+    replayReviewHistory(workspace.history, workspace.cursor, workspace.source, workspace.baseline);
+  if (!document.sequence) throw new RangeError('missing-video-sequence');
+  return new Set(collectSequenceReferences(document.sequence).active.keys());
+}
+
+export function reviewWorkspaceUsageKeys(workspace: VideoWorkspace, current?: ReviewDocument) {
+  const keys = new Set([USAGE_INDEX_MARKER]);
+  for (const id of activeReviewMedia(workspace, current))
+    keys.add(usageReferenceKey('library-asset', id));
+  for (const ref of collectReviewAssetReferences(workspace)) {
+    if (ref.startsWith('project-asset:'))
+      keys.add(usageReferenceKey('project-asset', ref.slice('project-asset:'.length)));
+  }
+  return [...keys];
+}
+
+/** Rebuild the catalogue from admitted content after import or an explicit metadata write. */
 export function withReviewWorkspaceUsage<T extends object>(
   value: T
 ): T & { usageReferenceKeys: string[] } {
   const workspace = parseVideoWorkspace(value);
-  const keys = new Set([USAGE_INDEX_MARKER]);
-  if (workspace) {
-    keys.add(usageReferenceKey('library-asset', workspace.sourceMediaId ?? workspace.aggregateId));
-    for (const ref of collectReviewAssetReferences(workspace)) {
-      if (ref.startsWith('project-asset:'))
-        keys.add(usageReferenceKey('project-asset', ref.slice('project-asset:'.length)));
-    }
-  }
-  return { ...value, usageReferenceKeys: [...keys] };
+  return {
+    ...value,
+    usageReferenceKeys: workspace ? reviewWorkspaceUsageKeys(workspace) : [USAGE_INDEX_MARKER],
+  };
 }

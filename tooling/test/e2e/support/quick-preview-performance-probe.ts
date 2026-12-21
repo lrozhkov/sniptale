@@ -46,15 +46,17 @@ function installQuickPreviewPerformanceProbe({
   const toggle = toolbar?.querySelector<HTMLElement>('[data-play-toggle]');
   const fullscreen = document.fullscreenElement;
   const fullscreenTransport = fullscreen?.contains(stage)
-    ? fullscreen.querySelector('[data-ui="gallery.videoReview.fullscreenTransport"]')
+    ? fullscreen.querySelector('[data-ui="gallery.preview.player.controls"]')
     : null;
-  const fullscreenToggle = fullscreenTransport?.querySelector('button');
+  const fullscreenToggle =
+    fullscreenTransport?.querySelector('[data-ui="gallery.preview.player.playToggle"]') ??
+    fullscreenTransport?.querySelector('button');
   const playing = () => {
     if (fullscreenToggle) return fullscreenToggle.getAttribute('aria-label') === labels.pause;
     return toggle ? toggle.dataset['playing'] === 'true' : !video.paused;
   };
   const readout = fullscreenTransport
-    ? fullscreenTransport.querySelector(':scope > span')
+    ? fullscreenTransport.querySelector('[data-ui="gallery.preview.player.time"]')
     : toolbar?.querySelector('.review-playback-clock-value');
   const displayTime = () => {
     const text = readout?.textContent;

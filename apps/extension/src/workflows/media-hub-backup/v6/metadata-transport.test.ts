@@ -41,6 +41,7 @@ import {
   type MediaHubBackupRootInventoryItem,
 } from './export';
 import { decodeBackupMetadata, encodeBackupMetadata } from './metadata-transport';
+import { decodeBackupHeader, encodeBackupHeader, mapBackupHeaders } from './header-transport';
 import { inspectMediaHubBackupV6 } from './inspect';
 import { MAX_ROOT_METADATA_BYTES, MAX_EXPANDED_ROOT_METADATA_BYTES } from './contracts';
 
@@ -52,6 +53,46 @@ const header = {
   faviconSource: 'file' as const,
   faviconDataUrl: favicon,
 };
+
+it('transports only sequence header slots including both history sides and saved cut styles', () => {
+  const decorated = () => ({ appearance: { windowHeader: header } });
+  const style = () => ({ ...decorated(), id: 'style' });
+  const clip = () => ({ ...decorated(), cut: { saved: { styles: [style()] } } });
+  const track = () => ({ ...decorated(), clips: [clip()], styles: [style()] });
+  const change = {
+    removed: [track()],
+    added: [track()],
+    updates: [
+      {
+        properties: { before: [decorated()], after: [decorated()] },
+        clips: { before: [clip()], after: [clip()] },
+        styles: { before: [style()], after: [{ appearance: { windowHeader: null } }] },
+      },
+    ],
+  };
+  const metadata = {
+    videoReview: {
+      workspace: {
+        baseline: { sequence: { tracks: [track()] } },
+        history: [{ target: 'sequence', change }],
+      },
+    },
+  };
+  assertMetadataJson(metadata);
+  const descriptor = inventory(recordingMetadata()).descriptor;
+  const encoded = mapBackupHeaders(metadata, descriptor, (value) =>
+    encodeBackupHeader(value, () => 'icon')
+  );
+  expect(JSON.stringify(encoded)).not.toContain('faviconDataUrl');
+  expect(JSON.stringify(encoded).match(/faviconObjectId/g)).toHaveLength(19);
+  expect(() =>
+    mapBackupHeaders(encoded, descriptor, (value) => decodeBackupHeader(value, new Map()), 'read')
+  ).toThrow();
+  const images = new Map([['icon', favicon]]);
+  expect(
+    mapBackupHeaders(encoded, descriptor, (value) => decodeBackupHeader(value, images), 'read')
+  ).toEqual(metadata);
+});
 
 function recordingMetadata(text = 'data: ordinary text', count = 1) {
   return {
@@ -282,7 +323,27 @@ it('externalizes and restores authored montage clip headers', async () => {
       project: encodePortableVideoProjectAssetRefs({
         ...base.project,
         id: 'p',
-        clips: [{ ...clip, windowHeader: header }],
+        version: 61,
+        clips: [
+          {
+            ...clip,
+            windowHeader: header,
+            sourceStyles: [
+              { id: 'one', start: 0, end: 0.25, windowHeader: altHeader },
+              { id: 'off', start: 0.25, end: 0.5, windowHeader: null },
+            ],
+            disabledFreezes: [
+              {
+                id: 'pause',
+                sourceTime: 0,
+                duration: 1,
+                frameTime: 0,
+                frameDuration: 0.04,
+                sourceStyles: [{ id: 'held', start: 0, end: 1, windowHeader: altHeader }],
+              },
+            ],
+          },
+        ],
       }),
     },
     projectAssets: [
@@ -294,10 +355,18 @@ it('externalizes and restores authored montage clip headers', async () => {
     ],
     projectExports: [],
   };
-  const { envelope } = await roundtrip(inventory(metadata, 'video-project', 'p'));
-  expect(
-    parsePortableVideoProjectMetadata(envelope.metadata).entry.project.clips[0]
-  ).toHaveProperty('windowHeader.faviconDataUrl', favicon);
+  const { envelope, raw } = await roundtrip(inventory(metadata, 'video-project', 'p'));
+  expect(raw.metadata).toMatchObject({
+    faviconObjectIds: [expect.any(String), expect.any(String)],
+  });
+  const restored = parsePortableVideoProjectMetadata(envelope.metadata).entry.project.clips[0];
+  expect(restored).toHaveProperty('windowHeader.faviconDataUrl', favicon);
+  expect(restored).toHaveProperty('sourceStyles.0.windowHeader.faviconDataUrl', faviconAlt);
+  expect(restored).toHaveProperty('sourceStyles.1.windowHeader', null);
+  expect(restored).toHaveProperty(
+    'disabledFreezes.0.sourceStyles.0.windowHeader.faviconDataUrl',
+    faviconAlt
+  );
 });
 
 it('rejects non-JSON structures and excessive decoded depth independently of authored strings', () => {
@@ -801,7 +870,27 @@ it('roundtrips Style favicons in video project asset and export reviews', async 
       project: encodePortableVideoProjectAssetRefs({
         ...base.project,
         id: 'p',
-        clips: [{ ...clip, windowHeader: header }],
+        version: 61,
+        clips: [
+          {
+            ...clip,
+            windowHeader: header,
+            sourceStyles: [
+              { id: 'one', start: 0, end: 0.25, windowHeader: altHeader },
+              { id: 'off', start: 0.25, end: 0.5, windowHeader: null },
+            ],
+            disabledFreezes: [
+              {
+                id: 'pause',
+                sourceTime: 0,
+                duration: 1,
+                frameTime: 0,
+                frameDuration: 0.04,
+                sourceStyles: [{ id: 'held', start: 0, end: 1, windowHeader: altHeader }],
+              },
+            ],
+          },
+        ],
       }),
     },
     projectAssets: [

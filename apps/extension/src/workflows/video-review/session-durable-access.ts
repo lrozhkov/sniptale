@@ -36,13 +36,25 @@ import {
 } from '../../composition/persistence/review-workspaces/asset-refs';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { replayReviewHistory, reviewDocumentBaseline } from '../../features/video/review/document';
+import { getAdmittedVideoWorkspaceDocument } from '../../composition/persistence/review-workspaces/parser';
+import { collectSequenceReferences } from '../../features/video/review/montage/references';
 import type { ReviewSpeechTarget } from '../../contracts/ai/audio';
 
 /** Default persistence adapter; the session factory still accepts an explicit injected adapter. */
 export const reviewSessionPersistence = {
   acquireSyncCheckpointEdit,
   wakeCheckpoints: () => createSyncProductClient().wakeCheckpoints(),
-  onFirstSave({ workspace }: VideoWorkspaceSnapshot) {
+  onFirstSave(snapshot: VideoWorkspaceSnapshot) {
+    const { workspace } = snapshot;
+    if (workspace.formatVersion === 5) {
+      const { sequence } =
+        getAdmittedVideoWorkspaceDocument(workspace) ?? projectReviewWorkspace(snapshot);
+      if (sequence) {
+        const { active } = collectSequenceReferences(sequence);
+        publishMediaHubLibraryChanged('update', [...active.keys(), workspace.aggregateId]);
+        return;
+      }
+    }
     publishMediaHubLibraryChanged('update', [
       workspace.sourceMediaId ?? workspace.aggregateId,
       workspace.aggregateId,
@@ -121,7 +133,9 @@ export function reviewDurableWorkspaceAccess(
       const operation = saved.workspace.history.find((operation) => operation.id === id);
       if (
         !operation &&
-        (saved.workspace.formatVersion === 2 || saved.workspace.formatVersion === 4) &&
+        (saved.workspace.formatVersion === 2 ||
+          saved.workspace.formatVersion === 4 ||
+          saved.workspace.formatVersion === 5) &&
         saved.workspace.revision !== baseRevision
       )
         throw new Error('stale');
@@ -233,6 +247,8 @@ export function reviewPublicationReceiptAccepted(
 ): boolean {
   if (
     canonical.workspace.aggregateId !== durable.workspace.aggregateId ||
+    (canonical.workspace.formatVersion === 5) !== (durable.workspace.formatVersion === 5) ||
+    canonical.workspace.generation !== durable.workspace.generation ||
     canonical.workspace.sourceAssetId !== durable.workspace.sourceAssetId ||
     JSON.stringify(canonical.workspace.source) !== JSON.stringify(durable.workspace.source)
   )

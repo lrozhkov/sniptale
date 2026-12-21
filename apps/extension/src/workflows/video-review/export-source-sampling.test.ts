@@ -33,6 +33,10 @@ import type { ExportEnhancer } from '../../features/video/composition/export-enh
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { DEFAULT_CAMERA_PERSPECTIVE } from '../../features/video/project/motion/spatial';
+import {
+  EFFECT_RUNTIME_RESOURCE_LIMITS,
+  EffectRuntimeResourceError,
+} from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import type { ReviewSpatialRenderer } from '../../features/video/composition/canvas/spatial-renderer';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 vi.mock('../../features/video/composition/draw/spotlight', () => ({
@@ -642,4 +646,212 @@ it('accounts simultaneous transition endpoint sources in one retained budget', a
   expect(second!.sampling.sourceTime).toBe(2);
   second!.dispose();
   expect(budget.snapshot()).toEqual({ bytes: 0, entries: 0 });
+});
+
+function createSpatialZoomBlurSamplingFixture(pose: {
+  start: { rotateX: number; rotateY: number; strength: number };
+  end: { rotateX: number; rotateY: number; strength: number };
+}) {
+  const sourceSize = { width: 1904, height: 984 };
+  const output = { width: 1904, height: 1072 };
+  const spatial = createQuickEditZoomRegion({ id: 'spatial-3d', at: 21.974, duration: 8.458 });
+  spatial.effect = '3d';
+  spatial.enter = { type: 'none', duration: 0 };
+  spatial.exit = { type: 'none', duration: 0 };
+  spatial.perspective = {
+    ...DEFAULT_CAMERA_PERSPECTIVE,
+    enabled: true,
+    ...pose.start,
+  };
+  spatial.spatialMotion = {
+    enabled: true,
+    easing: 'linear',
+    end: {
+      ...DEFAULT_CAMERA_PERSPECTIVE,
+      enabled: true,
+      ...pose.end,
+    },
+  };
+  const zoom = createQuickEditZoomRegion({ id: 'zoom-blur', at: 24.01, duration: 4.558 });
+  zoom.enter = { type: 'none', duration: 0 };
+  zoom.exit = { type: 'none', duration: 0 };
+  zoom.transform = { scale: 1.5, centerX: 0.5, centerY: 0.5 };
+  zoom.keys = [
+    {
+      id: 'k0',
+      family: 'zoom',
+      at: 0.526257,
+      transition: 'ease-in-out',
+      transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+      motionBlur: { enabled: true, strength: 0.5 },
+    },
+    {
+      id: 'k1',
+      family: 'zoom',
+      at: 0.934,
+      transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+    },
+  ];
+  return {
+    sourceSize,
+    output,
+    scene: {
+      sourceSize,
+      windowHeader: DEFAULT_WINDOW_HEADER,
+      background: {
+        enabled: true as const,
+        type: 'solid' as const,
+        color: '#102030ff',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+      zoomRegions: [spatial, zoom],
+    },
+    sourceTime: 28.9833,
+    resultTime: 27.991,
+  };
+}
+
+it('prepares 3D and 1.5x zoom motion blur with five exposures within 128 MiB', async () => {
+  const fixture = createSpatialZoomBlurSamplingFixture({
+    start: { rotateX: 26.97, rotateY: -13.14, strength: 0.5 },
+    end: { rotateX: 14.43, rotateY: 45.72, strength: 0.5 },
+  });
+  const budget = createPreparedSourceBudget();
+  const model = enhancer();
+  const prepared = await prepareReviewExportSourceSampling({
+    enhancer: model,
+    budget,
+    scene: fixture.scene,
+    output: fixture.output,
+    sample: { timestamp: fixture.sourceTime, draw: vi.fn() },
+    sourceTime: fixture.sourceTime,
+    resultTime: fixture.resultTime,
+    signal: new AbortController().signal,
+  });
+  expect(prepared).not.toBeNull();
+  try {
+    expect(prepared!.plan.layout.spatial).toBeDefined();
+    expect(prepared!.plan.exposures).toHaveLength(5);
+    expect(model.withEnhancedRegion).toHaveBeenCalledOnce();
+    const shared = model.withEnhancedRegion.mock.calls[0]![0];
+    const usage = budget.snapshot();
+    expect(usage.bytes).toBeGreaterThan(0);
+    expect(usage.bytes).toBeLessThanOrEqual(EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes);
+    expect(usage.entries).toBeGreaterThan(0);
+    expect(usage.entries).toBeLessThanOrEqual(
+      EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries
+    );
+    for (const [index, exposure] of prepared!.plan.exposures.entries()) {
+      const demandRoi = shared.roi;
+      const original = exposure.body.originalPixelROI;
+      expect(demandRoi.x).toBeLessThanOrEqual(original.x);
+      expect(demandRoi.y).toBeLessThanOrEqual(original.y);
+      expect(demandRoi.x + demandRoi.width).toBeGreaterThanOrEqual(
+        original.x + original.width - 1e-6
+      );
+      expect(demandRoi.y + demandRoi.height).toBeGreaterThanOrEqual(
+        original.y + original.height - 1e-6
+      );
+      expect(shared.targetSize.width / demandRoi.width).toBeGreaterThanOrEqual(
+        exposure.body.targetRasterSize.width / original.width - 1e-9
+      );
+      expect(shared.targetSize.height / demandRoi.height).toBeGreaterThanOrEqual(
+        exposure.body.targetRasterSize.height / original.height - 1e-9
+      );
+      expect(demandRoi.width).toBeLessThan(fixture.sourceSize.width);
+      expect(demandRoi.height).toBeLessThan(fixture.sourceSize.height);
+      const tiles: Array<{
+        imageWidth: number;
+        imageHeight: number;
+        physicalWidth: number;
+        physicalHeight: number;
+        roi: { x: number; y: number; width: number; height: number };
+      }> = [];
+      expect(
+        prepared!.sampling.visitPreparedTiles(`body:${index}`, (tile) => {
+          tiles.push({
+            imageWidth: tile.image.width,
+            imageHeight: tile.image.height,
+            physicalWidth: tile.physicalSourceRect.width,
+            physicalHeight: tile.physicalSourceRect.height,
+            roi: tile.originalPixelROI,
+          });
+        })
+      ).toBe(true);
+      expect(tiles.length).toBeGreaterThan(0);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const tile of tiles) {
+        expect(tile.imageWidth).toBeGreaterThan(0);
+        expect(tile.imageHeight).toBeGreaterThan(0);
+        expect(tile.imageWidth).toBe(tile.physicalWidth);
+        expect(tile.imageHeight).toBe(tile.physicalHeight);
+        expect(tile.physicalWidth * tile.physicalHeight).toBeLessThanOrEqual(
+          EFFECT_RUNTIME_RESOURCE_LIMITS.maxOutputPixels
+        );
+        expect(tile.roi.x).toBeGreaterThanOrEqual(demandRoi.x - 1e-6);
+        expect(tile.roi.y).toBeGreaterThanOrEqual(demandRoi.y - 1e-6);
+        expect(tile.roi.x + tile.roi.width).toBeLessThanOrEqual(
+          demandRoi.x + demandRoi.width + 1e-6
+        );
+        expect(tile.roi.y + tile.roi.height).toBeLessThanOrEqual(
+          demandRoi.y + demandRoi.height + 1e-6
+        );
+        minX = Math.min(minX, tile.roi.x);
+        minY = Math.min(minY, tile.roi.y);
+        maxX = Math.max(maxX, tile.roi.x + tile.roi.width);
+        maxY = Math.max(maxY, tile.roi.y + tile.roi.height);
+      }
+      expect(minX).toBeCloseTo(demandRoi.x, 6);
+      expect(minY).toBeCloseTo(demandRoi.y, 6);
+      expect(maxX - minX).toBeCloseTo(demandRoi.width, 6);
+      expect(maxY - minY).toBeCloseTo(demandRoi.height, 6);
+    }
+  } finally {
+    prepared!.dispose();
+  }
+  expect(budget.snapshot()).toEqual({ bytes: 0, entries: 0 });
+  expect(() => prepared!.sampling.visitPreparedTiles('body:0', vi.fn())).toThrow('disposed');
+});
+
+it('refuses over-budget 3D motion blur without retaining resources or calling the backend', async () => {
+  const fixture = createSpatialZoomBlurSamplingFixture({
+    start: { rotateX: 22, rotateY: 42, strength: 0.7 },
+    end: { rotateX: 16, rotateY: 46, strength: 0.7 },
+  });
+  const plan = planReviewExportSource({
+    identity: {
+      sourceKey: {},
+      sourceTime: fixture.sourceTime,
+      passTime: fixture.resultTime,
+      sourceSize: fixture.sourceSize,
+    },
+    scene: fixture.scene,
+    output: fixture.output,
+    resultTime: fixture.resultTime,
+  });
+  expect(plan.layout.spatial).toBeDefined();
+  expect(plan.exposures).toHaveLength(5);
+  const budget = createPreparedSourceBudget();
+  // The merged source now fits on its own. Model a simultaneous retained endpoint.
+  const release = budget.reserveBytes(110 * 1024 * 1024);
+  const model = enhancer();
+  await expect(
+    prepareReviewExportSourceSampling({
+      enhancer: model,
+      budget,
+      scene: fixture.scene,
+      output: fixture.output,
+      sample: { timestamp: fixture.sourceTime, draw: vi.fn() },
+      sourceTime: fixture.sourceTime,
+      resultTime: fixture.resultTime,
+      signal: new AbortController().signal,
+    })
+  ).rejects.toBeInstanceOf(EffectRuntimeResourceError);
+  expect(budget.snapshot()).toEqual({ bytes: 110 * 1024 * 1024, entries: 0 });
+  release();
+  expect(budget.snapshot()).toEqual({ bytes: 0, entries: 0 });
+  expect(model.withEnhancedRegion).not.toHaveBeenCalled();
 });

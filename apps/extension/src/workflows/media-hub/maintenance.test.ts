@@ -12,10 +12,12 @@ const {
   settings,
   log,
   cleanupProbe,
+  cleanupVideoCache,
   readWake,
   writeWake,
 } = vi.hoisted(() => ({
   cleanupProbe: vi.fn(),
+  cleanupVideoCache: vi.fn(async () => ({ removedCount: 1 })),
   log: vi.fn(),
   usageIndex: vi.fn(),
   publish: vi.fn(),
@@ -29,6 +31,9 @@ const {
   settings: vi.fn(async () => ({ localStoragePolicy: {} })),
   readWake: vi.fn<() => Promise<{ nextAt: number; blockedClaim?: string } | undefined>>(),
   writeWake: vi.fn<(value: { nextAt: number; blockedClaim?: string }) => Promise<void>>(),
+}));
+vi.mock('../../composition/persistence/video-preview-cache', () => ({
+  cleanupVideoPreviewCache: cleanupVideoCache,
 }));
 vi.mock('../../composition/persistence/library-lifecycle/gallery-maintenance-wake', () => ({
   readGalleryMaintenanceWake: readWake,
@@ -331,4 +336,9 @@ it('publishes committed draft moves after partial failure and stops later destru
       counts: { moved: 1, retained: 1, failed: 1 },
     })
   );
+});
+
+it('runs the existing video cache expiry owner during ordinary Gallery maintenance', async () => {
+  await maintainLibraryAssets(new AbortController().signal);
+  expect(cleanupVideoCache).toHaveBeenCalledOnce();
 });

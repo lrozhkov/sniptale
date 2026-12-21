@@ -1,4 +1,8 @@
-import { getVideoClipSourceTime, normalizeClipPlaybackRate } from '../timeline/rate';
+import {
+  getSourceTimedClipProjectOffset,
+  getVideoClipSourceTime,
+  normalizeClipPlaybackRate,
+} from '../timeline/rate';
 import type { VideoProject } from '../types/model';
 import { fitCameraTransitionDurations, isMotionTransitionPhaseEdit } from './transitions';
 import type {
@@ -36,6 +40,7 @@ function sourceAnimationClock(
 ) {
   const binding = region.sourceBinding;
   const clip = project?.clips.find((item) => item.id === binding?.clipId);
+  if (binding?.phaseProjection === 'held-result') return null;
   if (!binding || clip?.type !== 'VIDEO' || !clip.playbackWindow) return null;
   const window = clip.playbackWindow;
   const rate = normalizeClipPlaybackRate(clip.playbackRate ?? 1);
@@ -178,4 +183,57 @@ export function editMotionTransitionPhase(
     phaseTransitions: { ...region.phaseTransitions, [edit.phase]: type },
     [durationKey]: next,
   };
+}
+
+/** Shared clock for a source-bound effect, including trims, rate changes and held frames. */
+export function motionKeyPhase(
+  project: Pick<VideoProject, 'clips'>,
+  region: VideoProjectMotionRegion,
+  at: number
+) {
+  const binding =
+    region.sourceBinding?.phaseProjection === 'held-result' ? undefined : region.sourceBinding;
+  const clip = project.clips.find((item) => item.id === binding?.clipId);
+  if (binding && clip?.type === 'VIDEO') {
+    const source = getVideoClipSourceTime(clip, at) + (clip.cameraTiming?.offsetSeconds ?? 0);
+    const progress = (source - binding.sourceStart) / (binding.sourceEnd - binding.sourceStart);
+    const { start, end, duration } = binding.animation;
+    return { phase: (start + progress * (end - start)) / duration, duration };
+  }
+  const duration = region.animation?.duration ?? region.duration;
+  return {
+    phase:
+      duration > 0 ? getMotionAnimationTime(region, at - region.startTime, project) / duration : 0,
+    duration,
+  };
+}
+
+/** Invert the authored clock only where the phase survives cuts, speed edits and holds. */
+export function motionKeyProjectTime(
+  project: Pick<VideoProject, 'clips'>,
+  part: VideoProjectMotionRegion,
+  phase: number
+) {
+  if (part.duration <= 0) return null;
+  const binding =
+    part.sourceBinding?.phaseProjection === 'held-result' ? undefined : part.sourceBinding;
+  const animation = binding?.animation ??
+    part.animation ?? { start: 0, end: part.duration, duration: part.duration };
+  const progress =
+    (phase * animation.duration - animation.start) / (animation.end - animation.start);
+  const clip = project.clips.find((item) => item.id === binding?.clipId);
+  let offset = progress * part.duration;
+  if (binding && clip?.type === 'VIDEO') {
+    const source = binding.sourceStart + progress * (binding.sourceEnd - binding.sourceStart);
+    if (source < clip.sourceStart || source > clip.sourceStart + clip.sourceDuration) return null;
+    offset =
+      clip.startTime +
+      getSourceTimedClipProjectOffset(clip, source - clip.sourceStart) -
+      part.startTime;
+  }
+  if (offset < 0 || offset > part.duration || (offset === part.duration && phase !== 1))
+    return null;
+  const time = part.startTime + offset;
+  if (Math.abs(motionKeyPhase(project, part, time).phase - phase) > 1e-8) return null;
+  return time;
 }

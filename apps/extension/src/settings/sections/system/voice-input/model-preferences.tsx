@@ -17,6 +17,7 @@ export function VoiceModelPreferences({
   controller: Pick<VoiceInputSettingsController, 'models' | 'preferences'>;
   disabled: boolean;
 }) {
+  const standalone = import.meta.env.MODE === 'standalone';
   const preferences = controller.preferences;
   const models = controller.models;
   return (
@@ -25,18 +26,22 @@ export function VoiceModelPreferences({
         <div data-ui="settings.voice.backend">
           <CompactSegmentedSelector
             ariaLabel={translate('settings.voiceInput.backendLabel')}
-            columns={3}
+            columns={standalone ? 2 : 3}
             options={[
               {
                 value: 'off',
                 label: translate('settings.voiceInput.backendOff'),
                 disabled: preferences.saving,
               },
-              {
-                value: 'browser',
-                label: translate('settings.voiceInput.backendBrowser'),
-                disabled,
-              },
+              ...(standalone
+                ? []
+                : [
+                    {
+                      value: 'browser' as const,
+                      label: translate('settings.voiceInput.backendBrowser'),
+                      disabled,
+                    },
+                  ]),
               { value: 'model', label: translate('settings.voiceInput.backendModel'), disabled },
             ]}
             value={preferences.enabled === false ? 'off' : preferences.backend}
@@ -56,7 +61,11 @@ export function VoiceModelPreferences({
                 providers={models.transcription.providers}
                 selectedModelId={models.transcriptionSelectionId}
                 onOpen={() => void models.refresh()}
-                disabled={disabled || models.loading || models.promptSaving}
+                disabled={
+                  disabled ||
+                  (models.loading && !models.transcription.models.length) ||
+                  models.promptSaving
+                }
                 onSelect={(id) => {
                   void models.selectTranscription(id);
                 }}
@@ -90,7 +99,11 @@ export function VoiceModelPreferences({
                     providers={models.correction.providers}
                     selectedModelId={models.correctionSelectionId}
                     onOpen={() => void models.refresh()}
-                    disabled={disabled || models.loading || models.promptSaving}
+                    disabled={
+                      disabled ||
+                      (models.loading && !models.correction.models.length) ||
+                      models.promptSaving
+                    }
                     onSelect={(id) => {
                       void models.selectCorrection(id);
                     }}
@@ -161,7 +174,9 @@ function VoiceCorrectionPrompt({
         value={models.prompt}
         maxLength={10000}
         rows={3}
-        disabled={disabled || models.loading || models.promptSaving}
+        disabled={
+          disabled || (models.loading && !models.correction.models.length) || models.promptSaving
+        }
         placeholder={translate('settings.voiceInput.correctionPromptPlaceholder')}
         onChange={(event) => models.setPrompt(event.currentTarget.value)}
       />
@@ -181,7 +196,9 @@ function VoiceCorrectionPrompt({
           compact
           tone="secondary"
           data-ui="settings.voice.prompt-reset"
-          disabled={disabled || models.loading || models.promptSaving}
+          disabled={
+            disabled || (models.loading && !models.correction.models.length) || models.promptSaving
+          }
           onClick={() => {
             void models.resetPrompt();
           }}

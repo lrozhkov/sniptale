@@ -53,7 +53,9 @@ function parseOrigin(value: unknown): ReviewTextOrigin | null {
     !time(value['end']) ||
     value['start'] >= value['end'] ||
     (value['kind'] === 'voiceover' && !identity(value['clipId'])) ||
-    (value['kind'] === 'original' && value['clipId'] !== undefined)
+    (value['kind'] === 'original' && value['clipId'] !== undefined) ||
+    (value['occurrenceId'] !== undefined &&
+      (value['kind'] !== 'original' || !identity(value['occurrenceId'])))
   )
     return null;
   const phrase = parseReviewSpeechPhrase({
@@ -72,6 +74,7 @@ function parseOrigin(value: unknown): ReviewTextOrigin | null {
     start: value['start'],
     end: value['end'],
     ...(typeof value['clipId'] === 'string' ? { clipId: value['clipId'] } : {}),
+    ...(typeof value['occurrenceId'] === 'string' ? { occurrenceId: value['occurrenceId'] } : {}),
     ...(phrase.words ? { words: phrase.words } : {}),
   };
 }
@@ -196,6 +199,7 @@ export function parseReviewVoiceTextSnapshot(value: unknown): ReviewVoiceTextSna
     !isRecord(value) ||
     (value['kind'] !== 'ai' && value['kind'] !== 'microphone' && value['kind'] !== 'gallery') ||
     !identity(value['textId']) ||
+    (value['occurrenceId'] !== undefined && !identity(value['occurrenceId'])) ||
     !revision(value['revision']) ||
     !revision(value['timingRevision']) ||
     typeof value['text'] !== 'string' ||
@@ -212,6 +216,7 @@ export function parseReviewVoiceTextSnapshot(value: unknown): ReviewVoiceTextSna
   return {
     kind: value['kind'],
     textId: value['textId'],
+    ...(typeof value['occurrenceId'] === 'string' ? { occurrenceId: value['occurrenceId'] } : {}),
     revision: value['revision'],
     timingRevision: value['timingRevision'],
     text: value['text'],

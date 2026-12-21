@@ -95,7 +95,7 @@ function normalizePreviewSelectionChange(
   return nextWithRememberedInspector;
 }
 
-async function loadPreviewBlob(
+export async function loadPreviewBlob(
   previewItem: NonNullable<GalleryPreviewSessionState['item']>
 ): Promise<Blob | null> {
   const options = { throwOnUnreadable: true };
@@ -245,14 +245,20 @@ export function useGalleryPreviewState() {
         current.requestRevision === requestRevision ? { ...current, url, loadStatus } : current
       );
     };
-    void loadPreviewBlob(previewItem)
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | { read(query: { kind: 'preview'; id: string }): Promise<{ url: string } | null> }
+      | undefined;
+    const source = connection
+      ? connection.read({ kind: 'preview', id: previewItem.id })
+      : loadPreviewBlob(previewItem);
+    void source
       .then((blob) => {
         if (!active) return;
         if (!blob) {
           publish(null, 'missing');
           return;
         }
-        const url = URL.createObjectURL(blob);
+        const url = 'url' in blob ? blob.url : URL.createObjectURL(blob);
         if (resources.offer(requestRevision, url)) publish(url, 'ready');
       })
       .catch((error: unknown) => {

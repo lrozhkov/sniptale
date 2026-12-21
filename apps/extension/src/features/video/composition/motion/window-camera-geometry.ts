@@ -602,7 +602,7 @@ export function createWindowCameraLinkGeometry(input: {
     value: CameraSpatialSettings['perspective'],
     cursorOffset: { x: number; y: number } | undefined
   ) =>
-    (cursorOffset && value?.enabled) || hasQuickEditPerspective(value)
+    !value?.camera && ((cursorOffset && value?.enabled) || hasQuickEditPerspective(value))
       ? {
           rotateX: value.rotateX,
           rotateY: value.rotateY,

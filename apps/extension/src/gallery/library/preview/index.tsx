@@ -1,3 +1,7 @@
+import { canEditVideo, canOpenReview } from '../review-target';
+import { originalTarget } from './original';
+import { ReviewProjectActions } from './review-actions';
+import { useStandaloneNavigationBlock } from '../../../composition/video-review/standalone-navigation';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { RemoteProjectActions } from './remote-project-actions';
 import { NativeCacheActions } from './native-cache-actions';
@@ -6,7 +10,8 @@ import { BadgeCheck, ChevronDown, Info } from 'lucide-react';
 import { InspectorFieldClear } from '../../../ui/compact-inspector-controls/text-field';
 import { hasGalleryKeyboardLayer } from '../keyboard/context';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { VideoReview } from '../../video-review';
+import { clearGalleryQuickEditUrl, setGalleryQuickEditUrl } from '../../platform/browser-driver';
+import { VideoReview } from '../../../composition/video-review';
 import { translate } from '../../../platform/i18n';
 import { PreviewSourceField } from './source-field';
 import {
@@ -45,14 +50,23 @@ function isMetadataEditable(item: PreviewPanelProps['item']) {
   );
 }
 
-function UnavailableProjectNotice({ item }: Pick<PreviewPanelProps, 'item'>) {
+function UnavailableProjectNotice({
+  item,
+  trashMode,
+  onCreate,
+}: Pick<PreviewPanelProps, 'item' | 'trashMode'> & {
+  onCreate?: (() => void) | undefined;
+}) {
+  if (isGalleryVideoProjectItem(item) && !item.unavailableReason)
+    return <p className="text-xs">{translate('gallery.preview.legacyMontage')}</p>;
   if (
     (!isGalleryVideoProjectItem(item) && item.type !== 'quick-edit-project') ||
     !item.unavailableReason
   )
     return null;
   const reasonKey =
-    item.unavailableReason === 'unsupported-engine1'
+    item.unavailableReason === 'unsupported-engine1' ||
+    item.unavailableReason === 'unsupported-version'
       ? 'gallery.preview.unavailableUnsupportedProject'
       : 'gallery.preview.unavailableInvalidProject';
   return (
@@ -64,6 +78,14 @@ function UnavailableProjectNotice({ item }: Pick<PreviewPanelProps, 'item'>) {
       <p className="mt-1 text-[var(--sniptale-color-text-muted)]">
         {translate('gallery.preview.unavailableProjectRecovery')}
       </p>
+      {item.type === 'quick-edit-project' &&
+        item.unavailableReason === 'unsupported-version' &&
+        !trashMode &&
+        item.lifecycle?.trashedAt === undefined &&
+        item.project.legacyOriginalId &&
+        onCreate && (
+          <ReviewProjectActions create id={item.project.legacyOriginalId} onOpen={onCreate} />
+        )}
     </div>
   );
 }
@@ -78,7 +100,7 @@ function PreviewPanelHeader(props: Pick<PreviewPanelProps, 'item' | 'onPromote' 
   return (
     <div className="shrink-0" data-ui="gallery.preview.inspectorHeader">
       <div className="min-w-0">
-        <h2 className="flex min-h-9 items-center gap-2 pr-20 text-[14px] leading-5 font-medium">
+        <h2 className="flex min-h-8 items-center gap-2 pr-20 text-[14px] leading-5 font-medium">
           <CategoryIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
           {props.item.type === 'image-project'
             ? translate('gallery.preview.imageProject')
@@ -192,7 +214,10 @@ function PreviewFilenameField(
 }
 
 function PreviewPanelSidebar(
-  props: PreviewPanelProps & { onReview?: (projectId?: string) => void; pending?: boolean }
+  props: PreviewPanelProps & {
+    onReview?: (projectId?: string, source?: PreviewPanelProps['item']) => void;
+    pending?: boolean;
+  }
 ) {
   if (isGalleryRemoteItem(props.item))
     return (
@@ -219,6 +244,9 @@ function PreviewPanelSidebar(
           <PreviewMetadataCards item={props.item} />
           <RemoteProjectActions
             key={JSON.stringify(props.item.remote.selection)}
+            request={props.trashMode ? undefined : props.reviewRequest?.id}
+            onRequested={props.onReviewRequested}
+            onVideo={(source, id) => props.onReview?.(id, source)}
             item={props.item}
           />
         </div>
@@ -244,7 +272,11 @@ function PreviewPanelSidebar(
             onFilenameChange={props.onFilenameChange}
             trashMode={Boolean(props.trashMode)}
           />
-          <UnavailableProjectNotice item={props.item} />
+          <UnavailableProjectNotice
+            item={props.item}
+            trashMode={Boolean(props.trashMode)}
+            onCreate={props.onReview ? () => props.onReview?.() : undefined}
+          />
           <details key={`metadata:${props.item.id}`} className="gallery-preview-disclosure" open>
             <summary>
               <Info size={14} aria-hidden="true" />
@@ -257,6 +289,7 @@ function PreviewPanelSidebar(
             </div>
           </details>
           <PreviewProjectUsage
+            onReview={props.onReview}
             item={props.item}
             trashMode={Boolean(props.trashMode)}
             {...(props.onRemoveFromOriginals
@@ -275,7 +308,9 @@ function PreviewPanelSidebar(
           />
           <PreviewActions key={props.item.id} {...props} />
         </div>
-        {!props.trashMode ? <NativeCacheActions item={props.item} /> : null}
+        {import.meta.env.MODE !== 'standalone' && !props.trashMode ? (
+          <NativeCacheActions item={props.item} />
+        ) : null}
       </div>
     </aside>
   );
@@ -314,29 +349,64 @@ function handlePreviewKeyDown(
   }
 }
 
+const reviewRoute = {
+  publish: setGalleryQuickEditUrl,
+  clear: clearGalleryQuickEditUrl,
+};
+
 export function PreviewPanel(props: PreviewPanelProps) {
   const { item, navigation, onClose } = props;
-  const initialReview =
-    !props.trashMode &&
-    props.initialMode === 'edit' &&
-    ((isGalleryMediaItem(item) && item.mimeType.startsWith('video/')) ||
-      (item.type === 'quick-edit-project' && !item.unavailableReason));
-  type ReviewTarget = { aggregateId: string; sourceMediaId?: string };
-  const initialAggregateId = item.type === 'quick-edit-project' ? item.entityId : item.id;
-  const initialTarget = initialReview ? { aggregateId: initialAggregateId } : null;
-  const [reviewState, setReviewState] = useState<{ itemId: string; target: ReviewTarget | null }>(
-    () => ({ itemId: item.id, target: initialTarget })
+  const connected = !!Reflect.get(globalThis, 'sniptaleConnectedGallery');
+  const openConnected = useCallback(
+    (projectId?: string, originalId?: string) => {
+      window.dispatchEvent(
+        new CustomEvent(projectId ? 'sniptale-open-project' : 'sniptale-create-project', {
+          detail: projectId ?? originalId ?? item.id,
+          cancelable: true,
+        })
+      );
+    },
+    [item.id]
   );
+  const wantsReview =
+    !props.trashMode && props.initialMode === 'edit' && (canEditVideo(item) || canOpenReview(item));
+  const projectId = item.type === 'quick-edit-project' ? item.entityId : undefined;
+  const initialReview = wantsReview && !connected;
+  const requested = useRef<string | null>(null);
+  useEffect(() => {
+    if (!connected || !wantsReview) {
+      requested.current = null;
+      return;
+    }
+    if (requested.current !== item.id) {
+      requested.current = item.id;
+      openConnected(projectId);
+    }
+  }, [connected, wantsReview, item.id, openConnected, projectId]);
+  type ReviewTarget = { aggregateId: string; sourceMediaId?: string; requireExisting?: boolean };
+  const initialAggregateId = item.type === 'quick-edit-project' ? item.entityId : item.id;
+  const initialTarget = initialReview
+    ? { aggregateId: initialAggregateId, requireExisting: !!projectId }
+    : null;
+  const [reviewState, setReviewState] = useState<{
+    itemId: string;
+    target: ReviewTarget | null;
+    returning?: boolean;
+  }>(() => ({ itemId: item.id, target: initialTarget }));
   const review = reviewState.itemId === item.id ? reviewState.target : initialTarget;
-  const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setReviewState((current) =>
       current.itemId === item.id
         ? current
-        : { itemId: item.id, target: initialReview ? { aggregateId: initialAggregateId } : null }
+        : {
+            itemId: item.id,
+            target: initialReview
+              ? { aggregateId: initialAggregateId, requireExisting: !!projectId }
+              : null,
+          }
     );
-  }, [initialAggregateId, initialReview, item.id]);
+  }, [initialAggregateId, initialReview, item.id, projectId]);
 
   useEffect(() => {
     if (review) return;
@@ -347,42 +417,70 @@ export function PreviewPanel(props: PreviewPanelProps) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [navigation, onClose, review]);
 
-  if (review && !props.trashMode)
+  const enterReview = useCallback(
+    (project?: string, source: PreviewPanelProps['item'] = item) => {
+      const originalId =
+        !project &&
+        source.type === 'quick-edit-project' &&
+        source.unavailableReason === 'unsupported-version'
+          ? source.project.legacyOriginalId
+          : undefined;
+      if (
+        props.trashMode ||
+        item.lifecycle?.trashedAt !== undefined ||
+        (!project && !originalId && !canEditVideo(source))
+      )
+        return;
+      if (connected) return openConnected(project, originalId);
+      const target = project
+        ? { aggregateId: project, requireExisting: true }
+        : originalId
+          ? {
+              aggregateId: originalId.split(':', 1)[0] + ':quick-project:' + crypto.randomUUID(),
+              sourceMediaId: originalId,
+            }
+          : originalTarget(source);
+      setReviewState({ itemId: item.id, target });
+    },
+    [connected, item, openConnected, props.trashMode]
+  );
+
+  const consumed = useRef<string | null>(null);
+  const request = props.reviewRequest;
+  const picker =
+    request?.target === 'choose' && consumed.current !== request.id ? request : undefined;
+  useEffect(() => {
+    if (!request || consumed.current === request.id || props.trashMode) return;
+    if (request.target === 'choose') return;
+    consumed.current = request.id;
+    if (canEditVideo(item) || canOpenReview(item))
+      enterReview(request.target === 'new' ? undefined : request.target.projectId);
+  }, [request, item, props.trashMode, enterReview]);
+
+  // The pending filename and tags belong to Gallery even while VideoReview replaces its preview.
+  useStandaloneNavigationBlock(!!props.hasChanges || !!props.tagDraft.trim());
+
+  if (review && !props.trashMode) {
+    // The managed viewer requires the exact query string to reconnect after reload.
+    const managed = import.meta.env.MODE === 'standalone' && location.search === '?managed';
     return (
       <VideoReview
         {...review}
+        {...(managed ? {} : { route: reviewRoute })}
         onClose={onClose}
-        onBack={() => {
-          setReviewState({ itemId: item.id, target: null });
-          requestAnimationFrame(() => {
-            const button = document.querySelector<HTMLButtonElement>(
-              '[data-ui="gallery.videoReview.enter"]'
-            );
-            (button ?? opener.current)?.focus();
-          });
-        }}
+        onBack={() => setReviewState({ itemId: item.id, target: null, returning: true })}
       />
     );
+  }
 
   return (
     <PreviewPanelSurface
       {...props}
-      onReview={(projectId) => {
-        if (props.trashMode) return;
-        opener.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        if (projectId) {
-          setReviewState({ itemId: item.id, target: { aggregateId: projectId } });
-        } else if (isGalleryMediaItem(item)) {
-          const kind = item.source.kind === 'project-export' ? 'export' : item.source.kind;
-          setReviewState({
-            itemId: item.id,
-            target: {
-              aggregateId: `${kind}:quick-project:${crypto.randomUUID()}`,
-              sourceMediaId: item.entityId ?? item.id,
-            },
-          });
-        }
+      returning={reviewState.itemId === item.id && !!reviewState.returning}
+      onReview={enterReview}
+      reviewRequest={picker}
+      onReviewRequested={(id) => {
+        consumed.current = id;
       }}
     />
   );
@@ -426,8 +524,10 @@ function usePreviewVideoDuration(
 }
 
 /** Preview-only layout; the parent owns editor mode and keyboard/focus lifecycle. */
-function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: string): void }) {
-  const { onReview, ...panel } = props;
+function PreviewPanelSurface(
+  props: PreviewPanelProps & { returning: boolean; onReview(projectId?: string): void }
+) {
+  const { returning, onReview, ...panel } = props;
   const { item, previewUrl, onPresented } = panel;
   const inspectorCollapsed = !props.trashMode && props.inspectorCollapsed;
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -456,6 +556,29 @@ function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: s
       presentation.requestRevision === (props.previewRequestRevision ?? 0) &&
       (presentation.outcome === 'terminal' || presentation.url === previewUrl)
     );
+  // The inspector is inert until the matching media presentation settles.
+  const returnToItem = useRef(returning ? item.id : null);
+  useEffect(() => {
+    if (returnToItem.current === null) return;
+    if (
+      returnToItem.current !== item.id ||
+      props.trashMode ||
+      document.activeElement !== document.body
+    ) {
+      returnToItem.current = null;
+      return;
+    }
+    if (pending && !inspectorCollapsed) return;
+    returnToItem.current = null;
+    const dialog = dialogRef.current;
+    const edit = dialog?.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.enter"]:enabled'
+    );
+    const fallback = dialog?.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.preview.windowControls"] button:enabled'
+    );
+    (edit ?? fallback)?.focus();
+  }, [inspectorCollapsed, item.id, pending, props.trashMode]);
   useEffect(() => {
     if (!props.trashMode) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -528,7 +651,7 @@ function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: s
             </div>
           ) : (
             <PreviewMedia
-              onEdit={props.onEdit}
+              onEdit={panel.onEdit}
               trashMode={Boolean(props.trashMode)}
               item={item}
               previewUrl={previewUrl}
@@ -545,19 +668,12 @@ function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: s
               {...panel}
               item={inspectorItem}
               pending={pending}
-              {...(!props.trashMode &&
-              isGalleryMediaItem(item) &&
-              item.mimeType.startsWith('video/') &&
-              previewUrl
-                ? {
-                    onReview,
-                  }
-                : {})}
+              {...(!props.trashMode && item.lifecycle?.trashedAt === undefined ? { onReview } : {})}
             />
           )}
           <div
             data-ui="gallery.preview.windowControls"
-            className="absolute right-3 top-3 z-20 flex items-center gap-1"
+            className="absolute right-3 top-1.5 z-20 flex items-center gap-1"
           >
             <PreviewInspectorControls {...panel} inspectorCollapsed={inspectorCollapsed} />
           </div>

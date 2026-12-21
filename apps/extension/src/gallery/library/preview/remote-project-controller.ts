@@ -4,7 +4,8 @@ import type {
   SyncRemoteSelection,
 } from '../../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import type { loadGalleryLibrarySnapshot } from '../snapshot';
-import type { openInEditor } from '../actions/preview';
+import { canOpenReview, canEditVideo, remoteVideo } from '../review-target';
+import type { GalleryItem } from '../items';
 import { isGalleryMediaItem } from '../items';
 import { canOpenGalleryProject, type GalleryRemoteRootItem } from '../items/types';
 
@@ -28,7 +29,7 @@ interface Ports {
     'prepareReplica' | 'resolveConflict' | 'cancel' | 'waitForOperation'
   >;
   loadSnapshot: typeof loadGalleryLibrarySnapshot;
-  openEditor: typeof openInEditor;
+  openEditor: (item: GalleryItem, tab: boolean, signal: AbortSignal) => void | Promise<void>;
   onPhase: (phase: RemoteProjectPhase) => void;
 }
 
@@ -43,6 +44,7 @@ function sameSelection(left: SyncRemoteSelection, right: SyncRemoteSelection): b
 
 class RemoteProjectController {
   private active = false;
+  private tab = false;
   private generation = 0;
   private starting = false;
   private request: string | null = null;
@@ -74,8 +76,9 @@ class RemoteProjectController {
     if (request) void this.ports.client.cancel(request).catch(() => undefined);
   }
 
-  async start(): Promise<void> {
+  async start(tab = false): Promise<void> {
     if (!this.active || this.starting || this.request || !canOpenGalleryProject(this.item)) return;
+    this.tab = tab;
     return this.startWork(
       () => this.ports.client.prepareReplica(this.item.remote.selection),
       'replica'
@@ -236,18 +239,22 @@ class RemoteProjectController {
         return candidate.type === 'scenario';
       if (completion.selection.rootKind === 'image-project')
         return candidate.type === 'image-project';
-      if (completion.selection.rootKind === 'video-project')
-        return candidate.type === 'video-project';
+      if (completion.selection.rootKind === 'video-project') return false;
       if (completion.selection.rootKind === 'video-review')
         return candidate.type === 'quick-edit-project';
       return isGalleryMediaItem(candidate);
     });
-    if (!native) throw new Error('Committed native project unavailable.');
+    if (
+      !native ||
+      native.lifecycle?.trashedAt !== undefined ||
+      (remoteVideo(this.item) && !canEditVideo(native) && !canOpenReview(native))
+    )
+      throw new Error('Committed native project unavailable.');
     this.request = null;
     this.ports.onPhase('opening');
     let phase: RemoteProjectPhase = 'idle';
     try {
-      await this.ports.openEditor(native);
+      await this.ports.openEditor(native, this.tab, waiter.signal);
     } catch {
       phase = 'open-failed';
     }

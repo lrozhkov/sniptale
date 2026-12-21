@@ -1,3 +1,5 @@
+import { expandAudioProcessing } from '../audio/effects/catalog';
+import { hasProjectAudioSolo } from './timeline/track-audio';
 import { expect, it, vi } from 'vitest';
 import { projectSourceVoiceoverViews } from './source-voiceover-views';
 import { buildReviewTimeMap } from '../review/timeline';
@@ -424,4 +426,41 @@ it('preserves materialized cut-speed phase across post-cut playback, attenuation
     sourceOffset: 0,
     duration: 3,
   });
+});
+
+it('requires a visible placement for solo and reuses the result during playback', () => {
+  const { project, clip, track } = fixture();
+  track.audioMode = 'solo';
+  const absent = { ...project, clips: [] };
+  expect(hasProjectAudioSolo(absent)).toBe(false);
+  expect(
+    hasProjectAudioSolo({
+      ...project,
+      tracks: project.tracks.map((t) => (t.id === clip.trackId ? { ...t, visible: false } : t)),
+    })
+  ).toBe(false);
+  expect(
+    hasProjectAudioSolo({
+      ...project,
+      clips: [{ ...clip, sourceStart: 6, sourceDuration: 2, duration: 2 }],
+    })
+  ).toBe(false);
+  const reads = vi.spyOn(project.clips, 'flatMap');
+  expect(hasProjectAudioSolo(project)).toBe(true);
+  const first = reads.mock.calls.length;
+  expect(first).toBeGreaterThan(0);
+  expect(hasProjectAudioSolo(project)).toBe(true);
+  expect(reads).toHaveBeenCalledTimes(first);
+  reads.mockRestore();
+});
+
+it('applies the role after processing a retained source take', () => {
+  const { project, document, track } = fixture();
+  track.audioProcessing = expandAudioProcessing({ pitch: 1 });
+  document.take.audioProcessing = expandAudioProcessing({ effects: [{ kind: 'eq' }] });
+  expect(planProjectSourceVoiceoverPlayback(project)[0]?.entry.audioProcessing).toEqual({
+    ...document.take.audioProcessing,
+    afterClip: track.audioProcessing,
+  });
+  expect(document.take.audioProcessing).not.toHaveProperty('afterClip');
 });

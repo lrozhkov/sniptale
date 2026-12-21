@@ -263,3 +263,13 @@ it.each(['admission', 'before-post', 'after-response'] as const)(
     await connection.disconnect();
   }
 );
+
+it('refuses audio for a project in Trash even at its current revision', async () => {
+  await authorizeAudioJob(request);
+  workspace.project = {
+    name: 'Deleted',
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2, trashedAt: 2 },
+  };
+  await expect(authorizeAudioJob(request)).rejects.toThrow('stale');
+  expect(getProjectAsset).toHaveBeenCalledOnce();
+});

@@ -1,3 +1,5 @@
+import { parseBeatMarkers } from '../audio/rhythm';
+import { parseAudioGainPoints } from '../audio/source-envelope';
 import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { isBoundedNumber } from '../project/validation/primitives';
@@ -7,10 +9,11 @@ import { parseReviewSpeechTranscript } from './speech-validation';
 import { parseReviewVoiceTextSnapshot } from './text-validation';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from './visual-anchor';
 import { isReviewSpeedRate } from './speed';
-import type { QuickEditAudioClip } from './advanced/types';
+import { audioClipFields, type QuickEditAudioClip } from './advanced/types';
 
-const MAX_QUICK_EDIT_TIME = 86_400;
-const MAX_QUICK_EDIT_CLIP_VOLUME = 2;
+function inRange(value: unknown, range: { min: number; max: number }): value is number {
+  return isBoundedNumber(value, range.min, range.max);
+}
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
 
@@ -22,18 +25,32 @@ export function parseReviewAudioClip(
   if (
     !isRecord(value) ||
     (value['timeDomain'] !== undefined && value['timeDomain'] !== 'result') ||
+    (value['binding'] !== undefined &&
+      value['binding'] !== 'timeline' &&
+      value['binding'] !== 'recording') ||
+    (value['binding'] === 'timeline' &&
+      (value['timeDomain'] !== 'result' ||
+        value['sourceAnchor'] !== undefined ||
+        value['freezePlacement'] !== undefined ||
+        value['dormant'] === true)) ||
     !identity(value['id']) ||
     !identity(value['assetId']) ||
-    (value['tempo'] !== undefined && !isBoundedNumber(value['tempo'], 0.25, 4)) ||
-    !isBoundedNumber(value['timelineStart'], 0, MAX_QUICK_EDIT_TIME) ||
-    !isBoundedNumber(value['sourceOffset'], 0, MAX_QUICK_EDIT_TIME) ||
-    !isBoundedNumber(value['duration'], 0.001, MAX_QUICK_EDIT_TIME) ||
-    !isBoundedNumber(value['volume'], 0, MAX_QUICK_EDIT_CLIP_VOLUME) ||
+    (value['tempo'] !== undefined && !inRange(value['tempo'], audioClipFields.tempo)) ||
+    !inRange(value['timelineStart'], audioClipFields.timelineStart) ||
+    !inRange(value['sourceOffset'], audioClipFields.sourceOffset) ||
+    !inRange(value['duration'], audioClipFields.duration) ||
+    !inRange(value['volume'], audioClipFields.volume) ||
     typeof value['muted'] !== 'boolean' ||
     !isBoundedNumber(value['fadeIn'], 0, MAX_AUDIO_FADE_SECONDS) ||
     !isBoundedNumber(value['fadeOut'], 0, MAX_AUDIO_FADE_SECONDS)
   )
     return null;
+  const beatMarkers =
+    value['beatMarkers'] === undefined ? undefined : parseBeatMarkers(value['beatMarkers']);
+  if (beatMarkers === null) return null;
+  const gainPoints =
+    value['gainPoints'] === undefined ? undefined : parseAudioGainPoints(value['gainPoints']);
+  if (gainPoints === null) return null;
   const audioProcessing =
     value['audioProcessing'] === undefined
       ? undefined
@@ -75,7 +92,10 @@ export function parseReviewAudioClip(
   )
     return null;
   return {
+    ...(value['binding'] !== undefined ? { binding: value['binding'] } : {}),
     ...(value['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
+    ...(beatMarkers ? { beatMarkers } : {}),
+    ...(gainPoints ? { gainPoints } : {}),
     ...(audioProcessing ? { audioProcessing } : {}),
     ...(textSnapshot ? { textSnapshot } : {}),
     ...(sourceAnchor ? { sourceAnchor } : {}),

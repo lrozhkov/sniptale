@@ -1564,6 +1564,90 @@
         "expiresOn": "2027-05-12"
       },
       "targetAction": "Keep compiler inputs pinned and verify that release artifacts contain only the inventoried fixed processors and runtime subset."
+    },
+    {
+      "id": "noise.codeql.editor-client-loopback-input-fetch",
+      "classification": "tool-noise",
+      "owner": "apps/editor",
+      "risk": "A broad request-forgery allowance could hide an untrusted URL sink or cross-origin request forgery. This record binds only this exact local loopback input fetch.",
+      "reason": "apps/editor/client.mjs runs only on the local 127.0.0.1 loopback server (apps/editor/http.mjs) with CSP connect-src 'self' ws://<host> blob: data: and connects via an authenticated same-origin WebSocket. Every key reaching loadFile originates exclusively from server-generated 64-hex secret() tokens in apps/editor/http.mjs (startup files and POST /import via the non-serializable Symbol('private-command') in apps/editor/service.mjs; MCP editor.import is rejected in apps/editor/service.test.mjs). The fetch targets literal '/input/' + key with credentials: 'omit' and redirect: 'error', and the server enforces same-origin, x-sniptale-session, and single-use Map lookup. Under docs/security/threat-model.md, no untrusted actor can control key or trigger cross-origin egress.",
+      "removalCondition": "Remove when CodeQL models authenticated same-origin loopback WebSocket provenance or when loadFile adds explicit key encoding/validation or changes transport.",
+      "reviewBy": "2027-06-21",
+      "source": {
+        "kind": "codeql",
+        "key": "js/request-forgery:apps/editor/client.mjs:68:8362c40ca2f0d2e9ea83bb089957a11704e27a31eeed1e8852bbe603fd0e6fbb:239b81f153ffe6d1b47bd0cabb87ba80adbb4b7715b3c5e573308f0849285a13"
+      },
+      "scope": {
+        "contentHash": "8362c40ca2f0d2e9ea83bb089957a11704e27a31eeed1e8852bbe603fd0e6fbb",
+        "file": "apps/editor/client.mjs",
+        "line": 68,
+        "messageHash": "239b81f153ffe6d1b47bd0cabb87ba80adbb4b7715b3c5e573308f0849285a13",
+        "rule": "js/request-forgery"
+      },
+      "targetAction": "Retain only this exact reviewed location, source hash, and message hash. Reassess on any change to client.mjs, WebSocket admission, or privateCommand gating."
+    },
+    {
+      "id": "noise.codeql.project-resources-optional-sequence-read",
+      "classification": "tool-noise",
+      "owner": "gallery/video-review",
+      "risk": "A broad missing-await allowance could hide an unawaited Promise used in a boolean or nullish branch. This record covers only optional-chained delegation inside async read.",
+      "reason": "Inside async read, 'return sequence?.read(request.id) ?? null' uses '?? null' solely for the undefined branch when optional sequence is absent. When sequence is defined, sequence.read returns a Promise resolving to an object or null (never undefined), which async read directly adopts and unwraps; project-sequence.test.ts verifies both resolved attachments and null results.",
+      "removalCondition": "Remove when CodeQL models optional-chained Promise return with nullish fallback or when this branch is rewritten.",
+      "reviewBy": "2027-06-21",
+      "source": {
+        "kind": "codeql",
+        "key": "js/missing-await:apps/extension/src/gallery/video-review/project-resources.ts:135:c0e2507cd64d6c92edb3c4b5471f597432028ee07436136a1cee691f4906d9e0:333033b9d315900d96ec8e480ba287035fe99ae1599f708d3e44a4ce3363dfb1"
+      },
+      "scope": {
+        "contentHash": "c0e2507cd64d6c92edb3c4b5471f597432028ee07436136a1cee691f4906d9e0",
+        "file": "apps/extension/src/gallery/video-review/project-resources.ts",
+        "line": 135,
+        "messageHash": "333033b9d315900d96ec8e480ba287035fe99ae1599f708d3e44a4ce3363dfb1",
+        "rule": "js/missing-await"
+      },
+      "targetAction": "Retain only this exact reviewed finding. Recheck semantics on any source or line drift."
+    },
+    {
+      "id": "noise.codeql.sequence-position-trailing-gap-scan",
+      "classification": "tool-noise",
+      "owner": "composition/video-review",
+      "risk": "A broad index-out-of-bounds allowance could hide an unguarded off-by-one array dereference. This record covers only the guarded trailing-interval iteration.",
+      "reason": "compositionKeyTime scans N+1 free intervals bounded by N sorted points in others (0..others.length). On i === others.length, neighbor = others[i] is intentionally undefined to represent the trailing interval up to end, and every access to neighbor is guarded (neighbor ? ... : end and if (neighbor) start = ...); sequence-position.test.tsx exercises boundary and trailing placement.",
+      "removalCondition": "Remove when CodeQL models guarded undefined sentinel reads at i === length or when this loop is refactored.",
+      "reviewBy": "2027-06-21",
+      "source": {
+        "kind": "codeql",
+        "key": "js/index-out-of-bounds:apps/extension/src/composition/video-review/sequence-position.tsx:84:44b8ffcaa38f5d818b613f53eb506d5290845abac5dc5bde1ee206a1e2fac1bb:018f0d5f1e625f1c365cff77b40797a46d44bb8bf653a1c34e7e5bbaa8717661"
+      },
+      "scope": {
+        "contentHash": "44b8ffcaa38f5d818b613f53eb506d5290845abac5dc5bde1ee206a1e2fac1bb",
+        "file": "apps/extension/src/composition/video-review/sequence-position.tsx",
+        "line": 84,
+        "messageHash": "018f0d5f1e625f1c365cff77b40797a46d44bb8bf653a1c34e7e5bbaa8717661",
+        "rule": "js/index-out-of-bounds"
+      },
+      "targetAction": "Retain only this exact reviewed finding. Recheck bounds and guards on any source drift."
+    },
+    {
+      "id": "noise.codeql.effective-audio-trailing-gain-segment",
+      "classification": "tool-noise",
+      "owner": "features/video/review/advanced",
+      "risk": "A broad index-out-of-bounds allowance could hide an unguarded off-by-one array dereference. This record covers only the guarded trailing gain-segment iteration.",
+      "reason": "audibleVoiceIntervals iterates i from firstGainPointAfter(points, sourceOffset) through points.length inclusive to include the trailing constant-gain segment after the last gain point up to duration. On i === points.length, right = points[i] is intentionally undefined and every use of left and right is explicitly guarded (right ? ... : duration and left?.gain || right?.gain).",
+      "removalCondition": "Remove when CodeQL models guarded undefined sentinel reads at i === length or when audibleVoiceIntervals is refactored.",
+      "reviewBy": "2027-06-21",
+      "source": {
+        "kind": "codeql",
+        "key": "js/index-out-of-bounds:apps/extension/src/features/video/review/advanced/effective.ts:1165:f7e37a27510e7d2a65a3808808ef5186d4ae65473b83be1c9bff489aa77719cf:018f0d5f1e625f1c365cff77b40797a46d44bb8bf653a1c34e7e5bbaa8717661"
+      },
+      "scope": {
+        "contentHash": "f7e37a27510e7d2a65a3808808ef5186d4ae65473b83be1c9bff489aa77719cf",
+        "file": "apps/extension/src/features/video/review/advanced/effective.ts",
+        "line": 1165,
+        "messageHash": "018f0d5f1e625f1c365cff77b40797a46d44bb8bf653a1c34e7e5bbaa8717661",
+        "rule": "js/index-out-of-bounds"
+      },
+      "targetAction": "Retain only this exact reviewed finding. Recheck bounds and guards on any source drift."
     }
   ]
 }

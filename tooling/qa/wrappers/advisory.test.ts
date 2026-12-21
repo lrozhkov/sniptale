@@ -7,7 +7,33 @@ import {
 } from '../composition/advisory/execution/test-support';
 import { createTempRoot, initGitRepo, runGit, writeFile } from '../test-support/test-helpers';
 import { collectAdvisoryFindings as collectRawAdvisoryFindings } from '../composition/advisory/execution/collectors.mjs';
-import { classifyAdvisoryFindings } from '../composition/advisory/advisory-catalog.data.mjs';
+import {
+  classifyAdvisoryFindings,
+  createAdvisoryAnalysis,
+} from '../composition/advisory/advisory-catalog.data.mjs';
+import { formatAdvisoryLog } from '../composition/advisory/execution/report.mjs';
+import { parseAdvisory } from '../runtime/observability/analysis-schema.mjs';
+
+it('keeps the run summary readable at the advisory limit and preserves the full log', () => {
+  const existing = Array.from({ length: 501 }, (_, line) => ({
+    id: 'advisory.structural-function',
+    family: 'Structural function pressure',
+    file: 'example.ts',
+    line: line + 1,
+    reason: 'score=2, delta=0',
+    severity: 'watch',
+    hint: 'Check the owner.',
+  }));
+  const buckets = { introduced: [], worsened: [], existing };
+  const full = formatAdvisoryLog({ buckets });
+  const atLimit = createAdvisoryAnalysis({ ...buckets, existing: existing.slice(0, 500) });
+  expect(parseAdvisory(atLimit)?.existing).toHaveLength(500);
+  const summary = createAdvisoryAnalysis(buckets);
+  expect(parseAdvisory(summary)).toEqual(atLimit);
+  expect(formatAdvisoryLog({ buckets })).toEqual(full);
+  expect(full).toContain('existing=501');
+  expect(full).toContain('example.ts:501');
+});
 
 it('reuses a supplied structural report instead of recollecting structural findings', () => {
   const file = 'virtual/example.ts';

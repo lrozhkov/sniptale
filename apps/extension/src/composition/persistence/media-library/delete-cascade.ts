@@ -1,3 +1,5 @@
+import { retainedSequenceSources } from '../review-workspaces/sequence-sources';
+import { deleteVideoPreviewCacheMediaRecords } from '../video-preview-cache';
 import { readAssetReadyPublicationClaims } from '../assets/opfs-store';
 import {
   runWithDurableAssetLifecycleLock,
@@ -19,7 +21,11 @@ import { createStrictRecordingTransaction } from '../recordings/recovery/transac
 import { recoverMediaSourcePublications } from './delete-cascade.recovery';
 import { createScenarioProjectStore } from '../scenario/storage';
 import { createVideoWorkspaceStore } from '../review-workspaces/storage';
-import { withVideoProjectUsage, withReviewWorkspaceUsage } from './usage-index-keys';
+import {
+  activeReviewMedia,
+  withVideoProjectUsage,
+  withReviewWorkspaceUsage,
+} from './usage-index-keys';
 import { sameMediaSource, videoHistoryUsesMedia } from './dependencies';
 import { hasVideoProjectHistoryChanges } from '../projects/history-contracts';
 import {
@@ -191,6 +197,7 @@ export async function deleteUnreferencedMediaSource(
       const claims = await readAssetReadyPublicationClaims(target, permit);
       if (!claims.valid || claims.pending)
         throw new MediaAssetDeletionBlockedError('pending-publication');
+      await deleteVideoPreviewCacheMediaRecords(target.id);
       const physicalDelete = buildPhysicalDeleteOperation([]);
       await runWithIndexedDbMutation((db) =>
         commitCascadeTransaction(db, target.id, [], physicalDelete, target)
@@ -303,6 +310,16 @@ async function loadCascadeGraph(
   const reviews = requireVerifiedGraphEntries(
     rawReview.filter((value) => {
       if (externalReferences || !isRecord(value)) return true;
+      // Only a known single-source document can be excluded by its primary ID.
+      // An unreadable history can leave just the aggregate ID here.
+      const version = value['formatVersion'];
+      const image = current?.kind === 'image' || current?.kind === 'screenshot';
+      if (
+        version === 5 ||
+        version === 8 ||
+        (!image && version !== 1 && version !== 2 && version !== 3 && version !== 4)
+      )
+        return true;
       const sourceId =
         value['sourceMediaId'] === undefined ? value['aggregateId'] : value['sourceMediaId'];
       // Exclude only a proven disjoint primary identity; uncertain source evidence must be admitted below.
@@ -386,8 +403,9 @@ async function detachReviewWorkspaces(
 ): Promise<MediaAssetProjectUsage[]> {
   const affected: MediaAssetProjectUsage[] = [];
   for (const workspace of graph.reviews) {
-    if ((workspace.sourceMediaId ?? workspace.aggregateId) === graph.media.id)
-      throw new PrimaryMediaAssetDeleteError();
+    if (activeReviewMedia(workspace).has(graph.media.id)) throw new PrimaryMediaAssetDeleteError();
+    if (retainedSequenceSources(workspace).some((item) => item.mediaId === graph.media.id))
+      throw new MediaAssetDeletionBlockedError('retained-history');
     const attached = reviewWorkspaceUsesMedia(workspace, graph.media);
     if (!attached) continue;
     affected.push({

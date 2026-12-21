@@ -2,23 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   browserRuntimeSubscribeToMessagesMock,
-  consumeProjectExportInputMock,
   loggerDebugMock,
   parseOffscreenRuntimeMessageMock,
   recordingContextMock,
   requestDesktopMediaMock,
   sendRuntimeMessageMock,
-  startProjectExportMock,
   stopRecordingMock,
 } = vi.hoisted(() => ({
   browserRuntimeSubscribeToMessagesMock: vi.fn(),
-  consumeProjectExportInputMock: vi.fn(),
   loggerDebugMock: vi.fn(),
   parseOffscreenRuntimeMessageMock: vi.fn(),
   recordingContextMock: { currentRecordingId: null as string | null },
   requestDesktopMediaMock: vi.fn(),
   sendRuntimeMessageMock: vi.fn(),
-  startProjectExportMock: vi.fn(),
   stopRecordingMock: vi.fn(),
 }));
 
@@ -73,27 +69,11 @@ vi.mock('../recording/context', () => ({
   recordingContext: recordingContextMock,
 }));
 
-vi.mock('../project-export/index', () => ({
-  cancelProjectExport: vi.fn(),
-  getProjectExportCapabilities: vi.fn(),
-  reconcileProjectExportJobs: vi.fn(),
-  startProjectExport: startProjectExportMock,
-}));
-
-vi.mock('../../composition/persistence/project-export-inputs', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../composition/persistence/project-export-inputs')>()),
-  consumeProjectExportInput: consumeProjectExportInputMock,
-}));
 import { CaptureMode } from '@sniptale/runtime-contracts/video/types/types';
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { attachOffscreenCommandCapability } from '@sniptale/platform/security/offscreen-command-capability';
 import { attachRuntimeMessageFreshness } from '@sniptale/platform/security/runtime-message-freshness';
-import {
-  createExportSettings,
-  createProject,
-  createProjectExportInputReference,
-} from './test-support';
 import { registerOffscreenRuntimeMessageListener } from './index';
 
 type SubscriptionListener = (
@@ -145,11 +125,9 @@ async function captureSubscriptionListener(): Promise<SubscriptionListener> {
 
 function resetOffscreenRuntimeErrorMocks() {
   vi.clearAllMocks();
-  consumeProjectExportInputMock.mockResolvedValue(createProject());
   requestDesktopMediaMock.mockResolvedValue(undefined);
   recordingContextMock.currentRecordingId = null;
   sendRuntimeMessageMock.mockResolvedValue(undefined);
-  startProjectExportMock.mockResolvedValue(undefined);
 }
 
 async function verifiesRejectedRuntimeHandlersBecomeTypedOffscreenErrors() {
@@ -212,26 +190,6 @@ async function verifiesRuntimePhaseErrorsBecomeTypedOffscreenErrors() {
   );
 }
 
-async function verifiesExportPhaseErrorsBecomeTypedOffscreenErrors() {
-  const listener = await captureSubscriptionListener();
-  parseOffscreenRuntimeMessageMock.mockImplementation((message: unknown) => message);
-  startProjectExportMock.mockRejectedValueOnce(new Error('encoder missing'));
-
-  emitTrustedRuntimeMessage(listener, {
-    type: VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT,
-    input: createProjectExportInputReference('job-1'),
-    jobId: 'job-1',
-    settings: createExportSettings(),
-  });
-  await vi.waitFor(() => {
-    expect(sendRuntimeMessageMock).toHaveBeenCalledWith({
-      type: VideoMessageType.OFFSCREEN_ERROR,
-      error: 'encoder missing',
-      phase: 'export',
-    });
-  });
-}
-
 async function verifiesUnknownRuntimeFailuresAreStringifiedBeforeNotification() {
   const listener = await captureSubscriptionListener();
   parseOffscreenRuntimeMessageMock.mockImplementation((message: unknown) => message);
@@ -257,7 +215,6 @@ describe('offscreen-runtime error paths', () => {
 
   it('reports runtime-phase errors', verifiesRuntimePhaseErrorsBecomeTypedOffscreenErrors);
   it('reports rejected async handlers', verifiesRejectedRuntimeHandlersBecomeTypedOffscreenErrors);
-  it('reports export errors', verifiesExportPhaseErrorsBecomeTypedOffscreenErrors);
   it(
     'stringifies unknown runtime failures before notifying the main runtime',
     verifiesUnknownRuntimeFailuresAreStringifiedBeforeNotification

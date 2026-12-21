@@ -157,8 +157,8 @@ async function matchingReviews(
     sharedIds.add(id);
     if (byId.has(id)) continue;
     const head = await readHead(id);
-    if (head === undefined)
-      opaque.push({ aggregateId: id, formatVersion: 2, historyEvidence: [row] });
+    // A surviving history row cannot establish the format or a single-source owner.
+    if (head === undefined) opaque.push({ aggregateId: id, historyEvidence: [row] });
     else byId.set(id, head);
   }
   return [

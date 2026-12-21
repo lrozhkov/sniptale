@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from './original-source';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import {
@@ -71,6 +72,9 @@ function reportAudioProcessingFailure(
   audioLogger.warn('Processed audio preview failed.', { stage, reason });
 }
 
+/** Fixed processed-clip preparation stages reported only to an opt-in diagnostic observer. */
+export type ReviewAudioProcessedStage = 'resume' | 'decode' | 'source' | 'worklet' | 'prime';
+
 /** Structural surface of the preview audio graph the runtime consumes. */
 export interface ReviewAudioClipBuffer {
   duration: number;
@@ -100,7 +104,7 @@ export interface ReviewAudioEngine {
   readActiveClock?(): ReviewAudioClockSample | null;
   resume(): Promise<void>;
   /** Open the selected original and register its worklet before Play. The mount owns this passive preparation. */
-  preloadOriginal?(file: Blob, signal: AbortSignal): Promise<void>;
+  preloadOriginal?(file: ReviewOriginal<Blob>, signal: AbortSignal): Promise<void>;
   decode(data: ArrayBuffer): Promise<ReviewAudioClipBuffer>;
   /** Prepares the selected clip span at its applied tempo, preserving native pitch. */
   prepareClip(
@@ -110,17 +114,18 @@ export interface ReviewAudioEngine {
   ): Promise<ReviewAudioClipBuffer>;
   /** Test source and graph support before suppressing native original audio. */
   supportsMappedOriginal?(
-    source: Blob,
+    source: ReviewOriginal<Blob>,
     signal: AbortSignal,
     independent?: boolean
   ): Promise<boolean | 'no-audio'>;
   /** Primes bounded processed PCM before transport start; the graph owns the decoder and node. */
   prepareProcessedClip?(
-    source: Blob,
+    source: ReviewOriginal<Blob>,
     entry: QuickEditAudioPlanEntry,
     elapsed: number,
     signal: AbortSignal,
-    onError: (error: Error) => void
+    onError: (error: Error) => void,
+    onStage?: (stage: ReviewAudioProcessedStage, durationMs: number) => void
   ): Promise<ReviewAudioPreparedClip>;
   scheduleClip(schedule: QuickEditClipSchedule, buffer: ReviewAudioClipBuffer): ReviewAudioHandle;
   /** Silences the connected dry media route during processing, preserving the browser media clock. */
@@ -339,11 +344,17 @@ export function createReviewAudioEngine(
   const output = context.createGain();
   output.gain.value = 1;
   output.connect(context.destination);
+  if (import.meta.env.MODE === 'standalone') {
+    const viewer = globalThis as typeof globalThis & {
+      sniptalePreviewMix?: (mix: GainNode, original: GainNode | null) => void;
+    };
+    viewer.sniptalePreviewMix?.(output, originalGain);
+  }
   const handles = new Set<OwnedAudioHandle>();
   const decoding = new AbortController();
   const openSource = dependencies.openSource ?? openReviewAudioClipSource;
   const originalReader = createReviewPlaybackOriginalSource(openSource);
-  const mappedSupport = new WeakMap<Blob, boolean | 'no-audio'>();
+  const mappedSupport = new WeakMap<ReviewOriginal<Blob>, boolean | 'no-audio'>();
   let disposed = false;
   let originalProcessing = false;
   const stopAll = () => {
@@ -395,11 +406,12 @@ export function createReviewAudioEngine(
       mappedSupport.set(blob, graphReady);
       return graphReady;
     },
-    prepareProcessedClip: async (blob, entry, elapsed, requestSignal, onError) => {
+    prepareProcessedClip: async (blob, entry, elapsed, requestSignal, onError, onStage) => {
       requestSignal.throwIfAborted();
       const processing = hasReviewAudioProcessing(entry.audioProcessing)
         ? entry.audioProcessing!
-        : entry.lane === 'original' && mappedSupport.get(blob) === true
+        : entry.source.kind === 'sequence' ||
+            (entry.lane === 'original' && mappedSupport.get(blob) === true)
           ? dryProcessing
           : undefined;
       if (!processing) throw new Error('Processed audio settings are inactive.');
@@ -456,12 +468,23 @@ export function createReviewAudioEngine(
       requestSignal.addEventListener('abort', handle.stop, { once: true });
       signal.addEventListener('abort', handle.stop, { once: true });
       if (requestSignal.aborted) handle.stop();
-      let stage: 'resume' | 'decode' | 'source' | 'worklet' | 'prime' = 'resume';
+      let stage: ReviewAudioProcessedStage = 'resume';
+      const reportStage = (completed: ReviewAudioProcessedStage, startedAt: number) => {
+        if (!onStage || closed || signal.aborted || requestSignal.aborted) return;
+        try {
+          onStage(completed, Math.max(0, performance.now() - startedAt));
+        } catch {
+          // Diagnostic observation never affects audio preparation.
+        }
+      };
       try {
         signal.throwIfAborted();
+        let stageStartedAt = onStage ? performance.now() : 0;
         await context.resume();
         signal.throwIfAborted();
+        reportStage('resume', stageStartedAt);
         stage = 'decode';
+        stageStartedAt = onStage ? performance.now() : 0;
         decoder = await (entry.lane === 'original'
           ? originalReader.acquire(blob, signal)
           : openSource(blob, signal));
@@ -472,12 +495,16 @@ export function createReviewAudioEngine(
           throw new Error('Processed audio preparation is closed.');
         }
         signal.throwIfAborted();
+        reportStage('decode', stageStartedAt);
         stage = 'source';
+        stageStartedAt = onStage ? performance.now() : 0;
         reader = createReviewAudioClipCanonicalSource(entry, decoder, signal);
+        reportStage('source', stageStartedAt);
         const rate = entry.playbackRate ?? 1;
         const durationFrames = Math.round(entry.duration * 48000);
         const startFrame = Math.max(0, Math.min(durationFrames - 1, Math.round(elapsed * 48000)));
         stage = 'worklet';
+        stageStartedAt = onStage ? performance.now() : 0;
         worklet = await (dependencies.createWorklet ?? createAudioProcessingWorklet)({
           context,
           source: {
@@ -505,9 +532,12 @@ export function createReviewAudioEngine(
           throw new Error('Processed audio preparation is closed.');
         }
         signal.throwIfAborted();
+        reportStage('worklet', stageStartedAt);
         stage = 'prime';
+        stageStartedAt = onStage ? performance.now() : 0;
         await worklet.prime(startFrame);
         signal.throwIfAborted();
+        reportStage('prime', stageStartedAt);
         return {
           dispose: () => handle.stop(),
           schedule(schedule) {
@@ -538,7 +568,11 @@ export function createReviewAudioEngine(
               when + (end - from) / 48000
             );
             schedule.envelope.forEach(([at, value], index) => {
-              if (index === 0 || schedule.envelopeMode === 'step')
+              if (
+                index === 0 ||
+                schedule.envelopeMode === 'step' ||
+                schedule.envelope[index - 1]![0] === at
+              )
                 gain!.gain.setValueAtTime(value, Math.max(context.currentTime, at));
               else gain!.gain.linearRampToValueAtTime(value, at);
             });

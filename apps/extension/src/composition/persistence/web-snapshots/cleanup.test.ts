@@ -2,8 +2,13 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { createPagePackageManifestFixture as createWebSnapshotManifest } from '../../../features/web-snapshot/manifest.test-support';
 import { rows, harness } from '../media-library/delete-cascade.test-support';
 const mocks = vi.hoisted(() => ({
+  deletePreviewCache: vi.fn(async () => ({ removedCount: 0 })),
   journals: vi.fn(async () => []),
   recover: vi.fn(async () => 0),
+}));
+vi.mock('../video-preview-cache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: mocks.deletePreviewCache,
 }));
 vi.mock('../assets/opfs-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assets/opfs-store')>()),
@@ -47,6 +52,7 @@ it('retains the physical deletion intent after byte deletion fails', async () =>
   await expect(
     deleteWebSnapshotMediaAsset({ assetId: 'asset-1', snapshotId: 'snapshot-1' })
   ).rejects.toThrow('disk unavailable');
+  expect(mocks.deletePreviewCache).toHaveBeenCalledWith('asset-1');
   expect(rows.get('web_snapshots')!.has('snapshot-1')).toBe(false);
   expect(rows.get('media_library')!.has('asset-1')).toBe(false);
   expect([...rows.get('asset_operations')!.values()]).toContainEqual(
@@ -79,6 +85,7 @@ it('retains bytes owned by another document', async () => {
       role: assetId,
     });
   await deleteWebSnapshotMediaAsset({ assetId: 'asset-1', snapshotId: 'snapshot-1' });
+  expect(mocks.deletePreviewCache).toHaveBeenCalledWith('asset-1');
   expect(harness.complete).not.toHaveBeenCalled();
   expect(rows.get('asset_owners')!.size).toBe(2);
 });

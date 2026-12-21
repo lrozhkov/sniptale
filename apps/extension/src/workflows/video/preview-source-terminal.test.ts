@@ -1,6 +1,8 @@
 import { createVideoClip } from '../../features/video/project/timeline/project-meta.test.helpers';
-import { scaleClipPlaybackWindow } from '../../features/video/project/timeline/rate';
-import { createNativePreviewSourceDemand } from './native-composition/source-frames';
+import {
+  resolveVideoClipSourceSample,
+  scaleClipPlaybackWindow,
+} from '../../features/video/project/timeline/rate';
 import { expect, it, vi } from 'vitest';
 import { VideoSample } from 'mediabunny';
 import {
@@ -604,9 +606,9 @@ it.each([
   }
 });
 
-it.each([undefined, 'first'] as const)(
-  'uses the last retained picture after retiming a 1.5-second hold to 1.25x (%s)',
-  async (fallback) => {
+it.each([{ endpoint: 'retained-end' }, { rangeFallback: 'last' }] as const)(
+  'uses the last retained picture after retiming a 1.5-second hold to 1.25x (%j)',
+  async (selection) => {
     const clip = createVideoClip({
       startTime: 0,
       sourceStart: 0,
@@ -615,7 +617,9 @@ it.each([undefined, 'first'] as const)(
       playbackRate: 1.25,
       playbackWindow: scaleClipPlaybackWindow({ offset: 0, holdAt: 1.5 }, 1 / 1.25),
     });
-    const request = createNativePreviewSourceDemand(clip, 2, 'terminal', 'blob:source', fallback);
+    const { held, ...sample } = resolveVideoClipSourceSample(clip, 2);
+    expect(held).toBe(true);
+    const request = { id: 'terminal', url: 'blob:source', ...sample, ...selection };
     const { provider } = fixture([0, 0.9, 1.4, 1.5, 1.9], 2);
     try {
       const lease = await provider.acquire([request], signal());
@@ -627,9 +631,9 @@ it.each([undefined, 'first'] as const)(
   }
 );
 
-it.each([undefined, 'first', 'last'] as const)(
-  'holds the original exclusive trim end for a transferred bookend (%s)',
-  async (fallback) => {
+it.each([{ endpoint: 'retained-end' }, { rangeFallback: 'last' }] as const)(
+  'holds the original exclusive trim end of a bookend (%j)',
+  async (selection) => {
     const trim = { start: 0.58, end: 1.7 };
     const duration = trim.end - trim.start;
     const clip = createVideoClip({
@@ -641,14 +645,9 @@ it.each([undefined, 'first', 'last'] as const)(
     const f = fixture([0, 0.5, 0.6, 1.5, 1.6, 1.7, 1.8], 2);
     Object.assign(f.stream, { timeResolution: 1000 });
     try {
-      const input = createNativePreviewSourceDemand(
-        clip,
-        27 / 24,
-        'terminal',
-        'blob:source',
-        fallback,
-        30
-      );
+      const { held, ...sample } = resolveVideoClipSourceSample(clip, 27 / 24, 30);
+      expect(held).toBe(true);
+      const input = { id: 'terminal', url: 'blob:source', ...sample, ...selection };
       const lease = await f.provider.acquire([input], signal());
       try {
         expect(binding(lease)).toMatchObject({ timestamp: 1.6, nextTimestamp: trim.end });
@@ -677,7 +676,9 @@ it('retains a genuinely off-clock exclusive edge and corrects a camera-offset tr
       playbackWindow: { offset: 0, holdAt: duration },
       cameraTiming: { offsetSeconds: cameraOffset, transitions: 'bounded' },
     });
-    const input = createNativePreviewSourceDemand(clip, 2, 'terminal', 'blob:source', 'last', 30);
+    const { held, ...sample } = resolveVideoClipSourceSample(clip, 2, 30);
+    expect(held).toBe(true);
+    const input = { id: 'terminal', url: 'blob:source', ...sample, rangeFallback: 'last' as const };
     const lease = await f.provider.acquire([input], signal());
     try {
       expect(binding(lease).timestamp).toBe(expected);

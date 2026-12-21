@@ -64,7 +64,7 @@ it('seals the complete classified Prettier-to-Oxfmt difference population', () =
       sha256GitFile(history, FORMATTER_MIGRATION.migrationCommit, entry.migrationPath),
       entry.path
     ).toBe(entry.migrationSha256);
-    expect(fs.existsSync(entry.path), entry.path).toBe(true);
+    expect(fs.existsSync(entry.path), entry.path).toBe(entry.retired !== true);
   }
 });
 
@@ -77,7 +77,9 @@ it('keeps the sealed formatter difference population Oxfmt-clean', () => {
       '--config=.oxfmtrc.json',
       '--ignore-path=.oxfmtignore',
       '--disable-nested-config',
-      ...FORMATTER_MIGRATION.exceptions.map((entry) => entry.path),
+      ...FORMATTER_MIGRATION.exceptions
+        .filter((entry) => !entry.retired)
+        .map((entry) => entry.path),
     ],
     { cwd: process.cwd(), encoding: 'utf8' }
   );

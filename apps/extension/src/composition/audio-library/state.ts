@@ -18,7 +18,13 @@ export function useAudioLibraryState() {
   useEffect(() => {
     let active = true;
     setStatus('loading');
-    void Promise.all([listMediaLibrary(), listGallerySavedViews()]).then(
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | { read(input: unknown): Promise<[MediaLibraryItem[], GallerySavedView[]]> }
+      | undefined;
+    const library = connection
+      ? connection.read({ kind: 'audio-library' })
+      : Promise.all([listMediaLibrary(), listGallerySavedViews()]);
+    void library.then(
       ([media, saved]) => {
         if (!active) return;
         setItems(

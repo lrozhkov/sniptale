@@ -1,6 +1,10 @@
 import { expect, it, vi } from 'vitest';
+import { workspaceStorageHead, workspaceStorageRows } from '../review-workspaces/storage-format';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
-import { workspace as template } from '../review-workspaces/backup-restore.test-support';
+import {
+  workspace as template,
+  sequenceWithSources,
+} from '../review-workspaces/backup-restore.test-support';
 import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
 import type { VideoWorkspace } from '../review-workspaces/contracts';
 import {
@@ -18,6 +22,7 @@ import { createPersistedEditorDocumentFixture } from '../document-assets/test-su
 import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
 import { updateQuickEditBackground } from '../../../features/video/review/advanced/background';
 import {
+  replayReviewHistory,
   createReviewAdvancedContentOperation,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
@@ -943,3 +948,54 @@ it.each(['recording', 'project-asset'] as const)(
     }
   }
 );
+
+it('opens B with all and only retained sequence originals before and after purging history', async () => {
+  const f = fixture();
+  const a = f.asset('a', 'video/webm');
+  const b = f.asset('b', 'video/webm');
+  const first = {
+    ...template.source,
+    id: 'A',
+    assetId: a.assetId,
+    mediaId: f.publish(a),
+    hasAudio: true,
+  };
+  const second = {
+    ...template.source,
+    id: 'B',
+    assetId: b.assetId,
+    mediaId: f.publish(b),
+    hasAudio: false,
+  };
+  const project = sequenceWithSources(2, first, second);
+  const id = project.aggregateId;
+  f.review(b, f.asset('unrelated'));
+  const persist = (workspace: VideoWorkspace) => {
+    f.seed('video_workspaces', id, workspaceStorageHead(workspace, []));
+    f.rows.get('video_workspace_history')!.clear();
+    for (const row of workspaceStorageRows(workspace))
+      f.seed('video_workspace_history', [id, row.ordinal], row);
+  };
+  persist(project);
+  const read = async () =>
+    (await collectNativeEditingResources(f.tx(), { rootKind: 'video-review', rootId: id })).refs
+      .map((ref) => ref.assetId)
+      .sort();
+  expect(await read()).toEqual([a.assetId, b.assetId]);
+  f.rows.get('asset_refs')!.delete(a.assetId);
+  await expect(read()).rejects.toThrow();
+  persist({
+    ...project,
+    baseline: replayReviewHistory(
+      project.history,
+      project.cursor,
+      project.source,
+      project.baseline
+    ),
+    history: [],
+    cursor: 0,
+  });
+  expect(await read()).toEqual([b.assetId]);
+  f.rows.get('asset_refs')!.delete(b.assetId);
+  await expect(read()).rejects.toThrow();
+});

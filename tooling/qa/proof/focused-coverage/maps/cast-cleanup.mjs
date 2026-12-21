@@ -15,12 +15,6 @@ const CAST_CLEANUP_LOCAL_OWNER_MAPPING_ENTRIES = [
     reason: 'Editor tool icon map completeness is covered by tool icon tests.',
     testFiles: ['apps/extension/src/editor/chrome/tool-icons.test.tsx'],
   },
-  {
-    owner: 'video-editor-effects-library-state',
-    productionFile: 'apps/extension/src/video-editor/library/effects-dock/index.tsx',
-    reason: 'Effects library state and counts are covered by dock tests.',
-    testFiles: ['apps/extension/src/video-editor/library/effects-dock/index.test.tsx'],
-  },
 ];
 
 export const CAST_CLEANUP_OWNER_MAPPINGS = [

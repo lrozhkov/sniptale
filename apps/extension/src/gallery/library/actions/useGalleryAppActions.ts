@@ -1,3 +1,4 @@
+import { canOpenReview, canEditVideo, canOpenRemoteVideo } from '../review-target';
 import type { GalleryDeletionOpening } from '../deletion/types';
 import type {
   MediaHubBackupExportOptions,
@@ -155,6 +156,22 @@ function buildGalleryAppActionsResult(args: {
           args.readPreviewState
         )(target, withBusy),
       openInEditor: (item) => {
+        if (canOpenReview(item) || canEditVideo(item) || canOpenRemoteVideo(item)) {
+          if (args.readPreviewState().preview.session.item?.id !== item.id) return;
+          const request = {
+            id: createSecureRandomUuid(),
+            target:
+              item.type === 'quick-edit-project'
+                ? { projectId: item.entityId }
+                : ('choose' as const),
+          };
+          controller.actions.preview.setPreview((current) =>
+            current.item?.id === item.id && current.item.lifecycle?.trashedAt === undefined
+              ? { ...current, inspectorCollapsed: false, reviewRequest: request }
+              : current
+          );
+          return;
+        }
         if (isGalleryScenarioItem(item)) {
           void withBusy(async () => {
             await openInEditor(item);

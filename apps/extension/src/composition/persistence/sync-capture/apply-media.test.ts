@@ -24,6 +24,12 @@ import { applyPreparedMediaReplica, loadMediaReplicaPredecessorRef } from './app
 import { createMediaReplicaFixture, type ProjectAssetInput } from './test-support/apply-media';
 
 const io = vi.hoisted(() => ({ database: vi.fn(), read: vi.fn() }));
+// These fixtures replace the native database; cached video bytes have their own IDB owner.
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheProjectRecords: vi.fn(async () => ({ removedCount: 0 })),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: io.database,

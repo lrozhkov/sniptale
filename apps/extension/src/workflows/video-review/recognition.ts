@@ -1,3 +1,7 @@
+import { sequenceSpeechClocks } from '../../features/video/review/montage/audio';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { originalSpeechRanges } from '../../features/video/review/montage/material-time';
+import { readReviewSequenceMaterial } from './source';
 import type { VoiceProviderSelection } from '@sniptale/runtime-contracts/voice-input';
 import {
   validAudioInputDuration,
@@ -45,6 +49,8 @@ export interface ReviewRecognitionJob {
   geometry: string;
   documentBasis: string;
   target: ReviewSpeechTarget;
+  occurrenceId?: string;
+  sourceAssetId?: string;
   modelId: string;
   approvedProviderId: string;
   approvedSelection?: VoiceProviderSelection;
@@ -70,8 +76,38 @@ function textBasis(session: ReviewSpeechSession) {
   );
 }
 
+function mountedOriginal(
+  session: ReviewSpeechSession,
+  target: ReviewSpeechTarget,
+  occurrenceId?: string
+) {
+  const sequence = session.getSnapshot().document.sequence;
+  if (!sequence || target.kind !== 'original') {
+    if (occurrenceId !== undefined) throw new Error('invalid-request');
+    return;
+  }
+  const clocks = sequenceSpeechClocks(sequence);
+  const id = occurrenceId ?? (clocks.size === 1 ? [...clocks.keys()][0] : undefined);
+  const original = id && clocks.get(id);
+  if (!id || !original) throw new Error('stale');
+  return { ...original, occurrenceId: id };
+}
+
+function scopeDuration(session: ReviewSpeechSession) {
+  const state = session.getSnapshot();
+  return state.document.sequence
+    ? sequenceDuration(state.document.sequence, state.document.advancedContent.audio)
+    : state.snapshot.workspace.source.duration;
+}
+
 /** Recognition depends on sample identity and placement; playback gain never changes the captured speech. */
-function recognitionGeometry(session: ReviewSpeechSession, target: ReviewSpeechTarget) {
+function recognitionGeometry(
+  session: ReviewSpeechSession,
+  target: ReviewSpeechTarget,
+  occurrenceId?: string
+) {
+  const mounted = mountedOriginal(session, target, occurrenceId);
+  if (mounted) return JSON.stringify(mounted);
   if (target.kind === 'original') return reviewSpeechGeometry(session, target);
   const clip = getReviewSpeechClip(session, target.clipId);
   return JSON.stringify([
@@ -93,7 +129,7 @@ function recognitionGeometry(session: ReviewSpeechSession, target: ReviewSpeechT
 function assertRecognitionBasis(session: ReviewSpeechSession, job: ReviewRecognitionJob) {
   if (
     session.getSnapshot().snapshot.workspace.aggregateId !== job.workspaceId ||
-    recognitionGeometry(session, job.target) !== job.geometry ||
+    recognitionGeometry(session, job.target, job.occurrenceId) !== job.geometry ||
     textBasis(session) !== job.documentBasis
   )
     throw new Error('stale');
@@ -102,10 +138,11 @@ function assertRecognitionBasis(session: ReviewSpeechSession, job: ReviewRecogni
 function recognitionRanges(
   session: ReviewSpeechSession,
   target: ReviewSpeechTarget,
-  selection?: { start: number; end: number }
+  selection?: { start: number; end: number },
+  mounted?: ReturnType<typeof mountedOriginal>
 ) {
   const state = session.getSnapshot();
-  const duration = state.snapshot.workspace.source.duration;
+  const duration = scopeDuration(session);
   if (
     selection &&
     (target.kind !== 'original' ||
@@ -116,6 +153,10 @@ function recognitionRanges(
       selection.end > duration)
   )
     throw new Error('invalid-request');
+  if (mounted)
+    return selection
+      ? originalSpeechRanges(mounted.segments, selection)
+      : [{ start: 0, end: mounted.source.duration }];
   const map = buildReviewTimeMap(duration, state.document.edits);
   if (target.kind === 'voiceover' && getReviewSpeechClip(session, target.clipId).dormant) return [];
   const ranges =
@@ -143,6 +184,7 @@ export async function prepareReviewRecognition(
   approvedProviderId: string,
   signal: AbortSignal,
   options: {
+    occurrenceId?: string;
     original?: { file: Blob; sourceAssetId: string };
     selection?: { start: number; end: number };
     grouping?: ReviewRecognitionGrouping;
@@ -153,18 +195,20 @@ export async function prepareReviewRecognition(
 ): Promise<ReviewRecognitionJob> {
   signal.throwIfAborted();
   if (!modelId.trim() || !approvedProviderId.trim()) throw new Error('invalid-request');
-  const source = getReviewSpeechTarget(session, target);
+  const mounted = mountedOriginal(session, target, options.occurrenceId);
+  const source = mounted?.source ?? getReviewSpeechTarget(session, target);
   if (
     target.kind === 'original' &&
+    !mounted &&
     (!options.original || options.original.sourceAssetId !== source.assetId)
   )
     throw new Error('stale');
-  const ranges = recognitionRanges(session, target, options.selection);
+  const ranges = recognitionRanges(session, target, options.selection, mounted);
   if (!ranges.length) throw new Error('invalid-request');
   if (options.recognition && ranges.length !== 1) throw new Error('invalid-request');
   if (options.recognition && !validAudioInputDuration(ranges[0]!.end - ranges[0]!.start))
     throw new Error('too-large');
-  const geometry = recognitionGeometry(session, target);
+  const geometry = recognitionGeometry(session, target, mounted?.occurrenceId);
   const documentBasis = textBasis(session);
   const grouping = options.grouping ?? 'sentences-pauses';
   const identity = JSON.stringify([
@@ -181,6 +225,23 @@ export async function prepareReviewRecognition(
   const saved = await session.saveBuffered();
   signal.throwIfAborted();
   const previous = options.previous?.identity === identity ? options.previous : undefined;
+  let audio = previous?.source;
+  if (!audio && mounted) {
+    if (
+      geometry !== recognitionGeometry(session, target, mounted.occurrenceId) ||
+      documentBasis !== textBasis(session)
+    )
+      throw new Error('stale');
+    if (!mounted.source.mediaId) throw new Error('stale');
+    const material = await readReviewSequenceMaterial(
+      mounted.source.mediaId,
+      signal,
+      mounted.source
+    );
+    signal.throwIfAborted();
+    if ('url' in material.file) throw new Error('invalid-request');
+    audio = material.file;
+  }
   const job: ReviewRecognitionJob = {
     id: previous?.id ?? crypto.randomUUID(),
     identity,
@@ -196,8 +257,10 @@ export async function prepareReviewRecognition(
       : {}),
     grouping,
     ...(options.recognition ? { recognition: structuredClone(options.recognition) } : {}),
-    source:
-      previous?.source ?? (target.kind === 'original' ? options.original!.file : source.assetId),
+    ...(mounted
+      ? { occurrenceId: mounted.occurrenceId, sourceAssetId: mounted.source.assetId }
+      : {}),
+    source: audio ?? (target.kind === 'original' ? options.original!.file : source.assetId),
     ranges,
     chunks: previous?.chunks ?? [],
     relatedIds: [],
@@ -210,7 +273,9 @@ export async function prepareReviewRecognition(
         reviewTextOrigins(fragment).every(
           (origin) =>
             origin.kind === target.kind &&
-            (target.kind === 'original' || origin.clipId === target.clipId) &&
+            (target.kind === 'original'
+              ? origin.occurrenceId === job.occurrenceId
+              : origin.clipId === target.clipId) &&
             ranges.some((range) => origin.start >= range.start && origin.end <= range.end)
         )
     )
@@ -250,7 +315,10 @@ export async function runReviewRecognition(
           approvedProviderId: job.approvedProviderId,
           ...(job.approvedSelection ? { approvedSelection: job.approvedSelection } : {}),
           ...(job.recognition ? { recognition: job.recognition } : {}),
-          scope: reviewSpeechScope(session, job.target, chunk.start, chunk.end),
+          scope: {
+            ...reviewSpeechScope(session, job.target, chunk.start, chunk.end),
+            ...(job.sourceAssetId ? { assetId: job.sourceAssetId } : {}),
+          },
         },
         {
           signal,
@@ -281,10 +349,7 @@ export async function runReviewRecognition(
       job.target.kind === 'voiceover'
         ? projectReviewVoiceover(
             [getReviewSpeechClip(session, job.target.clipId)],
-            buildReviewTimeMap(
-              session.getSnapshot().snapshot.workspace.source.duration,
-              session.getSnapshot().document.edits
-            )
+            buildReviewTimeMap(scopeDuration(session), session.getSnapshot().document.edits)
           )
         : []
     ),

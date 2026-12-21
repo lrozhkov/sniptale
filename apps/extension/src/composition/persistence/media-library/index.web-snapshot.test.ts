@@ -17,6 +17,10 @@ const mocks = vi.hoisted(() => ({
   txGet: vi.fn(),
   txPut: vi.fn(),
 }));
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('./usage', () => ({
   listMediaAssetProjectUsage: mocks.listMediaAssetProjectUsage,
 }));

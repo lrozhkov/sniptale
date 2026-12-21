@@ -421,7 +421,10 @@ it.each([null, 'Длинное пользовательское название
       );
       expect(open).toBeDefined();
       act(() => open?.click());
-      expect(onOpen).toHaveBeenCalledWith(items[0]);
+      expect(document.querySelector('[role=menu]')?.textContent).toContain(
+        translate('gallery.preview.reviewNewTab')
+      );
+      expect(onOpen).not.toHaveBeenCalled();
       expect(onPreview).not.toHaveBeenCalled();
     }
   }
@@ -696,7 +699,10 @@ it('shows grouped recording role and member count outside the thumbnail', () => 
     button.textContent?.includes('Открыть в редакторе')
   );
   act(() => openButton?.click());
-  expect(onRecordingGroupOpen).toHaveBeenCalledWith(item);
+  expect(document.querySelector('[role=menu]')?.textContent).toContain(
+    translate('gallery.preview.reviewNewTab')
+  );
+  expect(onRecordingGroupOpen).not.toHaveBeenCalled();
   render(new Set([item.id]));
   expect(container?.querySelector('[role="rowgroup"]')?.className).toContain(
     'border-[var(--sniptale-color-border-accent-strong)]'

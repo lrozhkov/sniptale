@@ -204,7 +204,7 @@ it('uses keys for primary-only history and keeps full auxiliary, legacy and orph
   expect(indexHistory).not.toHaveBeenCalled();
   expect(readHistory.mock.calls).toEqual([['own-project'], ['selected']]);
   expect(scope.reviews).toEqual([
-    expect.objectContaining({ aggregateId: 'missing-head', historyEvidence: expect.any(Array) }),
+    { aggregateId: 'missing-head', historyEvidence: expect.any(Array) },
     { historyEvidence: [unknown] },
     primary,
     { aggregateId: 'selected' },

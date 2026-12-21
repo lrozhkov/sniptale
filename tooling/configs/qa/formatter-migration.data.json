@@ -116,7 +116,8 @@
       "beforePath": "apps/extension/src/video-editor/state/export-state/actions.ts",
       "beforeSha256": "1c0e6115c7cf12b5d9d0507922e7ff36a03eca6d459c3972eaa09c6b35ee091d",
       "migrationPath": "apps/extension/src/video-editor/state/export-state/actions.ts",
-      "migrationSha256": "3f7724a130960eeec5faf9c8bffcb62318490bf2777a40a635d30723d33dbe2d"
+      "migrationSha256": "3f7724a130960eeec5faf9c8bffcb62318490bf2777a40a635d30723d33dbe2d",
+      "retired": true
     },
     {
       "path": "apps/extension/src/video-editor/state/selection-actions.ts",
@@ -125,7 +126,8 @@
       "beforePath": "apps/extension/src/video-editor/state/selection-actions.ts",
       "beforeSha256": "a65ca5fa79a417df6214ad56b2709404bbb24f3ed05bf3f016a32f7b8f9e43eb",
       "migrationPath": "apps/extension/src/video-editor/state/selection-actions.ts",
-      "migrationSha256": "19ed71095ad83f94ee55112e0501e40677dd4b305b7195b2925280a876623444"
+      "migrationSha256": "19ed71095ad83f94ee55112e0501e40677dd4b305b7195b2925280a876623444",
+      "retired": true
     },
     {
       "path": "packages/platform/src/security/css-safety.ts",

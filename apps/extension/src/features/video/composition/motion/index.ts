@@ -1,4 +1,4 @@
-import { getVideoClipSourceTime } from '../../project/timeline/rate';
+import { sampleSpatialFocusKeys, sampleZoomFocusKeys } from '../../project/motion/focus-keyframes';
 import { cameraSpatialMotionPose } from '../../project/motion/spatial';
 import {
   resolveActiveSpatialMotionRegions,
@@ -32,7 +32,7 @@ import {
   resolveMotionOverlayZoomMode,
   resolveMotionConnectionVideo,
 } from '../../project/motion/index';
-import { getMotionAnimationTime } from '../../project/motion/timing';
+import { getMotionAnimationTime, motionKeyPhase } from '../../project/motion/timing';
 import {
   VideoMotionFocusMode,
   type VideoProject,
@@ -119,6 +119,62 @@ export function resolveVideoCompositionCamera(params: {
     return createDefaultCameraState(params.project);
   }
 
+  const { project, currentTime } = params;
+  const regions = project.motionRegions ?? [];
+  const first = regions[0]?.sourceBinding?.clipId;
+  if (
+    !regions.some(
+      (region) =>
+        region.sourceBinding?.coordinateSpace === 'source-window' &&
+        region.sourceBinding.clipId !== first
+    )
+  )
+    return resolveWindowPose(params);
+
+  // A cut keeps a connection across adjacent parts of the same source instance.
+  const groups = new Map<string, VideoProjectMotionRegion[]>();
+  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
+  for (const region of regions) {
+    const binding = region.sourceBinding;
+    const clip = binding && clips.get(binding.clipId);
+    const key =
+      binding?.coordinateSpace === 'source-window' && clip?.type === 'VIDEO'
+        ? JSON.stringify([clip.trackId, clip.assetId, clip.sourceInstanceId ?? clip.id])
+        : '';
+    const group = groups.get(key);
+    if (group) group.push(region);
+    else groups.set(key, [region]);
+  }
+  if (groups.size < 2) return resolveWindowPose(params);
+  const cameras: VideoCompositionCameraState[] = [];
+  for (const [key, motionRegions] of groups) {
+    if (
+      !motionRegions.some(
+        (region) =>
+          !region.sourceBinding?.dormant &&
+          region.duration > 0 &&
+          (region.startTime <= currentTime
+            ? currentTime < region.startTime + region.duration
+            : region.incomingConnection)
+      )
+    )
+      continue;
+    const pose = resolveWindowPose({ ...params, project: { ...project, motionRegions } });
+    if (pose.sourceClipId) cameras.push(pose);
+    else if (!key && pose.regionId) return pose;
+  }
+  if (!cameras.length) return createDefaultCameraState(project);
+  if (cameras.length === 1) return cameras[0]!;
+  const cursorOwner = params.cursorSample?.sourceAnchor?.sourceClipId;
+  const primary = cameras.find((camera) => camera.sourceClipId === cursorOwner) ?? cameras[0]!;
+  return {
+    ...primary,
+    sourceCameras: cameras,
+    motionBlurAmount: Math.max(...cameras.map((camera) => camera.motionBlurAmount)),
+  };
+}
+
+function resolveWindowPose(params: Parameters<typeof resolveVideoCompositionCamera>[0]) {
   return applySourceWindowCameraMode(
     params.project,
     applyIndependentSpatial(params, resolveFramingCamera(params)),
@@ -126,16 +182,30 @@ export function resolveVideoCompositionCamera(params: {
   );
 }
 
+function zoomPose(project: VideoProject, region: VideoProjectMotionRegion, at: number) {
+  if (region.focusMode === VideoMotionFocusMode.CURSOR || region.keys?.[0]?.family !== 'zoom')
+    return region;
+  const { phase, duration } = motionKeyPhase(project, region, at);
+  const pose = sampleZoomFocusKeys(region.keys, phase, duration);
+  if (!pose) return region;
+  return {
+    ...region,
+    scale: pose.scale,
+    focusPoint: { x: pose.centerX * project.width, y: pose.centerY * project.height },
+  };
+}
+
 function resolveFramingCamera(
   params: Parameters<typeof resolveVideoCompositionCamera>[0]
 ): VideoCompositionCameraState {
-  const activeRegion = resolveActiveMotionRegion(params.project, params.currentTime);
-  if (!activeRegion) {
+  const active = resolveActiveMotionRegion(params.project, params.currentTime);
+  if (!active) {
     const connected = resolveConnectingCamera(params);
     return connected ?? createDefaultCameraState(params.project);
   }
 
-  const edges = resolveProjectCameraEdges(params.project, activeRegion);
+  const activeRegion = zoomPose(params.project, active, params.currentTime);
+  const edges = resolveProjectCameraEdges(params.project, active);
   const motionBlurAmount = regionMotionBlurAmount(
     activeRegion,
     params.currentTime,
@@ -235,8 +305,13 @@ function resolveConnectingCamera(
 ): VideoCompositionCameraState | null {
   const connection = resolveConnectingMotionRegions(params.project, params.currentTime);
   if (connection) {
-    const { source, destination } = connection;
-    const start = source.startTime + source.duration;
+    const start = connection.source.startTime + connection.source.duration;
+    const source = zoomPose(params.project, connection.source, start);
+    const destination = zoomPose(
+      params.project,
+      connection.destination,
+      connection.destination.startTime
+    );
     const progress = motionConnectionProgress(
       destination,
       (params.currentTime - start) / (destination.startTime - start)
@@ -462,20 +537,18 @@ function applyIndependentSpatial(
       Math.min(at, region.startTime + region.duration - 1e-6)
     );
     const window = geometry?.window;
-    const binding = region.sourceBinding;
-    const clip = project.clips.find((item) => item.id === binding?.clipId);
-    const sourceProgress =
-      binding && clip?.type === 'VIDEO'
-        ? (binding.animation.start +
-            ((getVideoClipSourceTime(clip, at) +
-              (clip.cameraTiming?.offsetSeconds ?? 0) -
-              binding.sourceStart) /
-              (binding.sourceEnd - binding.sourceStart)) *
-              (binding.animation.end - binding.animation.start)) /
-          binding.animation.duration
-        : getMotionAnimationTime(region, at - region.startTime, project) /
-          (region.animation?.duration ?? region.duration);
-    const effective = projectCursorSpatialSettings(params.project, region, at);
+    const { phase: sourceProgress, duration } = motionKeyPhase(project, region, at);
+    const sampled = region.keys && sampleSpatialFocusKeys(region.keys, sourceProgress, duration);
+    let authored = region;
+    if (sampled) {
+      const { depthOfField: _depth, spatialMotion: _legacy, ...base } = region;
+      authored = {
+        ...base,
+        perspective: sampled.perspective,
+        ...(sampled.depthOfField ? { depthOfField: sampled.depthOfField } : {}),
+      };
+    }
+    const effective = projectCursorSpatialSettings(params.project, authored, at);
     const { spatialMotion: _motion, ...automatic } = effective;
     const target =
       region.cursorComposition && region.cursorComposition.mode !== 'off'
@@ -484,6 +557,9 @@ function applyIndependentSpatial(
     return cameraSpatialMotionPose(
       {
         ...target,
+        ...(sampled?.keepPerspectiveWindow && target.focusMode !== 'CURSOR'
+          ? { keepPerspectiveWindow: true }
+          : {}),
         ...(window
           ? {
               spatialReference: {
@@ -529,6 +605,14 @@ function applyIndependentSpatial(
         pose(region, region.startTime),
         progress
       );
+      if (region.sourceBinding?.coordinateSpace === 'source-window') {
+        const clip = resolveMotionConnectionVideo(project, source, region, time);
+        if (!clip) continue;
+        return publish(
+          { ...region, sourceBinding: { ...region.sourceBinding, clipId: clip.id } },
+          spatial
+        );
+      }
       return publish(region, spatial);
     }
     if (time < region.startTime || time >= region.startTime + region.duration) continue;

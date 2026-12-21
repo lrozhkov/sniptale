@@ -1,3 +1,4 @@
+import { speechPieces } from './montage/material-time';
 import { projectAnchoredReviewText } from './text-timing';
 import { mapReviewAnchor } from './timeline';
 import type { ReviewTimeSegment } from './time-segment';
@@ -8,6 +9,7 @@ export function projectReviewTextFragment(
   fragment: ReviewTextFragment,
   segments: readonly ReviewTimeSegment[]
 ) {
+  if (fragment.materialTime) return speechPieces(fragment, fragment.materialTime);
   if (fragment.sourceAnchor) {
     const slices = projectAnchoredReviewText(fragment, segments);
     const ranges = slices.flatMap((slice) => {

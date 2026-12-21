@@ -11,6 +11,7 @@ import {
 import type {
   GpuPreviewPaintSource,
   GpuPreviewMaterial,
+  GpuPreviewRgbaSource,
   GpuPreviewSpotlightDimRegion,
   GpuPreviewSpotlightDimSource,
   GpuPreviewGroup,
@@ -20,7 +21,7 @@ import type {
 import { spotlightCoverageInputs, validateSpotlightDimSource } from './gpu-preview-spotlight';
 import type { CameraSpatialRect } from '../../project/motion/spatial';
 import {
-  quickEditRotationMatrix,
+  spatialDepthPlane,
   invertQuickEditProjection,
   multiplyQuickEditProjections,
   projectQuickEditPoint,
@@ -37,12 +38,16 @@ export type Raster =
   | ImageBitmap
   | GpuPreviewMaterial
   | GpuPreviewPaintSource
+  | GpuPreviewRgbaSource
   | GpuPreviewSpotlightDimSource;
 export function isGpuMaterial(source: GpuPreviewLayer['source']): source is GpuPreviewMaterial {
   return 'kind' in source && source.kind === 'gpu-material';
 }
 export function isPaintSource(source: Raster): source is GpuPreviewPaintSource {
   return 'kind' in source && source.kind === 'paint';
+}
+export function isRgbaSource(source: GpuPreviewLayer['source']): source is GpuPreviewRgbaSource {
+  return 'kind' in source && source.kind === 'rgba-data';
 }
 export function isSpotlightDimSource(
   source: GpuPreviewLayer['source']
@@ -127,7 +132,7 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
   const window = depth?.window ?? r;
   const focusA = depth?.frame.focus[0];
   const focusB = depth?.frame.focus[1];
-  const rotation = depth ? quickEditRotationMatrix(depth.frame.rotation) : [];
+  const axis = depth ? spatialDepthPlane(depth.frame, window) : undefined;
   const orientation = layer.orientation;
   const maskRect = layer.alphaMask?.rect ?? { x: 0, y: 0, width: 1, height: 1 };
   if (layer.alphaMask) validRect(maskRect);
@@ -170,7 +175,8 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
       layer.source instanceof VideoFrame ||
       isGroup(layer.source) ||
       isPaintSource(layer.source) ||
-      isSpotlightDimSource(layer.source))
+      isSpotlightDimSource(layer.source) ||
+      isRgbaSource(layer.source))
   )
     throw new Error('GPU preview background sampling is unavailable.');
   if (
@@ -253,7 +259,7 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
     window.y,
     window.width,
     window.height,
-    focusA?.settings.x ?? 0.5,
+    axis?.offset ?? focusA?.settings.x ?? 0.5,
     focusA?.settings.y ?? 0.5,
     focusA?.settings.width ?? 1,
     focusA ? focusA.settings.strength * focusA.weight : 0,
@@ -263,10 +269,10 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
     focusB ? focusB.settings.strength * focusB.weight : 0,
     focusA?.settings.softness ?? 1,
     focusB?.settings.softness ?? 1,
-    focusA?.settings.mode === 'depth' ? 1 : 0,
+    axis?.offset !== undefined ? 2 : focusA?.settings.mode === 'depth' ? 1 : 0,
     focusB?.settings.mode === 'depth' ? 1 : 0,
-    rotation[6] ?? 0,
-    rotation[7] ?? 0,
+    axis?.x ?? 0,
+    axis?.y ?? 0,
     layer.blur ?? 0,
     depth ? 1 : 0,
     Math.cos(angle),
@@ -463,6 +469,13 @@ export function validateGpuPreviewFrame(
       for (const { canvas, cache, region } of spotlightCoverageInputs(raster.source))
         if (cache) retainKey(canvas, cache, region);
       hasSpotlightDim = true;
+    } else if (isRgbaSource(raster.source)) {
+      validSize(raster.source, maximumTextureDimension);
+      if (
+        !(raster.source.data instanceof Uint8Array) ||
+        raster.source.data.byteLength !== raster.source.width * raster.source.height * 4
+      )
+        throw new Error('GPU preview RGBA data is unavailable.');
     }
     if (raster.cache) retainKey(raster.source, raster.cache);
     else retainedKeys.add(`transient:${path}`);

@@ -56,13 +56,6 @@
       "rule": "no-top-level-mutable-runtime-state"
     },
     {
-      "id": "video-editor-runtime-facades",
-      "files": [
-        "apps/extension/src/video-editor/library/panel/thumbnails/ensure.ts"
-      ],
-      "rule": "facade-default-owner"
-    },
-    {
       "id": "shared-runtime-facades",
       "files": [
         "apps/extension/src/composition/persistence/infrastructure/indexed-db/core.ts",
@@ -86,8 +79,7 @@
     {
       "id": "offscreen-runtime-facades",
       "files": [
-        "apps/extension/src/offscreen/recording/setup/desktop-media/index.ts",
-        "apps/extension/src/offscreen/project-export/index.ts"
+        "apps/extension/src/offscreen/recording/setup/desktop-media/index.ts"
       ],
       "rule": "facade-default-owner"
     },
@@ -96,8 +88,7 @@
       "files": [
         "apps/extension/src/offscreen/recording/context/index.ts",
         "apps/extension/src/offscreen/recording/setup/desktop-media/controller.ts",
-        "apps/extension/src/offscreen/recording/start/session.ts",
-        "apps/extension/src/offscreen/project-export/service/index.ts"
+        "apps/extension/src/offscreen/recording/start/session.ts"
       ],
       "rule": "no-top-level-mutable-runtime-state"
     },

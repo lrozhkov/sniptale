@@ -409,7 +409,7 @@ export function createWindowCursorProjection(input: {
   const effective = orientationPlan ? cameraPerspectiveWithCursor(region, { x: 0, y: 0 }) : region;
   const pose = effective.perspective;
   const perspective =
-    pose && ((orientationPlan && pose.enabled) || hasQuickEditPerspective(pose))
+    pose && !pose.camera && ((orientationPlan && pose.enabled) || hasQuickEditPerspective(pose))
       ? {
           rotateX: pose.rotateX,
           rotateY: pose.rotateY,
@@ -502,8 +502,9 @@ export function createProjectCursorProjection(input: {
   };
   const effective = orientationPlan ? cameraPerspectiveWithCursor(region, { x: 0, y: 0 }) : region;
   const perspective =
-    (orientationPlan && effective.perspective?.enabled) ||
-    hasQuickEditPerspective(effective.perspective)
+    !effective.perspective?.camera &&
+    ((orientationPlan && effective.perspective?.enabled) ||
+      hasQuickEditPerspective(effective.perspective))
       ? effective.perspective
       : null;
   const projectPoint = (

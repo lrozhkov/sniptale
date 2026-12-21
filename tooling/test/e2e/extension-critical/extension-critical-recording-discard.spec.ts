@@ -446,7 +446,8 @@ for (const [index, scenario] of [
         [LEASE, GRANT, RESULT]
       );
       expect(prior.recordings?.length).toBeGreaterThan(0);
-      if (isMulti) expect(prior.video_projects?.length).toBeGreaterThan(0);
+      expect(prior.video_projects).toEqual([]);
+      if (isMulti) expect(prior.recordings!.length).toBeGreaterThanOrEqual(3);
       const discardedId = await begin();
       if (scenario.name === 'WINDOW') {
         await popup.close();

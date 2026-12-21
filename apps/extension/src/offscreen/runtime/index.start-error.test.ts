@@ -65,12 +65,6 @@ vi.mock('../recording/context', () => ({
   recordingContext: { currentRecordingId: null },
 }));
 
-vi.mock('../project-export/index', () => ({
-  cancelProjectExport: vi.fn(),
-  getProjectExportCapabilities: vi.fn(),
-  reconcileProjectExportJobs: vi.fn(),
-  startProjectExport: vi.fn(),
-}));
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
 import { attachOffscreenCommandCapability } from '@sniptale/platform/security/offscreen-command-capability';
 import { attachRuntimeMessageFreshness } from '@sniptale/platform/security/runtime-message-freshness';

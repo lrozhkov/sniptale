@@ -1,3 +1,8 @@
+import {
+  parseQuickEditCursorAppearance,
+  parseQuickEditCursorMotionInherit,
+} from '../review/advanced/cursor-appearance';
+import { hasCursorMotionPointEasing } from './cursor-motion';
 import { isVideoProjectActionPresentationOverride } from './validation/interaction';
 import { parseReviewActionAudio, parseReviewClickAnimations } from './action-feedback/validation';
 import { parseReviewKeyAnimations } from './action-feedback/key-animation';
@@ -31,6 +36,7 @@ const fields = new Set([
   'id',
   'binding',
   'cursorMotions',
+  'cursorAppearance',
   'cursorEnabled',
   'timeline',
   'keyboardEnabled',
@@ -39,10 +45,41 @@ const fields = new Set([
   'actionOverrides',
 ]);
 
+export function usesExtendedCursor(document: VideoProjectSourceInteractionDocument) {
+  return (
+    document.cursorAppearance !== undefined ||
+    document.cursorMotions.some((motion) => motion.inherit !== undefined) ||
+    hasCursorMotionPointEasing(document.cursorMotions)
+  );
+}
+
+function parseSourceCursorMotions(
+  raw: unknown,
+  extended: boolean
+): VideoProjectSourceInteractionDocument['cursorMotions'] | null {
+  if (!extended) return parseCursorMotions(raw);
+  if (!Array.isArray(raw) || raw.length > 512) return null;
+  const flags: VideoProjectSourceInteractionDocument['cursorMotions'][number]['inherit'][] = [];
+  const fields = [];
+  for (const item of raw) {
+    if (!isRecord(item)) return null;
+    const { inherit, ...motion } = item;
+    const parsed = parseQuickEditCursorMotionInherit(inherit);
+    if (parsed === null) return null;
+    flags.push(parsed);
+    fields.push(motion);
+  }
+  const motions = parseCursorMotions(fields, { allowPointEasing: true });
+  if (!motions) return null;
+  return motions.map((motion, index) =>
+    flags[index] ? { ...motion, inherit: flags[index] } : motion
+  );
+}
+
 /** Admit retained authoring once at the canonical project boundary with aggregate input budgets. */
 export function parseVideoProjectSourceInteractionDocuments(
   raw: unknown,
-  options?: { allowVisualAnchors?: boolean }
+  options?: { allowVisualAnchors?: boolean; allowCursorAppearance?: boolean }
 ): VideoProjectSourceInteractionDocument[] | null {
   const allowVisualAnchors = options?.allowVisualAnchors === true;
   if (raw === undefined) return [];
@@ -140,7 +177,15 @@ export function parseVideoProjectSourceInteractionDocuments(
     }
     const key = JSON.stringify([entry['binding']['assetId'], entry['binding']['sourceInstanceId']]);
     if (bindings.has(key)) return null;
-    const cursorMotions = parseCursorMotions(entry['cursorMotions']);
+    const extended = options?.allowCursorAppearance === true;
+    const cursorAppearance =
+      entry['cursorAppearance'] === undefined
+        ? undefined
+        : extended
+          ? parseQuickEditCursorAppearance(entry['cursorAppearance'])
+          : null;
+    if (cursorAppearance === null) return null;
+    const cursorMotions = parseSourceCursorMotions(entry['cursorMotions'], extended);
     const timeline = parseReviewInteractionTimeline(
       entry['timeline'],
       allowVisualAnchors
@@ -175,6 +220,7 @@ export function parseVideoProjectSourceInteractionDocuments(
         sourceInstanceId: entry['binding']['sourceInstanceId'],
       },
       cursorMotions,
+      ...(cursorAppearance ? { cursorAppearance } : {}),
       timeline,
       cursorEnabled: entry['cursorEnabled'],
       keyboardEnabled: entry['keyboardEnabled'],
@@ -220,6 +266,7 @@ export function duplicateProjectSourceInteractionDocuments(
     ];
   });
   const parsed = parseVideoProjectSourceInteractionDocuments([...documents, ...copies], {
+    allowCursorAppearance: documents.some(usesExtendedCursor),
     allowVisualAnchors: documents.some(hasAnchoredSourceInteractionContent),
   });
   return parsed ? { documents: parsed, cursorIds } : null;
@@ -501,7 +548,9 @@ export function withProjectSourceCursorFocus(
         : segment.binding.recordingId === recordingId);
     const scoped = withCursorMotionPath(
       { ...result, segments: result.segments.filter(sameSource) },
-      document.cursorMotions.filter((motion) => motion.timeDomain !== 'result')
+      document.cursorMotions.filter(
+        (motion) => !motion.inherit?.path && motion.timeDomain !== 'result'
+      )
     ) ?? { ...result, segments: result.segments.filter(sameSource) };
     result = {
       ...result,
@@ -510,7 +559,9 @@ export function withProjectSourceCursorFocus(
         ...(
           withCursorMotionPath(
             undefined,
-            document.cursorMotions.filter((motion) => motion.timeDomain === 'result')
+            document.cursorMotions.filter(
+              (motion) => !motion.inherit?.path && motion.timeDomain === 'result'
+            )
           )?.segments ?? []
         ).map((segment) => ({ ...segment, binding })),
         ...scoped.segments.map((segment) => ({

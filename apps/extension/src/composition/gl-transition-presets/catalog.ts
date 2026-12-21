@@ -25,6 +25,10 @@ export type GlCatalogItem = Identity &
 
 /** Disposable presentation only. Sources, preferences and applied project values keep their owners. */
 export async function readGlTransitionCatalog(): Promise<GlCatalogItem[]> {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | { transitions(): Promise<GlCatalogItem[]> }
+    | undefined;
+  if (connection) return connection.transitions();
   const [sources, builtin, preferences] = await Promise.all([
     listGlPresetCatalogEntries(),
     listBuiltinGlTransitionAvailability(),

@@ -43,23 +43,22 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
   {
     exclusive: true,
     owner: 'source-filter-zoom-preview-preparation',
-    productionFile: 'apps/extension/src/gallery/video-review/zoom-preview-camera.ts',
+    productionFile: 'apps/extension/src/composition/video-review/zoom-preview-camera.ts',
     reason:
       'Prepared camera forwards source filters to the existing Canvas/GPU inspector paths without stale revisions.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/zoom-preview-preparation.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview-canvas.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview-gpu.test.ts',
-      'apps/extension/src/gallery/video-review/zoom-preview-paint.test.ts',
-      'apps/extension/src/gallery/video-review/zoom-preview-follow.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-preparation.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-canvas.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-gpu.test.ts',
+      'apps/extension/src/composition/video-review/zoom-preview-paint.test.ts',
+      'apps/extension/src/composition/video-review/zoom-preview-follow.test.tsx',
     ],
   },
   {
     exclusive: true,
     owner: 'source-filter-review-project-scene',
     productionFile: 'apps/extension/src/features/video/review/project-scene.ts',
-    reason:
-      'Scene projection retains immutable per-source filters through Gallery to Native conversion.',
+    reason: 'Scene conversion tests cover immutable source filters.',
     testFiles: [
       'apps/extension/src/features/video/review/project-conversion.scene.test.ts',
       'apps/extension/src/features/video/review/project-conversion.appearance.test.ts',
@@ -81,25 +80,21 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
     productionFile:
       'apps/extension/src/features/video/composition/export-enhancement/prepared-source.ts',
     allowCrossOwner: true,
-    reason: 'Prepared sources retain filter identity and resource ownership in both editors.',
+    reason: 'Image preparation and export sampling verify filter identity and resource ownership.',
     testFiles: [
       'apps/extension/src/features/video/composition/export-enhancement/prepared-source.test.ts',
       'apps/extension/src/workflows/video-review/export-source-sampling.test.ts',
-      'apps/extension/src/offscreen/project-export/renderer/source-sampling.test.ts',
-      'apps/extension/src/workflows/video/native-composition/gpu-preview-layers.test.ts',
     ],
   },
   {
     owner: 'source-image-filter-fields',
     productionFile: 'apps/extension/src/ui/source-image-filter-fields.tsx',
     allowCrossOwner: true,
-    reason: 'Controlled filter fields preserve each editor command and history owner.',
+    reason: 'The Review inspector and advanced commands exercise the controlled filter fields.',
     testFiles: [
       'apps/extension/src/ui/source-image-filter-fields.test.tsx',
-      'apps/extension/src/gallery/video-review/advanced-panels.test.tsx',
-      'apps/extension/src/gallery/video-review/use-advanced.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inputs/source-filters.test.tsx',
-      'apps/extension/src/video-editor/project/state/clip-property/source-filters.test.ts',
+      'apps/extension/src/composition/video-review/advanced-panels.test.tsx',
+      'apps/extension/src/composition/video-review/use-advanced.test.tsx',
     ],
   },
   {
@@ -122,18 +117,14 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
     owner: 'gl-transition-preset-file-actions',
     productionPrefix: 'apps/extension/src/composition/gl-transition-presets/',
     allowCrossOwner: true,
-    reason:
-      'Bounded preset file lifecycle and all five existing command/Undo adapters have direct proof.',
+    reason: 'Transition presets share the file lifecycle with catalog and presentation consumers.',
     testFiles: [
       'apps/extension/src/composition/gl-transition-presets/actions.test.tsx',
       'apps/extension/src/composition/gl-transition-presets/catalog.test.tsx',
       'apps/extension/src/ui/gl-transition-choices.test.ts',
       'apps/extension/src/settings/sections/styles/video-effects/gl-catalog.test.tsx',
-      'apps/extension/src/gallery/video-review/selected-properties.test.tsx',
-      'apps/extension/src/gallery/video-review/presentation-inspector.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/panels/transition-panel.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-joins.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-bookend-preset.test.tsx',
+      'apps/extension/src/composition/video-review/selected-properties.test.tsx',
+      'apps/extension/src/composition/video-review/presentation-inspector.test.tsx',
     ],
   },
   {
@@ -149,12 +140,12 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
   {
     exclusive: true,
     owner: 'gallery-transition-preset-fields',
-    productionFile: 'apps/extension/src/gallery/video-review/transition-preset-fields.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/transition-preset-fields.tsx',
     reason:
       'Mounted Cut and Style inspectors exercise the shared transition catalog and selection.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/selected-properties.test.tsx',
-      'apps/extension/src/gallery/video-review/source-style-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/selected-properties.test.tsx',
+      'apps/extension/src/composition/video-review/source-style-inspector.test.tsx',
     ],
   },
   {
@@ -284,83 +275,12 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
     ],
   },
   {
-    owner: 'effect-v1-editor-runtime-facade',
-    productionFile: 'apps/extension/src/video-editor/runtime/effect-runtime/index.ts',
-    reason:
-      'The editor facade is exercised through the shared frame driver and preview runtime suites.',
-    testFiles: [
-      'apps/extension/src/features/video/composition/effect-runtime/runtime/driver.test.ts',
-      'apps/extension/src/video-editor/preview/stage/runtime/index.test.tsx',
-    ],
-  },
-  {
-    exclusive: true,
-    owner: 'effect-v1-offscreen-export',
-    productionPrefix: 'apps/extension/src/offscreen/project-export/effect-runtime/',
-    reason:
-      'The export runtime lazy lifecycle, plan gate, owner document, and disposal have direct proof.',
-    testFiles: ['apps/extension/src/offscreen/project-export/effect-runtime/index.test.ts'],
-  },
-  {
-    owner: 'effect-v1-offscreen-frame-draw',
-    productionFile: 'apps/extension/src/offscreen/project-export/renderer/frame-effects.ts',
-    reason:
-      'Export effect draw state and renderer integration are covered by focused frame suites.',
-    testFiles: [
-      'apps/extension/src/offscreen/project-export/renderer/frame-effects.test.ts',
-      'apps/extension/src/offscreen/project-export/renderer/frame.effect-options.test.ts',
-      'apps/extension/src/offscreen/project-export/renderer/frame.test.ts',
-    ],
-  },
-  {
-    owner: 'effect-v1-editor-instance-actions',
-    productionFile: 'apps/extension/src/video-editor/project/state/effects.effect-instance.ts',
-    reason:
-      'Apply authority, stale-result rejection, CRUD, target ordering, and control merging have direct proof.',
-    testFiles: ['apps/extension/src/video-editor/project/state/effects.effect-instance.test.ts'],
-  },
-  {
-    owner: 'effect-v1-editor-clip-shifts',
-    productionFile: 'apps/extension/src/video-editor/project/state/clip-timeline/clip-shifts.ts',
-    reason: 'Clip-target EffectV1 timing follows exact clamped clip movement with direct proof.',
-    testFiles: ['apps/extension/src/video-editor/project/state/clip-timeline/clip-shifts.test.ts'],
-  },
-  {
-    owner: 'effect-v1-standalone-clip-host',
-    productionFile: 'apps/extension/src/video-editor/project/state/clip-timeline/effect-host.ts',
-    reason:
-      'Standalone host lookup, duplication, split timing, and rejection paths have direct lifecycle proof.',
-    testFiles: ['apps/extension/src/video-editor/project/state/effects.effect-instance.test.ts'],
-  },
-  {
     exclusive: true,
     owner: 'effect-v1-workflow-executor',
     productionPrefix: 'apps/extension/src/workflows/video/effect-runtime-sandbox',
     reason:
       'The parent executor session, request lifecycle, timeout, and disposal have direct proof.',
     testFiles: ['apps/extension/src/workflows/video/effect-runtime-sandbox.test.ts'],
-  },
-  {
-    exclusive: true,
-    owner: 'effect-v1-timeline-visibility',
-    productionPrefix: 'apps/extension/src/video-editor/timeline/project/effect-lanes/',
-    reason:
-      'Effect lane rendering, snapping, actions, and visibility are exercised by timeline and project suites.',
-    testFiles: [
-      'apps/extension/src/video-editor/timeline/project/canvas/index.test.tsx',
-      'apps/extension/src/video-editor/project/state/effects.test.ts',
-    ],
-  },
-  {
-    owner: 'effect-v1-inspector-groups',
-    productionFile:
-      'apps/extension/src/video-editor/workspace/sidebar/selection/effect-instance/groups.tsx',
-    reason:
-      'Effect inspector groups are exercised by the effects dock and workspace controller suites.',
-    testFiles: [
-      'apps/extension/src/video-editor/library/effects-dock/index.test.tsx',
-      'apps/extension/src/video-editor/runtime/controller/workspace-state.test.tsx',
-    ],
   },
   {
     owner: 'effect-v1-composition-contract',

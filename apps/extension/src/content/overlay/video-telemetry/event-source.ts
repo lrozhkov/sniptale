@@ -122,7 +122,10 @@ export function createRecordingEventSource(options: {
     if (!isTrajectoryInteger(sequence + 1)) return fail(moment, 'counter-overflow');
     queue.push({ moment: copyMoment(moment), record: structuredClone(record) });
     sequence++;
-    void pump();
+    // Leave room for cursor batches and commands in the same 120-second sender budget.
+    if (record.kind === 'boundary' || queue.length >= RECORDING_EVENTS_PACKET_MAX_RECORDS)
+      void pump();
+    else schedule();
     return true;
   }
   function flushProtected() {
@@ -259,7 +262,7 @@ export function createRecordingEventSource(options: {
     batch++;
     return result;
   }
-  const { pump, inFlight } = createObservationDelivery({
+  const { pump, schedule, cancelScheduled, inFlight } = createObservationDelivery({
     takeNext: packet,
     send: (value) => options.send(value),
     hasPending: () => !!(queue.length || loss || terminal),
@@ -277,6 +280,7 @@ export function createRecordingEventSource(options: {
     open,
     flushClosing() {
       flushProtected();
+      cancelScheduled();
       closed = true;
       return flushClosing();
     },
@@ -381,6 +385,7 @@ export function createRecordingEventSource(options: {
     flush: () => (closed && options.sendFinal ? flushClosing() : pump()),
     close() {
       flushProtected();
+      cancelScheduled();
       closed = true;
     },
     get failed() {

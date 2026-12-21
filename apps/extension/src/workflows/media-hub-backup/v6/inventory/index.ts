@@ -18,7 +18,8 @@ import { listGallerySavedViews } from '../../../../composition/persistence/galle
 import { buildMediaHubBackupExportPlanV6 } from '../export';
 import type { MediaHubBackupExportOptions, MediaHubBackupRootPreparation } from '../contracts';
 import { buildEffectBundleRootInventory } from './effect-bundles';
-import { buildMediaRootInventory } from './media';
+import { buildMediaRootInventory, readArchivedReview } from './media';
+import { retainedSequenceSources } from '../../../../composition/persistence/review-workspaces/sequence-sources';
 import { buildScenarioProjectRootInventory } from './scenario-projects';
 import { buildVideoProjectRootInventory } from './video-projects';
 import {
@@ -218,11 +219,18 @@ async function collectNativeLibraryRoots(
   if (admission.archive) {
     for (const row of reviewWorkspaceHeads) {
       if (
-        isRecord(row) &&
-        typeof row['sourceMediaId'] === 'string' &&
-        typeof row['aggregateId'] === 'string' &&
-        (selected === null || selected.has(row['aggregateId']))
+        !isRecord(row) ||
+        typeof row['aggregateId'] !== 'string' ||
+        (selected && !selected.has(row['aggregateId']))
       )
+        continue;
+      if (row['formatVersion'] === 8) {
+        const { workspace } = await readArchivedReview(db, row['aggregateId']);
+        for (const source of retainedSequenceSources(workspace)) {
+          if (!source.mediaId) throw new Error('Review media is unavailable for backup.');
+          linkedOriginalIds.add(source.mediaId);
+        }
+      } else if (typeof row['sourceMediaId'] === 'string')
         linkedOriginalIds.add(row['sourceMediaId']);
     }
     for (const id of linkedOriginalIds) dependencies.media.required.add(id);

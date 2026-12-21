@@ -1,7 +1,7 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import JSZip from 'jszip';
 import { createHash } from 'node:crypto';
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { test, openProvider, saveProof } from './webdav-fixtures';
 import { DB_NAME } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores';
 import { parseSyncProductResponse } from '../../../../apps/extension/src/contracts/messaging/contracts/runtime/sync-product';
@@ -195,27 +195,68 @@ async function openLibrary(browser: Provider, viewport: { width: number; height:
   await browser.page.evaluate(() => document.fonts.ready);
 }
 
-async function expectEditor(editor: Page, clipId: string) {
-  await expect(editor.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-  await expect(editor.locator(`[data-project-timeline-clip="${clipId}"]`)).toBeVisible();
+/** Select the catalog revision through Gallery's sync client, without launching a retired editor. */
+async function prepareLegacyReplica(page: Page, card: Locator, title: string, projectId: string) {
+  await card.focus();
+  const selected: unknown = JSON.parse(
+    (await card.getAttribute('data-gallery-keyboard-id')) ?? 'null'
+  );
+  await page.keyboard.press('Enter');
+  const preview = page.getByRole('dialog', { name: title, exact: true });
+  await expect(
+    preview
+      .getByText('The editor for legacy montage projects is no longer available.', { exact: true })
+      .first()
+  ).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'Download and open', exact: true })).toHaveCount(
+    0
+  );
+  if (
+    !Array.isArray(selected) ||
+    selected[0] !== 'remote' ||
+    selected[1] !== 'video-project' ||
+    selected[2] !== projectId ||
+    typeof selected[3] !== 'string' ||
+    typeof selected[4] !== 'string'
+  )
+    throw new Error('Remote project selection unavailable.');
+  const selection = {
+    rootKind: 'video-project',
+    rootId: projectId,
+    operationId: selected[3],
+    sourceDigest: selected[4],
+  };
+  const submit = async (
+    command:
+      | { kind: 'replica-prepare'; selection: typeof selection }
+      | { kind: 'inspect'; requestId: string }
+  ) => {
+    const response: unknown = await page.evaluate(
+      (command) =>
+        chrome.runtime.sendMessage({
+          type: 'SYNC_PRODUCT_COMMAND',
+          requestId: crypto.randomUUID(),
+          command,
+          __sniptaleRuntimeFreshness: { issuedAtEpochMs: Date.now(), nonce: crypto.randomUUID() },
+        }),
+      command
+    );
+    const parsed = parseSyncProductResponse(response);
+    if (!parsed?.success) throw new Error('Gallery sync command refused.');
+    return parsed.result;
+  };
+  const accepted = await submit({ kind: 'replica-prepare', selection });
+  if (accepted.kind !== 'accepted') throw new Error('Replica request was not admitted.');
   await expect
-    .poll(() =>
-      editor.locator('[data-preview-stage-canvas]').evaluate((node) => {
-        if (!(node instanceof HTMLCanvasElement))
-          throw new Error('Editor preview is not a canvas.');
-        const context = node.getContext('2d');
-        if (!context) throw new Error('Editor preview is unavailable.');
-        const pixels = [0.25, 0.75].map(
-          (x) =>
-            context.getImageData(Math.floor(node.width * x), Math.floor(node.height / 2), 1, 1).data
-        );
-        const [left, right] = pixels;
-        return Boolean(
-          left && right && left[0]! > 200 && left[1]! < 120 && right[1]! > 150 && right[0]! < 80
-        );
-      })
+    .poll(
+      async () => {
+        const inspected = await submit({ kind: 'inspect', requestId: accepted.requestId });
+        if (inspected.kind !== 'operation') throw new Error('Replica status unavailable.');
+        return { job: inspected.job?.state, completion: inspected.completion };
+      },
+      { timeout: 60_000 }
     )
-    .toBe(true);
+    .toEqual({ job: 'ready', completion: { kind: 'replica', selection } });
 }
 
 for (const viewport of [
@@ -328,7 +369,7 @@ for (const viewport of [
       await browser.context.close();
     }
   });
-  test(`Settings and Library open only the selected remote project and reopen offline ${viewport.width}`, async ({
+  test(`Settings and Library retain the selected remote project and its sources offline ${viewport.width}`, async ({
     lab,
   }, info) => {
     test.setTimeout(300_000);
@@ -444,20 +485,10 @@ for (const viewport of [
         path: info.outputPath('remote-library.png'),
         fullPage: false,
       });
-      // Keyboard activation has the same preparation admission as the pointer action.
-      await first.focus();
-      await target.page.keyboard.press('Enter');
-      const download = target.page
-        .getByRole('dialog', { name: firstTitle, exact: true })
-        .getByRole('button', { name: 'Download and open', exact: true });
-      await expect(download).toBeVisible();
-      const opened = target.context.waitForEvent('page');
-      await download.click();
-      const editor = await opened;
-      await editor.setViewportSize(viewport);
-      await expectEditor(editor, seeded.first.clipId);
-      await editor.screenshot({
-        path: info.outputPath('selected-native-editor.png'),
+      // The selected remote project exposes its read-only notice before replica preparation.
+      await prepareLegacyReplica(target.page, first, firstTitle, seeded.first.projectId);
+      await target.page.screenshot({
+        path: info.outputPath('selected-legacy-project.png'),
         fullPage: false,
       });
       const nativeProof = await harnessPage(target);
@@ -465,6 +496,7 @@ for (const viewport of [
         (id) => window.webdavTransferHarness.portable.proof(id),
         seeded.first.projectId
       );
+      expect(admitted.clipIds).toContain(seeded.first.clipId);
       expect(admitted.objects).toEqual(seeded.first.editing);
       expect(admitted.graph).toEqual(seeded.first.graph);
       expect(admitted.exportAbsent).toBe(false);
@@ -493,7 +525,6 @@ for (const viewport of [
       expect(
         lab.proxy.counts.getKeys.slice(beforeCatalog).filter((key) => exportKeys.has(key))
       ).toEqual([]);
-      await editor.close();
       const cacheSettings = await target.context.newPage();
       await cacheSettings.setViewportSize(viewport);
       await cacheSettings.goto(
@@ -633,13 +664,13 @@ for (const viewport of [
       await expect(
         nativeCache.getByText('Download files before opening', { exact: true })
       ).toBeVisible();
-      await target.page.keyboard.press('Escape');
-      await expect(nativeCard).toBeVisible();
-      const restoredPage = target.context.waitForEvent('page');
-      await nativeCard.getByRole('button', { name: 'Open in editor', exact: true }).click();
-      const restoredEditor = await restoredPage;
-      await restoredEditor.setViewportSize(viewport);
-      await expectEditor(restoredEditor, seeded.first.clipId);
+      await nativeCache.getByRole('button', { name: 'Download files', exact: true }).click();
+      await expect(
+        nativeCache.getByText('Files are on this device', { exact: true })
+      ).toBeVisible();
+      await expect(
+        nativeDialog.getByRole('button', { name: 'Open in editor', exact: true })
+      ).toHaveCount(0);
       expect(await nativeIds()).toEqual(idsBefore);
       const restored = await nativeProof.evaluate(
         (id) => window.webdavTransferHarness.portable.proof(id),
@@ -648,11 +679,10 @@ for (const viewport of [
       expect(restored.objects).toEqual(admitted.objects);
       expect(restored.graph).toEqual(admitted.graph);
       expect((await cacheStatus()).residentBytes).toBe(residentBefore.residentBytes);
-      await restoredEditor.screenshot({
-        path: info.outputPath('cache-ordinary-reopen.png'),
+      await target.page.screenshot({
+        path: info.outputPath('cache-downloaded.png'),
         fullPage: false,
       });
-      await restoredEditor.close();
       await openLibrary(target, viewport);
       // Navigation replaces the Window and its disposable test file-picker override.
       await target.page.evaluate(() =>
@@ -875,15 +905,19 @@ for (const viewport of [
       await openLibrary(target, viewport);
       const localCard = target.page.getByRole('group', { name: firstTitle, exact: true });
       await expect(localCard).toBeVisible();
-      const reopened = target.context.waitForEvent('page');
-      await localCard.getByRole('button', { name: 'Open in editor', exact: true }).click();
-      const offlineEditor = await reopened;
-      await offlineEditor.setViewportSize(viewport);
-      await expectEditor(offlineEditor, seeded.first.clipId);
-      const clip = offlineEditor.locator(`[data-project-timeline-clip="${seeded.first.clipId}"]`);
-      await clip.click();
-      await offlineEditor.keyboard.press('Delete');
-      await expect(clip).toHaveCount(0);
+      await localCard.focus();
+      await target.page.keyboard.press('Enter');
+      const offline = target.page.getByRole('dialog', { name: firstTitle, exact: true });
+      await expect(
+        offline.getByRole('button', { name: 'Open in editor', exact: true })
+      ).toHaveCount(0);
+      await expect(
+        offline
+          .getByText('The editor for legacy montage projects is no longer available.', {
+            exact: true,
+          })
+          .first()
+      ).toBeVisible();
       const offlineProof = await harnessPage(target);
       await expect
         .poll(async () =>
@@ -894,21 +928,15 @@ for (const viewport of [
             )
           ).clipIds.includes(seeded.first.clipId)
         )
-        .toBe(false);
-      await offlineEditor.keyboard.press('Control+z');
-      await expect(clip).toBeVisible();
-      await expect
-        .poll(async () =>
-          (
-            await offlineProof.evaluate(
-              (id) => window.webdavTransferHarness.portable.proof(id),
-              seeded.first.projectId
-            )
-          ).clipIds.includes(seeded.first.clipId)
-        )
         .toBe(true);
-      await offlineEditor.screenshot({
-        path: info.outputPath('restarted-offline-editor.png'),
+      const retained = await offlineProof.evaluate(
+        (id) => window.webdavTransferHarness.portable.proof(id),
+        seeded.first.projectId
+      );
+      expect(retained.objects).toEqual(admitted.objects);
+      expect(retained.graph).toEqual(admitted.graph);
+      await target.page.screenshot({
+        path: info.outputPath('restarted-offline-project.png'),
         fullPage: false,
       });
       expect(lab.proxy.counts.getKeys.length).toBe(beforeOffline);
@@ -918,9 +946,9 @@ for (const viewport of [
         metadataOnlyCatalog: true,
         independentOriginalsAndExports: true,
         actualSettingsCreateAndJoin: true,
-        actualLibrarySelection: true,
-        offlineRestartEditAndUndo: true,
-        manualReleaseAndOrdinaryReopen: true,
+        librarySelectionAndReplicaCommand: true,
+        offlineRestartWithSources: true,
+        manualReleaseAndDownload: true,
         actualBackupAfterUnloadIncludesOriginals: true,
         actualFullLibraryBackupIncludesCatalogOnlyProjectAndExports: true,
         actualLocalOnlyAfterUnloadPreservesNativeFilesAndServerData: true,
@@ -1184,22 +1212,14 @@ for (const viewport of [
       await connectWorkspace(target.page, { mode: 'join', url: rootUrl, ...lab.credentials });
       await openLibrary(target, viewport);
       const card = target.page.getByRole('group', { name: 'Shared offline project', exact: true });
-      await card.focus();
-      await target.page.keyboard.press('Enter');
-      const opened = target.context.waitForEvent('page');
-      await target.page
-        .getByRole('dialog')
-        .getByRole('button', { name: 'Download and open', exact: true })
-        .click();
-      const editor = await opened;
-      await expectEditor(editor, seeded.clipId);
-      await editor.close();
+      await prepareLegacyReplica(target.page, card, 'Shared offline project', seeded.projectId);
       const targetProof = await harnessPage(target);
       await targetProof.evaluate(() => window.webdavTransferHarness.connection.restore());
       const admitted = await targetProof.evaluate(
         (id) => window.webdavTransferHarness.portable.proof(id),
         seeded.projectId
       );
+      expect(admitted.clipIds).toContain(seeded.clipId);
       expect(admitted.exports).toEqual([expect.objectContaining({ id: seeded.exportId })]);
       const exportKeys = new Set(
         files
@@ -1567,7 +1587,7 @@ for (const viewport of [
   { width: 1280, height: 560 },
   { width: 1920, height: 900 },
 ]) {
-  test(`production WebDAV opens, edits offline, publishes and reopens after release ${viewport.width}`, async ({
+  test(`WebDAV opens an image, renames it offline, publishes and reopens it ${viewport.width}`, async ({
     lab,
   }, info) => {
     test.setTimeout(240_000);
@@ -1581,15 +1601,13 @@ for (const viewport of [
         ...lab.credentials,
       });
       const seedPage = await harnessPage(source);
-      const seed = await seedPage.evaluate(async () => {
+      await seedPage.evaluate(async () => {
         await window.webdavTransferHarness.connection.restore();
         const seeded = await window.webdavTransferHarness.portable.source(undefined, {
           useExistingProfile: true,
           name: 'Primary WebDAV project',
         });
         await window.webdavTransferHarness.portable.outgoing.sendHistory(seeded.mediaId);
-        await window.webdavTransferHarness.portable.outgoing.sendHistory(seeded.projectId, true);
-        return seeded;
       });
       await source.context.close();
       target = await openProvider(
@@ -1612,67 +1630,38 @@ for (const viewport of [
       console.info('production-proof', viewport.width, 'library-navigation');
       await openLibrary(target, viewport);
       console.info('production-proof', viewport.width, 'library-visible');
-      const card = target.page.getByRole('group', { name: firstTitle, exact: true });
+      const card = target.page.getByRole('group', { name: 'borrowed 100%.png', exact: true });
       await expect(card).toBeVisible();
       await card.focus();
       await target.page.keyboard.press('Enter');
       const opened = target.context.waitForEvent('page', { timeout: 30_000 });
       await target.page
-        .getByRole('dialog', { name: firstTitle, exact: true })
+        .getByRole('dialog', { name: 'borrowed 100%.png', exact: true })
         .getByRole('button', { name: 'Download and open', exact: true })
         .click();
       console.info('production-proof', viewport.width, 'download-clicked');
       const editor = await opened;
       await editor.setViewportSize(viewport);
-      await expectEditor(editor, seed.clipId);
-      console.info('production-proof', viewport.width, 'editor-ready');
+      await expect(editor).toHaveURL(/assetId=/);
+      await expect(editor.locator('[data-ui="editor.page.root"]')).toBeVisible();
+      await editor.close();
+      await openLibrary(target, viewport);
+      await card.focus();
+      await target.page.keyboard.press('Enter');
+      const preview = target.page.locator('[data-ui="gallery.preview.surface"]');
+      await expect(preview.getByLabel('Filename', { exact: true })).toHaveValue('borrowed 100%');
       await target.context.setOffline(true);
-      await expectEditor(editor, seed.clipId);
+
       const offlineTitle = 'Production offline edit';
       const beforePublication = lab.proxy.counts.putBodies.length;
-      await editor
-        .locator('[data-ui="video-editor.floating.document-bar"] input')
-        .fill(offlineTitle);
-      await expect
-        .poll(() =>
-          editor.evaluate(async (id) => {
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-              const request = indexedDB.open('sniptale-db');
-              request.onsuccess = () => resolve(request.result);
-              request.onerror = () => reject(request.error);
-            });
-            try {
-              return await new Promise<unknown>((resolve, reject) => {
-                const request = db
-                  .transaction('video_projects')
-                  .objectStore('video_projects')
-                  .get(id);
-                request.onsuccess = () => {
-                  const row: unknown = request.result;
-                  const project =
-                    row !== null && typeof row === 'object' && 'project' in row
-                      ? row.project
-                      : null;
-                  resolve(
-                    project !== null && typeof project === 'object' && 'name' in project
-                      ? project.name
-                      : null
-                  );
-                };
-                request.onerror = () => reject(request.error);
-              });
-            } finally {
-              db.close();
-            }
-          }, seed.projectId)
-        )
-        .toBe(offlineTitle);
-      await editor.close();
+      await preview.getByLabel('Filename', { exact: true }).fill(offlineTitle);
+      await target.page.keyboard.press('Escape');
+      const changed = target.page.getByRole('group', { name: offlineTitle + '.png', exact: true });
+      await expect(changed).toBeVisible();
       console.info('production-proof', viewport.width, 'library-navigation');
       await openLibrary(target, viewport);
       console.info('production-proof', viewport.width, 'library-visible');
-      const preview = target.page.locator('[data-ui="gallery.preview.surface"]');
-      const changed = target.page.getByRole('group', { name: offlineTitle, exact: true });
+
       await expect(changed).toBeVisible();
       expect(lab.proxy.counts.putBodies.slice(beforePublication)).toEqual([]);
       console.info('production-proof', viewport.width, 'offline-saved');
@@ -1704,7 +1693,8 @@ for (const viewport of [
       await changed.getByRole('button', { name: 'Open in editor', exact: true }).click();
       const restored = await reopened;
       await restored.setViewportSize(viewport);
-      await expectEditor(restored, seed.clipId);
+      await expect(restored).toHaveURL(/assetId=/);
+      await expect(restored.locator('[data-ui="editor.page.root"]')).toBeVisible();
       await restored.screenshot({
         path: info.outputPath('production-reopened.png'),
         fullPage: false,

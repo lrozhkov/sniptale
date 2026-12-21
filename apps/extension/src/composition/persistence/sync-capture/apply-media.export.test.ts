@@ -17,6 +17,10 @@ import {
 import { createMediaReplicaFixture } from './test-support/apply-media';
 
 const io = vi.hoisted(() => ({ database: vi.fn(), read: vi.fn() }));
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: io.database,

@@ -1,3 +1,5 @@
+import { preparedReviewTextBatchBounds } from './prepared-annotation-text';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { projectInteriorGpuLayer } from '../../features/video/composition/canvas/gpu-preview-bounds';
 import { expect, it } from 'vitest';
 import {
@@ -254,3 +256,42 @@ it('declares both distinct content densities and the full-raster viewport of a s
     [time, time],
   ]);
 });
+
+it.each([90, 27])(
+  'contains the head of a short arrow at %i degrees in the prepared screen raster',
+  (rotation) => {
+    const plane = { width: 1000, height: 1000 };
+    const unexpected = () => {
+      throw Error('unexpected resource');
+    };
+    const bounds = preparedReviewTextBatchBounds({
+      plane,
+      backing: plane,
+      target: plane,
+      time: 1,
+      primitives: { resources: { canvas: unexpected, bytes: unexpected } },
+      clips: [
+        {
+          kind: 'arrow',
+          attachment: 'viewport',
+          id: 'a',
+          order: 0,
+          strokeWidth: 32,
+          frame: {
+            ...createReviewRectangle(0, 2, 0),
+            x: rotation === 90 ? 0.49 : 0.499,
+            y: 0.499,
+            width: rotation === 90 ? 0.02 : 0.002,
+            height: 0.002,
+            rotation,
+          },
+        },
+      ],
+    });
+    expect(bounds).toBeTruthy();
+    expect(bounds!.x).toBeLessThanOrEqual(rotation === 90 ? 452 : 393);
+    expect(bounds!.x + bounds!.width).toBeGreaterThanOrEqual(548);
+    expect(bounds!.y).toBeLessThanOrEqual(414);
+    expect(bounds!.width).toBeLessThan(250);
+  }
+);

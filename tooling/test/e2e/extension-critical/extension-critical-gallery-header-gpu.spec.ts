@@ -8,7 +8,7 @@ import { enableGpuPreviewProof } from '../support/gpu-preview-proof';
 enableGpuPreviewProof();
 test.use({ trace: 'off', screenshot: 'off' });
 
-test('GPU header joins remain opaque under fractional 3D projection in both editors', async ({
+test('GPU header joins remain opaque under fractional 3D projection in Gallery', async ({
   page,
 }, info) => {
   const host = await startHostServer();
@@ -31,48 +31,14 @@ test('GPU header joins remain opaque under fractional 3D projection in both edit
     expect(report.rows.map((row) => `${row.editor}:${row.variant}`)).toEqual([
       'Gallery:direct',
       'Gallery:filtered',
-      'Native:direct',
-      'Native:orientation',
-      'Native:depth',
-      'Native:crop-orientation',
-      'Native:crop-inner',
     ]);
     for (const row of report.rows) {
       expect(row.headerAlpha.samples).toBeGreaterThan(0);
-      if (row.editor === 'Gallery') {
-        const filterKinds = row.variant === 'filtered' ? ['blur', 'bloom'] : [];
-        expect(row.sourceFilterReceipts).toEqual([
-          { filterKinds, submissions: 1 },
-          { filterKinds, submissions: 1 },
-        ]);
-      }
-      if (row.editor === 'Native') {
-        expect(row.headerUploads).toBeGreaterThan(0);
-        expect(row.maxHeaderSourcesPerRender).toBe(1);
-        expect(row.uploadedHeaderAlpha?.samples).toBeGreaterThan(0);
-        expect(row.uploadedHeaderAlpha?.joinMinimum).toBe(row.headerAlpha.joinMinimum);
-        expect(row.uploadedHeaderAlpha?.joinMaximum).toBe(row.headerAlpha.joinMaximum);
-        expect(row.activeDepth).toBe(row.variant === 'depth');
-        expect(row.activeCrop).toBe(
-          row.variant === 'crop-orientation' || row.variant === 'crop-inner'
-        );
-        expect(row.activeOrientation).toBe(
-          row.variant === 'orientation' || row.variant === 'crop-orientation'
-        );
-        expect(row.activeInnerTransform).toBe(row.variant === 'crop-inner');
-      }
-      const needsColor = row.variant === 'crop-orientation' || row.variant === 'crop-inner';
-      expect(row.colors.map((color) => color.name)).toEqual(
-        needsColor ? ['header-source-invariance', 'video-color', 'alternate-video-color'] : []
-      );
-      for (const color of row.colors) {
-        expect(color.pixels, `${row.variant} ${color.name} samples`).toBeGreaterThan(0);
-        expect(
-          color.maxExpectedDifference,
-          `${row.variant} ${color.name} error`
-        ).toBeLessThanOrEqual(1);
-        expect(color.wrongPixels).toBe(0);
-      }
+      const filterKinds = row.variant === 'filtered' ? ['blur', 'bloom'] : [];
+      expect(row.sourceFilterReceipts).toEqual([
+        { filterKinds, submissions: 1 },
+        { filterKinds, submissions: 1 },
+      ]);
       expect(row.metrics.map((metric) => metric.name)).toEqual([
         'internal-join',
         'header-interior',

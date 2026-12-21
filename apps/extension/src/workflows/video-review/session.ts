@@ -1,16 +1,27 @@
+import { rebaseReviewContent } from './content-merge';
 import type { SyncCheckpointReceipt } from '../../composition/persistence/sync-capture/contracts';
 import { parseSyncCheckpointReceipt } from '../../composition/persistence/sync-capture/guards';
 import { VideoWorkspaceError } from '../../composition/persistence/review-workspaces/store';
-import { withReviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
+import {
+  lockedReviewChange,
+  ReviewTrackLocked,
+  withReviewTrackEnabled,
+  withReviewTrackOutputVisible,
+} from '../../features/video/review/advanced/track-controls';
 import type {
   QuickEditAdvancedState,
-  QuickEditTrack,
+  ReviewTimelineTrack,
 } from '../../features/video/review/advanced/types';
 import { reviewSessionPersistence } from './session-durable-access';
 import { createReviewAutosaveCaptures } from './session-autosave-captures';
 import type {
   AutosaveKey,
   AutosaveCapture,
+  ReviewEditorChange,
+  ReviewLibraryInsert,
+  ReviewLibraryReplacement,
+  ReviewSequenceAdmission,
+  ReviewSequencePreview,
   Failure,
   ReviewSessionPersistence,
   ReviewSessionState,
@@ -54,7 +65,22 @@ import { parseReviewOriginalSpeechTranscript } from '../../features/video/review
 import { collectReviewAssetReferences } from '../../composition/persistence/review-workspaces/asset-refs';
 import { parseReviewSpeechTranscript } from '../../features/video/review/speech-validation';
 import type { ReviewSpeechTranscript } from '../../features/video/review/speech-transcript';
-import { applyLocalReviewChange, type LocalReviewChange } from './local-session';
+import {
+  applyLocalReviewChange,
+  ReviewResetRefusal,
+  selectReviewOriginal,
+  type LocalReviewChange,
+} from './local-session';
+import type { SequenceCommand } from '../../features/video/review/montage/commands';
+import { clipDuplicate } from '../../features/video/review/montage/occurrences';
+import {
+  linkSequenceContent,
+  replaySequenceContent,
+} from '../../features/video/review/montage/links';
+import {
+  differenceOfSequence,
+  planSequenceEdit,
+} from '../../features/video/review/montage/history';
 import {
   prepareReviewSpeechPublication,
   rebaseReviewPublicationBuffer,
@@ -73,6 +99,7 @@ import {
   advanceAdmittedVideoWorkspaceMetadata,
   cloneAdmittedVideoWorkspace,
   getAdmittedVideoWorkspaceDocument,
+  workspaceOperationDuration,
 } from '../../composition/persistence/review-workspaces/parser';
 import type {
   PublishVideoWorkspaceDeltaRequest,
@@ -97,6 +124,8 @@ import {
   replayReviewHistory,
   reviewDocumentBaseline,
 } from '../../features/video/review/document';
+import { reconcileReviewJobs, type ReviewLedger } from '../../features/video/review/jobs';
+import { reviewLedgerSchema } from '../../features/video/review/ledger';
 import { getAdmittedReviewOperation } from '../../features/video/review/validation';
 
 type PendingDeltaLogEntry =
@@ -130,6 +159,7 @@ function sameBufferPublication(saved: VideoWorkspaceSnapshot, captured: VideoWor
   const b = captured.workspace;
   if (
     a.aggregateId !== b.aggregateId ||
+    (a.formatVersion === 5) !== (b.formatVersion === 5) ||
     a.sourceAssetId !== b.sourceAssetId ||
     a.sourceMediaId !== b.sourceMediaId ||
     a.generation !== b.generation ||
@@ -172,6 +202,8 @@ export function createVideoReviewSession(
 ) {
   return new VideoReviewSession(initial, deps, original).api();
 }
+
+class AnnotationTargetRefusal extends Error {}
 
 /** One owner for the editor buffer, durable receipts, ordered writes and resource lifetime. */
 class VideoReviewSession {
@@ -229,6 +261,7 @@ class VideoReviewSession {
     private readonly deps: ReviewSessionPersistence,
     private original: VideoWorkspaceOpening['original']
   ) {
+    if (this.original?.sequenceSource) this.original = structuredClone(this.original);
     this.storageFormatVersion = this.original
       ? undefined
       : this.readStorageFormatVersion(this.initial);
@@ -238,9 +271,12 @@ class VideoReviewSession {
       ? { workspace: clonedWorkspace, draft: structuredClone(this.initial.draft) }
       : structuredClone(this.initial);
     if (!clonedWorkspace) {
-      const { history, source } = this.initial.workspace;
+      const { history, source, formatVersion } = this.initial.workspace;
       for (const [index, operation] of history.entries()) {
-        const admitted = getAdmittedReviewOperation(operation, source.duration);
+        const admitted = getAdmittedReviewOperation(
+          operation,
+          workspaceOperationDuration(formatVersion, source.duration, operation)
+        );
         if (admitted) snapshot.workspace.history[index] = admitted;
       }
     }
@@ -320,8 +356,14 @@ class VideoReviewSession {
       subscribe: this.subscribe.bind(this),
       saveAdvanced: this.saveAdvanced.bind(this),
       setTrackControl: this.setTrackControl.bind(this),
+      setTrackControls: this.setTrackControls.bind(this),
       saveDraft: this.saveDraft.bind(this),
       commit: this.commit.bind(this),
+      commitSequence: this.commitSequence.bind(this),
+      previewSequenceInsert: this.previewSequenceInsert.bind(this),
+      applyCommand: this.applyCommand.bind(this),
+      applyEditorChange: this.applyEditorChange.bind(this),
+      changeReview: this.changeReview.bind(this),
       applyAnnotationEffect: this.applyAnnotationEffect.bind(this),
       ownsAnnotationResource: this.annotationResources.has,
       readAnnotationResource: this.readAnnotationResource.bind(this),
@@ -351,7 +393,8 @@ class VideoReviewSession {
       version === 4 ||
       version === 5 ||
       version === 6 ||
-      version === 7
+      version === 7 ||
+      version === 8
       ? version
       : undefined;
   }
@@ -474,6 +517,51 @@ class VideoReviewSession {
     for (const listener of this.listeners) listener();
   }
 
+  private prepareTyping(
+    content: QuickEditAdvancedContent,
+    typing: NonNullable<Extract<AutosaveCapture['change'], { kind: 'content' }>['typing']>
+  ) {
+    const change = parseVideoWorkspaceTypingChange({
+      ...typing,
+      at: Date.now(),
+      before: this.state.document.advancedContent,
+      after: content,
+    });
+    if (!change) throw new Error('Invalid typing capture.');
+    return change;
+  }
+
+  private prepareContentOperation(
+    content: QuickEditAdvancedContent,
+    videoTrackId?: string
+  ): ReviewOperation | null {
+    const { sequence, advancedContent: before } = this.state.document;
+    if (sequence) {
+      // Capture the ownership change with the content. Replay needs no editor focus.
+      const linked = linkSequenceContent(sequence, before, content, videoTrackId);
+      // A normal content operation already reconstructs the default anchor.
+      // Only a different binding needs a combined operation in history.
+      if (
+        linked !== sequence &&
+        !sameReviewWorkspaceValue(linked, replaySequenceContent(sequence, before, content))
+      )
+        return {
+          id: crypto.randomUUID(),
+          at: Date.now(),
+          target: 'sequence',
+          action: 'target',
+          change: differenceOfSequence(sequence, linked),
+          content: { before, after: content },
+        };
+    }
+    return createReviewAdvancedContentOperation({
+      id: crypto.randomUUID(),
+      at: Date.now(),
+      before: this.state.document.advancedContent,
+      after: content,
+    });
+  }
+
   private async commitTypingCapture(
     captured: AutosaveCapture,
     content: QuickEditAdvancedContent,
@@ -481,13 +569,7 @@ class VideoReviewSession {
   ) {
     let attempt = this.typingAttempts.get(captured);
     if (!attempt) {
-      const change = parseVideoWorkspaceTypingChange({
-        ...typing,
-        at: Date.now(),
-        before: this.state.document.advancedContent,
-        after: content,
-      });
-      if (!change) throw new Error('Invalid typing capture.');
+      const change = this.prepareTyping(content, typing);
       attempt = { change, baseRevision: this.state.snapshot.workspace.revision, attempted: false };
       this.typingAttempts.set(captured, attempt);
     }
@@ -583,6 +665,8 @@ class VideoReviewSession {
       !this.original ||
       (!!this.pendingBuffer && !this.pendingBuffer.tentative) ||
       snapshot.workspace.history.length > 0 ||
+      (snapshot.workspace.formatVersion === 5 &&
+        !sameReviewWorkspaceValue(snapshot.workspace.baseline, this.initial.workspace.baseline)) ||
       snapshot.draft !== null;
     this.state = {
       ...this.state,
@@ -638,7 +722,7 @@ class VideoReviewSession {
     next: VideoWorkspaceSnapshot,
     local: LocalReviewChange
   ) {
-    if (local.kind === 'reset') {
+    if (local.kind === 'reset' || next.workspace.formatVersion === 5) {
       this.markFullSnapshotOnly(version);
       return;
     }
@@ -696,6 +780,7 @@ class VideoReviewSession {
   ): BufferDeltaAttempt | undefined {
     if (
       this.storageFormatVersion !== 7 ||
+      basis.workspace.formatVersion === 5 ||
       this.original ||
       this.fullSnapshotOnlyVersion > 0 ||
       !resolveReviewDeltaPublisher(this.deps)
@@ -786,6 +871,15 @@ class VideoReviewSession {
     return current;
   }
 
+  private acknowledgedDocument(
+    candidate: ReviewSessionState['document'],
+    preserveIfUnchanged: boolean
+  ) {
+    return preserveIfUnchanged && sameReviewWorkspaceValue(candidate, this.state.document)
+      ? this.state.document
+      : candidate;
+  }
+
   private async reconcileCompactedDeltaAck(attempt: BufferAttempt, ack: VideoWorkspaceDeltaAck) {
     const read = await this.deps.readVideoWorkspace(attempt.basis.workspace.aggregateId);
     if (
@@ -815,13 +909,14 @@ class VideoReviewSession {
     this.trimPendingDeltaLog(attempt.capture.version);
     if (this.disposed) return;
     const current = this.bufferVersion === attempt.capture.version;
+    const preserveUnchanged = !attempt.tentative && canonical.workspace.revision === ack.revision;
     if (current) {
+      const nextDocument =
+        getAdmittedVideoWorkspaceDocument(canonical.workspace) ?? projectReviewWorkspace(canonical);
       this.state = {
         ...this.state,
         snapshot: canonical,
-        document:
-          getAdmittedVideoWorkspaceDocument(canonical.workspace) ??
-          projectReviewWorkspace(canonical),
+        document: this.acknowledgedDocument(nextDocument, preserveUnchanged),
         dirty: false,
         error: this.state.error === 'storage' ? null : this.state.error,
       };
@@ -829,11 +924,12 @@ class VideoReviewSession {
     }
     if (!hadFullOnlyAfter && this.pendingDeltaLog.length > 0) {
       const replayed = this.replayDeltaLogEntries(canonical, this.pendingDeltaLog);
+      const nextDocument =
+        getAdmittedVideoWorkspaceDocument(replayed.workspace) ?? projectReviewWorkspace(replayed);
       this.state = {
         ...this.state,
         snapshot: replayed,
-        document:
-          getAdmittedVideoWorkspaceDocument(replayed.workspace) ?? projectReviewWorkspace(replayed),
+        document: this.acknowledgedDocument(nextDocument, preserveUnchanged),
         dirty: true,
         error: this.state.error === 'storage' ? null : this.state.error,
       };
@@ -894,9 +990,11 @@ class VideoReviewSession {
         ? { ...captured.draft, revision: ack.draftRevision, updatedAt: ack.updatedAt }
         : null;
     const { typing: _capturedTyping, ...baseWorkspace } = captured.workspace;
-    const ackedWorkspace: VideoWorkspace = (ack.typing === undefined
-      ? advanceAdmittedVideoWorkspaceMetadata(captured.workspace, ack.revision, ack.updatedAt)
-      : null) ?? {
+    const ackedWorkspace: VideoWorkspace = advanceAdmittedVideoWorkspaceMetadata(
+      captured.workspace,
+      ack.revision,
+      ack.updatedAt
+    ) ?? {
       ...baseWorkspace,
       revision: ack.revision,
       cursor: ack.cursor,
@@ -953,6 +1051,7 @@ class VideoReviewSession {
         : returned.checkpointReceipt;
     if (
       returned.workspace.aggregateId !== attempt.basis.workspace.aggregateId ||
+      (returned.workspace.formatVersion === 5) !== (attempt.basis.workspace.formatVersion === 5) ||
       returned.workspace.sourceAssetId !== attempt.basis.workspace.sourceAssetId ||
       returned.workspace.generation !== attempt.basis.workspace.generation ||
       returned.workspace.createdAt !== attempt.basis.workspace.createdAt ||
@@ -972,6 +1071,12 @@ class VideoReviewSession {
     this.trimPendingDeltaLog(attempt.capture.version);
     if (this.disposed) return;
     const current = this.bufferVersion === attempt.capture.version;
+    const nextDocument = current
+      ? 'snapshot' in committed
+        ? committed.document
+        : (getAdmittedVideoWorkspaceDocument(snapshot.workspace) ??
+          projectReviewWorkspace(snapshot))
+      : this.state.document;
     this.state = {
       ...this.state,
       snapshot: current
@@ -984,10 +1089,11 @@ class VideoReviewSession {
             },
           },
       document: current
-        ? 'snapshot' in committed
-          ? committed.document
-          : (getAdmittedVideoWorkspaceDocument(snapshot.workspace) ??
-            projectReviewWorkspace(snapshot))
+        ? this.acknowledgedDocument(
+            nextDocument,
+            !attempt.tentative &&
+              snapshot.workspace.revision === attempt.basis.workspace.revision + 1
+          )
         : this.state.document,
       dirty: !current,
       error: this.state.error === 'storage' ? null : this.state.error,
@@ -1028,7 +1134,8 @@ class VideoReviewSession {
       if (!read && !this.original) throw new VideoWorkspaceError('conflict');
       if (
         read &&
-        (read.workspace.sourceAssetId !== attempt.basis.workspace.sourceAssetId ||
+        ((read.workspace.formatVersion === 5) !== (attempt.basis.workspace.formatVersion === 5) ||
+          read.workspace.sourceAssetId !== attempt.basis.workspace.sourceAssetId ||
           read.workspace.generation !== attempt.basis.workspace.generation ||
           read.workspace.createdAt !== attempt.basis.workspace.createdAt ||
           !sameReviewWorkspaceValue(read.workspace.source, attempt.basis.workspace.source))
@@ -1149,6 +1256,211 @@ class VideoReviewSession {
     return this.state.snapshot;
   }
 
+  /** Check the mounted editor again after all earlier changes and before local admission. */
+  /** The note operation and its ledger share one buffer version and one publication. */
+  private async changeReview(
+    update: (
+      ledger: ReviewLedger,
+      document: ReviewSessionState['document']
+    ) => ReviewOperation | undefined
+  ) {
+    await this.enqueueLocal(async () => {
+      if (this.state.error && this.state.error !== 'storage') throw new Error('save-required');
+      const { document, snapshot } = this.state;
+      const ledger = structuredClone(
+        snapshot.workspace.advanced.ui.review ?? { clock: 0, jobs: [] }
+      );
+      reconcileReviewJobs(ledger, document, document, snapshot.workspace.source.duration);
+      const operation = update(ledger, document);
+      if (operation) {
+        return this.acceptLocalChange(
+          { kind: 'commit', operation, consumeDraft: false },
+          false,
+          true,
+          false,
+          ledger
+        );
+      }
+      const { workspace } = snapshot;
+      const ui = { ...workspace.advanced.ui, review: reviewLedgerSchema.parse(ledger) };
+      const next = {
+        ...snapshot,
+        workspace: { ...workspace, advanced: { ...workspace.advanced, ui } },
+      };
+      this.bufferVersion++;
+      this.state = { ...this.state, snapshot: next, dirty: true };
+      if (workspace.formatVersion !== 5)
+        this.pendingDeltaLog.push({ version: this.bufferVersion, kind: 'ui', ui });
+      return next;
+    });
+    return this.enqueue(() => this.saveBufferExplicitly());
+  }
+
+  /** Admit a completed UI gesture in the same queue as local commands and agent batches. */
+  private applyEditorChange(
+    change: ReviewEditorChange,
+    available: () => boolean,
+    basis?: ReviewSessionState
+  ) {
+    const captured = structuredClone(change);
+    return this.enqueueLocal(async () => {
+      if (!available() || this.disposed) throw new Error('stale');
+      if (this.captures.hasPending() || this.state.error) throw new Error('busy');
+      let local: LocalReviewChange;
+      if (captured.kind === 'content') {
+        const parsed = loadQuickEditAdvancedContentState(captured.content);
+        if (!parsed) throw new Error('invalid');
+        const content = basis ? rebaseReviewContent(basis, parsed, this.state) : parsed;
+        if (captured.typing) {
+          local = { kind: 'typing', change: this.prepareTyping(content, captured.typing) };
+        } else {
+          const operation = this.prepareContentOperation(content, captured.videoTrackId);
+          if (!operation) return this.state.snapshot;
+          local = { kind: 'commit', operation, consumeDraft: false };
+        }
+      } else if (captured.kind === 'advanced') {
+        local = { kind: 'advanced', advanced: this.prepareAdvancedUi(captured.advanced) };
+      } else local = captured;
+      const retained = collectReviewAssetReferences(this.state.snapshot.workspace);
+      return this.acceptLocalChange(local, true, false, false, undefined, retained);
+    });
+  }
+
+  private applyCommand(
+    basis: ReviewSessionState['document'],
+    available: () => boolean,
+    change:
+      | { kind: 'commit'; operation: ReviewOperation; consumeDraft: false }
+      | { kind: 'history'; direction: 'undo' | 'redo' },
+    dryRun = false,
+    contentBase?: ReviewSessionState
+  ) {
+    const captured = structuredClone(change);
+    return this.enqueueLocal(async () => {
+      if (this.disposed) throw Error('stale');
+      if (
+        contentBase &&
+        captured.kind === 'commit' &&
+        captured.operation.target === 'advancedContent'
+      ) {
+        captured.operation.after = rebaseReviewContent(
+          contentBase,
+          captured.operation.after,
+          this.state
+        );
+        captured.operation.before = this.state.document.advancedContent;
+      } else if (this.state.document !== basis) throw new Error('stale');
+      if (
+        this.captures.hasPending() ||
+        this.state.snapshot.draft ||
+        this.state.error ||
+        !available()
+      )
+        throw new Error('busy');
+      return this.acceptLocalChange(captured, true, true, dryRun);
+    });
+  }
+
+  private checkTrackLocks(candidate: VideoWorkspaceSnapshot) {
+    const ui = this.state.snapshot.workspace.advanced.ui;
+    if (!ui.lockedTracks) return;
+    const after =
+      getAdmittedVideoWorkspaceDocument(candidate.workspace) ?? projectReviewWorkspace(candidate);
+    const before = this.state.document;
+    if (ui.lockedTracks.style) {
+      const styles = (doc: typeof before) =>
+        doc.sequence?.tracks
+          .filter((track) => track.styles.length || track.styleHidden)
+          .map(({ id, styles, styleHidden }) => ({ id, styles, styleHidden }))
+          .sort((a, b) => a.id.localeCompare(b.id));
+      if (
+        !sameReviewWorkspaceValue(styles(before), styles(after)) ||
+        !sameReviewWorkspaceValue(
+          before.advancedContent.sourceStyles,
+          after.advancedContent.sourceStyles
+        )
+      )
+        throw new ReviewTrackLocked('style');
+    }
+    if (ui.lockedTracks.composition) {
+      const placement = (doc: typeof before) =>
+        doc.sequence?.tracks.map(({ id, position, positions }) => ({ id, position, positions }));
+      if (
+        !sameReviewWorkspaceValue(before.sequence?.composition, after.sequence?.composition) ||
+        !sameReviewWorkspaceValue(placement(before), placement(after))
+      )
+        throw new ReviewTrackLocked('composition');
+    }
+    if (
+      ui.lockedTracks.source &&
+      (!sameReviewWorkspaceValue(before.edits, after.edits) ||
+        !sameReviewWorkspaceValue(before.sequence?.tracks, after.sequence?.tracks))
+    )
+      throw new ReviewTrackLocked('source');
+    for (const lane of ['voiceover', 'music'] as const) {
+      if (
+        ui.lockedTracks[lane] &&
+        !sameReviewWorkspaceValue(
+          before.sequence?.sounds.filter((sound) => sound.lane === lane),
+          after.sequence?.sounds.filter((sound) => sound.lane === lane)
+        )
+      )
+        throw new ReviewTrackLocked(lane);
+    }
+    const blocked = lockedReviewChange(ui, before.advancedContent, after.advancedContent);
+    if (blocked) throw new ReviewTrackLocked(blocked);
+  }
+
+  private async acceptLocalChange(
+    local: LocalReviewChange,
+    schedulePublication: boolean,
+    requireUndo = false,
+    dryRun = false,
+    review?: ReviewLedger,
+    retained?: ReadonlySet<string>
+  ) {
+    const previous = this.state.snapshot;
+    let next = applyLocalReviewChange(previous, local);
+    if (next === previous) return next;
+    this.checkTrackLocks(next);
+    if (retained) {
+      for (const id of collectReviewAssetReferences(next.workspace))
+        if (!retained.has(id)) throw new Error('asset-required');
+    }
+    if (
+      requireUndo &&
+      local.kind === 'commit' &&
+      next.workspace.history[next.workspace.cursor - 1]?.id !== local.operation.id
+    )
+      throw new Error('history-limit');
+    if (dryRun) return previous;
+    const existing = previous.workspace.advanced.ui.review;
+    let changed = false;
+    if (review || (existing && local.kind !== 'draft' && local.kind !== 'advanced')) {
+      const ledger = review ?? structuredClone(existing!);
+      const document =
+        getAdmittedVideoWorkspaceDocument(next.workspace) ?? projectReviewWorkspace(next);
+      reconcileReviewJobs(ledger, this.state.document, document, next.workspace.source.duration);
+      changed = !sameReviewWorkspaceValue(ledger, existing);
+      if (changed) {
+        const { workspace } = next;
+        const ui = { ...workspace.advanced.ui, review: reviewLedgerSchema.parse(ledger) };
+        next = { ...next, workspace: { ...workspace, advanced: { ...workspace.advanced, ui } } };
+      }
+    }
+    const snapshot = this.acceptLocalSnapshot(next, schedulePublication);
+    this.recordLocalChange(this.bufferVersion, previous, snapshot, local);
+    if (changed && snapshot.workspace.formatVersion !== 5)
+      this.pendingDeltaLog.push({
+        version: this.bufferVersion,
+        kind: 'ui',
+        ui: snapshot.workspace.advanced.ui,
+      });
+    if (this.annotationResources.hasPending())
+      await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
+    return snapshot;
+  }
+
   private async transition(
     action: () => Promise<ReviewCommittedMutation>,
     local?: LocalReviewChange,
@@ -1165,14 +1477,7 @@ class VideoReviewSession {
         await this.reconcileTentativeBuffer();
         if (this.state.error && this.state.error !== 'storage')
           throw new VideoWorkspaceError(this.state.error);
-        const previous = this.state.snapshot;
-        const next = applyLocalReviewChange(previous, local);
-        if (next === previous) return next;
-        const snapshot = this.acceptLocalSnapshot(next, schedulePublication);
-        this.recordLocalChange(this.bufferVersion, previous, snapshot, local);
-        if (this.annotationResources.hasPending())
-          await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
-        return snapshot;
+        return await this.acceptLocalChange(local, schedulePublication);
       }
       this.checkpointWrote = true;
       const committed = await action();
@@ -1208,6 +1513,8 @@ class VideoReviewSession {
       }
       return snapshot;
     } catch (error) {
+      if (error instanceof ReviewTrackLocked || error instanceof ReviewResetRefusal) throw error;
+      if (error instanceof AnnotationTargetRefusal) throw error.cause;
       this.failedHistory = local?.kind === 'history';
       if (!speechSaveKey || !this.state.error || this.failedSpeechSave === speechSaveKey)
         this.failedSpeechSave = speechSaveKey;
@@ -1383,6 +1690,7 @@ class VideoReviewSession {
           receipt
         );
         if (!operation) return this.state.snapshot;
+        this.checkOperationLocks(operation);
         owned.operation = operation;
         owned.baseRevision = this.state.snapshot.workspace.revision;
         this.failedDurableAttempt = { id: operation.id, baseRevision: owned.baseRevision };
@@ -1418,12 +1726,7 @@ class VideoReviewSession {
           this.releaseCheckpointIfIdle();
           return;
         }
-        const operation = createReviewAdvancedContentOperation({
-          id: crypto.randomUUID(),
-          at: Date.now(),
-          before: this.state.document.advancedContent,
-          after: content,
-        });
+        const operation = this.prepareContentOperation(content, change.videoTrackId);
         if (operation) {
           await this.execute(
             () =>
@@ -1527,12 +1830,62 @@ class VideoReviewSession {
   }
 
   /** Callers drain accepted field captures before enqueueing a lane control transition. */
-  private setTrackControl(track: QuickEditTrack | 'audio', control: { enabled: boolean }) {
+  private setTrackControl(
+    track: ReviewTimelineTrack | 'audio',
+    control: { enabled: boolean } | { locked: boolean } | { outputVisible: boolean }
+  ) {
+    return this.setTrackControls([[track, 'enabled' in control ? control.enabled : control]]);
+  }
+
+  private setTrackControls(
+    changes: readonly (readonly [
+      ReviewTimelineTrack | 'audio',
+      boolean | { locked: boolean } | { outputVisible: boolean },
+    ])[],
+    available?: () => boolean
+  ) {
     return this.enqueueLocal(async () => {
+      if (
+        available &&
+        (this.disposed ||
+          this.captures.hasPending() ||
+          this.state.snapshot.draft ||
+          this.state.error ||
+          !available())
+      )
+        throw new Error('stale');
       let next = this.state.snapshot;
-      const current = { ...next.workspace.advanced, ...this.state.document.advancedContent };
-      if (track === 'source') return next;
-      const advanced = withReviewTrackEnabled(current, track, control.enabled);
+      let advanced = { ...next.workspace.advanced, ...this.state.document.advancedContent };
+      const initialUi = advanced.ui;
+      const initialAdvanced = advanced;
+      for (const [track, control] of changes) {
+        if (typeof control === 'boolean') {
+          if (track === 'style' || track === 'composition') throw Error('invalid-track');
+          if (track !== 'source') advanced = withReviewTrackEnabled(advanced, track, control);
+          continue;
+        }
+        if ('outputVisible' in control) {
+          if (track === 'audio' || track === 'style' || track === 'composition')
+            throw Error('invalid-track');
+          advanced = withReviewTrackOutputVisible(advanced, track, control.outputVisible);
+          continue;
+        }
+        if (track === 'audio' || track === 'actions') throw Error('invalid-track');
+        const locks = { ...advanced.ui.lockedTracks };
+        if (control.locked) locks[track] = true;
+        else delete locks[track];
+        advanced = { ...advanced, ui: { ...advanced.ui, lockedTracks: locks } };
+      }
+      if (advanced === initialAdvanced) return next;
+      if (initialUi.lockedTracks) {
+        const blocked = lockedReviewChange(
+          initialUi,
+          this.state.document.advancedContent,
+          advanced,
+          advanced.ui
+        );
+        if (blocked) throw new ReviewTrackLocked(blocked);
+      }
       const { ui: _ui, recoveryV1: _recovery, ...content } = advanced;
       const operation = createReviewAdvancedContentOperation({
         id: crypto.randomUUID(),
@@ -1540,6 +1893,7 @@ class VideoReviewSession {
         before: this.state.document.advancedContent,
         after: content,
       });
+      if (!operation && advanced.ui === initialUi) return next;
       let canonicalOp: ReviewOperation | undefined;
       if (operation) {
         next = applyLocalReviewChange(next, { kind: 'commit', operation, consumeDraft: false });
@@ -1548,15 +1902,18 @@ class VideoReviewSession {
             ? next.workspace.history[next.workspace.cursor - 1]!
             : operation;
       }
-      next = {
-        ...next,
-        workspace: {
-          ...next.workspace,
-          advanced: { ...next.workspace.advanced, ui: advanced.ui },
-        },
-      };
+      if (advanced.ui !== initialUi) {
+        next = {
+          ...next,
+          workspace: {
+            ...next.workspace,
+            advanced: { ...next.workspace.advanced, ui: advanced.ui },
+          },
+        };
+      }
 
       const accepted = this.acceptLocalSnapshot(next);
+      if (accepted.workspace.formatVersion === 5) return accepted;
       if (canonicalOp)
         this.pendingDeltaLog.push({
           version: this.bufferVersion,
@@ -1564,11 +1921,12 @@ class VideoReviewSession {
           operation: canonicalOp,
           consumeDraft: false,
         });
-      this.pendingDeltaLog.push({
-        version: this.bufferVersion,
-        kind: 'ui',
-        ui: accepted.workspace.advanced.ui,
-      });
+      if (advanced.ui !== initialUi)
+        this.pendingDeltaLog.push({
+          version: this.bufferVersion,
+          kind: 'ui',
+          ui: accepted.workspace.advanced.ui,
+        });
       return accepted;
     });
   }
@@ -1578,14 +1936,25 @@ class VideoReviewSession {
     const advanced = loadQuickEditAdvancedState(raw);
     if (!advanced) throw new VideoWorkspaceError('invalid');
     const current = this.state.snapshot.workspace.advanced.ui;
-    const { lockedTracks: _capturedLocks, ...ui } = advanced.ui;
+    const {
+      lockedTracks: _capturedLocks,
+      independentGraphics: _capturedGraphics,
+      outputVisibility: _capturedOutputVisibility,
+      review: _capturedReview,
+      ...ui
+    } = advanced.ui;
     const firstEntry =
       current.mode === 'basic' && ui.mode === 'advanced' && !current.advancedTracksInitialized;
     return {
       ...advanced,
       ui: {
         ...ui,
+        ...(current.review ? { review: current.review } : {}),
+        ...(current.independentGraphics
+          ? { independentGraphics: current.independentGraphics }
+          : {}),
         ...(current.lockedTracks ? { lockedTracks: current.lockedTracks } : {}),
+        ...(current.outputVisibility ? { outputVisibility: current.outputVisibility } : {}),
         tracks: firstEntry ? advanced.ui.tracks : current.tracks,
       },
     };
@@ -1616,6 +1985,113 @@ class VideoReviewSession {
     );
   }
 
+  private async resolveSequenceInsert(mediaId: string, admission: ReviewSequenceAdmission) {
+    if (!admission.prepareInsert) throw new Error('missing-media');
+    const source = await admission.prepareInsert(
+      mediaId,
+      admission.signal ?? new AbortController().signal
+    );
+    admission.signal?.throwIfAborted();
+    if (this.disposed || (admission.available && !admission.available())) throw new Error('stale');
+    if (source.mediaId !== mediaId) throw new Error('changed-source');
+    return source;
+  }
+
+  private async previewSequenceInsert(
+    mediaId: string,
+    admission: ReviewSequenceAdmission
+  ): Promise<ReviewSequencePreview> {
+    const basis = this.state.document.sequence;
+    if (!basis || this.state.snapshot.workspace.formatVersion !== 5) throw new Error('invalid');
+    if (this.disposed || (admission.available && !admission.available())) throw new Error('stale');
+    const source = await this.resolveSequenceInsert(mediaId, admission);
+    if (!sameReviewWorkspaceValue(basis, this.state.document.sequence)) throw new Error('stale');
+    return {
+      id: source.id,
+      duration: source.duration,
+      hasAudio: source.hasAudio,
+      width: source.width,
+      height: source.height,
+      ...(source.recording ? { role: source.recording.role } : {}),
+    };
+  }
+
+  /** One gesture, one difference, one history entry. Redo never generates fresh identities. */
+  private async commitSequence(
+    command: SequenceCommand | ReviewLibraryInsert | ReviewLibraryReplacement,
+    admission: ReviewSequenceAdmission = {}
+  ) {
+    const input = structuredClone(command);
+    const basis = this.state.document.sequence;
+    if (!basis || this.state.snapshot.workspace.formatVersion !== 5) throw new Error('invalid');
+    const check = () => {
+      admission.signal?.throwIfAborted();
+      if (this.disposed || (admission.available && !admission.available()))
+        throw new Error('stale');
+    };
+    check();
+    let captured: SequenceCommand;
+    if ('mediaId' in input) {
+      const { mediaId, expected, ...insert } = input;
+      const source = await this.resolveSequenceInsert(mediaId, admission);
+      if (source.id !== expected.id || source.duration !== expected.duration)
+        throw new Error('changed-source');
+      captured = { ...insert, source };
+    } else captured = input;
+    return this.enqueueLocal(async () => {
+      check();
+      if (!sameReviewWorkspaceValue(basis, this.state.document.sequence)) throw new Error('stale');
+      if (this.captures.hasPending() || this.state.snapshot.draft || this.state.error)
+        throw new Error('busy');
+      const locks = this.state.snapshot.workspace.advanced.ui.lockedTracks;
+      if (
+        captured.kind === 'replace-source' &&
+        locks?.originalAudio &&
+        captured.source.hasAudio &&
+        basis.tracks.some((track) =>
+          track.clips.some((clip) => clip.sourceId === captured.sourceId && !clip.audio?.detached)
+        )
+      )
+        throw new ReviewTrackLocked('originalAudio');
+      if (captured.kind === 'target') {
+        const lane = captured.family === 'focus' ? 'zoom' : 'annotationEffects';
+        if (locks?.[lane]) throw new ReviewTrackLocked(lane);
+      }
+      if (
+        locks?.originalAudio &&
+        ['clip-audio', 'detach', 'gain', 'remove-gain', 'track-audio'].includes(captured.kind)
+      )
+        throw new ReviewTrackLocked('originalAudio');
+      const locked = new Set((['voiceover', 'music'] as const).filter((lane) => locks?.[lane]));
+      const planned = planSequenceEdit(basis, captured, () => crypto.randomUUID(), locked);
+      if (!planned) return this.state.snapshot;
+      const change =
+        captured.kind === 'duplicate'
+          ? clipDuplicate(
+              basis,
+              planned.after,
+              this.state.document.advancedContent,
+              captured.group ?? [captured.clipId],
+              () => crypto.randomUUID()
+            )
+          : { change: planned.change };
+      return this.acceptLocalChange(
+        {
+          kind: 'commit',
+          consumeDraft: false,
+          operation: {
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            target: 'sequence',
+            action: captured.kind,
+            ...change,
+          },
+        },
+        true
+      );
+    });
+  }
+
   private commit(operation: ReviewOperation, consumeDraft = false) {
     const captured = structuredClone(operation);
     return this.enqueue(
@@ -1638,6 +2114,7 @@ class VideoReviewSession {
     expectedSourceAssetId: string;
     snapshot: ReviewAnnotationEffectSnapshot;
     instance: ReviewAnnotationEffect;
+    assertCurrentTarget?(): void;
     resources: readonly ReviewPreparedAnnotationResource[];
     signal?: AbortSignal;
   }) {
@@ -1649,10 +2126,15 @@ class VideoReviewSession {
     const resources = [...args.resources];
     const signal = args.signal;
     return this.enqueue(async () => {
-      signal?.throwIfAborted();
       await this.reconcileTentativeBuffer();
-      if (captured.expectedSourceAssetId !== this.state.snapshot.workspace.sourceAssetId)
-        throw new Error('Annotation source changed.');
+      try {
+        signal?.throwIfAborted();
+        args.assertCurrentTarget?.();
+        if (captured.expectedSourceAssetId !== this.state.snapshot.workspace.sourceAssetId)
+          throw new Error('Annotation source changed.');
+      } catch (cause) {
+        throw new AnnotationTargetRefusal('Annotation target no longer available.', { cause });
+      }
       const operation = createReviewAnnotationPublication(
         this.state.document.advancedContent,
         captured.instance
@@ -1663,6 +2145,7 @@ class VideoReviewSession {
         consumeDraft: false,
         effectSnapshots: [captured.snapshot],
       });
+      this.checkTrackLocks(snapshot);
       this.annotationResources.admit(
         resources,
         new Set(captured.snapshot.assets.map((asset) => asset.assetId))
@@ -1781,11 +2264,23 @@ class VideoReviewSession {
     return recovered;
   }
 
+  private checkOperationLocks(operation: ReviewOperation) {
+    if (this.state.snapshot.workspace.advanced.ui.lockedTracks)
+      this.checkTrackLocks(
+        applyLocalReviewChange(this.state.snapshot, {
+          kind: 'commit',
+          operation,
+          consumeDraft: false,
+        })
+      );
+  }
+
   /** Explicit Save persists buffered edits and this operation even with autosave disabled. */
   private commitDurable(operation: ReviewOperation, onAttempt?: (revision: number) => void) {
     const captured = structuredClone(operation);
     return this.enqueue(async () => {
       const previous = this.firstBufferFor(captured);
+      if (!previous) this.checkOperationLocks(captured);
       if (previous) {
         const saved = await this.persistBuffer();
         if (!previous.tentative || !this.original) return saved;
@@ -1809,18 +2304,23 @@ class VideoReviewSession {
   }
 
   /** Clears authored content atomically while preserving source identity and UI preferences. */
-  private reset() {
+  private reset(sourceId?: string) {
+    const change: LocalReviewChange = {
+      kind: 'reset',
+      ...(sourceId === undefined ? {} : { sourceId }),
+    };
     return this.enqueue(async () => {
       await this.reconcileTentativeBuffer();
       if (!this.state.autosaveEnabled || (this.original && !this.pendingBuffer)) {
-        const accepted = this.acceptLocalSnapshot(
-          applyLocalReviewChange(this.state.snapshot, { kind: 'reset' })
-        );
+        const reset = applyLocalReviewChange(this.state.snapshot, change);
+        this.checkTrackLocks(reset);
+        const accepted = this.acceptLocalSnapshot(reset);
         this.markFullSnapshotOnly(this.bufferVersion);
         return accepted;
       }
       if (this.pendingBuffer) await this.settleBufferAttempt(this.pendingBuffer, true);
-      const next = applyLocalReviewChange(this.state.snapshot, { kind: 'reset' });
+      const next = applyLocalReviewChange(this.state.snapshot, change);
+      this.checkTrackLocks(next);
       const committed = await saveReviewWorkspaceSnapshot(
         this.deps,
         reviewSnapshotSaveRequest(this.durable, next)
@@ -1864,14 +2364,18 @@ class VideoReviewSession {
   }
 
   /** Saves every captured field before opening the new project. */
-  private async createProject(commandId: string) {
+  private async createProject(commandId: string, sourceId?: string) {
     await this.drainAllStagedCaptures();
     let created: VideoWorkspaceProjectCreationAcknowledgement | undefined;
     await this.enqueue(async () => {
       this.failedProjectCommand = undefined;
+      const { sequence } = this.state.document;
+      if (!sequence && sourceId !== undefined) throw new ReviewResetRefusal('missing-source');
+      const selected = sequence ? selectReviewOriginal(sequence, sourceId) : undefined;
+      if (selected && !selected.mediaId) throw new ReviewResetRefusal('missing-source');
       await this.saveBufferExplicitly();
       const current = this.state.snapshot.workspace;
-      const sourceMediaId = current.sourceMediaId ?? current.aggregateId;
+      const sourceMediaId = selected?.mediaId ?? current.sourceMediaId ?? current.aggregateId;
       const newProjectId = `${sourceMediaId.split(':', 1)[0]}:quick-project:${commandId}`;
       try {
         created = await (
@@ -1882,14 +2386,17 @@ class VideoReviewSession {
           expectedRevision: current.revision,
           expectedSourceAssetId: current.sourceAssetId,
           expectedGeneration: current.generation,
+          ...(selected ? { sequenceSourceId: selected.id } : {}),
           newProjectId,
         });
         const acknowledged = created;
-        const acceptsRoles =
-          !this.disposed &&
+        const sameProject =
           acknowledged.workspace.aggregateId === newProjectId &&
           acknowledged.workspace.sourceMediaId === sourceMediaId &&
-          acknowledged.workspace.sourceAssetId === current.sourceAssetId;
+          acknowledged.workspace.sourceAssetId === (selected?.assetId ?? current.sourceAssetId) &&
+          (acknowledged.workspace.formatVersion === 5) === !!selected;
+        if (selected && !sameProject) throw new VideoWorkspaceError('conflict');
+        const acceptsRoles = !this.disposed && sameProject;
         const newProject = parseSyncCheckpointReceipt(acknowledged.newProjectCheckpointReceipt);
         const retained = parseSyncCheckpointReceipt(acknowledged.retainedEditorCheckpointReceipt);
         const newProjectCheckpointReceipt =
@@ -1961,6 +2468,8 @@ class VideoReviewSession {
           const accepted = read ? this.stripTransientMetadata(read) : null;
           if (
             accepted?.workspace.project?.name === name.trim() &&
+            (accepted.workspace.formatVersion === 5) === (current.formatVersion === 5) &&
+            accepted.workspace.generation === current.generation &&
             accepted.workspace.sourceAssetId === current.sourceAssetId &&
             accepted.workspace.createdAt === current.createdAt &&
             accepted.workspace.revision === current.revision + 1
@@ -1978,7 +2487,12 @@ class VideoReviewSession {
         this.checkpointExit = undefined;
         const read = await this.deps.readVideoWorkspace(current.aggregateId);
         const saved = read ? this.stripTransientMetadata(read) : null;
-        if (!saved) throw new VideoWorkspaceError('conflict');
+        if (
+          !saved ||
+          (saved.workspace.formatVersion === 5) !== (current.formatVersion === 5) ||
+          saved.workspace.generation !== current.generation
+        )
+          throw new VideoWorkspaceError('conflict');
         this.storageFormatVersion = this.readStorageFormatVersion(read);
         this.noteCheckpointCommitted(saved);
         this.failedProjectCommand = undefined;
@@ -2005,6 +2519,8 @@ class VideoReviewSession {
       this.checkpointExit = undefined;
       const read = await this.deps.readVideoWorkspace(this.initial.workspace.aggregateId);
       if (!read) throw new Error('Review session is unavailable.');
+      if ((read.workspace.formatVersion === 5) !== (this.initial.workspace.formatVersion === 5))
+        throw new VideoWorkspaceError('conflict');
       if (this.original) {
         if (!this.pendingBuffer) throw new VideoWorkspaceError('conflict');
         this.acknowledgeRetainedBuffer(this.pendingBuffer, read);

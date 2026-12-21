@@ -1,27 +1,24 @@
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
 import { translate } from '../support/catalog-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { startHostServer } from '../support/host-server';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
-import { readNativeVideoProject } from '../support/native-video-project';
 import { chooseInspectorValue, checkInspectorLabels } from '../support/inspector-utilities';
 import {
   applyHarnessBootstrap,
   GALLERY_HARNESS_PATH,
   SETTINGS_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
 } from '../extension-critical.helpers';
 
-function metadataAnimationSource(retainedTitle = false) {
+function metadataAnimationSource() {
   const parsed = parseAnimationTemplateSource(
     readFileSync('tooling/test/e2e/fixtures/lottie/neutral.sniptale-animation.json', 'utf8')
   );
   if (!parsed.template) throw new Error('Invalid metadata animation fixture.');
   const document = parsed.template;
-  document.id = retainedTitle ? 'metadata-title' : 'metadata-probe';
+  document.id = 'metadata-probe';
   document.label = { en: 'Metadata probe', ru: 'Metadata probe' };
   document.controlGroups = [
     {
@@ -154,175 +151,8 @@ async function checkGalleryParameters(
   });
 }
 
-async function checkNativeParameters(
-  page: Page,
-  origin: string,
-  locale: 'ru' | 'en',
-  info: TestInfo
-) {
-  const animation = translate('videoEditor.effectsLibrary.effectAnimation', locale);
-  const entryLabel = locale === 'ru' ? 'Длительность входа' : 'Entrance duration';
-  const project = await readNativeVideoProject(page);
-  const clip = project?.clips.find((item) => item.type === 'EFFECT');
-  if (!project || clip?.type !== 'EFFECT') throw new Error('Missing transferred effect');
-  const snapshot = project.effectSnapshots?.[0];
-  const document = parseAnimationTemplateSource(snapshot?.source ?? '').template;
-  expect(document?.controlGroups?.[0]?.id).toBe('tracing');
-  expect(document?.controls.find((control) => control.id === 'entry')?.unit).toBe('percent');
-  expect(project.effectInstances?.[0]?.controls['entry']).toBe(30);
-  await page.locator(`[data-project-timeline-clip="${clip.id}"]`).click();
-  if (!(await page.getByRole('textbox', { name: entryLabel, exact: true }).isVisible()))
-    await page.getByRole('button', { name: animation, exact: true }).click();
-  const categoryIcons = await page
-    .locator('[data-ui="video-editor.inspector.categories"] nav button svg')
-    .evaluateAll((icons) => icons.map((icon) => icon.getAttribute('class')));
-  expect(categoryIcons.length).toBeGreaterThan(1);
-  expect(new Set(categoryIcons).size).toBe(categoryIcons.length);
-  const nativeEntry = page.getByRole('textbox', { name: entryLabel, exact: true });
-  await expect(nativeEntry).toHaveValue('30');
-  await nativeEntry.fill('35');
-  await nativeEntry.press('Enter');
-  await expect
-    .poll(async () => (await readNativeVideoProject(page))?.effectInstances?.[0]?.controls['entry'])
-    .toBe(35);
-  const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
-  await playhead.press('Home');
-  for (let frame = 0; frame < 60; frame++) await playhead.press('ArrowRight');
-  await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-  await expect
-    .poll(async () => (await readNativeVideoProject(page))?.effectInstances?.[0]?.controls['entry'])
-    .toBe(30);
-  await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
-  await expect
-    .poll(async () => (await readNativeVideoProject(page))?.effectInstances?.[0]?.controls['entry'])
-    .toBe(35);
-  await page.screenshot({
-    path: info.outputPath('native-annotation-animation.png'),
-    fullPage: false,
-  });
-  await page.goto(
-    `${origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${encodeURIComponent(project.id)}`
-  );
-  await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-  await page.locator(`[data-project-timeline-clip="${clip.id}"]`).click();
-  if (!(await page.getByRole('textbox', { name: entryLabel, exact: true }).isVisible()))
-    await page.getByRole('button', { name: animation, exact: true }).click();
-  await expect(page.getByRole('textbox', { name: entryLabel, exact: true })).toHaveValue('35');
-  expect((await readNativeVideoProject(page))?.effectSnapshots?.[0]?.source).toBe(snapshot?.source);
-}
-
-async function checkRetainedTitle(page: Page, origin: string, locale: 'ru' | 'en', info: TestInfo) {
-  const project = await readNativeVideoProject(page);
-  const clip = project?.clips.find((item) => item.type === 'EFFECT');
-  if (!project || !clip) throw new Error('Missing persisted project');
-  const source = metadataAnimationSource(true);
-  const sha256 = createHash('sha256').update(source).digest('hex');
-  // Stop the editor writer before seeding historical data. The transaction orders prior writes.
-  await page.goto(`${origin}/manifest.json`);
-  await page.evaluate(
-    async ({ id, source, sha256 }) =>
-      new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open('sniptale-db');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const transaction = db.transaction('video_projects', 'readwrite');
-          transaction.oncomplete = () => {
-            db.close();
-            resolve();
-          };
-          transaction.onerror = () => {
-            db.close();
-            reject(transaction.error);
-          };
-          transaction.onabort = () => {
-            db.close();
-            reject(transaction.error);
-          };
-          const store = transaction.objectStore('video_projects');
-          const read = store.getAll();
-          read.onsuccess = () => {
-            const row = read.result.find((row) => row.project?.id === id);
-            const instance = row?.project.effectInstances?.[0];
-            const snapshot = row?.project.effectSnapshots?.[0];
-            if (!row || !instance || !snapshot) {
-              transaction.abort();
-              return;
-            }
-            row.project.effectSnapshots = [
-              {
-                ...snapshot,
-                id: `effect:${sha256}`,
-                documentId: 'metadata-title',
-                source,
-                sha256,
-                retainedByteLength: new TextEncoder().encode(source).byteLength,
-                assets: [],
-              },
-            ];
-            instance.snapshotId = `effect:${sha256}`;
-            instance.controls = {};
-            delete instance.sceneAnchors;
-            store.put(row);
-          };
-        };
-      }),
-    { id: project.id, source, sha256 }
-  );
-  await page.goto(
-    `${origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${encodeURIComponent(project.id)}`
-  );
-  await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-  await page.locator(`[data-project-timeline-clip="${clip.id}"]`).click();
-  await page
-    .getByRole('button', {
-      name: translate('videoEditor.effectsLibrary.objectText', locale),
-      exact: true,
-    })
-    .click();
-  const heading = page.locator('[data-effect-control-group="heading"]');
-  await expect(heading).toBeVisible();
-  await expect(
-    heading.locator('xpath=ancestor::details[1]').locator('summary svg.lucide-type')
-  ).toHaveCount(0);
-  const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
-  await playhead.press('Home');
-  for (let frame = 0; frame < 60; frame++) await playhead.press('ArrowRight');
-  expect((await readNativeVideoProject(page))?.effectSnapshots?.[0]?.source).toBe(source);
-  await expect
-    .poll(
-      () =>
-        page.locator('[data-preview-stage-canvas]').evaluate((canvas: HTMLCanvasElement) => {
-          if (!canvas.width || !canvas.height) return false;
-          const readback = Object.assign(document.createElement('canvas'), {
-            width: canvas.width,
-            height: canvas.height,
-          });
-          const context = readback.getContext('2d')!;
-          context.drawImage(canvas, 0, 0);
-          let colored = 0;
-          for (let row = 1; row < 5; row++)
-            for (let column = 1; column < 7; column++) {
-              const pixel = context.getImageData(
-                Math.floor((column * canvas.width) / 8),
-                Math.floor((row * canvas.height) / 6),
-                1,
-                1
-              ).data;
-              if (pixel[0]! + pixel[1]! + pixel[2]! > 80) colored++;
-            }
-          return colored >= 4;
-        }),
-      { message: 'Decoded video and retained effect must be visible before capture' }
-    )
-    .toBe(true);
-  await page.screenshot({ path: info.outputPath('native-retained-title.png'), fullPage: false });
-}
-
 for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
-  test(`annotation metadata stays usable in Gallery and Native ${viewport.name}`, async ({
-    page,
-  }, info) => {
+  test(`annotation metadata stays usable in Gallery ${viewport.name}`, async ({ page }, info) => {
     test.setTimeout(120000);
     page.setDefaultTimeout(15000);
     await page.setViewportSize({ ...viewport.size });
@@ -364,21 +194,6 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .click();
       await addAnnotation(page, dialog, label, 'Metadata probe');
       await checkGalleryParameters(page, dialog, locale, info);
-      await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-      await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-      await expect
-        .poll(
-          async () =>
-            (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])).length
-        )
-        .toBe(1);
-      const tab = (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []))[0];
-      if (!tab?.url) throw new Error('Missing editor tab');
-      const nativeUrl = `${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?${new URL(tab.url).searchParams}`;
-      await page.goto(nativeUrl);
-      await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-      await checkNativeParameters(page, host.origin, locale, info);
-      await checkRetainedTitle(page, host.origin, locale, info);
       expect(errors).toEqual([]);
     } finally {
       await new Promise<void>((resolve, reject) =>

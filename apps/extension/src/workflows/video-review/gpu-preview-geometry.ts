@@ -191,11 +191,17 @@ export function reviewGpuArtworkGeometry(scene: PreviewScene, dimensions: Dimens
 
 function reviewGpuTextStack(scene: PreviewScene, attachment: 'content' | 'viewport') {
   const lane = scene.annotationEffects?.lane;
-  if (!lane?.enabled || !lane.textClips?.length) return { runs: 0, packages: 0 };
+  if (!lane?.enabled || (!lane.textClips?.length && !lane.shapeClips?.length))
+    return { runs: 0, packages: 0 };
   const packages = lane.instances.filter((item) => item.enabled && item.attachment === attachment);
   const layers = [
     ...packages.map(({ order }) => ({ order, text: false })),
-    ...lane.textClips
+    ...(attachment === 'viewport'
+      ? (lane.shapeClips ?? [])
+          .filter((item) => item.enabled)
+          .map(({ order }) => ({ order, text: true }))
+      : []),
+    ...(lane.textClips ?? [])
       .filter(
         (item) => item.enabled && item.text.trim() && (item.attachment ?? 'viewport') === attachment
       )

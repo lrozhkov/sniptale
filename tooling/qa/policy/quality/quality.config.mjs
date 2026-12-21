@@ -20,7 +20,12 @@ export const PRODUCT_SOURCE_ROOTS = [
   'packages/platform/src',
   'packages/ui/src',
 ];
-export const DEFAULT_SCAN_ROOTS = [...PRODUCT_SOURCE_ROOTS, 'apps/extension/build', 'tooling'];
+export const DEFAULT_SCAN_ROOTS = [
+  ...PRODUCT_SOURCE_ROOTS,
+  'apps/editor',
+  'apps/extension/build',
+  'tooling',
+];
 
 export const CODE_FILE_PATTERN = /\.(?:ts|tsx|js|mjs|cjs|py|css)$/;
 

@@ -23,6 +23,9 @@ function sameRecordIdentity(
   right: VideoPreviewCacheRecord
 ): boolean {
   return (
+    left.purpose === right.purpose &&
+    JSON.stringify(left.mediaDependencies) === JSON.stringify(right.mediaDependencies) &&
+    left.mimeType === right.mimeType &&
     left.contentRevision === right.contentRevision &&
     left.codec === right.codec &&
     left.projectId === right.projectId &&

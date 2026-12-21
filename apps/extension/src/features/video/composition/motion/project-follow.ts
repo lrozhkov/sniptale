@@ -1,5 +1,7 @@
+import { sampleZoomFollow, sampleZoomFocusKeys } from '../../project/motion/focus-keyframes';
+import { motionKeyPhase } from '../../project/motion/timing';
 import { resolveProjectSourceInteractionDocument } from '../../project/source-interaction-documents';
-import { evaluateCursorMotion } from '../../project/cursor-motion';
+import { resolveAuthoredCursor } from '../timeline/frame/cursor';
 export type { ProjectCameraConflict } from './prepared-project-camera';
 import {
   preparedProjectCamera,
@@ -101,13 +103,7 @@ function projectCameraFrameAtTime(
   const nativeCursor = renderedSample?.sourceAnchor !== undefined;
   const sample = rendered ? renderedSample : resolveObservedCursorPosition(project, time, clipId);
   const authoredSource = resolveProjectSourceInteractionDocument(project, time, clipId);
-  const authoredCursor = authoredSource?.document.cursorEnabled
-    ? evaluateCursorMotion(
-        authoredSource.document.cursorMotions,
-        authoredSource.sourceTime,
-        authoredSource.resultTime
-      )
-    : null;
+  const authoredCursor = resolveAuthoredCursor(project, authoredSource);
   const actual = authoredCursor
     ? { x: authoredCursor.x, y: authoredCursor.y }
     : rendered && nativeCursor
@@ -145,7 +141,7 @@ function projectCameraFrameAtTime(
     region.sourceBinding?.coordinateSpace === 'source-window' && actualOwner?.type === 'VIDEO'
       ? (actualOwner.sourceInstanceId ?? actualClipId)
       : actualClipId;
-  const sourceSegment = `${sourceOwner ?? 'canvas'}:${authoredCursor?.motion.id ?? sample?.captureSegment ?? ''}`;
+  const sourceSegment = `${sourceOwner ?? 'canvas'}:${authoredCursor?.motionId ?? sample?.captureSegment ?? ''}`;
   const observation = actual ? 'observed' : 'unobserved';
   const segmentId = `${point.segmentId}:${sourceSegment}:${observation}`;
   const binding: ProjectCameraSourceBinding = {
@@ -184,15 +180,7 @@ function retainClosingProjectFrames(
       );
       if (!previous) continue;
       const authored = resolveProjectSourceInteractionDocument(project, previous.time, clip.id);
-      if (
-        authored?.document.cursorEnabled &&
-        evaluateCursorMotion(
-          authored.document.cursorMotions,
-          authored.sourceTime,
-          authored.resultTime
-        )
-      )
-        continue;
+      if (resolveAuthoredCursor(project, authored)?.origin === 'authored') continue;
       const separate = project.cursorTrack?.captureMode === VideoCursorCaptureMode.SEPARATE;
       const sample = separate
         ? resolveCursorSample(project, time, clip.id, { includeSourceEnd: true })
@@ -300,7 +288,8 @@ function resolveProvisionalPlanEntry(
   region: VideoProjectMotionRegion,
   output?: CameraOutputViewport
 ) {
-  region = resolveMotionWindowCameraRegion(project, region);
+  if (region.keys?.[0]?.family !== 'zoom')
+    region = resolveMotionWindowCameraRegion(project, region);
   const viewport = output ?? { width: project.width, height: project.height };
   const key = `${region.id}:${viewport.width}:${viewport.height}:${output?.resolution ?? 'SOURCE'}`;
   const signature = JSON.stringify({
@@ -481,7 +470,8 @@ function resolvePlanEntry(
   region: VideoProjectMotionRegion,
   output?: CameraOutputViewport
 ): ProjectCameraPlanEntry {
-  region = resolveMotionWindowCameraRegion(project, region);
+  if (region.keys?.[0]?.family !== 'zoom')
+    region = resolveMotionWindowCameraRegion(project, region);
   const provisional = resolveProvisionalPlanEntry(project, region, output);
   const boundaries: WorkingZoneCameraBoundaries = {};
   const neighbors = (project.motionRegions ?? [])
@@ -791,8 +781,17 @@ export function resolveProjectFollowingCamera(
       : undefined;
   if (prepared && !ready) throw new Error('Prepared camera geometry is unavailable.');
   const { plan, geometry } = ready ?? resolvePlanEntry(project, region, output);
-  const pan = evaluateWorkingZoneCamera(plan, time);
-  const targetScale = plan.status === 'ready' ? plan.targetScale : region.scale;
+  let pan = evaluateWorkingZoneCamera(plan, time);
+  let targetScale = plan.status === 'ready' ? plan.targetScale : region.scale;
+  if (region.keys?.[0]?.family === 'zoom') {
+    const { phase, duration } = motionKeyPhase(project, region, time);
+    const pose = sampleZoomFocusKeys(region.keys, phase, duration);
+    if (pose) {
+      const sampled = sampleZoomFollow(region.scale, pose.scale, targetScale, pan);
+      pan = sampled.pan;
+      targetScale = sampled.scale;
+    }
+  }
   return {
     plan,
     pan,

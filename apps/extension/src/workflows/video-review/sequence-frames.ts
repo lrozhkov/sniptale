@@ -1,0 +1,206 @@
+import type { QuickEditUiState } from '../../features/video/review/advanced/types';
+import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
+import { clipEnd, previousInstant } from '../../features/video/review/montage/clock';
+import { needsSequenceEventProjection } from '../../features/video/review/montage/events';
+import { requiresLayerComposition } from '../../features/video/review/montage/materials';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import { createSequenceProjection } from '../../features/video/review/montage/projection';
+import type { ReviewDocument } from '../../features/video/review/types';
+import type {
+  PreviewSourceAcquireOptions,
+  PreviewSourceDemand,
+  PreviewSourceLease,
+  PreviewSourceProvider,
+} from '../video/preview-source';
+import { isUnavailableSequenceMedia } from './sequence-media';
+import type { createSequenceDrawing } from './sequence-draw';
+
+import type { ReviewSequenceExecution } from './sequence-frame-types';
+export type {
+  ReviewSequenceExecution,
+  SequenceFrame,
+  SequenceLayerSample,
+  SequenceLayerContext,
+} from './sequence-frame-types';
+
+export function prepareSequenceExecution(
+  sequence: ReviewSequence,
+  canvas: ReviewSequenceExecution['canvas'],
+  media: ReviewSequenceExecution['media'],
+  content?: ReviewDocument['advancedContent'],
+  snapshots?: readonly ReviewAnnotationEffectSnapshot[],
+  ui?: QuickEditUiState
+): ReviewSequenceExecution {
+  // Encoders and the preview provider accept integer microseconds. If a click or
+  // a rate change leaves a sub-tick fraction, the incoming frame owns the shared tick.
+  const boundaries = new Map<number, number>();
+  for (const track of sequence.tracks)
+    for (const clip of track.clips) {
+      if (clip.cut?.mode === 'ripple') continue;
+      for (const edge of [clip.start, clipEnd(clip)]) {
+        const tick = Math.round(edge * 1e6);
+        boundaries.set(tick, Math.max(boundaries.get(tick) ?? 0, edge));
+      }
+    }
+  const visuals = requiresLayerComposition(sequence);
+  return {
+    sequence,
+    boundaries,
+    projection: createSequenceProjection(sequence, content, canvas),
+    canvas: { width: canvas.width, height: canvas.height },
+    media,
+    ...(visuals || needsSequenceEventProjection(sequence)
+      ? { layerContext: { sequence, media, content, snapshots, ui, eventsOnly: !visuals } }
+      : {}),
+  };
+}
+
+/** File time is local to the insertion. Endpoint requests never choose the successor at a seam. */
+export async function planSequenceFrame(
+  execution: ReviewSequenceExecution,
+  time: number,
+  signal: AbortSignal
+) {
+  signal.throwIfAborted();
+  const { projection, media } = execution;
+  if (!projection.duration || time < 0 || time > projection.duration + 0.000002)
+    throw new RangeError('invalid-frame-time');
+  const tick = Math.round(time * 1e6);
+  // Fragment starts can be fractional even when the clip boundary is exact.
+  const instant = execution.boundaries.get(tick) ?? time;
+  // An endpoint being edited belongs to the outgoing clip. Playback keeps the incoming tick.
+  const endpoint = execution.live ? execution.layerContext?.focusPreview?.end : undefined;
+  const at =
+    endpoint && Math.round(endpoint * 1e6) === tick
+      ? previousInstant(Math.min(endpoint, instant))
+      : instant;
+  const frame = projection.frameAt(
+    at >= projection.duration ? previousInstant(projection.duration) : at
+  );
+  const missing = new Set<string>();
+  const demands = await Promise.all(
+    frame.layers.flatMap((layer) => {
+      const sides = layer.join ? [layer.join.left, layer.join.right] : [layer];
+      return sides.map(async (side): Promise<PreviewSourceDemand | undefined> => {
+        let url: string;
+        try {
+          ({ url } = await media.read(side.source.id, signal));
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!execution.live || !isUnavailableSequenceMedia(error)) throw error;
+          missing.add(side.clip.id);
+          return;
+        }
+        const { segment, clip, address } = side;
+        // An ordinary timeline freeze has zero source length. A fragment holding its
+        // last frame must sample strictly before its own out point, even inside a file.
+        const fragmentEnd =
+          segment.kind === 'freeze' &&
+          segment.sourceEnd > segment.sourceStart &&
+          address.sourceTime === previousInstant(segment.sourceEnd);
+        const held = segment.kind === 'freeze' && !fragmentEnd;
+        const endpoint =
+          side.fragmentWindow?.retained ||
+          fragmentEnd ||
+          (!held && layer.join && !layer.join.blend.beforeSeam && side === layer.join.left);
+        const offset = clip.syncOffset ?? 0;
+        const rangeEnd = held
+          ? side.source.duration
+          : Math.min(
+              side.source.duration,
+              (side.fragmentWindow?.end ?? segment.sourceEnd) - offset
+            );
+        const rangeStart = held ? 0 : Math.max(0, segment.sourceStart - offset);
+        return {
+          id: clip.id,
+          url,
+          cursor: JSON.stringify([layer.trackId, clip.occurrenceId, layer.join ? clip.id : null]),
+          time: endpoint ? rangeEnd : address.sourceTime,
+          rangeStart,
+          rangeEnd,
+          ...(endpoint
+            ? { endpoint: 'retained-end' }
+            : held
+              ? { holdEnd: true }
+              : { sourceTimeGrid: { start: rangeStart, end: rangeEnd } }),
+        };
+      });
+    })
+  );
+  signal.throwIfAborted();
+  if (!missing.size) return { frame, demands: demands as PreviewSourceDemand[] };
+  // Keep the layer that owns this tick. A retained end from a disabled blend
+  // must never substitute for a missing incoming clip.
+  const allowed = new Set<string>();
+  const layers = frame.layers
+    .filter((layer) => !missing.has(layer.clip.id))
+    .map((layer) => {
+      allowed.add(layer.clip.id);
+      if (!layer.join) return layer;
+      const { left, right } = layer.join;
+      if (missing.has(left.clip.id) || missing.has(right.clip.id)) return { ...layer, join: null };
+      allowed.add(left.clip.id);
+      allowed.add(right.clip.id);
+      return layer;
+    });
+  return {
+    frame: { ...frame, layers },
+    demands: demands.filter((item): item is PreviewSourceDemand => !!item && allowed.has(item.id)),
+  };
+}
+
+/** The caller owns its decoder positions. A returned lease outlives asynchronous GPU reads. */
+export async function acquireSequenceFrame(
+  execution: ReviewSequenceExecution,
+  drawing: ReturnType<typeof createSequenceDrawing>,
+  provider: Pick<PreviewSourceProvider, 'acquire'>,
+  time: number,
+  signal: AbortSignal,
+  options?: PreviewSourceAcquireOptions,
+  fps = 30
+): Promise<PreviewSourceLease> {
+  const { frame, demands } = await planSequenceFrame(execution, time, signal);
+  const lease = demands.length
+    ? await provider.acquire(demands, signal, { ...options, outputTime: frame.time })
+    : null;
+  try {
+    signal.throwIfAborted();
+    if (demands.some((item) => !lease?.bindings.has(item.id)))
+      throw new Error('Missing sequence frame.');
+    const { source, release } = await drawing.draw(
+      frame,
+      execution.canvas,
+      lease?.bindings ?? new Map(),
+      signal,
+      execution.layerContext,
+      fps
+    );
+    if (signal.aborted) {
+      release();
+      signal.throwIfAborted();
+    }
+    const binding = {
+      source,
+      timestamp: frame.time,
+      nextTimestamp: frame.time + 0.000001,
+      target: time,
+      url: demands[0]?.url ?? '',
+    };
+    let active = true;
+    return {
+      bindings: new Map([['source', binding]]),
+      release() {
+        if (!active) return;
+        active = false;
+        try {
+          release();
+        } finally {
+          lease?.release();
+        }
+      },
+    };
+  } catch (error) {
+    lease?.release();
+    throw error;
+  }
+}

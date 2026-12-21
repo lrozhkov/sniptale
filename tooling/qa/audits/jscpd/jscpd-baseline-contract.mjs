@@ -19,9 +19,6 @@ function toDirectorySegments(filePath) {
 function toOwnerFamily(filePath) {
   const segments = toDirectorySegments(filePath);
   if (segments[0] === 'apps' && segments[1] === 'extension' && segments[2] === 'src') {
-    if (segments[3] === 'offscreen' && segments[4] === 'project-export') {
-      return segments.slice(0, Math.min(5, segments.length)).join('/');
-    }
     return segments.slice(0, Math.min(6, segments.length)).join('/');
   }
   if (segments[0] === 'tooling') return segments.slice(0, Math.min(3, segments.length)).join('/');
@@ -241,10 +238,11 @@ export function collectJscpdBaselineAdvisories(findings, baseline) {
 export function formatJscpdBaselineSummary(familySummary, violations, advisories = []) {
   const cloneCount = familySummary.reduce((total, entry) => total + entry.count, 0);
   const lineCount = familySummary.reduce((total, entry) => total + entry.lines, 0);
-  return [
-    `Baseline: ${cloneCount} clone(s) / ${lineCount} duplicated lines across ${familySummary.length} families${advisories.length > 0 ? `; advisories=${advisories.length}` : ''}`,
-    violations.length > 0 ? `Baseline violations: ${violations.length}` : '',
-  ]
+  const advisorySuffix = advisories.length > 0 ? `; advisories=${advisories.length}` : '';
+  const summaryLine =
+    `Baseline: ${cloneCount} clone(s) / ${lineCount} duplicated lines ` +
+    `across ${familySummary.length} families${advisorySuffix}`;
+  return [summaryLine, violations.length > 0 ? `Baseline violations: ${violations.length}` : '']
     .filter(Boolean)
     .join('\n');
 }

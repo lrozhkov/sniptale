@@ -1,3 +1,6 @@
+import { parseShapeParent } from '../../project/motion/shape-parent';
+import { MAX_RECTANGLE_KEYS, rectangleKeyCount } from '../../project/motion/rectangle';
+import { parseReviewShape } from './shape';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
 import {
@@ -14,8 +17,11 @@ import {
 import { isPlainRecord, isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { EFFECT_BUNDLE_LIMITS } from '../../project/effect-bundle/limits';
 import {
+  MAX_TOTAL_TEXT_ANCHOR_SPANS,
   REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
+  textLoopFields,
+  textTransitionFields,
   REVIEW_TEXT_DIRECTIONS,
   REVIEW_TEXT_LOOPS,
   REVIEW_TEXT_TRANSITIONS,
@@ -25,10 +31,11 @@ import {
   recordVerifiedAnnotationSourceDigest,
   resolveReviewAnnotationEffectPhases,
 } from './timing';
-import { parseReviewTextAppearance } from './text-appearance';
+import { parseReviewTextAppearance, textFontSize } from './text-appearance';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationPhaseTempo,
+  ReviewShapeClip,
   ReviewAnnotationTextClip,
   ReviewTextLoop,
   ReviewTextTransition,
@@ -37,13 +44,18 @@ import type {
   ReviewAnnotationEffectSnapshot,
 } from './types';
 
+export const annotationLimits = {
+  position: [-16, 16],
+  extent: [0.000001, 16],
+  rotation: [-Math.PI * 2, Math.PI * 2],
+  fontSize: [textFontSize.min, textFontSize.max],
+} as const;
 const MAX_INSTANCES = 512;
 const MAX_RETAINED_BYTES = 512 * 1024 * 1024;
 const MAX_TIME = 86_400;
 const MAX_CONCURRENT_TEXT_WORK = 8192;
 const TEXT_CLIP_PAINT_COST = 64;
-/** Aggregate physical-span budget across all text clips in one lane (4x single-clip limit). */
-export const MAX_TOTAL_TEXT_ANCHOR_SPANS = 16_384;
+export { MAX_TOTAL_TEXT_ANCHOR_SPANS };
 const identity = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length > 0 &&
@@ -59,11 +71,11 @@ function parseTransform(raw: unknown): ReviewAnnotationEffect['transform'] | nul
   const box = raw;
   if (
     !isRecord(box) ||
-    !finite(box['x'], -16, 16) ||
-    !finite(box['y'], -16, 16) ||
-    !finite(box['width'], 0.000001, 16) ||
-    !finite(box['height'], 0.000001, 16) ||
-    !finite(box['rotation'], -Math.PI * 2, Math.PI * 2)
+    !finite(box['x'], ...annotationLimits.position) ||
+    !finite(box['y'], ...annotationLimits.position) ||
+    !finite(box['width'], ...annotationLimits.extent) ||
+    !finite(box['height'], ...annotationLimits.extent) ||
+    !finite(box['rotation'], ...annotationLimits.rotation)
   )
     return null;
   return {
@@ -117,7 +129,7 @@ function parseAnchors(raw: unknown): ReviewAnnotationEffect['anchors'] | null {
   return anchors;
 }
 
-function parsePhaseTempo(raw: unknown): ReviewAnnotationPhaseTempo | undefined | null {
+export function parsePhaseTempo(raw: unknown): ReviewAnnotationPhaseTempo | undefined | null {
   if (raw === undefined) return undefined;
   if (!isPlainRecord(raw)) return null;
   const tempo: ReviewAnnotationPhaseTempo = {};
@@ -178,9 +190,17 @@ export function parseTextTransition(raw: unknown): ReviewTextTransition | null {
   if (
     !preset ||
     !direction ||
-    !finite(raw['duration'], 0, 30) ||
-    !finite(raw['distance'], 0, 1) ||
-    !finite(raw['stagger'], 0, 1)
+    !finite(
+      raw['duration'],
+      textTransitionFields.duration.min,
+      textTransitionFields.duration.max
+    ) ||
+    !finite(
+      raw['distance'],
+      textTransitionFields.distance.min,
+      textTransitionFields.distance.max
+    ) ||
+    !finite(raw['stagger'], textTransitionFields.stagger.min, textTransitionFields.stagger.max)
   )
     return null;
   return {
@@ -196,30 +216,48 @@ export function parseTextTransition(raw: unknown): ReviewTextTransition | null {
 export function parseTextLoop(raw: unknown): ReviewTextLoop | null {
   if (!isRecord(raw)) return null;
   const preset = REVIEW_TEXT_LOOPS.find((item) => item === raw['preset']);
-  if (!preset || !finite(raw['period'], 0.1, 30) || !finite(raw['amount'], 0, 1)) return null;
+  if (
+    !preset ||
+    !finite(raw['period'], textLoopFields.period.min, textLoopFields.period.max) ||
+    !finite(raw['amount'], textLoopFields.amount.min, textLoopFields.amount.max)
+  )
+    return null;
   return { preset, period: raw['period'], amount: raw['amount'] };
 }
 
-function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
+export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   if (
     !isRecord(raw) ||
     !identity(raw['id']) ||
     typeof raw['enabled'] !== 'boolean' ||
     typeof raw['text'] !== 'string' ||
     raw['text'].length > 4096 ||
+    (raw['phaseIn'] !== undefined && !finite(raw['phaseIn'], 0, MAX_TIME)) ||
+    (raw['phaseOut'] !== undefined && !finite(raw['phaseOut'], 0, MAX_TIME)) ||
     !finite(raw['start'], 0, MAX_TIME) ||
     !finite(raw['end'], 0, MAX_TIME) ||
     raw['end'] <= raw['start'] ||
     !Number.isSafeInteger(raw['order']) ||
     !finite(raw['order'], 0, Number.MAX_SAFE_INTEGER) ||
-    !finite(raw['fontSize'], 0.005, 0.5) ||
+    !finite(raw['fontSize'], ...annotationLimits.fontSize) ||
     typeof raw['color'] !== 'string' ||
     !/^#[a-f0-9]{6}$/iu.test(raw['color'])
+  )
+    return null;
+  const parent = raw['parent'] === undefined ? undefined : parseShapeParent(raw['parent']);
+  const clipped = raw['clipToBox'];
+  if (
+    parent === null ||
+    (clipped !== undefined && (clipped !== true || parent)) ||
+    ((parent || clipped) && raw['attachment'] === 'content')
   )
     return null;
   const attachment = raw['attachment'];
   if (attachment !== undefined && attachment !== 'content' && attachment !== 'viewport')
     return null;
+  const binding = raw['binding'];
+  if (binding !== undefined && binding !== 'recording' && binding !== 'timeline') return null;
+  if (binding === 'timeline' && raw['visualAnchor'] !== undefined) return null;
   const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start']);
   if (visualAnchor === null) return null;
   if (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)) return null;
@@ -234,10 +272,14 @@ function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     id: raw['id'],
     enabled: raw['enabled'],
     text: raw['text'],
+    ...(raw['phaseIn'] !== undefined ? { phaseIn: raw['phaseIn'] } : {}),
+    ...(raw['phaseOut'] !== undefined ? { phaseOut: raw['phaseOut'] } : {}),
     start: raw['start'],
     end: raw['end'],
+    ...(binding ? { binding } : {}),
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(attachment ? { attachment } : {}),
+    ...(parent ? { parent } : clipped ? { clipToBox: true as const } : {}),
     transform,
     color: raw['color'],
     fontSize: raw['fontSize'],
@@ -623,7 +665,12 @@ export function reviewAnnotationTextWorkFitsSegments(
   return advanceUnanchoredBefore(unanchored, Infinity);
 }
 
-function textWorkFitsUnanchored(clips: readonly ReviewAnnotationTextClip[]) {
+export function textWorkFitsUnanchored(
+  clips: readonly Pick<
+    ReviewAnnotationTextClip,
+    'start' | 'end' | 'enabled' | 'text' | 'visualAnchor'
+  >[]
+) {
   const intervals: { start: number; end: number; work: number }[] = [];
   for (const clip of clips) {
     if (clip.visualAnchor || !clip.enabled || !clip.text.trim()) continue;
@@ -651,6 +698,16 @@ export function parseReviewAnnotationEffects(
         raw['instances'].length + raw['textClips'].length > MAX_INSTANCES))
   )
     return null;
+  const shapes = raw['shapeClips'] ?? [];
+  if (
+    raw['shapeClips'] === null ||
+    !Array.isArray(shapes) ||
+    raw['instances'].length +
+      (Array.isArray(raw['textClips']) ? raw['textClips'].length : 0) +
+      shapes.length >
+      MAX_INSTANCES
+  )
+    return null;
   const instances: ReviewAnnotationEffect[] = [];
   const ids = new Set<string>();
   const orders = new Set<number>();
@@ -676,6 +733,22 @@ export function parseReviewAnnotationEffects(
       textClips.push(clip);
     }
   }
+  const shapeClips: ReviewShapeClip[] = [];
+  let remainingKeys = MAX_RECTANGLE_KEYS;
+  for (const rawShape of shapes) {
+    const shape = parseReviewShape(rawShape);
+    if (!shape || ids.has(shape.id) || orders.has(shape.order)) return null;
+    remainingKeys -= rectangleKeyCount(shape);
+    totalTextAnchorSpans += shape.visualAnchor?.length ?? 0;
+    if (remainingKeys < 0 || totalTextAnchorSpans > MAX_TOTAL_TEXT_ANCHOR_SPANS) return null;
+    ids.add(shape.id);
+    orders.add(shape.order);
+    shapeClips.push(shape);
+  }
+  if (textClips.some((c) => c.parent)) {
+    const parents = new Set(shapeClips.map((shape) => shape.id));
+    if (textClips.some((c) => c.parent && !parents.has(c.parent.id))) return null;
+  }
   if (
     segments
       ? !reviewAnnotationTextWorkFitsSegments(textClips, segments)
@@ -685,6 +758,7 @@ export function parseReviewAnnotationEffects(
   return {
     enabled: raw['enabled'],
     instances: instances.sort((a, b) => a.order - b.order),
+    ...(shapeClips.length ? { shapeClips: shapeClips.sort((a, b) => a.order - b.order) } : {}),
     ...(textClips.length ? { textClips: textClips.sort((a, b) => a.order - b.order) } : {}),
   };
 }

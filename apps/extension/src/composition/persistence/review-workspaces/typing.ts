@@ -101,7 +101,9 @@ export function parseVideoWorkspaceTyping(
   const operationId = value['operationId'];
   if (operationId === null) {
     if (
-      (workspace.formatVersion !== 2 && workspace.formatVersion !== 4) ||
+      (workspace.formatVersion !== 2 &&
+        workspace.formatVersion !== 4 &&
+        workspace.formatVersion !== 5) ||
       workspace.history.length !== 0
     )
       return null;
@@ -149,7 +151,7 @@ export function prepareVideoWorkspaceTyping(
     const baseline = { ...document, advancedContent: change.after };
     return {
       ...workspace,
-      formatVersion: workspace.project ? 4 : 2,
+      formatVersion: workspace.formatVersion === 5 ? 5 : workspace.project ? 4 : 2,
       baseline,
       history: [],
       cursor: 0,
@@ -176,7 +178,7 @@ export function prepareVideoWorkspaceTyping(
   ];
   return {
     ...workspace,
-    formatVersion: workspace.project ? 4 : 2,
+    formatVersion: workspace.formatVersion === 5 ? 5 : workspace.project ? 4 : 2,
     baseline: replayReviewHistory([], 0, workspace.source, reviewDocumentBaseline(workspace)),
     history,
     cursor: history.length,

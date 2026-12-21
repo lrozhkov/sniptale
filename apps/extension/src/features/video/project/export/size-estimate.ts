@@ -3,6 +3,44 @@ export interface VideoExportSampleWindow {
   end: number;
 }
 
+interface VideoExportSampleFrame {
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly timestamp: number;
+}
+
+interface VideoExportSampleFrameSelection {
+  index: number;
+  time: number;
+  window: VideoExportSampleWindow;
+}
+
+const SAMPLE_WINDOW_START_TOLERANCE_SECONDS = 1e-6;
+
+export function findVideoExportSampleWindowIndex(
+  windows: readonly VideoExportSampleWindow[],
+  timeSeconds: number
+): number {
+  return windows.findIndex(
+    (window) =>
+      timeSeconds >= window.start - SAMPLE_WINDOW_START_TOLERANCE_SECONDS &&
+      timeSeconds < window.end
+  );
+}
+
+export function selectVideoExportSampleFrame(
+  frame: VideoExportSampleFrame,
+  dimensions: { readonly width: number; readonly height: number },
+  windows: readonly VideoExportSampleWindow[]
+): VideoExportSampleFrameSelection {
+  if (frame.displayWidth !== dimensions.width || frame.displayHeight !== dimensions.height)
+    throw new Error('Sample dimensions changed');
+  const time = frame.timestamp / 1e6;
+  const index = findVideoExportSampleWindowIndex(windows, time);
+  if (index < 0) throw new Error('Sample outside export window');
+  return { index, time, window: windows[index]! };
+}
+
 export interface VideoExportSizeEstimate {
   bytes: number;
   lowerBytes: number;
@@ -31,11 +69,24 @@ export function videoExportSampleWindows(
 
 /** Normalize extra probe keyframes to the export cadence; otherwise short windows overestimate size. */
 export function normalizeVideoExportSample(
-  sample: { bytes: number; keyBytes: number; frames: number; keyFrames: number; seconds: number },
+  sample: {
+    bytes: number;
+    keyBytes: number;
+    frames: number;
+    keyFrames: number;
+    seconds: number;
+    /** Only probe-imposed keyframes are normalized; keep additional encoder-selected keyframes. */
+    forcedKeyFrames?: number;
+  },
   fps: number,
-  duration: number
+  duration: number,
+  keyframeRate = Math.ceil(duration / 2) / duration
 ) {
-  const keyRate = Math.min(fps, Math.ceil(duration / 2) / duration);
+  const extraKeyRate =
+    sample.forcedKeyFrames === undefined
+      ? 0
+      : Math.max(0, sample.keyFrames - sample.forcedKeyFrames) / sample.seconds;
+  const keyRate = Math.min(fps, keyframeRate + extraKeyRate);
   const keyBytes = sample.keyFrames
     ? sample.keyBytes / sample.keyFrames
     : sample.bytes / Math.max(1, sample.frames);

@@ -239,3 +239,29 @@ it('preserves independent voice tempo and source timing when authoring long audi
   });
   expect(clip).toMatchObject({ fadeIn: 0, fadeOut: 0 });
 });
+
+it('uses audible length for timeline moves and file seconds for trims', () => {
+  const clip = {
+    ...createQuickEditAudioClip({
+      id: 's',
+      assetId: 'voice',
+      duration: 6,
+      timelineStart: 1,
+      endMax: 9,
+    }),
+    binding: 'timeline' as const,
+    timeDomain: 'result' as const,
+    tempo: 2,
+  };
+  expect(moveQuickEditAudioClip(clip, 8, 9)).toMatchObject({ timelineStart: 6, duration: 6 });
+  expect(trimQuickEditAudioClip(clip, 'start', 2, 9)).toMatchObject({
+    timelineStart: 2,
+    sourceOffset: 2,
+    duration: 4,
+  });
+  expect(trimQuickEditAudioClip(clip, 'end', 3, 9)).toMatchObject({
+    timelineStart: 1,
+    sourceOffset: 0,
+    duration: 4,
+  });
+});

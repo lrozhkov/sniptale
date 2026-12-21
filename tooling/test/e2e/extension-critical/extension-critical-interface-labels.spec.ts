@@ -30,6 +30,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           await page.locator('button[data-page="menu"]').click();
         } else if (surface.endsWith('editor')) {
           await page.locator('[data-ui="editor.start.actions"] button').first().click();
+          if (surface === 'video-editor') {
+            await page
+              .locator('[data-ui="video.start.picker"] input[type=file]')
+              .setInputFiles('tooling/test/e2e/fixtures/review-vp8-opus.webm');
+            await page.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+            await expect(page).toHaveURL((url) => url.searchParams.has('workspaceId'));
+          }
           await expect(page.locator('[data-ui="editor.start"]')).toBeHidden();
         }
         if (surface === 'editor') {

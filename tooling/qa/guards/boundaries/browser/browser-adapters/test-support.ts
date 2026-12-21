@@ -77,7 +77,7 @@ export function createBrowserGlobalOwnerFixtures(root: string) {
     ),
     historyOwner: writeBrowserAdapterFixture(
       root,
-      'apps/extension/src/video-editor/runtime/browser-driver/index.ts',
+      'apps/extension/src/gallery/platform/browser-driver/index.ts',
       'window.history.replaceState({}, "", "/editor");\n'
     ),
     localStorageOwner: writeBrowserAdapterFixture(

@@ -11,6 +11,17 @@ interface JoinSourceRange {
 export type VideoProjectCompositionJoin = {
   id: string;
   transition?: CompositionJoinSettings;
+  /** A paused transition keeps its parameters and source cut without blending frames. */
+  disabled?: true;
+  /** Blend the source pixels before the current scene is decorated. */
+  scope?: 'video';
+  /** A continuous seam follows source time or elapsed time within a held frame. */
+  point?: {
+    clock: 'source' | 'hold' | 'splice';
+    time: number;
+    freezeId?: string;
+    authoredSplit?: number;
+  };
 } & (
   | { clipId: string; edge: 'start' | 'end'; sampling?: never; sourceRange?: never }
   | { clipId: string; edge: 'start' | 'end'; sampling: 'cut'; sourceRange?: JoinSourceRange }

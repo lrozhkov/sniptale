@@ -87,8 +87,8 @@ export const runtimeAuthorityRestartSemantics = [
     authority: 'Project export ledger and capabilities',
     ownerModule: 'apps/extension/src/background/media/video/runtime/export-capabilities.ts',
     proofModule:
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.capability-reissue.test.ts',
-    restartBehavior: 'Export jobs reconcile through the ledger and reissue owner-scoped controls.',
+      'apps/extension/src/background/media/video/runtime/handlers/export/reconcile.test.ts',
+    restartBehavior: 'Startup reconciles the retired export ledger. Controls remain unavailable.',
     restartClass: 'durable-lease',
   },
   {

@@ -382,23 +382,33 @@ it.each([
     'apps/extension/src/workflows/video-review/session.project-purge.test.ts',
   ],
   [
-    'apps/extension/src/gallery/video-review/use-session.ts',
-    'apps/extension/src/gallery/video-review/use-session.purge.test.tsx',
+    'apps/extension/src/composition/video-review/use-session.ts',
+    'apps/extension/src/composition/video-review/use-session.purge.test.tsx',
   ],
 ])(
   'checkpoint executes concurrency proof for %s and propagates its failure',
   async (owner, testFile) => {
+    // Load the repository's owner map before simulating a behavioral edit. The
+    // checkout itself may contain only a rename, which checkpoint correctly skips.
     const module = await importFresh<typeof import('./test-steps.mjs')>(
       './test-steps.mjs',
       import.meta.url
     );
+    const root = createTempRoot('focused-concurrency-proof-');
+    initGitRepo(root);
+    writeFile(root, owner, 'export const acceptStaleWrite = false;\n');
+    runGit(root, 'add', owner);
+    runGit(root, 'commit', '-m', 'baseline');
+    writeFile(root, owner, 'export const acceptStaleWrite = true;\n');
     const stdout =
       ` FAIL  ${testFile} > deleted content must not return after recreation\n` +
       'AssertionError: stale writer admitted';
     const execute = vi.fn(async () => ({ status: 1, stdout, stderr: '' }));
-    const steps = await module.runFocusedUnitTests(
-      { codeFiles: [owner], targetFiles: [owner] },
-      { runUnitTestsImpl: execute, maxWorkers: 1 }
+    const steps = await withCwd(root, () =>
+      module.runFocusedUnitTests(
+        { codeFiles: [owner], targetFiles: [owner] },
+        { runUnitTestsImpl: execute, maxWorkers: 1 }
+      )
     );
     expect(execute).toHaveBeenCalledWith(
       expect.objectContaining({ directFiles: expect.arrayContaining([testFile]) })

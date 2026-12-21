@@ -196,7 +196,7 @@ async function finishRecordingCommit(
       (deps.isHistoryEnabled?.('events') && session.metadata.recordingEvents)
     )
   ) {
-    await runNativeBestEffort(() => openVideoEditorPage(null, session.id));
+    await runNativeBestEffort(() => openVideoEditorPage({ kind: 'recording', id: session.id }));
   }
   return true;
 }

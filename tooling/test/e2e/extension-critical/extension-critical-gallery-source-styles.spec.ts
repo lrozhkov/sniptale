@@ -1380,52 +1380,7 @@ test('selected Style Entry and Exit dissolve blend preview and exported frames (
   test.setTimeout(180_000);
   const host = await startHostServer();
   try {
-    const { dialog, label, button } = await openAdvancedReview(page, host.origin, {
-      width: 1920,
-      height: 900,
-      locale: 'en',
-      theme: 'dark',
-    });
-
-    // Base blue solid background.
-    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
-    await dialog
-      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-      .click();
-    const baseStyleInspector = dialog.locator(
-      '[data-ui="gallery.videoReview.sourceStyleInspector"]'
-    );
-    await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '20');
-
-    // Add Style interval at [2, 4) with Custom red solid background and 1.0s Entry dissolve.
-    await seekRuler(page, dialog, 2);
-    await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
-    const selectedStyle = dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]');
-    await expect(selectedStyle).toBeVisible();
-    await setStyleFamilyMode(page, selectedStyle, label, 'background', 'custom');
-    await chooseSolidBackground(page, selectedStyle, label, '#CC2222FF', '20');
-    await selectedStyle
-      .getByRole('tab', { name: label('gallery.videoReview.styleTransitions'), exact: true })
-      .click();
-    await chooseStyleTransition(dialog, selectedStyle, label, 'enter', 'dissolve');
-    const enterDuration = selectedStyle
-      .locator('[data-ui="gallery.videoReview.styleTransition.enter"]')
-      .getByRole('textbox', {
-        name: label('gallery.videoReview.zoomTransitionDuration'),
-        exact: true,
-      });
-    await enterDuration.fill('1');
-    await enterDuration.press('Enter');
-    await chooseStyleTransition(dialog, selectedStyle, label, 'exit', 'dissolve');
-    const exitDuration = selectedStyle
-      .locator('[data-ui="gallery.videoReview.styleTransition.exit"]')
-      .getByRole('textbox', {
-        name: label('gallery.videoReview.zoomTransitionDuration'),
-        exact: true,
-      });
-    await exitDuration.fill('0.5');
-    await exitDuration.press('Enter');
-
+    const { dialog, button } = await prepareStyleEdges(page, host.origin);
     for (const midpoint of [2.5, 3.75]) {
       await seekRuler(page, dialog, midpoint);
       await expect
@@ -1621,3 +1576,50 @@ test('an inherited Style keeps track filtering on a video-only Cut fade', async 
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
 });
+
+async function prepareStyleEdges(page: Page, origin: string, size = { width: 1920, height: 900 }) {
+  const { dialog, label, button } = await openAdvancedReview(page, origin, {
+    ...size,
+    locale: 'en',
+    theme: 'dark',
+  });
+
+  // Base blue solid background.
+  await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+  await dialog
+    .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+    .click();
+  const baseStyleInspector = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+  await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '20');
+
+  // Add Style interval at [2, 4) with Custom red solid background and 1.0s Entry dissolve.
+  await seekRuler(page, dialog, 2);
+  await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
+  const selectedStyle = dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]');
+  await expect(selectedStyle).toBeVisible();
+  await setStyleFamilyMode(page, selectedStyle, label, 'background', 'custom');
+  await chooseSolidBackground(page, selectedStyle, label, '#CC2222FF', '20');
+  await selectedStyle
+    .getByRole('tab', { name: label('gallery.videoReview.styleTransitions'), exact: true })
+    .click();
+  await chooseStyleTransition(dialog, selectedStyle, label, 'enter', 'dissolve');
+  const enterDuration = selectedStyle
+    .locator('[data-ui="gallery.videoReview.styleTransition.enter"]')
+    .getByRole('textbox', {
+      name: label('gallery.videoReview.zoomTransitionDuration'),
+      exact: true,
+    });
+  await enterDuration.fill('1');
+  await enterDuration.press('Enter');
+  await chooseStyleTransition(dialog, selectedStyle, label, 'exit', 'dissolve');
+  const exitDuration = selectedStyle
+    .locator('[data-ui="gallery.videoReview.styleTransition.exit"]')
+    .getByRole('textbox', {
+      name: label('gallery.videoReview.zoomTransitionDuration'),
+      exact: true,
+    });
+  await exitDuration.fill('0.5');
+  await exitDuration.press('Enter');
+
+  return { dialog, label, button };
+}

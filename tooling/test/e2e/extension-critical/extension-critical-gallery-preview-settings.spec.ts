@@ -26,15 +26,18 @@ async function proveInspectorBreakpoints(page: Page, info: TestInfo) {
   const gear = review.locator('[data-ui="gallery.videoReview.previewSettings"]');
   const panel = review.locator('[data-ui="gallery.videoReview.previewInspector"]');
   const source = review.locator('[data-review-header-track="source"] [data-review-track-select]');
-  const canvasTab = inspector.getByRole('tab', { name: 'Canvas', exact: true });
+  const canvasTab = panel.getByRole('tab', { name: 'Canvas', exact: true });
+  const previewTab = panel.getByRole('tab', { name: 'Preview', exact: true });
   const resolution = panel.getByRole('button', { name: 'Resolution', exact: true });
   const frameRate = panel.getByRole('button', { name: 'Frame rate', exact: true });
   await panel.press('Escape');
   await expect(gear).toBeFocused();
   await source.click();
+  await gear.click();
+  await expect(previewTab).toHaveAttribute('aria-selected', 'true');
   await canvasTab.click();
   await expect(canvasTab).toHaveAttribute('aria-selected', 'true');
-  await gear.click();
+  await previewTab.click();
   const width = () =>
     inspector.evaluate((node) => {
       const style = getComputedStyle(node);
@@ -79,10 +82,10 @@ async function proveInspectorBreakpoints(page: Page, info: TestInfo) {
     });
     await panel.press('Escape');
     await expect(gear).toBeFocused();
-    await expect(canvasTab).toBeVisible();
-    await expect(canvasTab).toHaveAttribute('aria-selected', 'true');
+    await expect(panel).toBeHidden();
     await gear.click();
     await expect(panel).toBeFocused();
+    await expect(previewTab).toHaveAttribute('aria-selected', 'true');
   }
   await writeFile(
     info.outputPath('preview-container-breakpoints.json'),
@@ -151,10 +154,13 @@ for (const variant of variants) {
     const manual = review.locator('[data-ui="gallery.videoReview.manualPreview"]');
     const canvas = manual.locator('canvas[data-preview-front="true"]');
     const field = (key: Message) => panel.getByRole('button', { name: label(key), exact: true });
-    const showFrameRate = panel.getByRole('switch', {
-      name: label('gallery.videoReview.previewShowFrameRate'),
-      exact: true,
-    });
+    const showFrameRate = panel
+      .getByRole('radiogroup', {
+        name: label('gallery.videoReview.previewShowFrameRate'),
+        exact: true,
+      })
+      .getByRole('radio')
+      .last();
     const choose = async (key: Message, option: string) => {
       await field(key).click();
       await page.getByRole('option', { name: option, exact: true }).click();
@@ -206,9 +212,7 @@ for (const variant of variants) {
       await expect(field('gallery.videoReview.previewResolution')).toHaveText(
         label('gallery.videoReview.previewCurrent')
       );
-      await expect(field('gallery.videoReview.previewFrameRate')).toHaveText(
-        label('gallery.videoReview.previewCurrent')
-      );
+      await expect(field('gallery.videoReview.previewFrameRate')).toHaveText('≤ 30 FPS');
       await expect(field('gallery.videoReview.previewPaused')).toHaveText(
         label('gallery.videoReview.previewPausedSame')
       );
@@ -219,6 +223,7 @@ for (const variant of variants) {
       await review
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
+      await review.locator('[data-review-disclosure][aria-expanded="false"]').first().click();
       await addReviewFocus(page, variant.locale);
       await expect(page).toHaveURL(/mediaId=recording%3Aquick-project%3A/);
       await expect
@@ -245,7 +250,14 @@ for (const variant of variants) {
         .toBe(true);
       const baseline = await readFixtureReviewWorkspace(page);
       expect(baseline).not.toBeNull();
-      const pausedTime = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+      const clock = review.getByRole('timer');
+      const readTime = async () => {
+        const [minutes, seconds] = (await clock.getAttribute('aria-label'))!
+          .split('/')[0]!
+          .split(':');
+        return Number(minutes) * 60 + Number(seconds);
+      };
+      const pausedTime = await readTime();
       await gear.click();
       await choose('gallery.videoReview.previewResolution', '360p');
       await choose('gallery.videoReview.previewFrameRate', '≤ 15 FPS');
@@ -289,22 +301,20 @@ for (const variant of variants) {
       await review
         .getByRole('button', { name: label('gallery.videoReview.play'), exact: true })
         .click();
-      await expect
-        .poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime))
-        .toBeGreaterThan(pausedTime);
+      await expect.poll(readTime).toBeGreaterThan(pausedTime);
       await expect(fps).toHaveText(/\d+\.\d FPS/);
       await review
         .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
         .click();
       await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.paused)).toBe(true);
       await expect(fps).toHaveText('— FPS');
-      const stoppedAt = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+      const stoppedAt = await readTime();
       await choose(
         'gallery.videoReview.previewPaused',
         label('gallery.videoReview.previewPausedDetailed')
       );
       await expect.poll(async () => (await dimensions()).height).toBeGreaterThan(360);
-      expect(await video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBe(stoppedAt);
+      expect(await readTime()).toBe(stoppedAt);
       expect(await readFixtureReviewWorkspace(page)).toEqual(baseline);
       if (variant.width < 1280) {
         const scroll = review.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
@@ -318,7 +328,7 @@ for (const variant of variants) {
       if (variant.width === 1920) {
         await proveInspectorBreakpoints(page, info);
         expect(await readFixtureReviewWorkspace(page)).toEqual(baseline);
-        expect(await video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBe(stoppedAt);
+        expect(await readTime()).toBe(stoppedAt);
       }
       const preferenceKey = 'sniptale_quick_preview_preferences';
       await expect
@@ -356,24 +366,24 @@ for (const variant of variants) {
       await expect(field('gallery.videoReview.previewResolution')).toHaveText(
         label('gallery.videoReview.previewCurrent')
       );
-      await expect(field('gallery.videoReview.previewFrameRate')).toHaveText(
-        label('gallery.videoReview.previewCurrent')
-      );
+      await expect(field('gallery.videoReview.previewFrameRate')).toHaveText('≤ 30 FPS');
       await expectCurrentPresentation(review, canvas, manual);
       await expect(fps).toBeHidden();
       await proveDetailedHandoff(review, canvas, manual, label, choose, field);
       await panel.press('Escape');
       await expect(gear).toBeFocused();
+      const beforeExit = await readTime();
       await review.locator('[data-ui="gallery.videoReview.fullscreen"]').click();
       await expect
         .poll(() => page.evaluate(() => document.fullscreenElement?.getAttribute('data-ui')))
         .toBe('gallery.videoReview.previewFrame');
-      const beforeExit = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
-      await gear.click();
+      await expect(gear).toBeHidden();
+      await review.locator('[data-ui="gallery.videoReview.fullscreen"]').click();
       await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+      await gear.click();
       await expect(panel).toBeVisible();
       await expect(panel).toBeFocused();
-      expect(await video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBe(beforeExit);
+      expect(await readTime()).toBe(beforeExit);
       await panel.press('Escape');
       await expect(gear).toBeFocused();
       expect(await readFixtureReviewWorkspace(page)).toEqual(baseline);

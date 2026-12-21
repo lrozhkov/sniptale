@@ -139,7 +139,6 @@ export const PRIVACY_ERASURE_OWNER_MAPPINGS = [
     testFiles: [
       'apps/extension/src/background/application/privacy-erasure/use-case.test.ts',
       'apps/extension/src/background/mutation-exclusion/media-activity.test.ts',
-      'apps/extension/src/background/media/video/application/export/use-case.test.ts',
       'apps/extension/src/background/media/video/manager/start-owner.test.ts',
     ],
   },
@@ -147,8 +146,11 @@ export const PRIVACY_ERASURE_OWNER_MAPPINGS = [
     allowCrossOwner: true,
     owner: 'local-data-erasure-media-owner',
     productionPrefix: 'apps/extension/src/background/media/privacy-erasure/',
-    reason: 'Media recording and export cleanup have owner-local tests.',
+    reason:
+      'Media cleanup must preserve the first terminal export state across delayed events and retries.',
     testFiles: [
+      'apps/extension/src/composition/persistence/export-ledger/index.test.ts',
+      'apps/extension/src/background/media/video/runtime/handlers/state/offscreen-lifecycle.project-export.test.ts',
       'apps/extension/src/background/media/privacy-erasure/cleanup.recovery.test.ts',
       'apps/extension/src/background/media/privacy-erasure/cleanup.test.ts',
     ],

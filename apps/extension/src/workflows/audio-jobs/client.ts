@@ -1,3 +1,4 @@
+import { editorAudioPort } from '../../platform/runtime-messaging/standalone';
 import { createAudioJobFailure } from './failure';
 import { cancelReviewRemoteJob, keepReviewRemoteJobAlive } from './remote-job-port';
 import { browserRuntime } from '@sniptale/platform/browser/runtime';
@@ -32,7 +33,10 @@ export function runReviewSpeechJob(
 ): Promise<ReviewSpeechJobResult> {
   options.signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const port = browserRuntime.connect({ name: AUDIO_JOB_PORT_NAME });
+    const port =
+      import.meta.env.MODE === 'standalone'
+        ? editorAudioPort()
+        : browserRuntime.connect({ name: AUDIO_JOB_PORT_NAME });
     const controller = new AbortController();
     let finished = false;
     let authorized = false;
@@ -74,7 +78,7 @@ export function runReviewSpeechJob(
     }, AUDIO_JOB_KEEPALIVE_MS);
     options.signal.addEventListener('abort', cancel, { once: true });
     port.onDisconnect.addListener(() => {
-      void browserRuntime.getLastError();
+      if (import.meta.env.MODE !== 'standalone') void browserRuntime.getLastError();
       finish();
     });
     port.onMessage.addListener((value: unknown) => {

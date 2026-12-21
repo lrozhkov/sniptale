@@ -1,3 +1,5 @@
+import { validCameraMode } from '../../project/motion/focus-keyframes';
+import { perspectiveFields } from '@sniptale/runtime-contracts/video/spatial';
 import { parseCameraSpatialMotion } from '../../project/motion/spatial';
 import {
   type QuickEditBorder,
@@ -16,7 +18,11 @@ import {
   resolveQuickEditActiveFocusRegions,
   resolveQuickEditFocusLink,
 } from './focus-layout';
-import { parseQuickEditFocusKeys, type QuickEditFocusKey } from './focus-keyframes';
+import {
+  cloneQuickEditFocusKeys,
+  parseQuickEditFocusKeys,
+  type QuickEditFocusKey,
+} from './focus-keyframes';
 import type {
   QuickEditZoomLinkEasing,
   QuickEditZoomRegion,
@@ -92,7 +98,27 @@ export function createQuickEditZoomRegion(args: {
   });
 }
 
+export function spatialFocus(region: QuickEditZoomRegion): QuickEditZoomRegion {
+  return {
+    ...region,
+    effect: '3d',
+    cursorComposition: { ...DEFAULT_CURSOR_COMPOSITION, mode: 'off' },
+    followCursor: false,
+    transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    perspective: region.perspective ?? {
+      enabled: true,
+      rotateX: perspectiveFields.rotateX.initial,
+      rotateY: perspectiveFields.rotateY.initial,
+      rotateZ: perspectiveFields.rotateZ.initial,
+      strength: perspectiveFields.strength.initial,
+    },
+    enter: { type: 'ease-in-out', duration: 0.5 },
+    exit: { type: 'ease-in-out', duration: 0.5 },
+  };
+}
+
 export type QuickEditZoomRegionPatch = {
+  binding?: 'timeline' | 'recording';
   effect?: '3d' | null;
   spatialMotion?: QuickEditZoomRegion['spatialMotion'] | null;
   cameraFollow?: QuickEditZoomRegion['cameraFollow'] | null;
@@ -119,7 +145,8 @@ export type QuickEditZoomRegionPatch = {
 export function updateQuickEditZoomRegion(
   regions: readonly QuickEditZoomRegion[],
   id: string,
-  patch: QuickEditZoomRegionPatch
+  patch: QuickEditZoomRegionPatch,
+  linkLayout?: (regions: readonly QuickEditZoomRegion[]) => readonly QuickEditZoomRegion[]
 ): QuickEditZoomRegion[] {
   if (
     (patch.spatialMotion !== null && parseCameraSpatialMotion(patch.spatialMotion) === null) ||
@@ -213,12 +240,19 @@ export function updateQuickEditZoomRegion(
       exit: patch.exit ?? timing.exit,
       ...(patch.linkEasing === undefined ? {} : { linkEasing: patch.linkEasing }),
     };
+    if (!validCameraMode(updated)) {
+      rejected = true;
+      return region;
+    }
     return changesTiming ? fitZoomTimingPatch(updated, patch) : updated;
   });
   if (rejected) return [...regions];
   const candidate = updated.find((region) => region.id === id);
   if (candidate && quickEditFocusConflicts(updated, candidate)) return [...regions];
-  if (patch.linkTo && !resolveQuickEditFocusLink(updated, id, { sourceTime: true }))
+  if (
+    patch.linkTo &&
+    !resolveQuickEditFocusLink(linkLayout?.(updated) ?? updated, id, { sourceTime: true })
+  )
     return [...regions];
   return updated.map((region) => {
     if (!region.linkTo) return region;
@@ -402,4 +436,38 @@ function activeQuickEditZoomWindow(regions: readonly QuickEditZoomRegion[], id: 
     .toSorted((a, b) => a.start - b.start);
   const index = active.findIndex((region) => region.id === id);
   return { active, index, region: active[index] };
+}
+
+/** Only links with both endpoints in a copied selection survive. */
+export function copyReviewFocus(
+  source: QuickEditZoomRegion,
+  id: string,
+  createKeyId: () => string,
+  target?: string
+) {
+  const { linkTo: _link, linkEasing, borderClock: _clock, keys, ...base } = source;
+  const copy: QuickEditZoomRegion = { ...structuredClone(base), id };
+  if (keys) copy.keys = cloneQuickEditFocusKeys(keys, createKeyId)!;
+  if (!source.border && !source.spotlight) copy.overlapPolicy = 'suppress';
+  if (target) {
+    copy.linkTo = target;
+    if (linkEasing) copy.linkEasing = linkEasing;
+  }
+  return copy;
+}
+
+export function removeReviewFocusRegions(
+  regions: readonly QuickEditZoomRegion[],
+  ids: ReadonlySet<string>
+) {
+  const removed = new Set(
+    regions.filter((region) => ids.has(region.id)).map((region) => region.id)
+  );
+  return regions
+    .filter((region) => !removed.has(region.id))
+    .map((region) => {
+      if (!region.linkTo || !removed.has(region.linkTo)) return region;
+      const { linkTo: _link, linkEasing: _easing, ...unlinked } = region;
+      return unlinked;
+    });
 }

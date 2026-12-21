@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, isValidElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createGalleryState, createMediaItem } from '../../library/actions/test-support/index';
+import { EditorSettingsButton } from '../../video-review/standalone-settings';
 import { createLocalBackupSummary } from './backup-export.test-support';
 
 const { headerPropsMock, mainContentPropsMock, overlaysPropsMock, sidebarPropsMock } = vi.hoisted(
@@ -148,6 +149,7 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -511,4 +513,43 @@ it('presents one loading surface until the first snapshot, then preserves the sh
   act(() => root?.render(<GalleryAppLayout {...props} />));
   expect(container?.querySelector('[data-ui="gallery.loading"]')).toBeNull();
   expect(container?.querySelector('[data-ui="test.sidebar"]')).not.toBeNull();
+});
+
+vi.mock('../../recording-recovery', () => ({
+  GalleryRecordingRecovery: () => <div data-ui="test.recovery" />,
+}));
+it('does not probe browser recording recovery in a connected library', () => {
+  vi.stubGlobal('sniptaleConnectedGallery', {});
+  act(() => root?.render(<GalleryAppLayout {...createLayoutProps()} />));
+  expect(container?.querySelector('[data-ui="test.header"]')).not.toBeNull();
+  expect(container?.querySelector('[data-ui="test.recovery"]')).toBeNull();
+});
+
+it('passes EditorSettingsButton to GalleryHeader only in standalone mode', () => {
+  act(() => root?.render(<GalleryAppLayout {...createLayoutProps()} />));
+  const extensionHeaderProps = headerPropsMock.mock.lastCall?.[0] as { titleAction?: ReactNode };
+  expect('titleAction' in extensionHeaderProps).toBe(false);
+
+  vi.stubEnv('MODE', 'standalone');
+  act(() => root?.render(<GalleryAppLayout {...createLayoutProps()} />));
+  const standaloneHeaderProps = headerPropsMock.mock.lastCall?.[0] as { titleAction?: ReactNode };
+  expect(isValidElement(standaloneHeaderProps.titleAction)).toBe(true);
+  if (!isValidElement(standaloneHeaderProps.titleAction)) {
+    throw new Error('Expected standalone titleAction element');
+  }
+  expect(standaloneHeaderProps.titleAction.type).toBe(EditorSettingsButton);
+
+  const onOpenSettings = vi.fn();
+  window.addEventListener('sniptale-open-settings', onOpenSettings);
+  try {
+    act(() => root?.render(standaloneHeaderProps.titleAction));
+    const settingsButton = container?.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.editorSettings"]'
+    );
+    expect(settingsButton).not.toBeNull();
+    act(() => settingsButton?.click());
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+  } finally {
+    window.removeEventListener('sniptale-open-settings', onOpenSettings);
+  }
 });

@@ -87,13 +87,14 @@ export function reviewRecognitionPhrases(
 
 /** Projects native phrase timing onto retained clip slices without acquiring media or writing state. */
 export function recognitionFragments(
-  job: { id: string; target: ReviewSpeechTarget },
+  job: { id: string; target: ReviewSpeechTarget; occurrenceId?: string },
   phrases: readonly ReviewSpeechPhrase[],
   slices: ReturnType<typeof projectReviewVoiceover>
 ): ReviewTextFragment[] {
   return phrases.flatMap<ReviewTextFragment>((phrase) => {
     const origin = {
       kind: job.target.kind,
+      ...(job.occurrenceId ? { occurrenceId: job.occurrenceId } : {}),
       start: phrase.start,
       end: phrase.end,
       ...(job.target.kind === 'voiceover' ? { clipId: job.target.clipId } : {}),

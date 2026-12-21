@@ -38,7 +38,7 @@ export interface ProductSelectProps<T extends string = string> extends Omit<
   controlSize?: 'sm' | 'md';
   containerClassName?: string;
   menuClassName?: string;
-  menuPlacement?: 'auto' | 'bottom';
+  menuPlacement?: 'auto' | 'top' | 'bottom';
   /** Preferred positive menu width in CSS pixels, bounded to the viewport with an 8px inset. Omit to match the trigger width. */
   menuWidth?: number;
   menuScrollable?: boolean;

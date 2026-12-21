@@ -1,3 +1,5 @@
+import { durationOf } from '../../features/video/review/document';
+import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
 import { withVoiceoverAttachmentLock } from '../../composition/persistence/projects/voiceover-publication-lock';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { parseReviewOperation } from '../../features/video/review/validation';
@@ -34,7 +36,11 @@ type Attempt = {
 const attempts = new WeakMap<ReviewTextTakePreview, Attempt>();
 
 function identity(entries: readonly Entry[], options?: ReviewTextTakeOptions) {
-  return JSON.stringify([entries.map(({ preview }) => preview.clipId), !!options?.muteSource]);
+  return JSON.stringify([
+    entries.map(({ preview }) => preview.clipId),
+    !!options?.muteSource,
+    options?.volume,
+  ]);
 }
 
 function pending(attempt: Attempt) {
@@ -44,6 +50,13 @@ function pending(attempt: Attempt) {
         attempt.compensationPending ||
         attempt.prepared.length > 0 ||
         !!attempt.operation;
+}
+
+export function reviewTextTakeRecovery(session: Session, preview: ReviewTextTakePreview) {
+  const attempt = attempts.get(preview);
+  if (attempt?.session !== session || !pending(attempt)) return;
+  if (attempt.accepted) return 'publication';
+  if (attempt.operation && attempt.baseRevision !== undefined) return 'acknowledgement';
 }
 
 /** UI freezes only unfinished publication or ambiguous acceptance, never a proven empty refusal. */
@@ -134,12 +147,24 @@ async function withAttachments<T>(prepared: readonly Prepared[], operation: () =
 
 function assertBases(attempt: Attempt) {
   for (const { preview } of attempt.entries) assertReviewTextTakeBasis(attempt.session, preview);
-  const audio = attempt.session.getSnapshot().document.advancedContent.audio;
+  assertReviewTakeCapacity(attempt.session, attempt.entries.length, attempt.options);
+}
+
+/** Check known track constraints before preparing external audio and again before commit. */
+export function assertReviewTakeCapacity(
+  session: Session,
+  count: number,
+  options?: ReviewTextTakeOptions
+) {
+  const { snapshot, document } = session.getSnapshot();
+  const locks = snapshot.workspace.advanced.ui.lockedTracks;
+  if (locks?.voiceover) throw new ReviewTrackLocked('voiceover');
+  if (options?.muteSource && locks?.originalAudio) throw new ReviewTrackLocked('originalAudio');
+  const audio = document.advancedContent.audio;
   if (
-    audio.voiceover.length + attempt.entries.length > 512 ||
-    (attempt.options.muteSource &&
-      (!attempt.options.sourceAudioAvailable?.() ||
-        (audio.original.mutes?.length ?? 0) + attempt.entries.length > 512))
+    audio.voiceover.length + count > 512 ||
+    (options?.muteSource &&
+      (!options.sourceAudioAvailable?.() || (audio.original.mutes?.length ?? 0) + count > 512))
   )
     throw new Error('invalid-request');
 }
@@ -186,6 +211,7 @@ async function prepareAndCommit(attempt: Attempt, signal: AbortSignal) {
     signal.throwIfAborted();
     assertBases(attempt);
     if (!attempt.operation) {
+      const state = attempt.session.getSnapshot();
       const operation = parseReviewOperation(
         {
           id: attempt.id,
@@ -201,7 +227,7 @@ async function prepareAndCommit(attempt: Attempt, signal: AbortSignal) {
             attempt.options
           ),
         },
-        attempt.session.getSnapshot().snapshot.workspace.source.duration
+        durationOf(state.document, state.snapshot.workspace.source)
       );
       if (!operation || operation.target !== 'advancedContent') throw new Error('invalid-request');
       attempt.operation = operation;

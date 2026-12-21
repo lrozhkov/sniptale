@@ -1,3 +1,7 @@
+import { bindReviewSourceStyles } from './project-scene';
+import { buildReviewTimeMap } from './timeline';
+import { resolveVideoSourceStyleFrame } from '../project/scene/source-style-frame';
+import { resolveVideoCompositionFrame } from '../composition/timeline/frame';
 import { createSourceImageFilter } from '../../image-filters/contract';
 import { createQuickEditWatermark } from '../project/scene/watermark';
 import { updateQuickEditBackground } from './advanced/background';
@@ -49,7 +53,14 @@ function styledFixture() {
 it('transfers enabled or disabled background motion through Native hydration', () => {
   for (const enabled of [true, false]) {
     const input = styledFixture();
-    const motion = { mode: 'waves' as const, speed: 35, intensity: 80 };
+    const motion = {
+      mode: 'waves' as const,
+      speed: 35,
+      intensity: 80,
+      keys: {
+        solidColor: [{ id: 'k', at: 0.25, value: '#abcd1234', transition: 'linear' as const }],
+      },
+    };
     input.document.advancedContent.background = {
       ...input.document.advancedContent.background,
       motion,
@@ -399,7 +410,7 @@ it.each(['basic', 'advanced'] as const)(
   }
 );
 
-it('refuses Native conversion when sourceStyles are authored without mutating the document', () => {
+it('keeps local style overrides, inheritance and both transition edges after reopening', () => {
   const input = fixture();
   input.document.advancedContent.sourceStyles = [
     createQuickEditSourceStyle({
@@ -417,13 +428,16 @@ it('refuses Native conversion when sourceStyles are authored without mutating th
   ];
   const before = structuredClone(input);
   const result = planReviewProjectConversion(input);
-  expect(result).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'sourceStyles' }],
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  expect(result.project.version).toBe(61);
+  const reopened = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  expect(resolveVideoSourceStyleFrame(reopened, 1.5).project.sceneBackground).toMatchObject({
+    kind: 'solid',
+    color: '#112233ff',
   });
+  expect(resolveVideoSourceStyleFrame(reopened, 3).project).toBe(reopened);
   expect(input).toEqual(before);
 
-  // Also refuses v39 inheriting sourceStyles and intervals with Enter/Exit transitions.
   const v39Input = fixture();
   v39Input.document.advancedContent.sourceStyles = [
     createQuickEditSourceStyle({
@@ -435,20 +449,31 @@ it('refuses Native conversion when sourceStyles are authored without mutating th
     })!,
   ];
   const v39Before = structuredClone(v39Input);
-  expect(planReviewProjectConversion(v39Input)).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'sourceStyles' }],
-  });
+  const inherited = planReviewProjectConversion(v39Input);
+  if (inherited.status !== 'prepared') throw new Error(JSON.stringify(inherited));
+  const stack = { version: 1 as const, filters: [createSourceImageFilter('blur', 'after-import')] };
+  const changed = {
+    ...inherited.project,
+    clips: inherited.project.clips.map((clip) =>
+      clip.type === 'VIDEO' ? { ...clip, sourceFilters: stack } : clip
+    ),
+  };
+  const during = resolveVideoSourceStyleFrame(changed, 1.2);
+  expect(during.edge?.progress).toBeCloseTo(0.5, 9);
+  expect(during.to!.clips.find((clip) => clip.type === 'VIDEO')!.sourceFilters).toEqual(stack);
+  expect(resolveVideoSourceStyleFrame(changed, 2.8).edge?.fadeOpacity).toBeCloseTo(1, 9);
   expect(v39Input).toEqual(v39Before);
 });
 
-it('refuses Native conversion for Focus keyframes and per-point CursorMotion easing without data loss', () => {
+it('retains keyed Zoom on its source and retains cursor easing without data loss', () => {
   const focusInput = fixture();
+  focusInput.ui.tracks.zoom = true;
   focusInput.document.advancedContent.zoom = {
     enabled: true,
     regions: [
       {
         id: 'z-keyed',
+        followCursor: false,
         start: 1,
         end: 4,
         transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
@@ -459,6 +484,7 @@ it('refuses Native conversion for Focus keyframes and per-point CursorMotion eas
             id: 'k0',
             at: 0,
             family: 'zoom',
+            motionBlur: { enabled: true, strength: 0.65 },
             transition: 'linear',
             transform: { scale: 1.5, centerX: 0.25, centerY: 0.5 },
           },
@@ -473,10 +499,19 @@ it('refuses Native conversion for Focus keyframes and per-point CursorMotion eas
     ],
   };
   const focusBefore = structuredClone(focusInput);
-  expect(planReviewProjectConversion(focusInput)).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'zoom' }],
-  });
+  const converted = planReviewProjectConversion(focusInput);
+  expect(converted.status).toBe('prepared');
+  if (converted.status !== 'prepared') throw Error('Missing zoom');
+  const reopened = hydrateVideoProject(JSON.parse(JSON.stringify(converted.project)));
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+  for (const part of reopened.motionRegions!)
+    expect(part.keys).toEqual(focusInput.document.advancedContent.zoom.regions[0]!.keys);
+  const camera = resolveVideoCompositionFrame(reopened, 2.5).camera;
+  expect(camera.scale * (camera.sourceContentTransform?.[0] ?? 1)).toBeCloseTo(2, 6);
+  expect(camera.motionBlurAmount).toBeCloseTo(0.65);
+  expect(resolveVideoCompositionFrame(reopened, 1.1).camera.motionBlurAmount).toBe(0);
+  const earlier = resolveVideoCompositionFrame(reopened, 2).camera;
+  expect(earlier.scale * (earlier.sourceContentTransform?.[0] ?? 1)).toBeCloseTo(1.5 + 1 / 3, 6);
   expect(focusInput).toEqual(focusBefore);
 
   const cursorInput = fixture();
@@ -499,9 +534,153 @@ it('refuses Native conversion for Focus keyframes and per-point CursorMotion eas
     },
   ];
   const cursorBefore = structuredClone(cursorInput);
-  expect(planReviewProjectConversion(cursorInput)).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'cursorMotions' }],
-  });
+  const convertedCursor = planReviewProjectConversion(cursorInput);
+  if (convertedCursor.status !== 'prepared') throw new Error(JSON.stringify(convertedCursor));
+  expect(
+    convertedCursor.project.sourceInteractionDocuments?.[0]?.cursorMotions[0]?.points[0]?.easing
+  ).toBe('hold');
   expect(cursorInput).toEqual(cursorBefore);
+});
+
+it.each(['advanced', 'basic'] as const)(
+  'binds %s style span across cut, freeze and speed with one authored entrance',
+  (mode) => {
+    const input = fixture();
+    input.ui.mode = mode;
+    input.document.edits.push(
+      {
+        kind: 'speed',
+        id: 'speed',
+        start: 1,
+        end: 3,
+        requestedStart: 1,
+        requestedEnd: 3,
+        rate: 2,
+        audio: 'mute',
+      },
+      {
+        kind: 'freeze',
+        id: 'freeze',
+        start: 5,
+        end: 5,
+        requestedStart: 5,
+        requestedEnd: 5,
+        duration: 1,
+        frameTime: 4.98,
+        frameDuration: 0.04,
+      }
+    );
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan.issues));
+    const content = input.document.advancedContent;
+    content.sourceStyles = [
+      createQuickEditSourceStyle({
+        id: 'style',
+        placement: {
+          start: 1,
+          end: 6,
+          visualAnchor: anchorReviewVisualSource({ start: 1, end: 6 }),
+        },
+        inherit: { windowHeader: true, sourceFilters: true },
+        appearance: {
+          background: {
+            enabled: true,
+            type: 'solid',
+            color: '#113355ff',
+            layout: { padding: 8, cornerRadius: 4 },
+          },
+        },
+        enter: { type: 'dissolve', duration: 3 },
+      })!,
+    ];
+    const before = structuredClone(content);
+    bindReviewSourceStyles(
+      plan.timeline,
+      content,
+      buildReviewTimeMap(8, input.document.edits),
+      [],
+      mode === 'basic'
+    );
+    expect(content).toEqual(before);
+    const clips = plan.timeline.videoClips;
+    const hold =
+      mode === 'advanced'
+        ? clips.find((clip) => clip.playbackWindow)
+        : clips.flatMap((clip) => clip.disabledFreezes ?? [])[0];
+    expect(hold?.sourceStyles).toMatchObject([{ start: 0, end: 1, id: 'style' }]);
+    const project = { ...plan.project, clips };
+    if (mode === 'basic') {
+      expect(resolveVideoSourceStyleFrame(project, 2.4).project).toBe(project);
+      expect(hold?.sourceStyles?.[0]?.disabled).toBe(true);
+    } else {
+      for (const time of [1, 1.9, 2, 2.5, 3.8]) {
+        const frame = resolveVideoSourceStyleFrame(project, time);
+        expect(frame.edge?.progress).toBeCloseTo((time - 1) / 3, 9);
+        expect(frame.to?.sceneBackground).toMatchObject({ kind: 'solid', color: '#113355ff' });
+      }
+    }
+  }
+);
+
+it('matches a cropped animated window and its header before and after transfer on a fixed canvas', async () => {
+  const { sampleQuickEditWindow } = await import('./advanced/scene');
+  const { editBackgroundKeys } = await import('../project/scene/background-keys');
+  const input = styledFixture();
+  const content = input.document.advancedContent;
+  const background = content.background;
+  if (!background.enabled) throw new Error('background');
+  background.motion = editBackgroundKeys(background, [
+    { property: 'padding', at: 1, value: 20 },
+    { property: 'padding', at: 3, value: 48 },
+    { property: 'offsetX', at: 1, value: -5 },
+    { property: 'offsetX', at: 3, value: 5 },
+    { property: 'offsetY', at: 1, value: 4 },
+    { property: 'windowScale', at: 1, value: 80 },
+    { property: 'cornerRadius', at: 1, value: 25 },
+    { property: 'shadowIntensity', at: 2, value: 75 },
+    { property: 'shadowColor', at: 2, value: '#102030' },
+  ]);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  const before = structuredClone(project);
+  const output = { width: project.width, height: project.height };
+  for (const time of [0.25, 1, 2, 3, 3.8, 1.5]) {
+    const scene = {
+      source: input.source,
+      canvas: content.canvas,
+      windowHeader: content.windowHeader,
+      background: sampleQuickEditWindow(background, time),
+    };
+    expect(computeQuickEditSceneSize(scene)).toMatchObject(output);
+    const layout = computeQuickEditSceneLayout({
+      ...scene,
+      output,
+      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    });
+    const view = resolveVideoSourceStyleFrame(project, time).project;
+    const layer = resolveVideoCompositionFrame(view, time).visualLayers.find(
+      (l) => l.kind === 'video'
+    );
+    if (!layer || layer.kind !== 'video') throw new Error('video');
+    const clip = layer.clip;
+    expect(clip).toMatchObject({
+      shadowColor: '#102030ff',
+      windowCornerRadius: 25,
+      shadowIntensity: 75,
+    });
+    const mapping = {
+      sourceWidth: input.source.width,
+      sourceHeight: input.source.height,
+      frame: clip.transform,
+      sourceCrop: clip.sourceCrop!,
+      windowHeader: clip.windowHeader!,
+      fitMode: clip.fitMode,
+    };
+    for (const axis of ['x', 'y', 'width', 'height'] as const) {
+      expect(getFittedMediaWindowFrame(mapping)[axis]).toBeCloseTo(layout.windowRect[axis], 7);
+      expect(getFittedMediaContentFrame(mapping)[axis]).toBeCloseTo(layout.videoRect[axis], 7);
+    }
+  }
+  expect(project).toEqual(before);
 });

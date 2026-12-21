@@ -15,6 +15,8 @@ export interface ReviewTextTypingTarget {
 export interface ReviewTextOrigin {
   kind: 'original' | 'voiceover';
   clipId?: string;
+  /** Scope of original speech. Repeated insertions of a file are independently editable. */
+  occurrenceId?: string;
   /** Native seconds of the recognized source, independent of the current placement. */
   start: number;
   end: number;
@@ -44,6 +46,8 @@ export interface ReviewTextFragment extends ReviewSpeechPhrase {
     /** Word seconds relative to the retained native text interval. */
     words?: ReviewSpeechWord[];
   };
+  /** Derived for display and rendering only. Physical samples and words stay on the original clock. */
+  materialTime?: readonly import('./time-segment').ReviewTimeSegment[];
   timingRevision: number;
   showInVideo: boolean;
   style?: ReviewCaptionStyle;
@@ -65,6 +69,8 @@ export interface ReviewTextDocument {
 export interface ReviewVoiceTextSnapshot {
   kind: 'ai' | 'microphone' | 'gallery';
   textId: string;
+  /** Scope of the original sound to attenuate. Never a media lookup key. */
+  occurrenceId?: string;
   revision: number;
   timingRevision: number;
   text: string;

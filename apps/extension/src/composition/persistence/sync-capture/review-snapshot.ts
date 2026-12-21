@@ -15,9 +15,14 @@ import { parseMediaLibraryEntry, parseMediaThumbnailEntry } from '../media-libra
 import type { StoredProjectAssetEntry, StoredProjectExportEntry } from '../projects/contracts';
 import { parseProjectAssetEntry, parseProjectExportEntry } from '../projects/read-guards';
 import type { VideoWorkspaceSnapshot } from '../review-workspaces/contracts';
-import { parseVideoWorkspace, parseVideoWorkspaceDraft } from '../review-workspaces/parser';
+import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
 import { readWorkspaceStorage } from '../review-workspaces/storage';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
+import {
+  matchesSequenceMedia,
+  retainedSequenceSources,
+  sequenceCarrier,
+} from '../review-workspaces/sequence-sources';
 import {
   MEDIA_LIBRARY_STORE,
   STORE_NAME,
@@ -40,9 +45,7 @@ export function parseCapturedReview(value: unknown): VideoWorkspaceSnapshot | nu
   const workspace = parseVideoWorkspace(value['workspace']);
   if (!workspace) return null;
   const draft =
-    value['draft'] === null
-      ? null
-      : parseVideoWorkspaceDraft(value['draft'], workspace.source.duration);
+    value['draft'] === null ? null : parseRetainedVideoWorkspaceDraft(value['draft'], workspace);
   if (value['draft'] !== null && (!draft || draft.aggregateId !== workspace.aggregateId))
     return null;
   return { workspace, draft };
@@ -90,6 +93,53 @@ function matchesReview(
   );
 }
 
+/** All independent media dependencies, even if a material also provides a supplementary resource. */
+export function capturedReviewMediaIds(rows: CapturedVideoReviewRows) {
+  return [
+    ...new Set([
+      rows.source.media.id,
+      ...(rows.reviewSources ?? []).map((item) => item.media.id),
+      ...rows.media.map((item) => item.id),
+    ]),
+  ];
+}
+
+function matchesOriginals(
+  review: VideoWorkspaceSnapshot,
+  primary: CapturedVideoReviewRows['source'],
+  others: CapturedVideoReviewRows['reviewSources']
+) {
+  const { workspace } = review;
+  if (workspace.formatVersion !== 5) {
+    return (
+      others === undefined &&
+      (workspace.sourceMediaId ?? workspace.aggregateId) === primary.media.id &&
+      matchesReview(review, primary.ref)
+    );
+  }
+  if (others?.length === 0) return false;
+  const all = [primary, ...(others ?? [])];
+  const byId = new Map(all.map((row) => [row.media.id, row]));
+  if (byId.size !== all.length || byId.size > MAX_CAPTURE_ROWS) return false;
+  try {
+    if (sequenceCarrier(workspace)?.mediaId !== primary.media.id) return false;
+    const needed = new Set<string>();
+    for (const item of retainedSequenceSources(workspace)) {
+      const row = item.mediaId && byId.get(item.mediaId);
+      if (
+        !row ||
+        row.media.lifecycle?.storageClass !== 'library' ||
+        !matchesSequenceMedia(item, row.media, row.ref)
+      )
+        return false;
+      needed.add(row.media.id);
+    }
+    return needed.size === byId.size;
+  } catch {
+    return false;
+  }
+}
+
 /** Validate the exact retained closure, including private review cycles and published source bindings. */
 export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoReviewRows | null {
   if (
@@ -105,6 +155,7 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
         ![
           'review',
           'source',
+          'reviewSources',
           'assets',
           'refs',
           'media',
@@ -120,6 +171,10 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
   const thumbnail =
     value['thumbnail'] === undefined ? undefined : parseMediaThumbnailEntry(value['thumbnail']);
   const source = parseCapturedMediaRows(value['source']);
+  const reviewSources =
+    value['reviewSources'] === undefined
+      ? undefined
+      : parseRows(value['reviewSources'], parseCapturedMediaRows);
   const recordings =
     value['recordings'] === undefined
       ? undefined
@@ -137,6 +192,7 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
     thumbnail === null ||
     (thumbnail && thumbnail.assetId !== review.workspace.aggregateId) ||
     !source ||
+    reviewSources === null ||
     recordings === null ||
     projectExports === null ||
     !assets ||
@@ -147,18 +203,20 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
     source.media.lifecycle?.storageClass !== 'library' ||
     (source.media.kind !== 'video' &&
       source.media.kind !== 'recording' &&
+      !(
+        review.workspace.formatVersion === 5 &&
+        source.media.kind === 'audio' &&
+        source.media.source.kind === 'recording' &&
+        source.media.recordingGroup?.role === 'microphone'
+      ) &&
       !(source.media.kind === 'export' && source.media.source.kind === 'project-export')) ||
-    (review.workspace.sourceMediaId ?? review.workspace.aggregateId) !== source.media.id ||
-    !matchesReview(review, {
-      assetId: source.ref.assetId,
-      size: source.ref.size,
-      mimeType: source.ref.mimeType,
-    })
+    !matchesOriginals(review, source, reviewSources)
   )
     return null;
   const rows = {
     review,
     source,
+    ...(reviewSources ? { reviewSources } : {}),
     ...(recordings === undefined ? {} : { recordings }),
     ...(projectExports === undefined ? {} : { projectExports }),
     assets,
@@ -167,7 +225,9 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
     privateReviews,
     ...(thumbnail ? { thumbnail } : {}),
   };
-  return completeClosure(rows) ? structuredClone(rows) : null;
+  return completeClosure(rows) && capturedReviewMediaIds(rows).length <= MAX_CAPTURE_ROWS
+    ? structuredClone(rows)
+    : null;
 }
 
 function retainReviewReferences(
@@ -407,9 +467,8 @@ async function readPublishedSourceRef(
 
 async function readReviewSource(
   tx: ReadTransaction,
-  review: VideoWorkspaceSnapshot
+  id: string
 ): Promise<CapturedVideoReviewRows['source']> {
-  const id = review.workspace.sourceMediaId ?? review.workspace.aggregateId;
   const media = parseMedia(await tx.objectStore(MEDIA_LIBRARY_STORE).get(id));
   if (media?.source.kind === 'project-export') {
     const resource = await readOwnedExport(tx, media.source.exportId);
@@ -488,8 +547,21 @@ export async function freezeVideoReviewInTransaction(
 ): Promise<CapturedVideoReviewRows> {
   const review = await readReview(tx, aggregateId);
   if (!review) throw new Error('Missing native review.');
-  const sourceId = review.workspace.sourceMediaId ?? aggregateId;
-  const source = await readReviewSource(tx, review);
+  const sourceId =
+    review.workspace.formatVersion === 5
+      ? sequenceCarrier(review.workspace)?.mediaId
+      : (review.workspace.sourceMediaId ?? aggregateId);
+  if (!sourceId) throw new Error('Review has no retained original.');
+  const source = await readReviewSource(tx, sourceId);
+  const reviewSources: CapturedVideoReviewRows['source'][] = [];
+  const originals = new Set([sourceId]);
+  for (const item of retainedSequenceSources(review.workspace)) {
+    if (!item.mediaId) throw new Error('Missing review source binding.');
+    if (originals.has(item.mediaId)) continue;
+    if (originals.size >= MAX_CAPTURE_ROWS) throw new Error('Too many review sources.');
+    originals.add(item.mediaId);
+    reviewSources.push(await readReviewSource(tx, item.mediaId));
+  }
   const assets = new Map<string, StoredProjectAssetEntry>();
   const refs = new Map<string, AssetRef>();
   const media = new Map<string, Omit<MediaLibraryEntry, 'blob'>>();
@@ -544,6 +616,7 @@ export async function freezeVideoReviewInTransaction(
     review,
     ...(thumbnail === undefined ? {} : { thumbnail }),
     source,
+    ...(reviewSources.length ? { reviewSources } : {}),
     assets: [...assets.values()],
     refs: [...refs.values()],
     media: [...media.values()],
@@ -556,6 +629,23 @@ export async function freezeVideoReviewInTransaction(
   return rows;
 }
 
+function sourceAuthority(source: CapturedVideoReviewRows['source']) {
+  return {
+    ...('recording' in source
+      ? {
+          recording: {
+            id: source.recording.id,
+            assetId: source.recording.assetId,
+            size: source.recording.size,
+            mimeType: source.recording.mimeType,
+          },
+          ref: source.ref,
+        }
+      : source),
+    media: { id: source.media.id, source: source.media.source },
+  };
+}
+
 /** Synchronous native metadata hashing does not suspend the caller's live IDB transaction. */
 export function digestCapturedVideoReviewRows(rows: CapturedVideoReviewRows): string {
   const accepted = parseCapturedVideoReviewRows(rows);
@@ -563,20 +653,10 @@ export function digestCapturedVideoReviewRows(rows: CapturedVideoReviewRows): st
   // Published media metadata has its own causal authority. Keep only its source binding here.
   const authority = {
     ...accepted,
-    source: {
-      ...('recording' in accepted.source
-        ? {
-            recording: {
-              id: accepted.source.recording.id,
-              assetId: accepted.source.recording.assetId,
-              size: accepted.source.recording.size,
-              mimeType: accepted.source.recording.mimeType,
-            },
-            ref: accepted.source.ref,
-          }
-        : accepted.source),
-      media: { id: accepted.source.media.id, source: accepted.source.media.source },
-    },
+    source: sourceAuthority(accepted.source),
+    ...(accepted.reviewSources
+      ? { reviewSources: accepted.reviewSources.map(sourceAuthority) }
+      : {}),
     ...(accepted.recordings === undefined
       ? {}
       : {

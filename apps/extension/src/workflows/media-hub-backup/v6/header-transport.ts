@@ -37,17 +37,55 @@ export function mapBackupHeaders(
       for (const style of state['sourceStyles']) headerSlot(style);
     }
   };
+  const each = (value: JsonValue | undefined, visit: (item: JsonValue) => void) => {
+    if (Array.isArray(value)) value.forEach(visit);
+  };
+  const appearance = (item: JsonValue) => {
+    const owner = record(record(item)?.['appearance']);
+    if (owner?.['windowHeader'] !== null) headerSlot(owner);
+  };
+  const clip = (item: JsonValue) => {
+    appearance(item);
+    const cut = record(record(item)?.['cut']);
+    each(record(cut?.['saved'])?.['styles'], appearance);
+  };
+  const track = (item: JsonValue) => {
+    appearance(item);
+    each(record(item)?.['clips'], clip);
+    each(record(item)?.['styles'], appearance);
+  };
+  const change = (value: JsonValue | undefined) => {
+    const operation = record(value);
+    each(operation?.['added'], track);
+    each(operation?.['removed'], track);
+    each(operation?.['updates'], (item) => {
+      const update = record(item);
+      for (const side of ['before', 'after']) {
+        each(record(update?.['properties'])?.[side], appearance);
+        each(record(update?.['clips'])?.[side], clip);
+        each(record(update?.['styles'])?.[side], appearance);
+      }
+    });
+  };
   const review = (value: JsonValue | undefined) => {
     const workspace = record(record(value)?.['workspace']);
     if (!workspace) return;
     content(workspace['advanced']);
     content(record(workspace['baseline'])?.['advancedContent']);
+    each(record(record(workspace['baseline'])?.['sequence'])?.['tracks'], track);
     if (Array.isArray(workspace['history'])) {
       for (const item of workspace['history']) {
         const operation = record(item);
+        if (operation?.['target'] === 'sequence') {
+          change(operation['change']);
+          const pair = record(operation['content']);
+          content(pair?.['before']);
+          content(pair?.['after']);
+        }
         if (
           operation?.['target'] === 'advancedContent' ||
-          operation?.['target'] === 'timelineDeleteBatch'
+          operation?.['target'] === 'timelineDeleteBatch' ||
+          operation?.['target'] === 'timelineInsertBatch'
         ) {
           content(operation['before']);
           content(operation['after']);
@@ -63,7 +101,21 @@ export function mapBackupHeaders(
   }
   if (descriptor.rootKind === 'video-project') {
     const project = record(record(root['entry'])?.['project']);
-    if (Array.isArray(project?.['clips'])) for (const clip of project['clips']) headerSlot(clip);
+    if (Array.isArray(project?.['clips']))
+      for (const clip of project['clips']) {
+        headerSlot(clip);
+        const video = record(clip);
+        if (video?.['type'] !== 'VIDEO') continue;
+        const mapStyles = (owner: typeof video | undefined) => {
+          if (Array.isArray(owner?.['sourceStyles']))
+            for (const style of owner['sourceStyles']) {
+              if (record(style)?.['windowHeader'] !== null) headerSlot(style);
+            }
+        };
+        mapStyles(video);
+        if (Array.isArray(video['disabledFreezes']))
+          for (const hold of video['disabledFreezes']) mapStyles(record(hold));
+      }
     for (const key of ['projectAssets', 'projectExports']) {
       const items = root[key];
       if (Array.isArray(items)) for (const item of items) review(record(item)?.['videoReview']);

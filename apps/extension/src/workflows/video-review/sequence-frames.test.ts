@@ -1,0 +1,390 @@
+import { captureTrackRange } from '../../features/video/review/montage/composition-media';
+import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { expect, it, vi } from 'vitest';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { editSequence } from '../../features/video/review/montage/commands';
+import {
+  acquireSequenceFrame,
+  planSequenceFrame,
+  prepareSequenceExecution,
+} from './sequence-frames';
+import type { ReviewSequenceMaterial } from './sequence-media';
+import { resolvePreviewSourceRequest, type PreviewSourceLease } from '../video/preview-source';
+
+const initial = sequenceFixture();
+const a = initial.sources[0]!;
+const b = { ...a, id: 'B', mediaId: 'media-B', assetId: 'bytes-B', duration: 4 };
+let serial = 0;
+const id = () => String(++serial);
+const signal = new AbortController().signal;
+const sequence = editSequence(
+  initial,
+  { kind: 'insert', trackId: 'screen', source: b, time: 6, ripple: true, newTrack: false },
+  id
+);
+const media = {
+  read: async (sourceId: string) => ({ url: 'blob:' + sourceId }) as ReviewSequenceMaterial,
+};
+
+it('keeps the normal scene as sole graphics owner until a layer composition is required', () => {
+  const original = {
+    ...initial,
+    tracks: initial.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => ({ ...clip, occurrenceId: 'initial-occurrence' })),
+    })),
+  };
+  expect(prepareSequenceExecution(original, a, media).layerContext).toBeUndefined();
+  expect(prepareSequenceExecution(initial, a, media).layerContext?.eventsOnly).toBe(true);
+  const snapshots = [] as const;
+  const input = prepareSequenceExecution(sequence, a, media, undefined, snapshots);
+  expect(input.layerContext).toMatchObject({ sequence, media, snapshots, eventsOnly: false });
+  expect(input.layerContext?.snapshots).toBe(snapshots);
+});
+
+it('reads each cut in the file clock and keeps repeated A occurrences independent', async () => {
+  const edited = editSequence(
+    sequence,
+    { kind: 'insert', trackId: 'screen', source: a, time: 16, ripple: true, newTrack: false },
+    id
+  );
+  const input = prepareSequenceExecution(edited, a, media);
+  const samples = await Promise.all(
+    [0, 5.99, 6, 9, 10, 16, 28].map(
+      async (time) => (await planSequenceFrame(input, time, signal)).demands[0]!
+    )
+  );
+  expect(samples.slice(0, 6).map((item) => [item.url, item.time])).toEqual([
+    ['blob:A', 0],
+    ['blob:A', 5.99],
+    ['blob:B', 0],
+    ['blob:B', 3],
+    ['blob:A', 6],
+    ['blob:A', 0],
+  ]);
+  expect(samples[0]!.cursor).not.toBe(samples[5]!.cursor);
+  expect(samples.at(-1)!.time).toBeLessThan(12);
+  await expect(planSequenceFrame(input, 28.1, signal)).rejects.toThrow();
+});
+
+it('keeps the fixed left endpoint out of the following interval, even across files', async () => {
+  const [left, right] = sequence.tracks[0]!.clips;
+  const joined = editSequence(
+    sequence,
+    {
+      kind: 'join',
+      trackId: 'screen',
+      leftId: left!.id,
+      rightId: right!.id,
+      settings: { type: 'dissolve', before: 0.25, after: 0.25 },
+    },
+    id
+  );
+  const input = prepareSequenceExecution(joined, a, media);
+  expect((await planSequenceFrame(input, 5.9, signal)).demands).toMatchObject([
+    { url: 'blob:A', time: 5.9 },
+    { url: 'blob:B', time: 0 },
+  ]);
+  expect((await planSequenceFrame(input, 6, signal)).demands).toMatchObject([
+    { url: 'blob:A', endpoint: 'retained-end', time: 6 },
+    { url: 'blob:B', time: 0 },
+  ]);
+});
+
+it('lets current A publish while B loads and releases the late B lease without drawing it', async () => {
+  const input = prepareSequenceExecution(sequence, a, media);
+  const release = vi.fn();
+  const drawn = vi.fn();
+  const start = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<PreviewSourceLease>();
+  const controller = new AbortController();
+  const drawing = {
+    draw: vi.fn(async () => ({
+      source: { sourceWidth: 1, sourceHeight: 1, draw: vi.fn() },
+      release: drawn,
+    })),
+    dispose: vi.fn(),
+  };
+  const future = acquireSequenceFrame(
+    input,
+    drawing,
+    {
+      acquire: async () => {
+        start.resolve();
+        return gate.promise;
+      },
+    },
+    6,
+    controller.signal
+  );
+  await start.promise;
+  const current = await acquireSequenceFrame(
+    input,
+    drawing,
+    {
+      acquire: async (demands) => ({
+        bindings: new Map(
+          demands.map((entry) => [
+            entry.id,
+            {
+              source: { sourceWidth: 1, sourceHeight: 1, draw: vi.fn() },
+              url: entry.url,
+              timestamp: 1,
+              nextTimestamp: 2,
+              target: 1,
+            },
+          ])
+        ),
+        release,
+      }),
+    },
+    1,
+    signal
+  );
+  expect(current.bindings.get('source')?.target).toBe(1);
+  current.release();
+  current.release();
+  expect(drawn).toHaveBeenCalledOnce();
+  controller.abort();
+  gate.resolve({ bindings: new Map(), release });
+  await expect(future).rejects.toMatchObject({ name: 'AbortError' });
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(drawing.draw).toHaveBeenCalledOnce();
+  expect(drawing.draw).toHaveBeenCalledWith(
+    expect.anything(),
+    input.canvas,
+    expect.any(Map),
+    signal,
+    input.layerContext,
+    30
+  );
+});
+
+it('starts a pointer-selected fragment on the same encoded tick as the complete film', async () => {
+  const input = prepareSequenceExecution(sequence, a, media);
+  const frames = await Promise.all(
+    [5.9999992, 5.9999998, 6, 9.9999992, 9.9999998, 10].map((time) =>
+      planSequenceFrame(input, time, signal)
+    )
+  );
+  expect(frames.map((f) => f.demands[0]!.url)).toEqual([
+    'blob:A',
+    'blob:B',
+    'blob:B',
+    'blob:B',
+    'blob:A',
+    'blob:A',
+  ]);
+  expect(frames[1]!.demands).toEqual(frames[2]!.demands);
+  expect(frames[4]!.demands).toEqual(frames[5]!.demands);
+});
+
+it('assigns the first encoded microsecond of a pointer seam to its incoming clip', async () => {
+  const edited = editSequence(
+    initial,
+    {
+      kind: 'insert',
+      trackId: 'screen',
+      source: b,
+      time: 6.000000235702585,
+      ripple: true,
+      newTrack: false,
+    },
+    id
+  );
+  const input = prepareSequenceExecution(edited, a, media);
+  const frames = await Promise.all(
+    [5.999999, 6, 9.999999, 10].map((time) => planSequenceFrame(input, time, signal))
+  );
+  expect(frames.map((f) => f.demands[0]!.url)).toEqual(['blob:A', 'blob:B', 'blob:B', 'blob:A']);
+  expect(frames[1]!.demands[0]!.time).toBe(0);
+});
+
+it('samples adjusted physical frames without moving keys or emitting stale endpoints', async () => {
+  const [left, right] = sequence.tracks[0]!.clips;
+  const joined = editSequence(
+    sequence,
+    {
+      kind: 'join',
+      trackId: 'screen',
+      leftId: left!.id,
+      rightId: right!.id,
+      settings: { type: 'dissolve', before: 0.25, after: 0.25 },
+    },
+    id
+  );
+  const sync = { kind: 'sync', trackId: 'screen', clipId: left!.id, seconds: 1 } as const;
+  const input = prepareSequenceExecution(editSequence(joined, sync, id), a, media);
+  expect((await planSequenceFrame(input, 0, signal)).demands).toEqual([]);
+  expect((await planSequenceFrame(input, 1, signal)).demands).toMatchObject([
+    { url: 'blob:A', time: 0, rangeStart: 0, rangeEnd: 5 },
+  ]);
+  expect((await planSequenceFrame(input, 6, signal)).demands).toMatchObject([
+    { url: 'blob:A', endpoint: 'retained-end', time: 5, rangeEnd: 5 },
+    { url: 'blob:B', time: 0 },
+  ]);
+  const delayed = prepareSequenceExecution(
+    editSequence(joined, { ...sync, clipId: right!.id }, id),
+    a,
+    media
+  );
+  expect((await planSequenceFrame(delayed, 5.9, signal)).demands).toMatchObject([
+    { url: 'blob:A', time: 5.9 },
+  ]);
+  expect((await planSequenceFrame(delayed, 6, signal)).demands).toEqual([]);
+});
+
+const unavailable = Object.assign(new Error('missing source'), {
+  name: 'ReviewSequenceMediaUnavailable',
+});
+const absentB = {
+  read: async (sourceId: string) => {
+    if (sourceId === 'B') throw unavailable;
+    return media.read(sourceId);
+  },
+};
+
+it('keeps surviving layers live, refuses missing originals in export and preserves cancellation', async () => {
+  const layered = editSequence(
+    initial,
+    { kind: 'insert', trackId: 'other', source: b, time: 0, ripple: false, newTrack: true },
+    id
+  );
+  const strict = prepareSequenceExecution(layered, a, absentB);
+  const live = { ...strict, live: true };
+  expect(strict.projection.frameAt(2).layers).toHaveLength(2);
+  const current = await planSequenceFrame(live, 2, signal);
+  expect(current.frame.layers.map((layer) => layer.source.id)).toEqual(['A']);
+  expect(current.demands).toMatchObject([{ url: 'blob:A', time: 2 }]);
+  await expect(planSequenceFrame(strict, 2, signal)).rejects.toBe(unavailable);
+  const failure = new DOMException('Session closed', 'AbortError');
+  await expect(
+    planSequenceFrame(
+      {
+        ...live,
+        media: {
+          read: async () => {
+            throw failure;
+          },
+        },
+      },
+      2,
+      signal
+    )
+  ).rejects.toBe(failure);
+});
+
+it('cancels the blend with the missing neighbour only and never extends A past its edge', async () => {
+  const [left, right] = sequence.tracks[0]!.clips;
+  const joined = editSequence(
+    sequence,
+    {
+      kind: 'join',
+      trackId: 'screen',
+      leftId: left!.id,
+      rightId: right!.id,
+      settings: { type: 'dissolve', before: 0.25, after: 0.25 },
+    },
+    id
+  );
+  const input = { ...prepareSequenceExecution(joined, a, absentB), live: true };
+  const before = await planSequenceFrame(input, 5.9, signal);
+  expect(before.frame.layers).toMatchObject([{ join: null, source: { id: 'A' } }]);
+  expect(before.demands).toMatchObject([{ url: 'blob:A', time: 5.9 }]);
+  const onEdge = await planSequenceFrame(input, 6, signal);
+  expect(onEdge.frame.layers).toEqual([]);
+  expect(onEdge.demands).toEqual([]);
+  expect((await planSequenceFrame(input, 10, signal)).demands).toMatchObject([
+    { url: 'blob:A', time: 6 },
+  ]);
+});
+
+it('holds the outgoing frame only for a paused camera endpoint', async () => {
+  const execution = prepareSequenceExecution(sequence, a, media);
+  const focusPreview = spatialFocus(createQuickEditZoomRegion({ id: 'turn', at: 2, duration: 4 }));
+  const paused = {
+    ...execution,
+    live: true,
+    layerContext: { ...execution.layerContext!, focusPreview },
+  };
+  expect((await planSequenceFrame(paused, 6, signal)).demands[0]?.url).toBe('blob:A');
+  expect((await planSequenceFrame(paused, 6.001, signal)).demands[0]?.url).toBe('blob:B');
+  expect((await planSequenceFrame(execution, 6, signal)).demands[0]?.url).toBe('blob:B');
+});
+
+it('plans both sides of a shifted multi-file selection in live preview and export', async () => {
+  const [left, right] = sequence.tracks[0]!.clips;
+  const joined = editSequence(
+    sequence,
+    {
+      kind: 'join',
+      trackId: 'screen',
+      leftId: left!.id,
+      rightId: right!.id,
+      settings: { type: 'dissolve', before: 0.25, after: 0.25 },
+    },
+    id
+  );
+  const fragment = captureTrackRange(joined.tracks[0]!, { start: 5, end: 11 })!;
+  const input = prepareSequenceExecution(
+    { ...joined, composition: { initial: { items: [{ id: 'screen', fragment }] }, points: [] } },
+    a,
+    media
+  );
+  for (const live of [true, false]) {
+    const plan = await planSequenceFrame({ ...input, live }, 1, signal);
+    expect(plan.demands).toMatchObject([
+      { url: 'blob:A', endpoint: 'retained-end', time: 6 },
+      { url: 'blob:B', time: 0 },
+    ]);
+    expect((await planSequenceFrame({ ...input, live }, 5, signal)).demands).toMatchObject([
+      { url: 'blob:A', time: 6 },
+    ]);
+  }
+});
+
+it('holds the last included container tick inside the second clip of a montage', async () => {
+  const track = sequence.tracks[0]!;
+  for (const syncOffset of [0, 0.2]) {
+    const clips = track.clips.map((clip) =>
+      clip.sourceId === b.id ? { ...clip, syncOffset } : clip
+    );
+    const fragment = captureTrackRange({ ...track, clips }, { start: 5, end: 7 })!;
+    const composition = { initial: { items: [{ id: 'screen', fragment }] }, points: [] };
+    const input = prepareSequenceExecution({ ...sequence, composition }, a, media);
+    for (const live of [true, false]) {
+      const plan = await planSequenceFrame({ ...input, live }, 2, signal);
+      const request = resolvePreviewSourceRequest(plan.demands[0]!, b.duration, undefined, 25);
+      expect(request.decodeTime).toBeCloseTo(0.96 - syncOffset, 9);
+      expect(request.retainedEnd).toBe(1 - syncOffset);
+    }
+  }
+});
+
+it('keeps the incoming tick of a fractional seam when a montage moves, loops or stretches', async () => {
+  const edited = editSequence(
+    initial,
+    {
+      kind: 'insert',
+      trackId: 'screen',
+      source: b,
+      time: 6.00000024,
+      ripple: true,
+      newTrack: false,
+    },
+    id
+  );
+  const captured = captureTrackRange(edited.tracks[0]!, { start: 5, end: 13 })!;
+  for (const mode of ['hold', 'repeat', 'fit'] as const) {
+    const fragment = { ...captured, mode };
+    const composition = { initial: { items: [{ id: 'screen', fragment }] }, points: [] };
+    const input = prepareSequenceExecution({ ...edited, composition }, a, media);
+    const seam = mode === 'repeat' ? 9 : mode === 'fit' ? 2 : 1;
+    for (const live of [true, false]) {
+      const at = async (time: number) =>
+        (await planSequenceFrame({ ...input, live }, time, signal)).demands[0]!;
+      expect((await at(seam - 0.000001)).url).toBe('blob:A');
+      expect(await at(seam)).toMatchObject({ url: 'blob:B', time: 0 });
+    }
+  }
+});

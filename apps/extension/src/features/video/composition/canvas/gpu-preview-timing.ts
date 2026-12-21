@@ -1,3 +1,29 @@
+import type {
+  GpuPreviewDeviceTiming,
+  GpuPreviewPhase,
+  GpuPreviewPhaseObserver,
+} from './gpu-preview-types';
+
+/** Diagnostic callbacks cannot change the render or failure path. */
+export function beginGpuPreviewPhase(
+  observe: GpuPreviewPhaseObserver | undefined,
+  phase: GpuPreviewPhase
+) {
+  try {
+    const finish = observe?.(phase);
+    if (!finish) return;
+    return (outcome: 'completed' | 'failed') => {
+      try {
+        finish(outcome);
+      } catch {
+        // Keep the frame outcome independent of the diagnostic receiver.
+      }
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 type Reservation = { release(): void };
 type Resources = {
   query: GPUQuerySet;
@@ -6,13 +32,18 @@ type Resources = {
   reservation: Reservation;
 };
 
+type TimingPurpose = 'quality' | 'diagnostic';
+type Readback = { purpose: TimingPurpose; pending(): boolean; unmapPending(): boolean };
+
 const TIMESTAMP_BYTES = 16;
+/** Shared relative GPU timestamp origin per device, populated only when recording is opted in. */
+const deviceTimingOrigins = new WeakMap<GPUDevice, bigint>();
 
 /** Keeps one advisory timestamp readback per execution slot, independent of pixel publication. */
 export function createGpuPreviewTiming(device: GPUDevice, reserve: (bytes: number) => Reservation) {
   let resources: Resources | undefined;
-  let busy: object | undefined;
-  let disabled = false;
+  let busy: Readback | undefined;
+  let disabled: TimingPurpose | undefined;
   let disposed = false;
 
   const release = () => {
@@ -43,30 +74,67 @@ export function createGpuPreviewTiming(device: GPUDevice, reserve: (bytes: numbe
       resolve?.destroy();
       read?.destroy();
       reservation?.release();
-      disabled = true;
       return undefined;
     }
   };
 
+  const cancelDiagnosticReadback = () => {
+    if (busy?.purpose !== 'diagnostic') return false;
+    try {
+      if (!busy.unmapPending()) return false;
+      busy = undefined;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   return {
-    begin(signal: AbortSignal, observe: (gpuMs: number | undefined) => void) {
-      if (disposed || signal.aborted || busy) return;
-      const notify = (gpuMs: number | undefined) => {
+    begin(
+      signal: AbortSignal,
+      observe: (gpuMs: number | undefined, timing?: GpuPreviewDeviceTiming) => void,
+      purpose: TimingPurpose = 'quality',
+      recordTiming = false
+    ) {
+      if (disposed || signal.aborted) return;
+      const notify = (gpuMs: number | undefined, timing?: GpuPreviewDeviceTiming) => {
         if (disposed || signal.aborted) return;
         try {
-          observe(gpuMs);
+          if (timing) observe(gpuMs, timing);
+          else observe(gpuMs);
         } catch {
           // A measurement consumer cannot refuse a completed frame.
         }
       };
-      const current = disabled ? undefined : acquire();
-      if (!current) {
+      if (busy && purpose !== 'quality') return;
+      const isDisabled = () => disabled === 'quality' || disabled === purpose;
+      if (isDisabled()) {
         notify(undefined);
         return;
       }
-      const token = (busy = {});
+      if (busy && (busy.purpose !== 'diagnostic' || !cancelDiagnosticReadback())) {
+        notify(undefined);
+        return;
+      }
+      const current = acquire();
+      if (!current) {
+        disabled = purpose;
+        notify(undefined);
+        return;
+      }
       let submitted = false;
       let canceled = false;
+      const token = (busy = {
+        purpose,
+        pending() {
+          return submitted;
+        },
+        unmapPending() {
+          if (!submitted) return false;
+          current.read.unmap();
+          return true;
+        },
+      });
       return {
         start(encoder: GPUCommandEncoder) {
           encoder
@@ -86,27 +154,61 @@ export function createGpuPreviewTiming(device: GPUDevice, reserve: (bytes: numbe
         },
         submitted() {
           if (submitted || canceled || busy !== token) return;
+          if (disposed || signal.aborted) {
+            canceled = true;
+            busy = undefined;
+            return;
+          }
           submitted = true;
           void (async () => {
             let mapped = false;
             try {
               await current.read.mapAsync(0x1);
               mapped = true;
-              if (disposed || canceled || signal.aborted) return;
+              if (disposed || canceled || signal.aborted || busy !== token) return;
               const values = new BigUint64Array(current.read.getMappedRange());
-              const delta = values[1]! - values[0]!;
-              notify(delta >= 0n ? Number(delta) / 1e6 : undefined);
+              const start = values[0]!;
+              const end = values[1]!;
+              if (end < start) {
+                notify(undefined);
+                return;
+              }
+              const gpuMs = Number(end - start) / 1e6;
+              if (!Number.isFinite(gpuMs)) {
+                notify(undefined);
+                return;
+              }
+              if (!recordTiming) {
+                notify(gpuMs);
+                return;
+              }
+              let origin = deviceTimingOrigins.get(device);
+              if (origin === undefined) {
+                origin = start;
+                deviceTimingOrigins.set(device, origin);
+              }
+              const startMs = Number(start - origin) / 1e6;
+              const endMs = Number(end - origin) / 1e6;
+              if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+                notify(gpuMs);
+                return;
+              }
+              notify(gpuMs, { startMs, endMs });
             } catch {
-              disabled = true;
-              if (!canceled) notify(undefined);
+              if (busy === token && !disposed) {
+                disabled = purpose;
+                if (!canceled) notify(undefined);
+              }
             } finally {
-              try {
-                if (mapped && !disposed) current.read.unmap();
-              } catch {
-                disabled = true;
-              } finally {
-                if (busy === token) busy = undefined;
-                if (disabled) release();
+              if (busy === token) {
+                try {
+                  if (mapped && !disposed) current.read.unmap();
+                } catch {
+                  disabled = purpose;
+                } finally {
+                  busy = undefined;
+                  if (isDisabled()) release();
+                }
               }
             }
           })();
@@ -116,6 +218,10 @@ export function createGpuPreviewTiming(device: GPUDevice, reserve: (bytes: numbe
           if (!submitted && busy === token) busy = undefined;
         },
       };
+    },
+    cancelDiagnosticReadback,
+    hasPendingQualityReadback() {
+      return !disposed && busy?.purpose === 'quality' && busy.pending();
     },
     dispose() {
       disposed = true;

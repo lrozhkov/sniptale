@@ -11,6 +11,7 @@ import type { ProjectAssetEntry } from '../projects/contracts';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import {
   collectReviewAssetReferences,
+  collectSequenceProjectAssetReferences,
   reviewWorkspaceHasAudioClip,
   reviewWorkspaceHasWatermarkImage,
   reviewWorkspaceHasSceneResource,
@@ -322,8 +323,13 @@ export async function areNewReviewSourcesAvailable(
   const annotationAssets = new Set(
     next.effectSnapshots?.flatMap((snapshot) => snapshot.assets.map((asset) => asset.assetId)) ?? []
   );
+  const sequenceImages = collectSequenceProjectAssetReferences(next);
+  const previousImages = collectSequenceProjectAssetReferences(previous);
   for (const reference of collectReviewAssetReferences(next)) {
-    if (existing.has(reference)) continue;
+    const newImage = sequenceImages.has(reference) && !previousImages.has(reference);
+    if (!reference.startsWith('project-asset:') || !reference.slice('project-asset:'.length).trim())
+      return false;
+    if (existing.has(reference) && !newImage) continue;
     const id = reference.slice('project-asset:'.length);
     const resource = resourceAssets.get(id);
     const raw = await stores.assets.get(id);
@@ -335,12 +341,26 @@ export async function areNewReviewSourcesAvailable(
     if (!asset || asset.id !== id) return false;
     const claim = claimed.get(id) ?? resource;
     if (claim && claim.assetId !== asset.assetId) return false;
+    if (newImage) {
+      if (!asset.mimeType.startsWith('image/')) return false;
+      const rawMirror = await stores.media.get(reference);
+      if (rawMirror !== undefined) {
+        const mirror = parseMediaLibraryEntry(rawMirror);
+        if (
+          mirror?.id !== reference ||
+          mirror.source.kind !== 'project-asset' ||
+          mirror.source.projectAssetId !== id ||
+          mirror.lifecycle?.trashedAt !== undefined
+        )
+          return false;
+      }
+    }
     if (asset.originMediaId) {
       const media = parseMediaLibraryEntry(await stores.media.get(asset.originMediaId));
       if (
         !media ||
         media.id !== asset.originMediaId ||
-        (resource && media.lifecycle?.trashedAt !== undefined)
+        ((resource || newImage) && media.lifecycle?.trashedAt !== undefined)
       )
         return false;
     }

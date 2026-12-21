@@ -39,15 +39,15 @@ Density calculations include only controls in the layout flow. Exclude floating 
 
 | Existing owner | Pattern to preserve |
 | --- | --- |
-| gallery/video-review/use-toolbar-layout.ts | Actual-fit measurement: balanced spacing, compact spacing, priority caption removal, then stacking |
-| gallery/video-review/panel-layout.tsx | Effective size clamping retains requested inspector/timeline sizes for later expansion |
-| gallery/video-review/inspector.css | Two-column All view at content-container 524px. Nested settings stay one column |
+| composition/video-review/use-toolbar-layout.ts | Actual-fit measurement: balanced spacing, compact spacing, priority caption removal, then stacking |
+| composition/video-review/panel-layout.tsx | Effective size clamping retains requested inspector/timeline sizes for later expansion |
+| composition/video-review/inspector.css | Two-column All view at content-container 524px. Nested settings stay one column |
 | ui/paint-selector/trigger.css | Label and value columns fit the available width |
 | scenario-editor/page-shell/inspector.css | Numeric value adjustment at local container 300px and intrinsic row fitting |
 | packages/ui/src/inspector-shell | Expanded/collapsed width transitions remain with the shell |
 | packages/ui/src/styles/ai-modal/shell.css | Bounded modal, scrolling body, nonshrinking header/footer, wrapping footer commands |
 | features/scenario/tour-player/player.css | Embedded caption reduction at 480px and coarse-pointer 44px targets |
-| gallery/video-review/timeline.tsx | Fit zoom suppresses incidental overflow. Larger zoom retains timeline-owned horizontal scrolling |
+| composition/video-review/timeline.tsx | Fit zoom suppresses incidental overflow. Larger zoom retains timeline-owned horizontal scrolling |
 
 These are owner-specific patterns, not mandatory sizes for unrelated controls. Container thresholds must not become page-width breakpoints. The source inventory does not establish a universal automatic docking breakpoint.
 

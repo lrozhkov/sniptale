@@ -7,12 +7,33 @@ import { createLibraryLifecycle } from '../../../../composition/persistence/libr
 import { createPersistedEditorDocumentFixture } from '../../../../composition/persistence/document-assets/test-support';
 import { createEditorDocumentFixture } from '../../../../editor/document/page-session/document.test-support';
 import { createMediaLibraryEntry } from '../../../../composition/persistence/projects/index.test-support';
-import { workspace as quickEdit } from '../../../../composition/persistence/review-workspaces/backup-restore.test-support';
-import { rowReferenceKey } from '../../../../composition/persistence/infrastructure/indexed-db/row-index-contract';
+import {
+  sequenceBackupWorkspace,
+  snapshotDatabase,
+  workspace as quickEdit,
+} from '../../../../composition/persistence/review-workspaces/backup-restore.test-support';
+import { readVideoReviewForBackup } from '../../../../composition/persistence/review-workspaces/backup-restore';
+import { encodePortableReviewAssetRefs } from '../../../../composition/persistence/review-workspaces/asset-refs';
+import {
+  buildProjectAssetMediaEntry,
+  buildRecordingMediaEntry,
+} from '../../../../composition/persistence/media-library/entry-mapping';
+import { replayReviewHistory } from '../../../../features/video/review/document';
+import { hasLinkedEditorClaims } from './linked-project';
+import {
+  rowReferenceKey,
+  UNKNOWN_HISTORY_REFERENCES,
+} from '../../../../composition/persistence/infrastructure/indexed-db/row-index-contract';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { ArchiveRootPublisher } from '../restore';
 import { encodePortableEditorDocument } from '../root-codecs/editor-document';
-import { journal, portableJson, reviewFixture, session } from './media.review-assets.test-support';
+import {
+  journal,
+  logicalReviewValues,
+  portableJson,
+  reviewFixture,
+  session,
+} from './media.review-assets.test-support';
 
 const mocks = vi.hoisted(() => ({
   initDb: vi.fn(),
@@ -75,9 +96,14 @@ function fixture(bytes = 'image', archiveId = 'archive-project') {
       id?: string;
       aggregateId?: string;
       assetId?: string;
+      ordinal?: number;
     }) => {
       writes(name, value);
-      records.set(value.key ?? value.id ?? value.aggregateId ?? value.assetId ?? '', value);
+      const key =
+        value.ordinal === undefined
+          ? (value.key ?? value.id ?? value.aggregateId ?? value.assetId ?? '')
+          : JSON.stringify([value.aggregateId, value.ordinal]);
+      records.set(key, value);
     };
     return {
       get: async (id: string) => records.get(id),
@@ -420,6 +446,166 @@ function quickFixture() {
   return { quickPublication, originalId, reviewId, child, entry, pointer, tables, writes };
 }
 
+it('publishes the retained sequence only after all restored originals pass byte and identity checks', async () => {
+  const { tables, publication, writes } = fixture();
+  const native = sequenceBackupWorkspace(2);
+  const remove = native.history[1]!;
+  if (remove.target !== 'sequence') throw Error('Expected sequence');
+  const before = native.baseline!.advancedContent;
+  const after = {
+    ...before,
+    audio: {
+      ...before.audio,
+      original: {
+        ...before.audio.original,
+        volume: 0.31,
+      },
+    },
+  };
+  remove.content = { before, after };
+  const review = await readVideoReviewForBackup({
+    aggregateId: native.aggregateId,
+    sourceAssetId: 'local-second',
+    db: {
+      ...snapshotDatabase(undefined, undefined),
+      frozenReview: { workspace: native, draft: null },
+    },
+  });
+  const lifecycle = createLibraryLifecycle('library', 1);
+  const file = { mimeType: 'video/webm', createdAt: 1 };
+  const a = {
+    ...file,
+    id: 'one',
+    filename: 'one.webm',
+    size: 6,
+    lifecycle,
+    recordingGroup: {
+      groupId: 'capture-one',
+      role: 'display' as const,
+      order: 0,
+      sourceLabel: null,
+    },
+  };
+  const b = { ...file, id: 'two', size: 7 };
+  const archivedA = buildRecordingMediaEntry({ ...a, assetId: 'original-local' });
+  const archivedB = {
+    ...buildProjectAssetMediaEntry({ ...b, assetId: 'local-second' }),
+    lifecycle,
+  };
+  const localA = {
+    ...a,
+    id: 'copied-a',
+    assetId: 'bytes-a',
+    recordingGroup: { ...a.recordingGroup, groupId: 'restored-group' },
+  };
+  const localB = { ...b, id: 'copied-b', assetId: 'bytes-b' };
+  const actualA = buildRecordingMediaEntry(localA);
+  const actualB = { ...buildProjectAssetMediaEntry(localB), lifecycle };
+  tables.set('recordings', new Map([[localA.id, localA]]));
+  tables.set('project_assets', new Map([[localB.id, localB]]));
+  tables.set(
+    'media_library',
+    new Map([
+      [actualA.id, actualA],
+      [actualB.id, actualB],
+    ])
+  );
+  const pointer = (assetId: string, size: number) => ({
+    ...file,
+    assetId,
+    size,
+    sha256: null,
+    location: { kind: 'opfs' as const, objectKey: 'objects/' + assetId },
+  });
+  tables.set(
+    'asset_refs',
+    new Map([
+      [localA.assetId, pointer(localA.assetId, 6)],
+      [localB.assetId, pointer(localB.assetId, 7)],
+    ])
+  );
+  const metadata = {
+    entry: { ...archivedB, id: native.aggregateId },
+    linkedSourceMediaId: archivedB.id,
+    originalObjectId: 'main',
+    projectAsset: b,
+    videoReview: encodePortableReviewAssetRefs(review),
+    reviewSources: [
+      {
+        entry: archivedA,
+        originalObjectId: 'retained',
+        libraryMediaId: archivedA.id,
+        recording: { entry: a },
+      },
+    ],
+  };
+  const rootIdMap = {
+    ['media:library-item:' + archivedA.id]: actualA.id,
+    ['media:library-item:' + archivedB.id]: actualB.id,
+  };
+  const request = {
+    ...publication,
+    envelope: {
+      ...publication.envelope,
+      descriptor: {
+        ...publication.envelope.descriptor,
+        rootId: native.aggregateId,
+        totalBytes: 13,
+      },
+      metadata: portableJson(metadata),
+    },
+    session: { ...publication.session, rootIdMap },
+    staged: [
+      { objectId: 'main', ref: pointer('staged-b', 7) },
+      { objectId: 'retained', ref: pointer('staged-a', 6) },
+    ],
+  };
+  let substitution = true;
+  mocks.readFile.mockImplementation(async (ref: { assetId: string; size: number }) => {
+    const bytes =
+      ref.size === 7 ? 'second!' : substitution && ref.assetId === 'staged-a' ? 'wrong!' : 'first!';
+    return new File([bytes], 'file.webm', { type: file.mimeType });
+  });
+  await expect(
+    mediaLibraryRootPublisher.publish({
+      ...request,
+      staged: request.staged.slice(0, 1),
+    })
+  ).rejects.toThrow();
+  await expect(mediaLibraryRootPublisher.publish(request)).rejects.toThrow(
+    'differs from the archive'
+  );
+  expect(writes).not.toHaveBeenCalled();
+  expect(mocks.checkpoint).not.toHaveBeenCalled();
+  substitution = false;
+  await expect(mediaLibraryRootPublisher.publish(request)).resolves.toMatchObject({
+    imported: true,
+    retainedAssetIds: [],
+  });
+  expect(mocks.checkpoint).toHaveBeenCalledTimes(1);
+  const [restored] = logicalReviewValues(tables);
+  expect(restored).toMatchObject({
+    aggregateId: native.aggregateId,
+    sourceMediaId: actualB.id,
+    sourceAssetId: localB.assetId,
+    cursor: 2,
+  });
+  const undone = replayReviewHistory(restored!.history, 1, restored!.source, restored!.baseline);
+  expect(undone.advancedContent).toEqual(before);
+  expect(
+    replayReviewHistory(restored!.history, 2, restored!.source, restored!.baseline).advancedContent
+  ).toEqual(after);
+  expect(undone.sequence?.sources).toMatchObject([
+    {
+      id: 'A',
+      mediaId: actualA.id,
+      assetId: localA.assetId,
+      recording: { id: localA.id, groupId: 'restored-group' },
+    },
+    { id: 'B', mediaId: actualB.id, assetId: localB.assetId },
+  ]);
+});
+
 it('keeps Quick Edit copies bound to the same native asset through Duplicate and source Replace', async () => {
   const { quickPublication, originalId, reviewId, child, entry, pointer, tables, writes } =
     quickFixture();
@@ -601,3 +787,29 @@ it('fences an offline Image project purge after the same ZIP is restored', async
   });
   expect(tables.get('image_workspaces')?.has(id)).toBe(true);
 });
+
+it.each(['video_workspaces', 'video_workspace_history'])(
+  'preserves a video when %s has unknown references',
+  async (store) => {
+    const entry = createMediaLibraryEntry({
+      id: 'recording:B',
+      kind: 'video',
+      mimeType: 'video/webm',
+    });
+    let uncertain = false;
+    const tx = {
+      objectStore: (name: string) => ({
+        get: vi.fn(),
+        index: () => ({
+          getAll: async (key: string) =>
+            uncertain && store === name && key === UNKNOWN_HISTORY_REFERENCES
+              ? [{ aggregateId: 'recording:A' }]
+              : [],
+        }),
+      }),
+    };
+    expect(await hasLinkedEditorClaims(tx, entry)).toBe(false);
+    uncertain = true;
+    expect(await hasLinkedEditorClaims(tx, entry)).toBe(true);
+  }
+);

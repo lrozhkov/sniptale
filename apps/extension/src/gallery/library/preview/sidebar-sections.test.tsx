@@ -265,7 +265,7 @@ it('renders media and project metadata through their canonical layouts', async (
   await act(async () => root.unmount());
 });
 
-it('shows recording group role and opens the linked project as one action', async () => {
+it('shows the camera role without a legacy project shortcut', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -291,8 +291,8 @@ it('shows recording group role and opens the linked project as one action', asyn
   const button = [...container.querySelectorAll('button')].find((candidate) =>
     candidate.textContent?.includes('gallery.preview.openRecordingGroup')
   );
-  await act(async () => button?.click());
-  expect(props.onEdit).toHaveBeenCalledOnce();
+  expect(button).toBeUndefined();
+  expect(props.onEdit).not.toHaveBeenCalled();
   await act(async () => root.unmount());
 });
 
@@ -595,7 +595,7 @@ it('expires successful feedback and reports rejected actions', async () => {
   }
 });
 
-it('opens an available video project from detail actions', async () => {
+it('does not offer an editor for a legacy montage in the inspector', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -604,9 +604,8 @@ it('opens an available video project from detail actions', async () => {
   const open = [...container.querySelectorAll('button')].find(
     (button) => button.textContent === 'gallery.preview.openInEditor'
   );
-  expect(open).toBeDefined();
-  await act(async () => open?.click());
-  expect(props.onEdit).toHaveBeenCalledOnce();
+  expect(open).toBeUndefined();
+  expect(props.onEdit).not.toHaveBeenCalled();
   await act(async () => root.unmount());
 });
 
@@ -715,27 +714,33 @@ it('omits redundant headings for one file action and distinguishes save-copy fro
   act(() => root.unmount());
 });
 
-it('uses the same navigation icon for image, recording and project editors', async () => {
+it('uses the navigation icon on the separate tab controls for images and video', async () => {
   vi.mocked(browserTabs.create).mockClear();
   const container = document.createElement('div');
   const root = createRoot(container);
   const props = createProps();
-  const items = [
-    createMediaItem(),
-    createVideoProjectItem(),
-    createMediaItem({ source: { kind: 'recording', recordingId: 'r' }, kind: 'video' }),
-  ];
-  for (const item of items) {
-    await act(async () => root.render(<PreviewActions {...props} item={item} />));
-    const open = [...container.querySelectorAll('button')].find((button) =>
-      ['gallery.preview.openInEditor', 'gallery.videoReview.openVideoEditor'].includes(
-        button.textContent ?? ''
-      )
-    );
-    expect(open?.querySelector('.lucide-arrow-up-right')).not.toBeNull();
-    await act(async () => open?.click());
-  }
-  expect(props.onEdit).toHaveBeenCalledTimes(2);
+  await act(async () => root.render(<PreviewActions {...props} item={createMediaItem()} />));
+  const image = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'gallery.preview.openInEditor'
+  );
+  expect(image?.querySelector('.lucide-arrow-up-right')).toBeTruthy();
+  await act(async () => image?.click());
+  const video = createMediaItem({
+    mimeType: 'video/webm',
+    source: { kind: 'recording', recordingId: 'r' },
+    kind: 'video',
+  });
+  await act(async () =>
+    root.render(
+      <PreviewActions {...props} item={video} previewUrl="blob:video" onReview={vi.fn()} />
+    )
+  );
+  expect(
+    container.querySelector('[data-ui="gallery.videoReview.newTab"] .lucide-arrow-up-right')
+  ).toBeTruthy();
+  expect(
+    container.querySelector('[data-ui="gallery.videoReview.enter"] .lucide-clapperboard')
+  ).toBeTruthy();
   expect(browserTabs.create).toHaveBeenCalledExactlyOnceWith({
     url: 'https://example.test/editor',
   });
@@ -858,6 +863,26 @@ it('opens the original from image, linked Quick Edit, and legacy Quick Edit proj
     [{ mediaId: 'linked' }],
     [{ mediaId: summary.aggregateId }],
   ]);
+  const montage = createQuickEditProjectGalleryItem({
+    ...summary,
+    placements: [
+      { mediaId: 'first', clips: 2, sounds: 0, filename: 'one.webm' },
+      { mediaId: 'second', clips: 0, sounds: 1, filename: 'two.webm' },
+    ],
+  });
+  await act(async () => root.render(<PreviewActions {...createProps()} item={montage} />));
+  const originals = container.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.showSource"]'
+  );
+  expect(originals).toHaveLength(2);
+  expect(originals[0]?.textContent).toContain('one.webm');
+  expect(originals[1]?.textContent).toContain('gallery.preview.reviewSounds');
+  await act(async () => originals[1]!.click());
+  expect(openGalleryPage).toHaveBeenLastCalledWith({ mediaId: 'second' });
+  const empty = createQuickEditProjectGalleryItem({ ...summary, placements: [] });
+  await act(async () => root.render(<PreviewActions {...createProps()} item={empty} />));
+  expect(container.textContent).not.toContain('gallery.preview.openImageOriginal');
+  expect(container.querySelector('[data-ui="gallery.videoReview.showSource"]')).toBeNull();
   await act(async () => root.unmount());
 });
 
@@ -865,10 +890,12 @@ it('looks up projects by the selected video original and opens a new session whe
   const container = document.createElement('div');
   const root = createRoot(container);
   const onReview = vi.fn();
-  const item = createMediaItem({ id: 'video-original', kind: 'video' });
+  const item = createMediaItem({ id: 'video-original', kind: 'video', mimeType: 'video/webm' });
   vi.mocked(listVideoProjectsForEditing).mockResolvedValueOnce([]);
   await act(async () =>
-    root.render(<PreviewActions {...createProps()} item={item} onReview={onReview} />)
+    root.render(
+      <PreviewActions {...createProps()} item={item} previewUrl="blob:video" onReview={onReview} />
+    )
   );
   const open = container.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.enter"]');
   expect(open).not.toBeNull();
@@ -876,4 +903,33 @@ it('looks up projects by the selected video original and opens a new session whe
   expect(listVideoProjectsForEditing).toHaveBeenCalledWith(item.entityId ?? item.id);
   expect(onReview.mock.calls).toEqual([[]]);
   await act(async () => root.unmount());
+});
+
+it('looks up video projects on the connected server before opening Quick edit', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const onReview = vi.fn();
+  const item = createMediaItem({ id: 'video-original', kind: 'video', mimeType: 'video/webm' });
+  const read = vi.fn().mockResolvedValue([]);
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  try {
+    await act(async () =>
+      root.render(
+        <PreviewActions
+          {...createProps()}
+          item={item}
+          previewUrl="blob:video"
+          onReview={onReview}
+        />
+      )
+    );
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.enter"]')?.click()
+    );
+    expect(read).toHaveBeenCalledWith({ kind: 'projects', id: item.entityId ?? item.id });
+    expect(onReview.mock.calls).toEqual([[]]);
+  } finally {
+    vi.unstubAllGlobals();
+    await act(async () => root.unmount());
+  }
 });

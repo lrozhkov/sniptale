@@ -88,16 +88,16 @@ it('disconnects an authorized editor URL that names a different aggregate', () =
   browserMocks.isOwnedExtensionPagePath.mockReturnValue(true);
   const port = createPort({
     documentId: 'document-1',
-    url: 'chrome-extension://id/video-editor.html?project=video-2',
+    url: 'chrome-extension://id/editor.html?assetId=image-2',
   });
   browserMocks.connectionListener?.(port.port);
   port.emitMessage({
-    aggregate: { id: 'video-1', kind: 'video-project' },
+    aggregate: { id: 'image-1', kind: 'image' },
     type: 'register',
   });
 
   expect(port.disconnect).toHaveBeenCalledOnce();
-  expect(listAggregateEditorPresence({ id: 'video-1', kind: 'video-project' })).toEqual([]);
+  expect(listAggregateEditorPresence({ id: 'image-1', kind: 'image' })).toEqual([]);
 });
 
 it('disconnects registered editors when the presence lifecycle stops', () => {
@@ -114,4 +114,17 @@ it('disconnects registered editors when the presence lifecycle stops', () => {
 
   expect(port.disconnect).toHaveBeenCalledOnce();
   expect(listAggregateEditorPresence({ id: 'image-1', kind: 'image' })).toEqual([]);
+});
+
+it.each(['project', 'workspaceId'])('denies Montage presence even for a matching %s', (param) => {
+  browserMocks.isOwnedExtensionPagePath.mockReturnValue(true);
+  const port = createPort({
+    documentId: 'document-1',
+    url: 'chrome-extension://id/apps/extension/src/video-editor/index.html?' + param + '=video-1',
+  });
+  const aggregate = { id: 'video-1', kind: 'video-project' as const };
+  browserMocks.connectionListener?.(port.port);
+  port.emitMessage({ aggregate, type: 'register' });
+  expect(port.disconnect).toHaveBeenCalledOnce();
+  expect(listAggregateEditorPresence(aggregate)).toEqual([]);
 });

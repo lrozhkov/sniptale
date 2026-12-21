@@ -1,3 +1,4 @@
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { expect, it, vi } from 'vitest';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
@@ -1302,4 +1303,24 @@ it('detects in-place caller mutations before a subsequent capture without alteri
     first.annotationEffects!.lane.textClips
   );
   expect(second.annotationEffects!.lane.textClips![0]!.text).toBe('Mutated text');
+});
+
+it('retains the captured shape curve while the next editor draft changes in place', () => {
+  const shape = createReviewRectangle(0, 2, 0);
+  const key = { at: 0, id: 'left', value: 0.1, transition: 'hold' as const };
+  shape.keys = { x: [key] };
+  const input = {
+    ...scene(),
+    annotationEffects: {
+      lane: { enabled: true, instances: [], shapeClips: [shape] },
+      segments: [],
+      snapshots: [],
+    },
+  };
+  const capture = createReviewPreviewSceneCapture();
+  const first = capture(input);
+  key.value = 0.9;
+  const second = capture(input);
+  expect(first.annotationEffects?.lane.shapeClips?.[0]?.keys?.x?.[0]?.value).toBe(0.1);
+  expect(second.annotationEffects?.lane.shapeClips?.[0]?.keys?.x?.[0]?.value).toBe(0.9);
 });

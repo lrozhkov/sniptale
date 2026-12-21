@@ -1,19 +1,16 @@
 import { reviewVisualAnchorSourceRange } from '../visual-anchor';
 import type { QuickEditZoomRegion } from './types';
 
-/** The sole discriminator for the retained focus collection. */
-export function quickEditFocusType(
-  region: Pick<QuickEditZoomRegion, 'effect' | 'spotlight' | 'border'>
-) {
-  return region.effect === '3d'
-    ? '3d'
-    : region.border
-      ? 'border'
-      : region.spotlight?.effect === 'magnify'
-        ? 'lens'
-        : region.spotlight
-          ? 'spotlight'
-          : 'zoom';
+import { motionFocusFamily, motionVisibilityFamily } from '../../project/motion/focus-keyframes';
+export const quickEditFocusType = motionFocusFamily;
+
+/** The motion clock and its keys are shared by camera and graphic effects. */
+export function reviewFocusTrack(region: QuickEditZoomRegion) {
+  return reviewFocusTypeTrack(quickEditFocusType(region));
+}
+
+export function reviewFocusTypeTrack(family: ReturnType<typeof quickEditFocusType>) {
+  return motionVisibilityFamily(family) === 'graphics' ? 'annotationEffects' : 'zoom';
 }
 
 /** Authored intervals continue reserving source frames when a cut hides them. */
@@ -21,6 +18,15 @@ function quickEditFocusInterval(region: QuickEditZoomRegion) {
   if (region.spatialClock || region.phaseClock) return region;
   if (region.visualAnchor) return reviewVisualAnchorSourceRange(region.visualAnchor);
   return region.sourceAnchor ?? region;
+}
+
+// A recording anchor has no result interval until projected through the edit map.
+// Mixed pairs are checked by hasReviewBindingConflict at document admission.
+function differentFocusClocks(a: QuickEditZoomRegion, b: QuickEditZoomRegion) {
+  return (
+    (a.binding === 'timeline' && !!(b.visualAnchor || b.sourceAnchor)) ||
+    (b.binding === 'timeline' && !!(a.visualAnchor || a.sourceAnchor))
+  );
 }
 
 /** Each focus family resolves its own links; independent overlays can share a camera transition. */
@@ -35,6 +41,7 @@ export function resolveQuickEditFocusLink(
   if (!target || quickEditFocusType(source) !== quickEditFocusType(target)) return null;
   const interval = (region: QuickEditZoomRegion) =>
     options.sourceTime ? quickEditFocusInterval(region) : region;
+  if (options.sourceTime && differentFocusClocks(source, target)) return null;
   const a = interval(source);
   const b = interval(target);
   if (b.start <= a.end) return null;
@@ -42,6 +49,7 @@ export function resolveQuickEditFocusLink(
     regions.some(
       (region) =>
         !region.dormant &&
+        (!options.sourceTime || !differentFocusClocks(region, source)) &&
         region.id !== source.id &&
         region.id !== target.id &&
         quickEditFocusType(region) === quickEditFocusType(source) &&
@@ -71,7 +79,12 @@ export function quickEditFocusConflicts(
   const a = interval(candidate);
   const others = regions.filter((region) => region.id !== excludeId && !region.overlapPolicy);
   return others.some((region) => {
-    if (region.dormant || quickEditFocusType(region) !== 'zoom') return false;
+    if (
+      differentFocusClocks(candidate, region) ||
+      region.dormant ||
+      quickEditFocusType(region) !== 'zoom'
+    )
+      return false;
     const b = interval(region);
     const link = resolveQuickEditFocusLink(others, region.id, { sourceTime: !resultClock });
     const end = link ? interval(link.target).start : b.end;
@@ -89,8 +102,11 @@ export function resolveQuickEditActiveFocusRegions(
     const a = quickEditFocusInterval(region);
     if (
       spatial.some((other) => {
+        if (differentFocusClocks(region, other)) return false;
         const b = quickEditFocusInterval(other);
-        const link = resolveQuickEditFocusLink(regions, other.id, { sourceTime: true });
+        const link = other.linkTo
+          ? resolveQuickEditFocusLink(regions, other.id, { sourceTime: true })
+          : null;
         return (
           a.start < (link ? quickEditFocusInterval(link.target).start : b.end) && a.end > b.start
         );

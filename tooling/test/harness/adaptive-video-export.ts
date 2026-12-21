@@ -13,23 +13,6 @@ import {
 import { writeReviewFrames } from '../../../apps/extension/src/workflows/video-review/render-export';
 import { inspectReviewMedia } from '../../../apps/extension/src/workflows/video-review/media-index';
 import { createQuickEditAdvancedState } from '../../../apps/extension/src/features/video/review/advanced/defaults';
-import {
-  createEmptyVideoProject,
-  createVideoProjectAsset,
-  createVideoProjectTrack,
-} from '../../../apps/extension/src/features/video/project/factories/creation';
-import { createShapeClip } from '../../../apps/extension/src/features/video/project/factories/overlay-clip';
-import { createAudioClipFromAsset } from '../../../apps/extension/src/features/video/project/factories/clip';
-import { saveProjectAsset } from '../../../apps/extension/src/composition/persistence/projects/index';
-import {
-  VideoProjectAssetType,
-  VideoProjectShapeType,
-  VideoTrackKind,
-  type VideoProjectExportSettings,
-} from '../../../apps/extension/src/features/video/project/types';
-import { renderCompositeToMp4 } from '../../../apps/extension/src/offscreen/project-export/render-mp4';
-import { renderCompositeToWebm } from '../../../apps/extension/src/offscreen/project-export/render-webm';
-import type { ExportJobState } from '../../../apps/extension/src/offscreen/project-export/types';
 import { createAdaptiveFrameWriter } from '../../../apps/extension/src/features/video/project/export/adaptive-frames';
 
 const DURATION = 2.223;
@@ -112,94 +95,6 @@ async function quickExport(
   return new Blob([bytes], { type: `video/${format}` });
 }
 
-async function fullExport(
-  file: Blob,
-  format: 'mp4' | 'webm',
-  adaptive: boolean,
-  fragment: boolean,
-  withAudio: boolean,
-  width = 160,
-  height = 90
-) {
-  const project = createEmptyVideoProject('Adaptive proof', width, height);
-  project.duration = DURATION;
-  for (const i of [60, ...Array.from({ length: 24 }, (_, k) => k + 84)]) {
-    const shape = createShapeClip(
-      project.tracks[0]!.id,
-      160,
-      90,
-      i / 60,
-      VideoProjectShapeType.RECTANGLE
-    );
-    shape.duration = 1 / 60;
-    shape.transform = {
-      ...shape.transform,
-      x: ((i === 60 ? 50 : 20 + i - 84) * width) / 160,
-      y: (25 * height) / 90,
-      width: (40 * width) / 160,
-      height: (40 * height) / 90,
-    };
-    shape.style = { ...shape.style, fillColor: '#ff2020', strokeWidth: 0 };
-    project.clips.push(shape);
-  }
-  if (withAudio) {
-    const id = crypto.randomUUID();
-    await saveProjectAsset(id, file, file.type, 'adaptive-source.webm');
-    const asset = createVideoProjectAsset(
-      'Audio',
-      VideoProjectAssetType.VIDEO,
-      { kind: 'project-asset', projectAssetId: id },
-      {
-        width: 160,
-        height: 90,
-        duration: DURATION,
-        mimeType: file.type,
-        size: file.size,
-        hasAudio: true,
-        audioPeaks: null,
-      }
-    );
-    const track = createVideoProjectTrack('Audio', 2, VideoTrackKind.AUDIO);
-    project.assets.push(asset);
-    project.tracks.push(track);
-    project.clips.push(createAudioClipFromAsset(track.id, asset));
-  }
-  const common = {
-    width,
-    height,
-    fps: 60,
-    quality: 'HIGH' as const,
-    resolution: 'SOURCE' as const,
-    downloadAfterExport: false,
-    frameRateMode: adaptive ? ('adaptive' as const) : ('constant' as const),
-    ...(fragment
-      ? { scope: 'selected-range' as const, rangeStartSeconds: 0.137, rangeEndSeconds: DURATION }
-      : {}),
-  };
-  const settings: VideoProjectExportSettings =
-    format === 'mp4'
-      ? { ...common, format: 'MP4', mp4VideoCodec: 'AVC' }
-      : { ...common, format: 'WEBM', webmVideoCodec: 'VP9' };
-  const job: ExportJobState = {
-    jobId: crypto.randomUUID(),
-    cancelled: false,
-    mediaRecorder: null,
-    clipMediaElements: new Map(),
-    clipAudioNodes: new Map(),
-    audioContext: null,
-    audioDestination: null,
-    exportAudioSettings: null,
-    assetUrls: [],
-    cleanupNode: null,
-    exportAbortController: new AbortController(),
-    exportStream: null,
-  };
-  const { canvas, context } = surface(width, height);
-  return format === 'mp4'
-    ? renderCompositeToMp4(job, project, settings, {}, canvas, context)
-    : renderCompositeToWebm(job, project, settings, {}, context, canvas);
-}
-
 async function inspect(blob: Blob, fragment: boolean) {
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   try {
@@ -237,7 +132,6 @@ async function inspect(blob: Blob, fragment: boolean) {
 }
 
 export async function adaptiveExportProof(
-  editor: 'quick' | 'full',
   format: 'mp4' | 'webm',
   fragment: boolean,
   withAudio: boolean,
@@ -245,10 +139,7 @@ export async function adaptiveExportProof(
   height = 90
 ) {
   const file = await sourceVideo(withAudio, width, height);
-  const run = (adaptive: boolean) =>
-    editor === 'quick'
-      ? quickExport(file, format, adaptive, fragment)
-      : fullExport(file, format, adaptive, fragment, withAudio, width, height);
+  const run = (adaptive: boolean) => quickExport(file, format, adaptive, fragment);
   const started = performance.now();
   const adaptive = await run(true);
   const adaptiveMs = performance.now() - started;

@@ -1,6 +1,11 @@
 import type { ReviewSpeechTarget } from '../../../contracts/ai/audio';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { QuickEditAdvancedContent } from '../../../features/video/review/advanced/types';
+import { reviewHistoryContent } from '../../../features/video/review/history-value';
+import {
+  remapSequenceReferences,
+  type SequenceReferenceKind,
+} from '../../../features/video/review/montage/references';
 import type { VideoWorkspace, VideoWorkspaceSnapshot } from './contracts';
 
 export {
@@ -125,6 +130,47 @@ function assertPortableContentRefs(content: unknown, inspectRecovery = true): vo
     assertPortableContentRefs(parseRecoveryContent(content['recoveryV1']), false);
 }
 
+/** Only resource slots cross the portable boundary. Local clip IDs and binding keys stay intact. */
+function portableSequence(mode: 'encode' | 'decode' | 'check') {
+  type Transform = (value: unknown) => unknown;
+  const from = mode === 'decode' ? PORTABLE_REF_KEY : 'assetId';
+  const to = mode === 'decode' ? 'assetId' : PORTABLE_REF_KEY;
+  function node(fields: Record<string, Transform>, resource = false): Transform {
+    return (value) => {
+      if (!isRecord(value)) return value;
+      const next = { ...value };
+      if (resource && from in value) {
+        if (mode === 'check' || to in value) throw new Error(LOCAL_ASSET_ERROR);
+        next[to] = value[from];
+        delete next[from];
+      }
+      for (const [name, transform] of Object.entries(fields)) {
+        if (!(name in value)) continue;
+        const child = value[name];
+        next[name] = Array.isArray(child) ? child.map(transform) : transform(child);
+      }
+      return next;
+    };
+  }
+  const resource = node({}, true);
+  const appearance = node({ background: node({ rememberedImage: resource }, true) });
+  const composition = node({ initial: appearance, points: appearance });
+  const style = node({ appearance });
+  const clip = node({ appearance, cut: node({ saved: node({ styles: style }) }) });
+  const track = node({ appearance, clips: clip, styles: style });
+  const run = (item: Transform) => node({ before: item, after: item });
+  return {
+    baseline: node({ sources: resource, tracks: track, composition }),
+    change: node({
+      sources: run(resource),
+      composition: run(composition),
+      removed: track,
+      added: track,
+      updates: node({ properties: run(style), clips: run(clip), styles: run(style) }),
+    }),
+  };
+}
+
 /** Rejects runtime-only asset keys anywhere portable review content can retain them. */
 export function assertPortableReviewAssetRefs(workspace: unknown): void {
   if (!isRecord(workspace)) return;
@@ -136,14 +182,27 @@ export function assertPortableReviewAssetRefs(workspace: unknown): void {
       throw new Error(LOCAL_ASSET_ERROR);
   }
   assertPortableContentRefs(workspace['advanced']);
-  if (isRecord(workspace['baseline']))
+  const sequence = portableSequence('check');
+  if (isRecord(workspace['baseline'])) {
     assertPortableContentRefs(workspace['baseline']['advancedContent']);
+    sequence.baseline(workspace['baseline']['sequence']);
+  }
   const history = workspace['history'];
   if (!Array.isArray(history)) return;
   for (const operation of history) {
+    if (isRecord(operation) && operation['target'] === 'sequence') {
+      sequence.change(operation['change']);
+      const content = operation['content'];
+      if (isRecord(content)) {
+        assertPortableContentRefs(content['before']);
+        assertPortableContentRefs(content['after']);
+      }
+    }
     if (
       !isRecord(operation) ||
-      (operation['target'] !== 'advancedContent' && operation['target'] !== 'timelineDeleteBatch')
+      (operation['target'] !== 'advancedContent' &&
+        operation['target'] !== 'timelineDeleteBatch' &&
+        operation['target'] !== 'timelineInsertBatch')
     )
       continue;
     assertPortableContentRefs(operation['before']);
@@ -154,19 +213,37 @@ export function assertPortableReviewAssetRefs(workspace: unknown): void {
 /** Walks every history content-bearing operation payload once per transform. */
 function mapHistoryContent(
   value: unknown,
+  mode: 'encode' | 'decode',
   transform: (audio: Record<string, unknown>) => Record<string, unknown>
 ): unknown {
   if (!isRecord(value) || !Array.isArray(value['history']) || !value['history'].length)
     return value;
-  const history = (value['history'] as unknown[]).map((operation) => {
+  const sequence = portableSequence(mode);
+  const mapPayload = (payload: unknown) => (isRecord(payload) ? transform(payload) : payload);
+  const history = value['history'].map((operation: unknown) => {
+    if (isRecord(operation) && operation['target'] === 'sequence') {
+      const pair = operation['content'];
+      return {
+        ...operation,
+        change: sequence.change(operation['change']),
+        ...(isRecord(pair)
+          ? {
+              content: {
+                ...pair,
+                before: mapPayload(pair['before']),
+                after: mapPayload(pair['after']),
+              },
+            }
+          : {}),
+      };
+    }
     if (
       !isRecord(operation) ||
-      (operation['target'] !== 'advancedContent' && operation['target'] !== 'timelineDeleteBatch')
+      (operation['target'] !== 'advancedContent' &&
+        operation['target'] !== 'timelineDeleteBatch' &&
+        operation['target'] !== 'timelineInsertBatch')
     )
       return operation;
-    const mapPayload = (payload: unknown) => {
-      return isRecord(payload) ? transform(payload) : payload;
-    };
     return {
       ...operation,
       ...(operation['before'] === undefined ? {} : { before: mapPayload(operation['before']) }),
@@ -178,10 +255,17 @@ function mapHistoryContent(
 
 function mapBaselineContent(
   value: unknown,
+  mode: 'encode' | 'decode',
   transform: (content: Record<string, unknown>) => Record<string, unknown>
 ): unknown {
   if (!isRecord(value) || !isRecord(value['advancedContent'])) return value;
-  return { ...value, advancedContent: transform(value['advancedContent']) };
+  return {
+    ...value,
+    advancedContent: transform(value['advancedContent']),
+    ...('sequence' in value
+      ? { sequence: portableSequence(mode).baseline(value['sequence']) }
+      : {}),
+  };
 }
 
 /** Registry descriptors own their resources separately from authored instance history. */
@@ -226,12 +310,12 @@ export function encodePortableReviewAssetRefs<T>(review: T): T {
       ...(review['workspace']['baseline'] === undefined
         ? {}
         : {
-            baseline: mapBaselineContent(review['workspace']['baseline'], (content) =>
+            baseline: mapBaselineContent(review['workspace']['baseline'], 'encode', (content) =>
               renameContentRefs(content, 'assetId', PORTABLE_REF_KEY)
             ),
           }),
       history: (
-        mapHistoryContent(review['workspace'], (laneAudio) =>
+        mapHistoryContent(review['workspace'], 'encode', (laneAudio) =>
           renameContentRefs(laneAudio, 'assetId', PORTABLE_REF_KEY)
         ) as { history: VideoWorkspace['history'] }
       ).history,
@@ -258,12 +342,12 @@ export function decodePortableReviewAssetRefs<T>(workspace: T): T {
     ...(workspace['baseline'] === undefined
       ? {}
       : {
-          baseline: mapBaselineContent(workspace['baseline'], (content) =>
+          baseline: mapBaselineContent(workspace['baseline'], 'decode', (content) =>
             renameContentRefs(content, PORTABLE_REF_KEY, 'assetId')
           ),
         }),
     history: (
-      mapHistoryContent(workspace, (laneAudio) =>
+      mapHistoryContent(workspace, 'decode', (laneAudio) =>
         renameContentRefs(laneAudio, PORTABLE_REF_KEY, 'assetId')
       ) as { history: unknown }
     ).history as typeof workspace.history,
@@ -429,12 +513,28 @@ export function reviewWorkspaceHasWatermarkImage(
   return retainedReviewContentMatches(workspace, matches);
 }
 
+/** A history chunk can be inspected without the document head. Physical video IDs belong to media. */
+export function collectSequenceProjectAssetReferences(
+  workspace: Pick<VideoWorkspace, 'baseline' | 'history'>
+): Set<string> {
+  const references = new Set<string>();
+  const visit = (kind: SequenceReferenceKind, id: string) => {
+    if (kind === 'projectAsset') references.add(id);
+    return id;
+  };
+  if (workspace.baseline?.sequence) remapSequenceReferences(workspace.baseline.sequence, visit);
+  for (const operation of workspace.history ?? []) {
+    if (operation.target === 'sequence') remapSequenceReferences(operation.change, visit);
+  }
+  return references;
+}
+
 /** Collects every project-asset reference the review keeps, including history ops. */
 export function collectReviewAssetReferences(
   workspace: Pick<VideoWorkspace, 'advanced' | 'history' | 'effectSnapshots'> &
     Partial<Pick<VideoWorkspace, 'baseline'>>
 ): ReadonlySet<string> {
-  const references = new Set<string>();
+  const references = collectSequenceProjectAssetReferences(workspace);
   for (const snapshot of workspace.effectSnapshots ?? [])
     for (const asset of snapshot.assets) references.add(asset.assetId);
   const advanced = workspace.advanced;
@@ -442,10 +542,10 @@ export function collectReviewAssetReferences(
   if (workspace.baseline) collectContentReferences(workspace.baseline.advancedContent, references);
   if (advanced.recoveryV1) collectRecoveryReferences(advanced.recoveryV1, references);
   for (const operation of workspace.history ?? []) {
-    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
-      continue;
-    collectContentReferences(operation.before, references);
-    collectContentReferences(operation.after, references);
+    const pair = reviewHistoryContent(operation);
+    if (!pair) continue;
+    collectContentReferences(pair.before, references);
+    collectContentReferences(pair.after, references);
   }
   return references;
 }
@@ -768,16 +868,33 @@ export function remapReviewAssetReferences(
   snapshot: VideoWorkspaceSnapshot,
   assetIdMap: ReadonlyMap<string, string>
 ): VideoWorkspaceSnapshot {
-  const remappedSnapshot = remapSnapshot(snapshot, assetIdMap);
+  const projectAsset = (kind: SequenceReferenceKind, id: string) =>
+    kind === 'projectAsset' ? requireMappedAssetId(assetIdMap, id) : id;
+  const remappedSnapshot = remapSnapshot(snapshot, assetIdMap, projectAsset);
   const history = (snapshot.workspace.history ?? []).map((operation) => {
-    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+    if (operation.target === 'sequence')
+      return {
+        ...operation,
+        change: remapSequenceReferences(operation.change, projectAsset),
+        ...(operation.content
+          ? {
+              content: {
+                before: remapContentReferences(operation.content.before, assetIdMap),
+                after: remapContentReferences(operation.content.after, assetIdMap),
+              },
+            }
+          : {}),
+      };
+    if (
+      operation.target !== 'advancedContent' &&
+      operation.target !== 'timelineDeleteBatch' &&
+      operation.target !== 'timelineInsertBatch'
+    )
       return operation;
     const before = remapContentReferences(operation.before, assetIdMap);
     const after = remapContentReferences(operation.after, assetIdMap);
     if (before === operation.before && after === operation.after) return operation;
-    return operation.target === 'advancedContent'
-      ? { ...operation, target: 'advancedContent' as const, before, after }
-      : { ...operation, target: 'timelineDeleteBatch' as const, before, after };
+    return { ...operation, before, after };
   });
   if (
     remappedSnapshot === snapshot &&
@@ -792,11 +909,13 @@ export function remapReviewAssetReferences(
 
 function remapSnapshot(
   snapshot: VideoWorkspaceSnapshot,
-  assetIdMap: ReadonlyMap<string, string>
+  assetIdMap: ReadonlyMap<string, string>,
+  projectAsset: (kind: SequenceReferenceKind, id: string) => string
 ): VideoWorkspaceSnapshot {
   const advanced = snapshot.workspace.advanced;
   const content = remapContentReferences(advanced, assetIdMap);
   const baseline = snapshot.workspace.baseline;
+  const sequence = baseline?.sequence && remapSequenceReferences(baseline.sequence, projectAsset);
   const baselineContent = baseline
     ? remapContentReferences(baseline.advancedContent, assetIdMap)
     : undefined;
@@ -814,7 +933,8 @@ function remapSnapshot(
     content === advanced &&
     recovery === null &&
     !effectSnapshots &&
-    baselineContent === baseline?.advancedContent
+    baselineContent === baseline?.advancedContent &&
+    sequence === baseline?.sequence
   )
     return snapshot;
   return {
@@ -823,7 +943,13 @@ function remapSnapshot(
       ...snapshot.workspace,
       ...(effectSnapshots ? { effectSnapshots } : {}),
       ...(baseline && baselineContent
-        ? { baseline: { ...baseline, advancedContent: baselineContent } }
+        ? {
+            baseline: {
+              ...baseline,
+              advancedContent: baselineContent,
+              ...(sequence ? { sequence } : {}),
+            },
+          }
         : {}),
       advanced: {
         ...advanced,
@@ -895,10 +1021,9 @@ function retainedReviewContentMatches(
     matches(content) || (isRecord(content) && matches(parseRecoveryContent(content['recoveryV1'])));
   return (
     retained(workspace.advanced) ||
-    workspace.history.some(
-      (operation) =>
-        (operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch') &&
-        (retained(operation.before) || retained(operation.after))
-    )
+    workspace.history.some((operation) => {
+      const pair = reviewHistoryContent(operation);
+      return pair && (retained(pair.before) || retained(pair.after));
+    })
   );
 }

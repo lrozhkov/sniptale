@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Sniptale Editor'
+  short_description: 'Edit videos in a shared Gallery session with CLI or MCP'
+  default_prompt: 'Use $sniptale-editor to inspect the active project and plan edits from my script.'

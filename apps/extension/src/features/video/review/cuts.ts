@@ -360,7 +360,7 @@ function clipReviewTransitionFrames(
   return [{ ...local, left: { start, end: split }, right: { start: split, end } }];
 }
 
-function planReviewStandaloneTransitions(
+export function reviewStandaloneTransitionPlacements(
   duration: number,
   edits: readonly ReviewEdit[],
   segments: readonly ReviewTimeSegment[]
@@ -403,7 +403,7 @@ function planReviewStandaloneTransitions(
     const rightEnd = nextCut?.start ?? duration;
     if (cut) {
       const splice = planStandaloneSplice(edit, cut, { start: leftStart, end: rightEnd }, segments);
-      if (splice && !plans.some((plan) => plan.seam === splice.seam)) plans.push(splice);
+      if (splice) plans.push(splice);
       continue;
     }
     const start = sourceToReviewResult(Math.max(leftStart, edit.start), segments);
@@ -421,6 +421,20 @@ function planReviewStandaloneTransitions(
       right: { start: edit.split, end: rightEnd },
     });
   }
+  return plans;
+}
+
+function planReviewStandaloneTransitions(
+  duration: number,
+  edits: readonly ReviewEdit[],
+  segments: readonly ReviewTimeSegment[]
+): ReviewCutTransitionPlan[] {
+  const occupied = new Set<number>();
+  const plans = reviewStandaloneTransitionPlacements(duration, edits, segments).filter((plan) => {
+    if (plan.standaloneSplice && occupied.has(plan.seam)) return false;
+    occupied.add(plan.seam);
+    return true;
+  });
   plans.sort((left, right) => left.seam - right.seam);
   for (let index = 1; index < plans.length; index++) {
     const previous = plans[index - 1]!;

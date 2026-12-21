@@ -19,7 +19,6 @@ import {
   parseVideoRecordingCompletionOutboxRecord,
   readVideoRecordingCompletionOutbox,
   removeVideoRecordingCompletionOutbox,
-  updateVideoRecordingCompletionOutbox,
 } from './completion-outbox';
 
 const RESULT = {
@@ -80,25 +79,16 @@ describe('video recording completion outbox', () => {
     expect(malformedHarness.store.put).not.toHaveBeenCalled();
   });
 
-  it('updates only the same recording tuple and preserves it on mismatch', async () => {
-    const harness = createHarness(createVideoRecordingCompletionOutboxRecord(RESULT, 1_700));
+  it('preserves a previous completion with a project until its exact acknowledgment', async () => {
+    const old = { ...RESULT, projectId: 'old' };
+    const harness = createHarness(createVideoRecordingCompletionOutboxRecord(old, 1700));
     outboxMocks.runMutation.mockImplementation(
       (operation: (db: typeof harness.db) => Promise<unknown>) => operation(harness.db)
     );
-
-    await updateVideoRecordingCompletionOutbox({ ...RESULT, projectId: 'project-1' });
-    expect(parseVideoRecordingCompletionOutboxRecord(harness.getStored())).toEqual({
-      ...RESULT,
-      projectId: 'project-1',
-    });
-
-    await expect(
-      updateVideoRecordingCompletionOutbox({ ...RESULT, recordingId: 'recording-2' })
-    ).rejects.toThrow('exact video recording completion outbox');
-    expect(parseVideoRecordingCompletionOutboxRecord(harness.getStored())).toEqual({
-      ...RESULT,
-      projectId: 'project-1',
-    });
+    await expect(removeVideoRecordingCompletionOutbox(RESULT)).resolves.toBe(false);
+    expect(parseVideoRecordingCompletionOutboxRecord(harness.getStored())).toEqual(old);
+    await expect(removeVideoRecordingCompletionOutbox(old)).resolves.toBe(true);
+    expect(harness.store.put).not.toHaveBeenCalled();
   });
 
   it('removes only the exact acknowledged tuple', async () => {

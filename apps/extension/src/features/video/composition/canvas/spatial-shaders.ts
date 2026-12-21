@@ -11,6 +11,7 @@ precision highp float;
 uniform highp sampler2D surface0;
 uniform mat3 inverseProjection;
 uniform vec2 outputSize;
+uniform vec2 outputPixelScale;
 uniform vec4 sourceRect;
 uniform vec2 sourceRasterSize;
 vec4 transparentSample(highp sampler2D image, vec2 point, vec2 size) {
@@ -19,7 +20,7 @@ vec4 transparentSample(highp sampler2D image, vec2 point, vec2 size) {
   return texture2D(image, point) * coverage.x * coverage.y;
 }
 void main() {
-  vec2 point = vec2(gl_FragCoord.x, outputSize.y - gl_FragCoord.y);
+  vec2 point = vec2(gl_FragCoord.x * outputPixelScale.x, outputSize.y - gl_FragCoord.y * outputPixelScale.y);
   vec3 projected = inverseProjection * vec3(point, 1.0);
   if (projected.z <= 0.000001) { gl_FragColor = vec4(0.0); return; }
   vec2 scenePoint = projected.xy / projected.z;
@@ -41,6 +42,7 @@ uniform mat3 inverseProjection;
 uniform mat3 inversePlane;
 uniform vec2 levelSize[8];
 uniform vec2 outputSize;
+uniform vec2 outputPixelScale;
 uniform vec4 sourceRect;
 uniform vec2 sourceRasterSize;
 uniform vec4 windowRect;
@@ -56,6 +58,7 @@ float blurAmount(vec4 focus, float softness, float mode) {
   vec2 point = (local.xy / local.z - windowRect.xy) / windowRect.zw;
   vec2 delta = (point - focus.xy) * windowRect.zw / length(windowRect.zw);
   float distance = mode < 0.5 ? length(delta) : abs(dot(delta, depthAxis));
+  if (mode > 1.5) distance = abs(dot(point * windowRect.zw / length(windowRect.zw), depthAxis) + focus.x);
   return smoothstep(focus.z * 0.5, focus.z * 0.5 + max(0.005, softness), distance) * focus.w;
 }
 // LINEAR edge texels blend with transparent neighbors instead of extending CLAMP_TO_EDGE.
@@ -101,7 +104,7 @@ vec2 sourcePoint(vec2 point) {
   return p.xy / p.z;
 }
 void main() {
-  vec2 point = vec2(gl_FragCoord.x, outputSize.y - gl_FragCoord.y);
+  vec2 point = vec2(gl_FragCoord.x * outputPixelScale.x, outputSize.y - gl_FragCoord.y * outputPixelScale.y);
   vec3 projected = inverseProjection * vec3(point, 1.0);
   if (projected.z <= 0.000001) { gl_FragColor = vec4(0.0); return; }
   scenePoint = projected.xy / projected.z;
@@ -110,8 +113,8 @@ void main() {
   vec2 sourceDensity = sourceRasterSize / sourceRect.zw;
   float radius = blur * 24.0 * outputSize.x / 1920.0 * max(sourceDensity.x, sourceDensity.y);
   vec2 center = scenePoint;
-  float footprint = max(length((sourcePoint(point + vec2(1.0, 0.0)) - center) * sourceDensity),
-                        length((sourcePoint(point + vec2(0.0, 1.0)) - center) * sourceDensity));
+  float footprint = max(length((sourcePoint(point + vec2(outputPixelScale.x, 0.0)) - center) * sourceDensity),
+                        length((sourcePoint(point + vec2(0.0, outputPixelScale.y)) - center) * sourceDensity));
   float level = log2(max(1.0, max(footprint, radius)));
   gl_FragColor = filtered(level);
 }`;

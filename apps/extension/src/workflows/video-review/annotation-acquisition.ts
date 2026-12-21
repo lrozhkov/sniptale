@@ -154,6 +154,7 @@ export async function applyReviewAnnotationCatalogDocument(
     snapshot,
     instance,
     resources: [],
+    ...(args.assertCurrentTarget ? { assertCurrentTarget: args.assertCurrentTarget } : {}),
     signal,
   });
   return instance.id;

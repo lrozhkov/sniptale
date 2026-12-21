@@ -1,5 +1,5 @@
 import { resolveProjectSourceInteractionDocument } from '../../../project/source-interaction-documents';
-import { evaluateCursorMotion } from '../../../project/cursor-motion';
+import { resolveReviewCursorFrame } from '../../../review/advanced/cursor-appearance';
 import {
   projectCursorFocusKeyOccurrences,
   resolveProjectCursorFocusPath,
@@ -177,6 +177,58 @@ function resolveCursorSkin(project: VideoProject, sample: VideoProjectCursorSamp
   return normalizeVideoProjectCursorSkin(sample.skinOverride ?? project.cursorTrack?.skin);
 }
 
+export function resolveAuthoredCursor(
+  project: VideoProject,
+  source: ReturnType<typeof resolveProjectSourceInteractionDocument>
+) {
+  if (!source?.document.cursorEnabled) return null;
+  const { document, sourceTime, resultTime } = source;
+  const track = project.cursorTrack;
+  const group = track?.sourceObservations?.find(
+    (item) => item.sourceInstanceId === document.binding.sourceInstanceId
+  );
+  const recordedFacts =
+    track && group
+      ? {
+          cursorTrack: { ...track, samples: group.samples },
+          cursorTrajectory: group.trajectory,
+          signals: [],
+          actionEvents:
+            document.cursorAppearance?.mode === 'dynamic'
+              ? project.actionEvents.flatMap((event) => {
+                  const anchor = event.anchor;
+                  if (
+                    anchor.kind !== 'recording-source' ||
+                    anchor.recordingId !== group.recordingId ||
+                    anchor.sourceInstanceId !== group.sourceInstanceId
+                  )
+                    return [];
+                  return [
+                    {
+                      id: event.id,
+                      kind: event.kind,
+                      label: event.label,
+                      data: event.data,
+                      time: anchor.sourceTime,
+                      duration: event.capturedDuration ?? 0,
+                      point: event.point,
+                      recordingPoint: event.point,
+                      preset: 'NONE' as const,
+                    },
+                  ];
+                })
+              : [],
+        }
+      : undefined;
+  return resolveReviewCursorFrame({
+    cursorMotions: document.cursorMotions,
+    cursorAppearance: document.cursorAppearance,
+    sourceTime,
+    resultTime,
+    recordedFacts,
+  });
+}
+
 export function resolveVideoCompositionCursor(
   project: VideoProject,
   currentTime: number,
@@ -184,13 +236,7 @@ export function resolveVideoCompositionCursor(
   sourceClipId?: string
 ): VideoCompositionCursorState | null {
   const authored = resolveProjectSourceInteractionDocument(project, currentTime, sourceClipId);
-  const motion = authored?.document.cursorEnabled
-    ? evaluateCursorMotion(
-        authored.document.cursorMotions,
-        authored.sourceTime,
-        authored.resultTime
-      )
-    : null;
+  const motion = resolveAuthoredCursor(project, authored);
   if (motion && authored) {
     const mapping = resolveCursorSourcePointMapping(project, authored.clip.id, currentTime);
     const point =
@@ -200,16 +246,16 @@ export function resolveVideoCompositionCursor(
     const content = getFittedMediaContentFrame(mapping);
     return {
       artwork: {
-        shape: motion.motion.shape,
-        color: motion.motion.color,
-        outline: motion.motion.outline,
-        shadow: motion.motion.shadow,
+        shape: motion.style.shape,
+        color: motion.style.color,
+        outline: motion.style.outline,
+        shadow: motion.style.shadow,
       },
       animationPreset: 'NONE',
       captureMode: 'separate',
-      color: motion.motion.color,
+      color: motion.style.color,
       preset: 'ARROW',
-      scale: (motion.motion.size * content.height) / mapping.sourceHeight / 256,
+      scale: (motion.style.size * content.height) / mapping.sourceHeight / 256,
       shadow: false,
       time: currentTime,
       visible: true,

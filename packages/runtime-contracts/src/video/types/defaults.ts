@@ -1,10 +1,6 @@
 import { DEFAULT_VIDEO_OUTPUT_PROFILE } from './output-profile';
-import {
-  VideoAutoProcessingAction,
-  WebcamPresentationMode,
-  WebcamPresentationShape,
-} from './types';
-import type { VideoAutoProcessingSettings, VideoRecordingSettings } from './types';
+import { WebcamPresentationMode, WebcamPresentationShape } from './types';
+import type { VideoRecordingSettings } from './types';
 import { DEFAULT_WEBCAM_QUALITY_SETTINGS } from './webcam-quality';
 import { DEFAULT_VIDEO_RECORDING_QUALITY_PROFILE_ID } from './quality-profiles';
 
@@ -41,16 +37,5 @@ export const DEFAULT_VIDEO_SETTINGS: VideoRecordingSettings = {
     center: { x: 0.86, y: 0.82 },
     sizeFraction: 0.22,
     cropOffset: { x: 0, y: 0 },
-  },
-};
-
-export const DEFAULT_VIDEO_AUTO_PROCESSING_SETTINGS: VideoAutoProcessingSettings = {
-  enabled: false,
-  stableSegments: {
-    action: VideoAutoProcessingAction.SPEED_UP,
-    minDurationSeconds: 0.75,
-    mergeGapSeconds: 0.5,
-    shoulderSeconds: 0.4,
-    speedUpPlaybackRate: 2.4,
   },
 };

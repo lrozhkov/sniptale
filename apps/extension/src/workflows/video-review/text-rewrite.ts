@@ -1,3 +1,5 @@
+import { projectSpeech } from '../../features/video/review/montage/material-time';
+import { durationOf } from '../../features/video/review/document';
 import { createReviewTextEgressAuthority } from '../../features/ai/egress-authority';
 import {
   admitReviewTextContext,
@@ -61,11 +63,12 @@ export function captureReviewTextRewrite(
   )
     throw new Error('stale');
   const segments = buildReviewTimeMap(
-    current.snapshot.workspace.source.duration,
+    durationOf(current.document, current.snapshot.workspace.source),
     current.document.edits
   );
+  const place = projectSpeech(current.document.sequence);
   const disclosed = fragments.map((fragment) => {
-    const projected = projectReviewTextFragment(fragment, segments);
+    const projected = projectReviewTextFragment(place(fragment), segments);
     if (projected.excludedFromResult || projected.partiallyExcluded) throw new Error('stale');
     return {
       id: fragment.id,

@@ -1,3 +1,7 @@
+import type { NativeRectangleMotion } from '../motion/rectangle';
+import type { ReviewAnnotationTextClip } from '../../review/annotation-effects/types';
+import type { projectReviewAnnotationEffect } from '../../review/annotation-effects/timing';
+import type { QuickEditSourceStyleTransition } from '../../review/advanced/types';
 import type { CursorMotion } from '../cursor-motion';
 import type { ReviewInteractionTimeline } from '../../review/interaction-types';
 import type { VideoProjectActionFeedback } from '../action-feedback/types';
@@ -42,7 +46,10 @@ import type {
 export interface VideoProjectSourceInteractionDocument {
   id: string;
   binding: { assetId: string; sourceInstanceId: string };
-  cursorMotions: CursorMotion[];
+  cursorMotions: (CursorMotion & {
+    inherit?: import('../../review/advanced/types').QuickEditCursorMotionInherit;
+  })[];
+  cursorAppearance?: import('../../review/advanced/types').QuickEditCursorAppearance;
   cursorEnabled: boolean;
   timeline: ReviewInteractionTimeline;
   keyboardEnabled: boolean;
@@ -76,6 +83,21 @@ export interface VideoProjectSourceVoiceoverDocument {
 }
 
 export const SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION = 60;
+
+/** A reader must preserve disabled transitions and source frame holds. */
+export const DISABLED_TIMELINE_EDITS_PROJECT_VERSION = 61;
+export const FOCUS_KEYS_PROJECT_VERSION = 61;
+export const RECTANGLE_PROJECT_VERSION = 62;
+export const LIVE_REGION_PROJECT_VERSION = 63;
+export const TRACK_MIX_PROJECT_VERSION = 64;
+export const GAIN_POINTS_PROJECT_VERSION = 66;
+export const BEAT_MARKERS_PROJECT_VERSION = 67;
+export const GRAPHIC_KEYS_PROJECT_VERSION = 68;
+export const VIRTUAL_CAMERA_PROJECT_VERSION = 69;
+export const SHAPE_PARENT_PROJECT_VERSION = 70;
+export const MOTION_VISIBILITY_PROJECT_VERSION = 71;
+export const FOCUS_SPEED_PROJECT_VERSION = 72;
+export const TRACK_PROCESSING_PROJECT_VERSION = 65;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
 export interface VideoProjectSourceVoiceoverClock {
@@ -297,12 +319,30 @@ export interface VideoProjectUtilityLaneState {
 
 export interface VideoProjectUtilityLanes {
   actions: VideoProjectUtilityLaneState;
-  camera: VideoProjectUtilityLaneState;
+  camera: VideoProjectUtilityLaneState & { hiddenFamily?: 'view' | 'graphics' };
+}
+
+export interface VideoProjectDisabledFreeze {
+  /** A prior stationary hold can detach the original camera from the moving group. */
+  cameraSourceInstanceId?: string;
+  /** Phase slices use seconds relative to the beginning of this hold. */
+  annotations?: { clipId: string; clock: AnimationClock }[];
+  sourceStyles?: VideoSourceStyle[];
+  id: string;
+  sourceTime: number;
+  duration: number;
+  frameTime: number;
+  frameDuration: number;
+  shiftCamera?: boolean;
+  shiftAudio?: boolean;
 }
 
 export interface VideoProjectVideoClip extends VideoProjectBaseClip, VideoProjectMediaVisualFields {
+  /** Dormant source points add no project time until the user inserts a held clip. */
+  disabledFreezes?: VideoProjectDisabledFreeze[];
   /** Authored placement processing; source-level edits update bound placements explicitly. */
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
+  sourceStyles?: VideoSourceStyle[];
   sourceFilters?: import('../../../image-filters/contract').SourceImageFilterStack;
   cameraShadowDirection?: CameraShadowDirection;
   cameraSplit?: CameraSplitSide | undefined;
@@ -334,6 +374,8 @@ export interface VideoProjectVideoClip extends VideoProjectBaseClip, VideoProjec
 }
 
 export interface VideoProjectAudioClip extends VideoProjectBaseClip {
+  beatMarkers?: number[];
+  gainPoints?: import('../../audio/source-envelope').AudioGainPoint[];
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   /** Retain the full take without extending the montage when set to project. */
   durationMode?: VideoProjectDurationMode;
@@ -361,6 +403,9 @@ export interface VideoProjectImageClip extends VideoProjectBaseClip, VideoProjec
 }
 
 export interface VideoProjectTextClip extends VideoProjectBaseClip {
+  animationClock?: AnimationClock;
+  title?: AnimatedTitle;
+  attachment?: NonNullable<VideoProjectEffectClip['attachment']>;
   type: typeof VideoProjectClipType.TEXT;
   text: string;
   style: VideoProjectTextStyle;
@@ -377,6 +422,7 @@ export interface VideoProjectAnnotationClip
  * immutable runtime snapshot and document controls.
  */
 export interface VideoProjectEffectClip extends VideoProjectBaseClip {
+  animationClock?: AnimationClock;
   type: typeof VideoProjectClipType.EFFECT;
   effectInstanceId: string;
   /** Original authoring interval; dormant content is retained without contributing output time. */
@@ -398,6 +444,8 @@ export interface VideoProjectSubtitleClip extends VideoProjectBaseClip {
 
 export interface VideoProjectShapeClip extends VideoProjectBaseClip {
   type: typeof VideoProjectClipType.SHAPE;
+  rectangle?: NativeRectangleMotion;
+  animationClock?: AnimationClock;
   shapeType: VideoProjectShapeType;
   style: VideoProjectShapeStyle;
   embeddedAsset?: {
@@ -478,7 +526,19 @@ export interface VideoProject {
     | 57
     | 58
     | 59
-    | 60;
+    | 60
+    | 61
+    | 62
+    | 63
+    | 64
+    | 65
+    | 66
+    | 67
+    | 68
+    | 69
+    | 70
+    | 71
+    | 72;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];
@@ -516,6 +576,8 @@ export interface VideoProject {
   tracks: VideoProjectTrack[];
   clips: VideoProjectClip[];
   transitions?: VideoProjectTransition[];
+  /** A separated pair retains its authored settings until its overlap returns. */
+  inactiveTransitions?: VideoProjectTransition[];
   effectInstances?: VideoProjectEffectInstance[];
   effectSnapshots?: VideoProjectEffectSnapshot[];
   objectTracks?: VideoObjectTrack[];
@@ -528,3 +590,43 @@ export interface VideoProject {
   actionEvents: VideoProjectActionEvent[];
   actionPresentation?: VideoProjectActionPresentation;
 }
+
+/** Source seconds on a moving clip, elapsed seconds on an inserted hold.
+ * Missing families inherit current clip settings. Null explicitly turns a family off.
+ */
+export interface VideoSourceStyle {
+  id: string;
+  start: number;
+  end: number;
+  disabled?: true;
+  background?: {
+    fill: VideoProjectSceneBackground;
+    layout: NonNullable<VideoProjectVideoClip['rememberedWindowLayout']>;
+  };
+  windowHeader?: NonNullable<VideoProjectVideoClip['windowHeader']> | null;
+  sourceFilters?: NonNullable<VideoProjectVideoClip['sourceFilters']> | null;
+  enter?: QuickEditSourceStyleTransition;
+  exit?: QuickEditSourceStyleTransition;
+}
+
+/** Host owns editable text, geometry, placement and trim. This clock retains authored animation time. */
+export type AnimatedTitle = Pick<
+  ReviewAnnotationTextClip,
+  | 'id'
+  | 'parent'
+  | 'clipToBox'
+  | 'enabled'
+  | 'fontSize'
+  | 'color'
+  | 'appearance'
+  | 'entrance'
+  | 'exit'
+  | 'loop'
+> & {
+  duration: number;
+  offset: number;
+  rate: number;
+  dormant?: true;
+};
+
+export type AnimationClock = ReturnType<typeof projectReviewAnnotationEffect>;

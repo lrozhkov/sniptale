@@ -10,6 +10,10 @@ const migrateCalloutSystemPresetCatalog = vi.hoisted(() => vi.fn(async () => tru
 const migrateStepBadgeSystemPresetCatalog = vi.hoisted(() => vi.fn(async () => true));
 const ensureActivePageAccessRuntime = vi.hoisted(() => vi.fn(async () => undefined));
 const recoverPendingVideoRecordingCameraPeerCleanup = vi.hoisted(() => vi.fn(async () => true));
+const reconcileRetiredProjectExport = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../../../media/video/runtime/handlers/export/reconcile', () => ({
+  reconcileRetiredProjectExport,
+}));
 const startDraftMaintenance = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('./draft-maintenance', () => ({ startDraftMaintenance }));
 
@@ -67,6 +71,7 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
     new Error('persist failed')
   );
   startDraftMaintenance.mockRejectedValueOnce(new Error('alarm setup failed'));
+  reconcileRetiredProjectExport.mockRejectedValueOnce(new Error('export ledger failed'));
   cleanupExpiredProjectExportInputs.mockRejectedValue(new Error('export input cleanup failed'));
   recoverInterruptedSessions.mockRejectedValue(new Error('recovery failed'));
   recoverVideoCaptureSurfaceOnStartup.mockRejectedValue(new Error('surface recovery failed'));
@@ -79,6 +84,11 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
   await flushMicrotasks();
 
   expect(startDraftMaintenance).toHaveBeenCalledWith(logger);
+  expect(reconcileRetiredProjectExport).toHaveBeenCalledOnce();
+  expect(logger.warn).toHaveBeenCalledWith(
+    'Retired export reconciliation failed (non-critical)',
+    expect.any(Error)
+  );
   expect(cleanupExpiredProjectExportInputs).toHaveBeenCalledOnce();
   expect(recoverInterruptedSessions).toHaveBeenCalledOnce();
   expect(reconcileCaptureJobsOnStartup).toHaveBeenCalledWith({

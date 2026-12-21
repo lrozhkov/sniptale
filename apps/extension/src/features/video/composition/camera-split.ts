@@ -1,12 +1,14 @@
 import { acquireVideoCompositionBuffer } from './canvas/buffer-pool';
 import type { VideoCompositionVisualLayer } from './types';
 import {
+  isCameraSplitActive,
   resolveCameraSplitPresentation,
   type CameraPanel,
   type CameraScreenPanel,
 } from '../project/camera/split';
 import type { VideoProject } from '../project/types';
 import { drawCompositionSceneSpotlights } from './draw/project-spotlight';
+import { invertQuickEditProjection, type QuickEditHomography } from './motion/spatial-geometry';
 
 type CameraSplitSpotlightArgs = Parameters<typeof drawCompositionSceneSpotlights>[0];
 
@@ -26,14 +28,7 @@ export function resolveActiveCameraSplit(
     const clip = project.clips.find((item) => item.id === layer.clipId);
     if (!clip || clip.type !== 'VIDEO') continue;
     const split = resolveCameraSplitPresentation(project, clip, time);
-    if (
-      !split ||
-      (split.screen.width === 1 &&
-        split.screen.height === 1 &&
-        !split.screen.clip &&
-        !split.screen.cameraOverlay)
-    )
-      continue;
+    if (!split || !isCameraSplitActive(split.screen)) continue;
     return {
       clipId: clip.id,
       layer,
@@ -79,11 +74,33 @@ export function drawDeferredCameraSplitSpotlights(
   }
 }
 
-/** Copies one completed screen frame into its animated pane without another media decode. */
+/** Resolves the canonical-space inverse homography for a split screen panel. */
+export function cameraSplitScreenInverse(
+  screen: CameraScreenPanel,
+  logical: { width: number; height: number }
+): QuickEditHomography {
+  const projection: QuickEditHomography = [
+    screen.width,
+    0,
+    screen.x * logical.width,
+    0,
+    screen.height,
+    screen.y * logical.height,
+    0,
+    0,
+    1,
+  ];
+  const inverse = invertQuickEditProjection(projection);
+  if (!inverse) throw new Error('Camera split projection is unavailable.');
+  return inverse;
+}
+
+/** Copies one transparent foreground frame into its animated pane over a stationary background. */
 export function paintCameraSplitScreen(
   context: CanvasRenderingContext2D,
   viewport: { x: number; y: number; width: number; height: number },
   screen: CameraScreenPanel,
+  paintBackground: (context: CanvasRenderingContext2D) => void,
   ownerDocument?: Document | null
 ): void {
   const canvas = context.canvas;
@@ -100,8 +117,17 @@ export function paintCameraSplitScreen(
       context.globalCompositeOperation = 'source-over';
       context.globalAlpha = 1;
       context.filter = 'none';
-      context.fillStyle = '#101014';
-      context.fillRect(viewport.x, viewport.y, viewport.width, viewport.height);
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.save();
+      try {
+        paintBackground(context);
+      } finally {
+        context.restore();
+      }
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.globalCompositeOperation = 'source-over';
+      context.globalAlpha = 1;
+      context.filter = 'none';
       if (screen.clip) {
         context.beginPath();
         context.rect(

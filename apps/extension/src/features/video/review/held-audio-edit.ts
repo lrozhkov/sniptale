@@ -1,3 +1,4 @@
+import type { ReviewEdit } from './types';
 import type { QuickEditAudioClip } from './advanced/types';
 import type { ReviewTimeSegment } from './time-segment';
 import {
@@ -5,7 +6,7 @@ import {
   createReviewSegmentDisplayMap,
   reviewSegmentAtResult,
   sourceToReviewResult,
-  type createReviewDisplayMap,
+  createReviewDisplayMap,
 } from './timeline';
 import {
   anchorReviewVisualBounded,
@@ -164,6 +165,14 @@ export function heldAudioPhaseAtDisplay(placement: Placement, display: Display, 
   const span = spans[lo];
   if (!span) return reviewVisualAnchorDuration(placement);
   return span.offset + Math.max(0, time - span.start) * span.rate;
+}
+
+/** Keep the original audio under cuts when the editor changes the voice speed. */
+export function heldVoiceoverDisplay(duration: number, edits: readonly ReviewEdit[]) {
+  return createReviewDisplayMap(
+    duration,
+    edits.filter((edit) => edit.kind !== 'cut')
+  );
 }
 
 /** Fits the unchanged native extent to a changed video or audio clock from the same start. */

@@ -156,13 +156,18 @@ async function runLibraryMaintenance(
     [
       'orphans',
       async () => {
-        const [{ cleanupProjectOriginals }, { collectOrphanAssetObjectsDuringIdle }] =
-          await Promise.all([
-            import('./trash'),
-            import('../../composition/persistence/asset-publication-recovery/audit'),
-          ]);
+        const [
+          { cleanupProjectOriginals },
+          { collectOrphanAssetObjectsDuringIdle },
+          { cleanupVideoPreviewCache },
+        ] = await Promise.all([
+          import('./trash'),
+          import('../../composition/persistence/asset-publication-recovery/audit'),
+          import('../../composition/persistence/video-preview-cache'),
+        ]);
         await cleanupProjectOriginals(signal);
         if (!signal.aborted) await collectOrphanAssetObjectsDuringIdle(signal);
+        if (!signal.aborted) await cleanupVideoPreviewCache();
       },
     ],
   ];

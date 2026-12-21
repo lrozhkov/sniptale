@@ -1,4 +1,5 @@
-import { ALL_FORMATS, AudioSampleSink, BlobSource, Input } from 'mediabunny';
+import { originalSource, type ReviewOriginal } from './original-source';
+import { ALL_FORMATS, AudioSampleSink, Input } from 'mediabunny';
 
 /** Native PCM source retained only for one export or unpublished preview job. */
 export interface ReviewAudioClipSource {
@@ -18,11 +19,11 @@ export class ReviewAudioTrackMissingError extends Error {}
 
 /** Opens decoder ownership without decoding the full asset into memory. */
 export async function openReviewAudioClipSource(
-  blob: Blob,
+  blob: ReviewOriginal<Blob>,
   signal: AbortSignal
 ): Promise<ReviewAudioClipSource> {
   signal.throwIfAborted();
-  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  const input = new Input({ source: originalSource(blob), formats: ALL_FORMATS });
   let closed = false;
   const dispose = () => {
     if (!closed) {

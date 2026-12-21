@@ -7,7 +7,7 @@ This file projects changeable values and inventories from their existing machine
 | --- | --- | --- |
 | Product version | `0.5.3` | `package.json#/version` |
 | Minimum Chrome version | `148` | `apps/extension/manifest.json#/minimum_chrome_version` |
-| Persistence database version | `99` | `apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts#DB_VERSION` |
+| Persistence database version | `101` | `apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts#DB_VERSION` |
 | Security reporting | .github/SECURITY.md and GitHub private vulnerability reporting | `tooling/configs/ci/github-policy.json#/security/privateVulnerabilityReporting` |
 | Immutable GitHub Releases | `true` | `tooling/configs/ci/github-policy.json#/security/immutableReleases` |
 | Required GitHub checks | `pr-gate` | `tooling/configs/ci/github-policy.json#/ruleset` |
@@ -50,6 +50,9 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/composition/gl-transition-presets`
 - `apps/extension/src/composition/gradient-preset-resources`
 - `apps/extension/src/composition/inspector-disclosures`
+- `apps/extension/src/composition/library-admission.test.tsx`
+- `apps/extension/src/composition/library-admission.tsx`
+- `apps/extension/src/composition/library-loading.tsx`
 - `apps/extension/src/composition/library-preview`
 - `apps/extension/src/composition/persistence/aggregate-presentations`
 - `apps/extension/src/composition/persistence/ai-settings`
@@ -111,6 +114,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/composition/persistence/web-snapshots`
 - `apps/extension/src/composition/picker-preferences`
 - `apps/extension/src/composition/surface-style-preset-resources`
+- `apps/extension/src/composition/video-review`
 - `apps/extension/src/composition/voice-input`
 - `apps/extension/src/contracts/aggregate-promotion.ts`
 - `apps/extension/src/contracts/ai`
@@ -161,8 +165,12 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/platform/runtime-messaging`
 - `apps/extension/src/platform/security-e2e-control`
 - `apps/extension/src/ui/action-audio`
+- `apps/extension/src/ui/animated-title-appearance.tsx`
+- `apps/extension/src/ui/animated-title-motion.tsx`
 - `apps/extension/src/ui/annotation-template-query`
 - `apps/extension/src/ui/audio`
+- `apps/extension/src/ui/background-keys.test.tsx`
+- `apps/extension/src/ui/background-keys.tsx`
 - `apps/extension/src/ui/background-thumbnails`
 - `apps/extension/src/ui/callout-background-settings`
 - `apps/extension/src/ui/camera-composition-controls.test.tsx`
@@ -176,6 +184,10 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/cursor-focus-control-layout.ts`
 - `apps/extension/src/ui/cursor-focus-timeline-keys.test.tsx`
 - `apps/extension/src/ui/cursor-focus-timeline-keys.tsx`
+- `apps/extension/src/ui/cursor-shape-labels.ts`
+- `apps/extension/src/ui/cursor-style-fields.test.tsx`
+- `apps/extension/src/ui/cursor-style-fields.tsx`
+- `apps/extension/src/ui/curve-fields.tsx`
 - `apps/extension/src/ui/document-autosave-labels.ts`
 - `apps/extension/src/ui/drawing-tools`
 - `apps/extension/src/ui/editor-start`
@@ -198,6 +210,8 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/inspector-section-tabs.css`
 - `apps/extension/src/ui/inspector-section-tabs.test.tsx`
 - `apps/extension/src/ui/inspector-section-tabs.tsx`
+- `apps/extension/src/ui/key-speed.test.tsx`
+- `apps/extension/src/ui/key-speed.tsx`
 - `apps/extension/src/ui/keyboard`
 - `apps/extension/src/ui/keyboard-feedback`
 - `apps/extension/src/ui/media-library-header.test.tsx`
@@ -338,7 +352,6 @@ The ownership, justification, failure behavior, disclosure key, web-accessible r
 - `apps/extension/src/background/frame-annotation-raster/route.ts`
 - `apps/extension/src/background/media/video/content-surface/route.ts`
 - `apps/extension/src/background/media/video/runtime/handlers/export/download.ts`
-- `apps/extension/src/background/media/video/runtime/handlers/export/project-export.ts`
 - `apps/extension/src/background/media/video/runtime/handlers/state/offscreen-lifecycle.ts`
 - `apps/extension/src/background/media/video/runtime/manager/control-route.ts`
 - `apps/extension/src/background/media/video/runtime/router.ts`
@@ -347,6 +360,7 @@ The ownership, justification, failure behavior, disclosure key, web-accessible r
 - `apps/extension/src/background/runtime/native-app/route.ts`
 - `apps/extension/src/background/runtime/page-access/page-launch-preferences.ts`
 - `apps/extension/src/background/runtime/page-access/wakeup-route.ts`
+- `apps/extension/src/background/runtime/routing/action-kernel/handlers.ts`
 - `apps/extension/src/background/runtime/routing/boundary/popup-export-routing.ts`
 - `apps/extension/src/background/runtime/routing/capabilities/popup-tab/route-capabilities.ts`
 - `apps/extension/src/background/runtime/tab-mode-router/router.ts`

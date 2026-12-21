@@ -29,7 +29,7 @@ interface SavedProject {
   project: VideoProject;
   workspaceRevision: number;
 }
-export interface ProjectTextRewritePreview {
+interface ProjectTextRewritePreview {
   basis: VideoProjectTextRewriteBasis;
   localProject: string;
   proposal?: ReviewTextProposal;

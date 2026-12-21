@@ -1,3 +1,9 @@
+import {
+  drawReviewGraphic,
+  needsLabelIsolation,
+  reviewRegionBlocked,
+  reviewGraphicsAt,
+} from '../../features/video/composition/draw/annotation-graphics';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { hasMagnificationDemand } from '../../features/video/composition/export-enhancement/prepared-source';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
@@ -7,6 +13,7 @@ import type { GlTransitionSelection } from '../../features/video/project/transit
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import { createReviewPreviewFrameExecution } from '../video/preview-frame-execution';
+import type { PreviewPerformanceObserver } from '../video/preview-performance-observation';
 import { createReviewFramePreparationScheduler } from '../video/preview-frame-preparation';
 import {
   REVIEW_GPU_PROGRAM_PREPARATION_LEAD,
@@ -14,7 +21,10 @@ import {
   type ReviewPreviewGpuProgramUse,
   type ReviewPreviewStyleMaterialUse,
 } from './preview-frame-inputs';
-import type { PreviewEffectPlaybackPressure } from './preview-effect-quality';
+import {
+  createPreviewEffectQuality,
+  type PreviewEffectPlaybackPressure,
+} from './preview-effect-quality';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { planReviewExportSource } from './export-source-plan';
 import {
@@ -67,6 +77,7 @@ import {
   resolveReviewPreviewBackgroundImage,
   resolveReviewPreviewHeaderImage,
   resolveReviewPreviewSceneAtTime,
+  reviewWindowFrame,
   resolveReviewPreviewSceneForAppearance,
   resolveReviewPreviewSceneForSlice,
   resolveReviewPreviewStyleTransitionAtTime,
@@ -87,6 +98,21 @@ import { probeStoredBackgroundRaster } from '../background-images/intake';
 import { quickEditRegionNeedsSpatialRenderer } from '../../features/video/review/advanced/spatial';
 import { resolveQuickEditShadow } from '../../features/video/review/advanced/shadow';
 import {
+  hasCameraSplitScreenTransform,
+  type CameraScreenPanel,
+} from '../../features/video/project/camera/split';
+import { hasSceneBackgroundMotion } from '../../features/video/project/scene/background-motion';
+import {
+  drawSceneSpotlights,
+  type SceneSpotlightLayer,
+} from '../../features/video/composition/draw/spotlight';
+import {
+  multiplyQuickEditProjections,
+  quickEditPlaneProjection,
+  type QuickEditHomography,
+} from '../../features/video/composition/motion/spatial-geometry';
+import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
+import {
   paintPreviewOuterFade,
   paintReviewCameraSplitScreen,
   reviewSplitCameraStyle,
@@ -102,8 +128,12 @@ import { isCanvasCommentVisibleAt } from '../../features/video/review/comments';
 import type { QuickEditWebcamPlacement } from '../../features/video/review/advanced/webcam';
 import type { reviewCutTransitionAt } from '../../features/video/review/cuts';
 import {
+  computeQuickEditSceneCamera,
   computeQuickEditSceneLayout,
+  computeQuickEditSourceWindowTransform,
+  computeQuickEditSpatialWindow,
   evaluateQuickEditCameraAtTime,
+  type QuickEditRect,
 } from '../../features/video/review/advanced/scene';
 import { quickEditMotionBlurCameras } from '../../features/video/review/advanced/motion-blur';
 import { resolveReviewAssetBytes } from './asset-bytes';
@@ -125,7 +155,11 @@ import {
   type PreviewRenderAllocationInput,
 } from './preview-render-allocation';
 import { createReviewSpatialRenderer } from '../../features/video/composition/canvas/spatial-renderer';
-import { drawReviewSceneFrame, drawReviewExportSharpStage } from './scene-frame';
+import {
+  drawReviewSceneBackground,
+  drawReviewSceneFrame,
+  drawReviewExportSharpStage,
+} from './scene-frame';
 import {
   prepareReviewExportSourceSampling,
   reviewExportSamplingAllocation,
@@ -134,10 +168,9 @@ import {
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 import { selectReviewCutTransitionSource } from './cut-transition-frames';
 import {
-  drawReviewAnnotationText,
   reviewActiveAnnotationText,
   reviewAnnotationLayers,
-} from './draw-annotation-text';
+} from '../../features/video/composition/draw/annotation-text';
 import { drawReviewSceneOverlays } from './render-scene-overlays';
 import { drawReviewWebcam } from './render-webcam';
 import { drawReviewKeys } from './render-key-animation';
@@ -156,7 +189,7 @@ import {
 } from './cut-transition-frames';
 import { QuickEditExportUnavailable } from './export-unavailable';
 import { prepareReviewCaptions } from './render-captions';
-import { prepareReviewAnnotationTextFonts } from './annotation-text-fonts';
+import { prepareReviewAnnotationTextFonts } from '../../features/video/composition/draw/annotation-text-fonts';
 import { reviewCaptionReservations } from './caption-reservations';
 import {
   createReviewAnnotationRenderer,
@@ -206,6 +239,7 @@ type Frame = {
   sceneResources?: ReviewPreviewSceneResourceUses;
   /** Set by the mounted Gallery session during playback. */
   playback?: boolean;
+  performanceObserver?: PreviewPerformanceObserver;
   /** Speculative inputs outlive the requesting frame within this playback scope. */
   preparationSignal?: AbortSignal;
   /** Stable scene dependency interest, shared by compatible paused and playing frames. */
@@ -292,6 +326,7 @@ type Assets = {
   watermark: Awaited<ReturnType<typeof createWatermarkRenderer>> | null;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
   spatial: ReturnType<typeof createReviewSpatialRenderer> | undefined;
+  spatialQuality: ReturnType<typeof createPreviewEffectQuality>;
   reservations: { release(): void }[];
   windowRaster: {
     key: string;
@@ -740,7 +775,10 @@ function sceneRequest(
   const { scene, dimensions } = prepared;
   const appearance = overrideAppearance ?? resolveReviewPreviewAppearance(scene, frame.resultTime);
   const resolvedScene = overrideAppearance
-    ? resolveReviewPreviewSceneForAppearance(scene, overrideAppearance)
+    ? reviewWindowFrame(
+        resolveReviewPreviewSceneForAppearance(scene, overrideAppearance),
+        frame.resultTime
+      )
     : resolveReviewPreviewSceneAtTime(scene, frame.resultTime);
   const camera =
     frame.cameraTransform ??
@@ -1118,7 +1156,8 @@ async function drawPreparedFrame(
               scene,
               gpuStyleTransition.beforeMidpoint
                 ? gpuStyleTransition.fromSlice
-                : gpuStyleTransition.toSlice
+                : gpuStyleTransition.toSlice,
+              frame.resultTime
             )
           : resolveReviewPreviewSceneAtTime(scene, frame.resultTime);
       const geometry = reviewPresentedGeometry(
@@ -1163,6 +1202,7 @@ async function drawPreparedFrame(
         ...(frame.scenePreparationSignal
           ? { scenePreparationSignal: frame.scenePreparationSignal }
           : {}),
+        ...(frame.performanceObserver ? { performanceObserver: frame.performanceObserver } : {}),
         ...(videoDissolveRaster ? { videoDissolveRaster } : {}),
         ...(fixedCutSide ? { fixedCutSide } : {}),
         ...(annotationOverlap ? { annotationOverlap } : {}),
@@ -1241,7 +1281,8 @@ async function drawPreparedFrame(
                           style?.transition.type === 'fade-black'
                             ? resolveReviewPreviewSceneForSlice(
                                 scene,
-                                style.beforeMidpoint ? style.fromSlice : style.toSlice
+                                style.beforeMidpoint ? style.fromSlice : style.toSlice,
+                                boundary.resultTime
                               )
                             : resolveReviewPreviewSceneAtTime(scene, boundary.resultTime);
                         const future = reviewPresentedGeometry(
@@ -1308,6 +1349,166 @@ async function drawPreparedFrame(
   }
 }
 
+/** Legacy spatial output keeps the selected raster and authored projection; only its body pass scales. */
+function selectLegacySpatialQuality(assets: Assets, frame: Frame, output: Size) {
+  if (
+    !assets.spatial ||
+    !frame.playback ||
+    frame.exportEnhancer ||
+    frame.transition ||
+    !frame.effectPixelLimit ||
+    !frame.preparationSignal ||
+    !frame.readEffectPlaybackPressure
+  )
+    return undefined;
+  const ticket = assets.spatialQuality.select({
+    scene: assets,
+    scope: assets.spatial,
+    signal: frame.preparationSignal,
+    resultTime: frame.resultTime,
+    fps: frame.fps ?? 30,
+    basePixels: frame.effectPixelLimit,
+    displayPixels: output.width * output.height,
+  });
+  const scale = Math.min(1, Math.sqrt(ticket.pixelLimit / (output.width * output.height)));
+  return {
+    workingOutput: {
+      width: Math.max(1, Math.floor(output.width * scale)),
+      height: Math.max(1, Math.floor(output.height * scale)),
+    },
+    observe(durationMs: number) {
+      const pressure = frame.readEffectPlaybackPressure?.();
+      if (pressure) ticket.observe(durationMs, pressure);
+    },
+  };
+}
+
+type SplitBackgroundSample = {
+  request: ReturnType<typeof sceneRequest>;
+  scene: Scene;
+  currentTime: number;
+};
+
+function sameSplitBackground(a: SplitBackgroundSample, b: SplitBackgroundSample): boolean {
+  if (
+    a.request.appearance.background !== b.request.appearance.background &&
+    JSON.stringify(a.request.background) !== JSON.stringify(b.request.background)
+  )
+    return false;
+  if (
+    a.request.background.enabled &&
+    a.request.background.zoomBehavior === 'follow-video' &&
+    (a.request.layout.videoTransform.x !== b.request.layout.videoTransform.x ||
+      a.request.layout.videoTransform.y !== b.request.layout.videoTransform.y ||
+      a.request.layout.videoTransform.width !== b.request.layout.videoTransform.width ||
+      a.request.layout.videoTransform.height !== b.request.layout.videoTransform.height)
+  )
+    return false;
+  if (
+    a.currentTime !== b.currentTime &&
+    a.request.background.enabled &&
+    a.request.background.type !== 'solid' &&
+    hasSceneBackgroundMotion(a.request.background.motion)
+  )
+    return false;
+  return true;
+}
+
+function intersectRect(a: QuickEditRect, b: QuickEditRect): QuickEditRect {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x),
+    height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y),
+  };
+}
+
+function projectSplitSpotlights(args: {
+  scene: Scene;
+  request: ReturnType<typeof sceneRequest>;
+  canvas: { width: number; height: number };
+  splitScreen: CameraScreenPanel;
+  resultTime: number;
+  exportSpotlightFrames?: ReviewExportSamplingFrame['plan']['spotlightFrames'] | undefined;
+}): SceneSpotlightLayer[] {
+  const { scene, request, canvas, splitScreen, resultTime, exportSpotlightFrames } = args;
+  const frames =
+    exportSpotlightFrames ??
+    evaluateQuickEditSpotlightsAtTime({
+      regions: scene.zoomRegions,
+      time: resultTime,
+      output: canvas,
+      video: computeQuickEditSourceWindowTransform(request.layout),
+      scale: request.sceneScale * request.camera.scale,
+    });
+  if (!frames.length) return [];
+  const { layout, background } = request;
+  const motion = computeQuickEditSceneCamera(layout, background);
+  const spotlightWindow = computeQuickEditSpatialWindow(layout, background);
+  const baseClipRect = layout.spatial ? spotlightWindow : motion.windowClip;
+  const baseClipRadius = background.enabled
+    ? background.layout.cornerRadius *
+      (layout.spatial ? spotlightWindow.width / layout.windowRect.width : motion.scale)
+    : 0;
+  const uniformAffine = !layout.spatial && splitScreen.width === splitScreen.height;
+  const paneClip = splitScreen.clip
+    ? {
+        x: splitScreen.clip.x * canvas.width,
+        y: splitScreen.clip.y * canvas.height,
+        width: splitScreen.clip.width * canvas.width,
+        height: splitScreen.clip.height * canvas.height,
+      }
+    : null;
+  if (uniformAffine) {
+    const scale = splitScreen.width;
+    const dx = splitScreen.x * canvas.width;
+    const dy = splitScreen.y * canvas.height;
+    const mapRect = (rect: QuickEditRect): QuickEditRect => ({
+      x: dx + rect.x * scale,
+      y: dy + rect.y * scale,
+      width: rect.width * scale,
+      height: rect.height * scale,
+    });
+    const mappedClip = mapRect(baseClipRect);
+    const clipRect = paneClip ? intersectRect(mappedClip, paneClip) : mappedClip;
+    const clipRadius = Math.min(baseClipRadius * scale, clipRect.width / 2, clipRect.height / 2);
+    return frames.map((frame) => ({
+      ...frame,
+      opening: mapRect(frame.opening),
+      radius: frame.radius * scale,
+      ...(frame.protectionOpening ? { protectionOpening: mapRect(frame.protectionOpening) } : {}),
+      ...(frame.protectionRadius !== undefined
+        ? { protectionRadius: frame.protectionRadius * scale }
+        : {}),
+      clip: { rect: clipRect, radius: clipRadius },
+    }));
+  }
+  const splitMatrix: QuickEditHomography = [
+    splitScreen.width,
+    0,
+    splitScreen.x * canvas.width,
+    0,
+    splitScreen.height,
+    splitScreen.y * canvas.height,
+    0,
+    0,
+    1,
+  ];
+  const baseProjection = layout.spatial
+    ? quickEditPlaneProjection(spotlightWindow, spotlightWindow, layout.spatial)
+    : undefined;
+  const projection = baseProjection
+    ? multiplyQuickEditProjections(splitMatrix, baseProjection)
+    : splitMatrix;
+  return frames.map((frame) => ({
+    ...frame,
+    clip: { rect: baseClipRect, radius: baseClipRadius },
+    projection,
+  }));
+}
+
 async function drawPreparedCanvasFrame(
   prepared: PreparedScene,
   assets: Assets,
@@ -1339,18 +1540,43 @@ async function drawPreparedCanvasFrame(
     !!frame.camera,
     frame.resultTime
   );
+  const splitTransformsScreen = hasCameraSplitScreenTransform(splitScreen);
   const videoOnly = frame.transition?.blend.plan.scope === 'video';
   const deferStyleViewportAnnotations = styleTransition !== null;
-  const transformMain =
-    (!videoOnly && frame.transition?.blend.plan.type === 'gl') ||
-    (splitScreen && (splitScreen.width < 1 || splitScreen.height < 1 || splitScreen.clip));
+  const transformMain = !videoOnly && frame.transition?.blend.plan.type === 'gl';
   const lane = scene.annotationEffects?.lane;
   const annotationSegments = scene.annotationEffects?.segments;
-  const nativeText = lane?.enabled ? lane.textClips : undefined;
+  const nativeGraphics =
+    lane?.enabled && (lane.textClips || lane.shapeClips)
+      ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments, dimensions.canonical)
+      : undefined;
+  const regionAllowed =
+    nativeGraphics?.some((c) => 'kind' in c && c.frame.sourceX !== undefined) &&
+    !reviewRegionBlocked(
+      nativeGraphics,
+      scene.zoomRegions,
+      annotationTextTime,
+      lane,
+      annotationSegments,
+      !frame.transition &&
+        !styleTransition &&
+        !frame.cameraTransform &&
+        !request.canonicalLayout.spatial &&
+        !scene.webcam &&
+        !scene.background.motion &&
+        !scene.sourceStyles?.length &&
+        !scene.sourceFilters
+        ? {
+            plane: dimensions.canonical,
+            source: scene.source,
+            video: request.canonicalLayout.videoTransform,
+          }
+        : undefined
+    );
   const finalAnnotationText =
     !deferStyleViewportAnnotations && transformMain
       ? reviewActiveAnnotationText(
-          nativeText ?? [],
+          nativeGraphics ?? [],
           annotationTextTime,
           'viewport',
           annotationSegments
@@ -1419,8 +1645,8 @@ async function drawPreparedCanvasFrame(
     const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };
     for (const layer of layers) {
       signal.throwIfAborted();
-      if (layer.kind === 'text') {
-        drawReviewAnnotationText(
+      if (layer.kind !== 'package') {
+        drawReviewGraphic(
           context,
           layer.clip,
           annotationTextTime,
@@ -1507,6 +1733,45 @@ async function drawPreparedCanvasFrame(
         draw: (target, x, y, width, height) => target.drawImage(raster, x, y, width, height),
       };
     }
+    const drawBackgroundForSample = (
+      target: CanvasRenderingContext2D,
+      bgSample: SplitBackgroundSample
+    ) => {
+      drawReviewSceneBackground(target, {
+        canvas,
+        layout: bgSample.request.layout,
+        background: bgSample.request.background,
+        image: resolveReviewPreviewBackgroundImage(
+          bgSample.request.appearance,
+          bgSample.scene,
+          styleResources,
+          assets.background
+        ),
+        backgroundCacheContext: output.context,
+        backgroundPainter: assets.painter,
+        currentTime: bgSample.currentTime,
+      });
+    };
+    let splitBackground: SplitBackgroundSample | undefined;
+    let splitBackgroundTransition:
+      | {
+          from: SplitBackgroundSample;
+          to: SplitBackgroundSample;
+          progress: number;
+          glSelection?: GlTransitionSelection | undefined;
+        }
+      | undefined;
+    let deferredSpotlightFrames: ReviewExportSamplingFrame['plan']['spotlightFrames'] | undefined;
+    if (
+      splitTransformsScreen &&
+      !assets.painter.retainedCacheSize &&
+      request.background.enabled &&
+      request.background.type !== 'solid' &&
+      ((request.background.layout.blur ?? 0) > 0 ||
+        hasSceneBackgroundMotion(request.background.motion))
+    ) {
+      drawBackgroundForSample(context, { request, scene, currentTime: frame.resultTime });
+    }
     const draw = async (
       context: CanvasRenderingContext2D,
       canvas: HTMLCanvasElement,
@@ -1579,7 +1844,7 @@ async function drawPreparedCanvasFrame(
         : allPlans.filter((entry) => entry.instance.attachment === 'viewport');
       const streamViewport =
         !deferStyleViewportAnnotations &&
-        !!nativeText?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
+        !!nativeGraphics?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
         viewportPlans.length > 0 &&
         allPlans.length > EFFECT_RUNTIME_RESOURCE_LIMITS.maxLiveCanvases;
       const plans = streamViewport
@@ -1665,13 +1930,29 @@ async function drawPreparedCanvasFrame(
             signal,
             ...(frame.cameraTransform ? { camera: frame.cameraTransform } : {}),
           });
+        const spatialQuality =
+          request.layout.spatial && !styleTransition
+            ? selectLegacySpatialQuality(assets, frame, canvas)
+            : undefined;
+        const overlayRegions =
+          splitTransformsScreen && scene.zoomRegions.some((region) => region.spotlight)
+            ? scene.zoomRegions.map(({ spotlight: _spotlight, ...region }) => region)
+            : scene.zoomRegions;
+        const overlayExportSampling =
+          enhanced && splitTransformsScreen
+            ? { ...enhanced, plan: { ...enhanced.plan, spotlightFrames: [] } }
+            : enhanced;
+        if (splitTransformsScreen && enhanced)
+          deferredSpotlightFrames = enhanced.plan.spotlightFrames;
         const sceneArgs: Parameters<typeof drawReviewSceneFrame>[1] = {
           ...drawScene,
+          ...(splitTransformsScreen ? { planeOnly: true } : {}),
           ...(enhanced ? { sample: enhanced.original } : {}),
           ...(enhanced
             ? { layout: enhanced.plan.layout, exportSampling: { frame: enhanced } }
             : {}),
           spatialRenderer: assets.spatial,
+          spatialWorkingOutput: spatialQuality?.workingOutput,
           windowRaster:
             enhanced || (effectiveSourceFilters && hasSourceImageFilters(effectiveSourceFilters))
               ? undefined
@@ -1706,15 +1987,15 @@ async function drawPreparedCanvasFrame(
               context,
               canvas,
               spotlightScratch: null,
-              regions: scene.zoomRegions,
+              regions: overlayRegions,
               globalResultTime: frame.resultTime,
               cameraScale: request.camera.scale,
               sourceWidth: scene.source.width,
               clicks: scene.clicks,
               windowRaster,
-              ...(enhanced
+              ...(overlayExportSampling
                 ? {
-                    exportSampling: enhanced,
+                    exportSampling: overlayExportSampling,
                     sharpPaint: (
                       target: CanvasRenderingContext2D,
                       lens: ReviewExportSamplingFrame['plan']['lenses'][number]
@@ -1722,10 +2003,26 @@ async function drawPreparedCanvasFrame(
                   }
                 : {}),
               ...(annotations ? { annotationFrames: annotations.entries } : {}),
-              ...(nativeText
+              ...(nativeGraphics
                 ? {
                     annotationText: {
-                      clips: nativeText,
+                      clips: nativeGraphics,
+                      live: regionAllowed
+                        ? {
+                            sample,
+                            width: scene.source.width,
+                            height: scene.source.height,
+                            time: frame.resultTime,
+                            resources,
+                            isolateSample: needsLabelIsolation(
+                              nativeGraphics,
+                              annotationTextTime,
+                              annotationSegments
+                            ),
+                            crop: request.layout.sourceCrop,
+                            filters: effectiveSourceFilters,
+                          }
+                        : undefined,
                       viewport: dimensions.canonical,
                       content: scene.source,
                       resultTime: annotationTextTime,
@@ -1737,7 +2034,11 @@ async function drawPreparedCanvasFrame(
                 : {}),
             }),
         };
+        const started = spatialQuality && performance.now();
+        if (splitTransformsScreen) context.clearRect(0, 0, canvas.width, canvas.height);
         drawReviewSceneFrame(context, sceneArgs);
+        if (spatialQuality && started !== undefined)
+          spatialQuality.observe(performance.now() - started);
       } finally {
         enhanced?.dispose();
         if (!retainsBatch) annotations?.release();
@@ -1749,13 +2050,25 @@ async function drawPreparedCanvasFrame(
           frame,
           renderer: assets.annotations,
           plans: viewportPlans,
-          clips: transformMain ? [] : (nativeText ?? []),
+          clips: transformMain ? [] : (nativeGraphics ?? []),
           density,
           fps,
           annotationScope,
         });
       }
-      return reviewPresentedGeometry(resolvedScene, dimensions, frame.resultTime, request.camera);
+      return {
+        geometry: reviewPresentedGeometry(
+          resolvedScene,
+          dimensions,
+          frame.resultTime,
+          request.camera
+        ),
+        backgroundSample: {
+          request,
+          scene,
+          currentTime: frame.resultTime,
+        } satisfies SplitBackgroundSample,
+      };
     };
     const paintJoin = async (
       surface: RenderCanvasLease,
@@ -1764,7 +2077,14 @@ async function drawPreparedCanvasFrame(
       progress: number
     ) => {
       if (plan.type !== 'gl') {
-        await paintReviewCutDissolve(context, surface, progress, drawEndpoint, canvas);
+        await paintReviewCutDissolve(
+          context,
+          surface,
+          progress,
+          drawEndpoint,
+          canvas,
+          splitTransformsScreen
+        );
         return;
       }
       await drawEndpoint(context, canvas, 0);
@@ -1796,6 +2116,10 @@ async function drawPreparedCanvasFrame(
         frame.resultTime,
         resultOffset
       );
+      const sideSamples: [SplitBackgroundSample | undefined, SplitBackgroundSample | undefined] = [
+        undefined,
+        undefined,
+      ];
       transition = resources.canvas('preview-transition-source', dimensions.backing);
       const drawEndpoint = async (
         target: CanvasRenderingContext2D,
@@ -1803,14 +2127,23 @@ async function drawPreparedCanvasFrame(
         side: 0 | 1
       ) => {
         const endpoint = sides[side];
-        await draw(
+        const drawn = await draw(
           target,
           surface,
           { ...frame, resultTime: endpoint.resultTime, sourceTime: endpoint.sample.timestamp },
           { draw: endpoint.sample.draw.bind(endpoint.sample) }
         );
+        sideSamples[side] = drawn.backgroundSample;
       };
       await paintJoin(transition, drawEndpoint, blend.plan, blend.incoming);
+      if (splitTransformsScreen && sideSamples[0] && sideSamples[1]) {
+        splitBackgroundTransition = {
+          from: sideSamples[0],
+          to: sideSamples[1],
+          progress: blend.incoming,
+          ...(blend.plan.type === 'gl' ? { glSelection: blend.plan.selection } : {}),
+        };
+      }
     } else if (styleTransition && styleTransition.transition.type !== 'fade-black') {
       geometry = reviewPresentedGeometry(
         request.resolvedScene,
@@ -1822,13 +2155,18 @@ async function drawPreparedCanvasFrame(
         resolveReviewPreviewAppearanceForSlice(scene, styleTransition.fromSlice),
         resolveReviewPreviewAppearanceForSlice(scene, styleTransition.toSlice),
       ] as const;
+      const sideSamples: [SplitBackgroundSample | undefined, SplitBackgroundSample | undefined] = [
+        undefined,
+        undefined,
+      ];
       transition = resources.canvas('preview-transition-source', dimensions.backing);
       const drawEndpoint = async (
         target: CanvasRenderingContext2D,
         surface: HTMLCanvasElement,
         side: 0 | 1
       ) => {
-        await draw(target, surface, frame, sample, false, sideAppearances[side]);
+        const drawn = await draw(target, surface, frame, sample, false, sideAppearances[side]);
+        sideSamples[side] = drawn.backgroundSample;
       };
       await paintJoin(
         transition,
@@ -1836,8 +2174,18 @@ async function drawPreparedCanvasFrame(
         styleTransition.transition,
         styleTransition.progress
       );
+      if (splitTransformsScreen && sideSamples[0] && sideSamples[1]) {
+        splitBackgroundTransition = {
+          from: sideSamples[0],
+          to: sideSamples[1],
+          progress: styleTransition.progress,
+          ...(styleTransition.transition.type === 'gl'
+            ? { glSelection: styleTransition.transition.selection }
+            : {}),
+        };
+      }
     } else {
-      geometry = await draw(
+      const drawn = await draw(
         context,
         canvas,
         frame,
@@ -1845,18 +2193,8 @@ async function drawPreparedCanvasFrame(
         preFilterVideoTransition,
         activeFadeAppearance
       );
-      if (styleTransition?.transition.type === 'fade-black' && styleTransition.fadeOpacity > 0) {
-        context.save();
-        try {
-          context.setTransform(1, 0, 0, 1, 0, 0);
-          context.globalCompositeOperation = 'source-over';
-          context.globalAlpha = styleTransition.fadeOpacity;
-          context.fillStyle = styleTransition.transition.color ?? '#000000';
-          context.fillRect(0, 0, dimensions.backing.width, dimensions.backing.height);
-        } finally {
-          context.restore();
-        }
-      }
+      geometry = drawn.geometry;
+      splitBackground = drawn.backgroundSample;
     }
     signal.throwIfAborted();
     sharedAnnotations?.release();
@@ -1864,8 +2202,8 @@ async function drawPreparedCanvasFrame(
     sharedAnnotationDensity = undefined;
     transition?.release();
     transition = undefined;
-    paintReviewCameraSplitScreen(context, canvas, dimensions.backing, splitScreen, resources);
-    if (deferStyleViewportAnnotations && lane?.enabled) {
+    const drawDeferredStyleViewportAnnotations = async () => {
+      if (!deferStyleViewportAnnotations || !lane?.enabled) return;
       const styleViewportInstances = lane.instances.filter(
         (instance) => instance.attachment === 'viewport'
       );
@@ -1886,7 +2224,7 @@ async function drawPreparedCanvasFrame(
           : [];
       const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };
       const streamDeferredViewport =
-        !!nativeText?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
+        !!nativeGraphics?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
         viewportPlans.length > EFFECT_RUNTIME_RESOURCE_LIMITS.maxLiveCanvases;
       if (streamDeferredViewport && assets.annotations) {
         const annotationScope =
@@ -1897,7 +2235,7 @@ async function drawPreparedCanvasFrame(
           frame,
           renderer: assets.annotations,
           plans: viewportPlans,
-          clips: nativeText ?? [],
+          clips: nativeGraphics ?? [],
           density: viewportDensity,
           fps,
           annotationScope,
@@ -1919,7 +2257,7 @@ async function drawPreparedCanvasFrame(
           signal.throwIfAborted();
           const layers = reviewAnnotationLayers(
             bitmap.entries,
-            nativeText ?? [],
+            nativeGraphics ?? [],
             annotationTextTime,
             'viewport',
             annotationSegments
@@ -1927,7 +2265,7 @@ async function drawPreparedCanvasFrame(
           for (const layer of layers) {
             if (layer.kind === 'package') drawReviewAnnotationFrame(context, layer.frame, target);
             else
-              drawReviewAnnotationText(
+              drawReviewGraphic(
                 context,
                 layer.clip,
                 annotationTextTime,
@@ -1941,12 +2279,12 @@ async function drawPreparedCanvasFrame(
         }
       } else {
         for (const clip of reviewActiveAnnotationText(
-          nativeText ?? [],
+          nativeGraphics ?? [],
           annotationTextTime,
           'viewport',
           annotationSegments
         ))
-          drawReviewAnnotationText(
+          drawReviewGraphic(
             context,
             clip,
             annotationTextTime,
@@ -1955,9 +2293,13 @@ async function drawPreparedCanvasFrame(
             annotationSegments
           );
       }
-    } else {
+    };
+    const isStyleFadeBlack = styleTransition?.transition.type === 'fade-black';
+    if (deferStyleViewportAnnotations && !isStyleFadeBlack) {
+      await drawDeferredStyleViewportAnnotations();
+    } else if (finalAnnotationText.length) {
       for (const clip of finalAnnotationText)
-        drawReviewAnnotationText(
+        drawReviewGraphic(
           context,
           clip,
           annotationTextTime,
@@ -1965,6 +2307,115 @@ async function drawPreparedCanvasFrame(
           canvas,
           annotationSegments
         );
+    }
+    const paintSplitBackground = (target: CanvasRenderingContext2D): void | Promise<void> => {
+      if (splitBackgroundTransition) {
+        const { from, to, progress, glSelection } = splitBackgroundTransition;
+        if (progress <= 0 || sameSplitBackground(from, to)) {
+          drawBackgroundForSample(target, from);
+        } else if (progress >= 1) {
+          drawBackgroundForSample(target, to);
+        } else {
+          drawBackgroundForSample(target, from);
+          const bgScratch = resources.canvas('preview-transition-source', dimensions.backing);
+          if (glSelection) {
+            return (async () => {
+              try {
+                drawBackgroundForSample(bgScratch.context, to);
+                await previewGlJoin(assets, resources).render({
+                  context: target,
+                  from: canvas,
+                  to: bgScratch.canvas,
+                  width: canvas.width,
+                  height: canvas.height,
+                  selection: glSelection,
+                  progress,
+                  ratio: dimensions.canonical.width / dimensions.canonical.height,
+                  signal,
+                });
+              } finally {
+                bgScratch.release();
+              }
+            })();
+          }
+          try {
+            drawBackgroundForSample(bgScratch.context, to);
+            target.save();
+            try {
+              target.globalCompositeOperation = 'source-over';
+              target.globalAlpha = progress;
+              target.drawImage(bgScratch.canvas, 0, 0);
+            } finally {
+              target.restore();
+            }
+          } finally {
+            bgScratch.release();
+          }
+        }
+      } else if (splitBackground) {
+        drawBackgroundForSample(target, splitBackground);
+      }
+    };
+    await paintReviewCameraSplitScreen(
+      context,
+      canvas,
+      dimensions.backing,
+      splitScreen,
+      resources,
+      splitTransformsScreen ? paintSplitBackground : undefined
+    );
+    if (splitTransformsScreen) {
+      const spotlightSource = splitBackground ?? {
+        request,
+        scene,
+        currentTime: frame.resultTime,
+      };
+      const spotlightLayers = projectSplitSpotlights({
+        scene: spotlightSource.scene,
+        request: spotlightSource.request,
+        canvas,
+        splitScreen,
+        resultTime: frame.resultTime,
+        exportSpotlightFrames: deferredSpotlightFrames,
+      });
+      if (spotlightLayers.length)
+        drawSceneSpotlights(context, canvas, null, spotlightLayers, resources);
+    }
+    if (isStyleFadeBlack && styleTransition.fadeOpacity > 0) {
+      context.save();
+      try {
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.globalCompositeOperation = 'source-over';
+        context.globalAlpha = styleTransition.fadeOpacity;
+        context.fillStyle = styleTransition.transition.color ?? '#000000';
+        context.fillRect(0, 0, dimensions.backing.width, dimensions.backing.height);
+      } finally {
+        context.restore();
+      }
+    }
+    if (deferStyleViewportAnnotations && isStyleFadeBlack && lane?.enabled) {
+      if (splitTransformsScreen) {
+        context.save();
+        try {
+          if (splitScreen.clip) {
+            context.beginPath();
+            context.rect(
+              splitScreen.clip.x * canvas.width,
+              splitScreen.clip.y * canvas.height,
+              splitScreen.clip.width * canvas.width,
+              splitScreen.clip.height * canvas.height
+            );
+            context.clip();
+          }
+          context.translate(splitScreen.x * canvas.width, splitScreen.y * canvas.height);
+          context.scale(splitScreen.width, splitScreen.height);
+          await drawDeferredStyleViewportAnnotations();
+        } finally {
+          context.restore();
+        }
+      } else {
+        await drawDeferredStyleViewportAnnotations();
+      }
     }
     if (frame.camera && scene.webcam)
       drawReviewWebcam(
@@ -2372,7 +2823,11 @@ function admitRender(
       ? [styleTransition.fromSlice, styleTransition.toSlice]
       : [styleTransition.beforeMidpoint ? styleTransition.fromSlice : styleTransition.toSlice];
     for (const sideSlice of sideSlices) {
-      const sideScene = resolveReviewPreviewSceneForSlice(prepared.scene, sideSlice);
+      const sideScene = resolveReviewPreviewSceneForSlice(
+        prepared.scene,
+        sideSlice,
+        frame.resultTime
+      );
       addTransitionCandidate(frame, sideScene, frame.resultTime, frame.sourceTime, isTwoSide);
     }
   }
@@ -2672,6 +3127,14 @@ export function createReviewPreviewRenderer(args: {
       }
       checkCurrent();
     };
+    const splitTransformsScreen = hasCameraSplitScreenTransform(
+      reviewSplitScreenAt(
+        captured.prepared.scene.webcam,
+        frame.sourceTime,
+        !!frame.camera,
+        frame.resultTime
+      )
+    );
     let output: PublicationOutput | undefined;
     const canvasOutput = (): CanvasPublicationOutput => {
       if (output) {
@@ -2679,10 +3142,14 @@ export function createReviewPreviewRenderer(args: {
           throw new Error('Preview output context is unavailable.');
         return output;
       }
+      // Split composition renders a transparent foreground pass onto this surface before
+      // painting the stationary background, so it cannot use an opaque (alpha: false) backing.
       output = {
-        ...args.resources.canvas('preview-publication', captured.prepared.dimensions.backing, {
-          alpha: false,
-        }),
+        ...(splitTransformsScreen
+          ? args.resources.canvas('preview-publication', captured.prepared.dimensions.backing)
+          : args.resources.canvas('preview-publication', captured.prepared.dimensions.backing, {
+              alpha: false,
+            })),
         outputKind: 'canvas2d',
       };
       // Export and preview share source filtering, including after a pooled context reset.
@@ -2938,6 +3405,14 @@ export function createReviewPreviewRenderer(args: {
         beforeSources.every((snapshot, index) => snapshot.source === nextSources[index]?.source);
       if (current?.preparationKey === assetsKey && sameSources) {
         const captured = current;
+        const previousBackground = captured.prepared.scene.background;
+        const previousShadow = previousBackground.enabled
+          ? previousBackground.layout.shadow
+          : undefined;
+        const nextShadow = scene.background.enabled ? scene.background.layout.shadow : undefined;
+        const shadowChanged =
+          previousShadow?.intensity !== nextShadow?.intensity ||
+          previousShadow?.color !== nextShadow?.color;
         const sourceFiltersChanged = !sameReviewPreviewSceneSourceFilters(
           captured.prepared.scene,
           scene
@@ -2978,7 +3453,7 @@ export function createReviewPreviewRenderer(args: {
           if (sourceStylesChanged) {
             retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
           }
-          if (sourceFiltersChanged || sourceStylesChanged || cameraChanged) {
+          if (shadowChanged || sourceFiltersChanged || sourceStylesChanged || cameraChanged) {
             admitRender(
               args.allocation,
               prepared,
@@ -3021,7 +3496,13 @@ export function createReviewPreviewRenderer(args: {
           if (sourceStylesChanged) {
             retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
           }
-          if (refresh || sourceFiltersChanged || sourceStylesChanged || cameraChanged)
+          if (
+            refresh ||
+            shadowChanged ||
+            sourceFiltersChanged ||
+            sourceStylesChanged ||
+            cameraChanged
+          )
             admitRender(
               args.allocation,
               prepared,
@@ -3113,6 +3594,7 @@ export function createReviewPreviewRenderer(args: {
         watermark: null,
         painter: createReviewBackgroundPainter(args.resources),
         spatial: undefined,
+        spatialQuality: createPreviewEffectQuality(),
         reservations: [],
         windowRaster: null,
       };

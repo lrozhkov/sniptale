@@ -286,6 +286,9 @@ export function createReviewPreviewSceneCapture(): (scene: PreviewScene) => Prev
         lane: {
           enabled: annotationEffects.lane.enabled,
           instances: structuredClone(annotationEffects.lane.instances),
+          ...(annotationEffects.lane.shapeClips
+            ? { shapeClips: structuredClone(annotationEffects.lane.shapeClips) }
+            : {}),
           ...(capturedTextClips !== undefined ? { textClips: capturedTextClips } : {}),
         },
         segments: captureAnnotationSegments(annotationEffects.segments)!,
@@ -644,6 +647,9 @@ export function activeReviewPreviewScene(source: PreviewScene): PreviewScene {
   const instances = annotations?.lane.enabled
     ? annotations.lane.instances.filter((instance) => instance.enabled)
     : [];
+  const shapeClips = annotations?.lane.enabled
+    ? annotations.lane.shapeClips?.filter((clip) => clip.enabled)
+    : undefined;
   const textClips = annotations?.lane.enabled
     ? annotations.lane.textClips?.filter((clip) => clip.enabled && clip.text.trim())
     : undefined;
@@ -657,6 +663,7 @@ export function activeReviewPreviewScene(source: PreviewScene): PreviewScene {
             lane: {
               enabled: annotations.lane.enabled,
               instances,
+              ...(shapeClips?.length ? { shapeClips } : {}),
               ...(textClips?.length ? { textClips } : {}),
             },
             snapshots: annotations.snapshots.filter((snapshot) => ids.has(snapshot.id)),
@@ -706,6 +713,11 @@ export function reviewPreviewPreparationKey(
     [
       {
         ...scene,
+        // The window shadow is painted per frame. Its color and strength do not
+        // change the prepared image, layout, fonts or annotation programs.
+        background: scene.background.enabled
+          ? { ...scene.background, layout: { ...scene.background.layout, shadow: undefined } }
+          : scene.background,
         sourceFilters: undefined,
         sourceStyles: undefined,
         recordedCursor: undefined,

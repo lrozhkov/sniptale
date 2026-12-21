@@ -1,3 +1,7 @@
+import {
+  matchesSequenceMedia,
+  retainedSequenceSources,
+} from '../review-workspaces/sequence-sources';
 import { isSha256Digest } from '@sniptale/platform/security/digest';
 import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
 import {
@@ -32,7 +36,10 @@ import { freezeMediaInTransaction } from '../sync-capture/freeze';
 import { collectCapturedProjectRecordingIds } from '../sync-capture/project-snapshot';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import { readWorkspaceStorage } from '../review-workspaces/storage';
-import { inspectVideoWorkspace, parseVideoWorkspaceDraft } from '../review-workspaces/parser';
+import {
+  inspectVideoWorkspace,
+  parseRetainedVideoWorkspaceDraft,
+} from '../review-workspaces/parser';
 import { VideoWorkspaceError } from '../review-workspaces/store';
 import { sameReviewVideoContainer } from '../../../features/video/review/validation';
 
@@ -302,8 +309,16 @@ class EditingResourceProjection {
         ref.mimeType.startsWith('video/') &&
         sameReviewVideoContainer(workspace.source.mimeType, ref.mimeType)
     );
+    await this.reviewAttachments(id, workspace, rawDraft);
+  }
+
+  private async reviewAttachments(
+    id: string,
+    workspace: ReturnType<typeof admitVideoWorkspace>,
+    rawDraft: unknown
+  ) {
     const draft =
-      rawDraft === undefined ? null : parseVideoWorkspaceDraft(rawDraft, workspace.source.duration);
+      rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
     if (rawDraft !== undefined && (!draft || draft.aggregateId !== id)) {
       throw new VideoWorkspaceError('invalid', { check: 'draft', reason: 'invalid' });
     }
@@ -321,6 +336,20 @@ class EditingResourceProjection {
       return;
     }
     const workspace = admitVideoWorkspace(stored.logical, id);
+    if (workspace.formatVersion === 5) {
+      for (const item of retainedSequenceSources(workspace)) {
+        requireResource(item.mediaId);
+        const media = parseMediaLibraryEntry(
+          await this.tx.objectStore(stores.MEDIA_LIBRARY_STORE).get(item.mediaId)
+        );
+        requireResource(media && media.id === item.mediaId && media.blob === undefined);
+        const ref = await this.borrowOriginal(media);
+        requireResource(matchesSequenceMedia(item, media, ref));
+      }
+      const draft: unknown = await this.tx.objectStore(stores.VIDEO_WORKSPACE_DRAFTS_STORE).get(id);
+      await this.reviewAttachments(id, workspace, draft);
+      return;
+    }
     const sourceId = workspace.sourceMediaId ?? id;
     const media = parseMediaLibraryEntry(
       await this.tx.objectStore(stores.MEDIA_LIBRARY_STORE).get(sourceId)
@@ -347,6 +376,14 @@ class EditingResourceProjection {
       return;
     }
     requireResource(media.id === sourceId && media.blob === undefined);
+    const ref = await this.borrowOriginal(media);
+    await this.optionalReview(id, ref, sourceId, workspace);
+  }
+
+  private async borrowOriginal(media: MediaLibraryEntry): Promise<AssetRef> {
+    const sourceId = media.id;
+    const existing = this.mediaOriginals.get(sourceId);
+    if (existing) return existing;
     let ref: AssetRef;
     if (media.source.kind === 'project-asset') {
       requireResource(sourceId === `project-asset:${media.source.projectAssetId}`);
@@ -359,7 +396,7 @@ class EditingResourceProjection {
     // An archived Review borrows original bytes, not another Review on the same media.
     this.mediaIds.add(sourceId);
     this.mediaOriginals.set(sourceId, ref);
-    await this.optionalReview(id, ref, sourceId, workspace);
+    return ref;
   }
 
   async project(id: string, includeHistory: boolean) {

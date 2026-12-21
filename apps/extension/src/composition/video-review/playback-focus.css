@@ -1,0 +1,8 @@
+@layer base {
+  /* Playback retains the focused element and Tab position, without incidental keyboard chrome. */
+  [data-review-playback-focus-target='true']:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+    transition: none !important;
+  }
+}

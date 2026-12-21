@@ -9,6 +9,9 @@ import {
 } from '../../../features/video/review/advanced/defaults';
 import {
   advanceAdmittedVideoWorkspaceMetadata,
+  reviewOperationSupportsBaselineSchema,
+  alignWorkspaceHistoryOperations,
+  parseAdmittedVideoWorkspace,
   cloneAdmittedVideoWorkspace,
   getAdmittedVideoWorkspaceDocument,
   getAdmittedVideoWorkspaceSnapshot,
@@ -32,6 +35,9 @@ import {
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
 import { buildReviewTimeMap } from '../../../features/video/review/timeline';
+import { createCanvasComment } from '../../../features/video/review/comments';
+import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 
 function workspace() {
   return {
@@ -47,6 +53,101 @@ function workspace() {
     advanced: createQuickEditAdvancedState(),
   };
 }
+
+function projectWithSequence() {
+  const input = workspace();
+  const sequence = sequenceFixture(input.source.duration);
+  const halfSpeed = planSequenceEdit(
+    sequence,
+    {
+      kind: 'speed',
+      trackIds: ['screen'],
+      range: { start: 0, end: 10 },
+      rate: 0.5,
+    },
+    () => 'slowed'
+  )!;
+  const baseline = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: reviewAdvancedContentBaseline(input.advanced),
+  };
+  const project = {
+    name: 'Sequence',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 1 },
+  };
+  const operation = {
+    id: 'scale',
+    at: 1,
+    target: 'sequence',
+    action: 'speed',
+    change: halfSpeed.change,
+  };
+  return {
+    legacy: { ...input, formatVersion: 4, project, baseline },
+    next: { ...input, formatVersion: 5, project, baseline: { ...baseline, sequence } },
+    operation,
+    slowed: halfSpeed.after,
+  };
+}
+
+it('gates sequence baselines and redo independently of legacy time edits and project metadata', () => {
+  const { legacy, next, operation } = projectWithSequence();
+  const cut = { id: 'cut', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 };
+  const old = { id: 'remove', target: 'edit', at: 2, before: null, after: cut };
+  expect(parseVideoWorkspace({ ...legacy, history: [old] })).not.toBeNull();
+  expect(parseVideoWorkspace({ ...next, history: [operation] })).not.toBeNull();
+  for (const invalid of [
+    { ...next, formatVersion: 6 },
+    { ...next, formatVersion: 4 },
+    { ...next, project: undefined },
+    { ...next, baseline: undefined },
+    { ...next, baseline: legacy.baseline },
+    { ...next, baseline: { ...next.baseline, edits: [cut] } },
+    { ...next, history: [old] },
+    { ...legacy, history: [operation] },
+    { ...next, history: [operation, { ...operation, id: 'repeat' }] },
+  ]) {
+    const before = structuredClone(invalid);
+    expect(parseVideoWorkspace(invalid)).toBeNull();
+    expect(invalid).toEqual(before);
+  }
+});
+
+it('checks annotations and canvas comments against each sequence revision including redo', () => {
+  const { next, operation, slowed } = projectWithSequence();
+  const notes = [
+    {
+      id: 'n1',
+      at: 2,
+      target: 'annotation',
+      before: null,
+      after: { id: 'line', text: 'At 14 s', anchor: { kind: 'point', time: 14 } },
+    },
+    {
+      id: 'n2',
+      at: 3,
+      target: 'canvasComment',
+      before: null,
+      after: createCanvasComment({ id: 'box', at: 14 }),
+    },
+  ];
+  const history = [operation, ...notes];
+  const end = inspectVideoWorkspace({ ...next, history, cursor: history.length });
+  expect(end.failure).toBeNull();
+  expect(end.document?.sequence).toEqual(slowed);
+  expect(end.document?.annotations).toEqual([notes[0]!.after]);
+  expect(end.document?.canvasComments).toEqual([notes[1]!.after]);
+  expect(inspectVideoWorkspace({ ...next, history }).document).toEqual(next.baseline);
+  for (const note of notes) {
+    expect(inspectVideoWorkspace({ ...next, history: [note, operation] }).failure).toMatchObject({
+      check: 'history-replay',
+      operationIndex: 0,
+      target: note.target,
+    });
+  }
+});
 
 it.each(['baseline', 'redo', 'editBatch', 'timelineDeleteBatch'] as const)(
   'requires the companion-clock schema for Freeze settings in %s',
@@ -2344,4 +2445,58 @@ it('retains immutable admitted metadata across clone, append, and advance with i
       operation: parsedOp1,
     })
   ).toEqual({ status: 'fallback' });
+});
+
+it('checks both sides of a recut against the baseline and reuses only identical edits', () => {
+  const freeze = {
+    kind: 'freeze' as const,
+    id: 'hold',
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 1,
+    frameTime: 1,
+    frameDuration: 0.04,
+  };
+  const changed = { ...freeze, shiftAudio: false };
+  const content = createQuickEditAdvancedContent();
+  const operation: ReviewOperation = {
+    target: 'timelineInsertBatch',
+    preserveUnderCuts: true,
+    preserveFocusAnchors: true,
+    id: 'recut',
+    at: 1,
+    edits: [{ kind: 'replace', before: freeze, after: changed }],
+    before: content,
+    after: content,
+  };
+  for (const edits of [
+    operation.edits,
+    [changed],
+    [{ kind: 'replace' as const, before: changed, after: null }],
+  ]) {
+    expect(reviewOperationSupportsBaselineSchema({ ...operation, edits }, 48)).toBe(false);
+    expect(reviewOperationSupportsBaselineSchema({ ...operation, edits }, 49)).toBe(true);
+  }
+  const input = {
+    ...workspace(),
+    formatVersion: 4,
+    project: { name: 'Recut', lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 } },
+    baseline: { edits: [freeze], annotations: [], canvasComments: [], advancedContent: content },
+    history: [operation],
+    cursor: 1,
+  };
+  const admitted = parseAdmittedVideoWorkspace(input)!;
+  expect(inspectVideoWorkspace(input).failure).toBeNull();
+  expect(admitted).not.toBeNull();
+  const copy = structuredClone(admitted);
+  const aligned = alignWorkspaceHistoryOperations(copy, admitted);
+  expect(aligned?.get(0)).toBe(admitted.history[0]);
+  const stale = structuredClone(admitted);
+  stale.history[0] = {
+    ...operation,
+    edits: [{ kind: 'replace' as const, before: freeze, after: null }],
+  };
+  expect(alignWorkspaceHistoryOperations(stale, admitted)?.size).toBe(0);
 });

@@ -30,14 +30,15 @@ export function PreviewFloatingControl(props: {
       tabIndex={props.tabIndex}
       disabled={props.disabled}
       className={`${props.dismiss ? 'sniptale-dismiss-button' : ''}
-        inline-flex h-9 w-9 items-center justify-center rounded-[8px]
+        inline-flex h-9 w-9 items-center justify-center rounded-[6px]
         border-0 bg-transparent text-[var(--sniptale-color-text-muted-strong)] transition
         hover:bg-[var(--sniptale-color-surface-hover)]
         hover:text-[var(--sniptale-color-text-primary)]
         active:bg-[var(--sniptale-color-surface-hover)]
         aria-pressed:bg-[var(--sniptale-color-surface-hover)]
         aria-pressed:text-[var(--sniptale-color-text-primary)]
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]
+        focus-visible:outline-none focus-visible:ring-2
+        focus-visible:ring-[var(--sniptale-color-focus-ring)]
         disabled:cursor-not-allowed disabled:opacity-40`}
     >
       {scoped ? <span className="sniptale-command-content">{props.children}</span> : props.children}

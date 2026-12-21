@@ -140,7 +140,7 @@ it('preserves project action admission across originals and their editors', () =
       project: { ...scenario.project, availability: 'invalid' as const },
     })
   ).toBe(false);
-  expect(canOpenGalleryProject(video)).toBe(true);
+  expect(canOpenGalleryProject(video)).toBe(false);
   expect(isGalleryVideoProjectAvailable(video)).toBe(true);
   expect(canOpenGalleryProject(createMediaItem())).toBe(false);
 });
@@ -557,6 +557,7 @@ it('puts quick-edit in the shared project folder with a distinct stable identity
   });
   expect(isGallerySelectableItem(items[0]!)).toBe(true);
   expect(isGalleryQuickEditProjectItem(items[0]!)).toBe(true);
+  expect(canOpenGalleryProject(items[0]!)).toBe(true);
   expect(createGalleryItems(args)).toEqual(items);
   expect(createGalleryItems({ ...args, quickEditProjects: [] })).toHaveLength(1);
 });

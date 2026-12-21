@@ -44,6 +44,8 @@ const takeFields = [
   'dormant',
   'transcript',
   'textSnapshot',
+  'beatMarkers',
+  'gainPoints',
   'audioProcessing',
 ];
 

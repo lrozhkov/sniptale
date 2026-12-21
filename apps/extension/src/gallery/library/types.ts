@@ -1,3 +1,4 @@
+import type { ReviewRequest } from './review-target';
 import type {
   LibraryFacetId,
   LibraryFacetFilters,
@@ -72,6 +73,7 @@ export interface GalleryPreviewSessionState {
   imageProjectPickerRequest?: string | undefined;
   requestRevision?: number | undefined;
   initialMode?: 'edit';
+  reviewRequest?: ReviewRequest | undefined;
   inspectorCollapsed: boolean;
   item: GalleryItem | null;
   url: string | null;

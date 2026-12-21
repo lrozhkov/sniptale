@@ -55,6 +55,38 @@ it('maps authored source click offsets through the actual crop and preserves cap
   expect(restored?.y).toBeCloseTo(0.5, 12);
   expect(project.actionEvents[0]!.point).toEqual({ x: 0.4, y: 0.6 });
   expect(mapVideoActionOccurrencePointToScene(project, occurrence, 6, camera)).toBeNull();
+  const first = { ...camera, scale: 2, sourceClipId: 'other' };
+  // A camera bound to a different source must not move this clip's feedback.
+  const locked = mapVideoActionOccurrencePointToScene(project, occurrence, 1, first);
+  expect(locked).toEqual({ x: 40, y: 22.5 });
+  expect(mapScenePointToVideoActionOccurrence(project, occurrence, 1, first, locked!)).toEqual({
+    x: 0.5,
+    y: 0.5,
+  });
+  const second = { ...camera, scale: 1.5, viewportX: 20, sourceClipId: clip.id };
+  const combined = { ...first, sourceCameras: [first, second] };
+  // The scene handle is painted through the main camera at (90, 67.5).
+  const handle = mapVideoActionOccurrencePointToScene(project, occurrence, 1, combined);
+  expect(handle).toEqual({ x: 45, y: 33.75 });
+  expect(mapScenePointToVideoActionOccurrence(project, occurrence, 1, combined, handle!)).toEqual({
+    x: 0.5,
+    y: 0.5,
+  });
+  // A held edit cannot map a point after the clip ends or the binding becomes stale.
+  for (const time of [NaN, -1, clip.startTime + clip.duration]) {
+    expect(
+      mapScenePointToVideoActionOccurrence(project, occurrence, time, camera, point!)
+    ).toBeNull();
+  }
+  expect(
+    mapScenePointToVideoActionOccurrence(
+      project,
+      { ...occurrence, clipId: 'missing' },
+      1,
+      camera,
+      point!
+    )
+  ).toBeNull();
   project.actionEvents[0]!.point = null;
   expect(
     mapVideoActionOccurrencePointToScene(

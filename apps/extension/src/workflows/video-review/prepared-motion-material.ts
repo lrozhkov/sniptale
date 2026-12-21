@@ -145,6 +145,7 @@ export function prepareReviewMotionMaterial(
   );
   const materialScale = Math.max(raster.width / canonical.width, raster.height / canonical.height);
   const radiusScale = (24 * canonical.width * materialScale) / 1920;
+  let shadeSeparately = !sameRaster;
   for (const phase of focused) {
     const focus = areaFocus(phase);
     if (
@@ -171,8 +172,12 @@ export function prepareReviewMotionMaterial(
         a.width !== b.width ||
         a.softness !== b.softness ||
         Math.abs(a.strength * focus.weight - b.strength * reference.weight) * radiusScale > 0.25)
-    )
-      return retained;
+    ) {
+      // A moving focus changes the mip choice, not the window beneath it.
+      // Keep full-size and mixed exposures on their original path.
+      if (mixed || materialScale >= 1) return retained;
+      shadeSeparately = true;
+    }
 
     if (!projectedPlacementFits(phase.inverse, full, displacement, physicalScale, sameRaster))
       return retained;
@@ -187,7 +192,7 @@ export function prepareReviewMotionMaterial(
       return phase.source === centre.source ? phase : { ...phase, source: centre.source };
     });
   // The downsampled surface selects its fractional mip from each projected footprint.
-  if (!sameRaster) return phases.map((phase) => ({ ...phase, source: centre.source }));
+  if (shadeSeparately) return phases.map((phase) => ({ ...phase, source: centre.source }));
   // With identity sampling at the same raster, filterLevel() selects the base mip for radii below one texel.
   const radius = reference.settings.strength * reference.weight * radiusScale;
   const material: GpuPreviewGroup =

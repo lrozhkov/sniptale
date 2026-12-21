@@ -2,6 +2,8 @@ import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { isBoundedNumber } from '../validation/primitives';
 
+export const presentationFadeSeconds = { min: 0, max: 60, step: 0.1, initial: 0.4 };
+
 /** Authored seconds remain intact when the available composition span changes. */
 export interface PresentationFade {
   enabled: boolean;
@@ -47,7 +49,7 @@ type SceneEdgeProject = { duration: number; fps?: number; sceneEdges?: VideoProj
 
 /** Neutral defaults do not opt an existing document into processing. */
 export function createPresentationFade(): PresentationFade {
-  return { enabled: false, duration: 0.4 };
+  return { enabled: false, duration: presentationFadeSeconds.initial };
 }
 
 /** Preserves independent remembered values for both scene edges. */
@@ -69,7 +71,7 @@ export function parsePresentationFade(value: unknown): PresentationFade | null {
       (key) => !['enabled', 'duration', 'color', 'audioFade'].includes(key)
     ) ||
     typeof value['enabled'] !== 'boolean' ||
-    !isBoundedNumber(value['duration'], 0, 60) ||
+    !isBoundedNumber(value['duration'], presentationFadeSeconds.min, presentationFadeSeconds.max) ||
     (color !== undefined && (!color || !color.endsWith('ff'))) ||
     (value['audioFade'] !== undefined && typeof value['audioFade'] !== 'boolean')
   )

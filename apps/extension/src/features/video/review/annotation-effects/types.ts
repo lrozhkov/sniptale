@@ -1,3 +1,6 @@
+import type { ShapeParent } from '../../project/motion/shape-parent';
+import type { GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
+import type { RectangleValues, RectangleMotion } from '../../project/motion/rectangle';
 import type { ReviewTextAppearance } from './text-appearance';
 import type { ReviewVisualPlacement } from '../visual-anchor';
 /** Canonical plane fractions; rotation is clockwise radians around the body centre. */
@@ -68,6 +71,35 @@ export const REVIEW_TEXT_LOOPS = [
 
 export const REVIEW_TEXT_DIRECTIONS = ['left', 'right', 'up', 'down'] as const;
 
+const fraction = { min: 0, max: 1, step: 0.01, unit: 'fraction' } as const;
+const seconds = { min: 0, max: 30, step: 0.05, unit: 'seconds' } as const;
+
+/** A stored field can be inactive for the current preset and become active again later. */
+export const textTransitionFields = {
+  preset: { initial: 'none', values: REVIEW_TEXT_TRANSITIONS },
+  duration: { ...seconds, initial: 0.35 },
+  direction: { initial: 'up', values: REVIEW_TEXT_DIRECTIONS, activeFor: ['slide'] },
+  distance: {
+    ...fraction,
+    initial: 0.15,
+    activeFor: ['slide', 'bounce', 'tracking', 'blur', 'cascade', 'rise'],
+  },
+  stagger: { ...fraction, initial: 0.6, activeFor: ['words', 'letters', 'cascade'] },
+} as const;
+
+export const textLoopFields = {
+  preset: { initial: 'none', values: REVIEW_TEXT_LOOPS },
+  period: { ...seconds, min: 0.1, initial: 1.6 },
+  amount: { ...fraction, initial: 0.35 },
+} as const;
+
+export function textMotionActive(
+  field: { readonly initial: string | number; readonly activeFor?: readonly string[] },
+  preset: string
+) {
+  return field.activeFor ? field.activeFor.includes(preset) : preset !== 'none';
+}
+
 type ReviewTextTransitionPreset = (typeof REVIEW_TEXT_TRANSITIONS)[number];
 type ReviewTextLoopPreset = (typeof REVIEW_TEXT_LOOPS)[number];
 type ReviewTextDirection = (typeof REVIEW_TEXT_DIRECTIONS)[number];
@@ -90,6 +122,10 @@ export interface ReviewTextLoop {
 
 /** Native text on the result clock, optionally anchored to source frames across edits. */
 export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
+  binding?: 'timeline' | 'recording';
+  /** Seconds outside this piece retained for the original entrance, loop and exit. */
+  phaseIn?: number;
+  phaseOut?: number;
   id: string;
   enabled: boolean;
   text: string;
@@ -97,6 +133,8 @@ export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
   end: number;
   /** An absent attachment preserves the original viewport placement. */
   attachment?: ReviewAnnotationEffect['attachment'];
+  parent?: ShapeParent;
+  clipToBox?: true;
   transform: ReviewAnnotationEffectTransform;
   color: string;
   fontSize: number;
@@ -107,11 +145,24 @@ export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
   exit: ReviewTextTransition;
 }
 
+export interface ReviewShapeClip extends ReviewVisualPlacement, RectangleValues, RectangleMotion {
+  binding?: 'timeline' | 'recording';
+  id: string;
+  enabled: boolean;
+  kind: GraphicKind;
+  strokeWidth?: number;
+  order: number;
+}
+
+// Shared aggregate limit for projected text and shape spans during editing and parsing.
+export const MAX_TOTAL_TEXT_ANCHOR_SPANS = 16_384;
+
 /** Authored lane; disabled content remains editable and retained by history. */
 export interface ReviewAnnotationEffects {
   enabled: boolean;
   instances: ReviewAnnotationEffect[];
   textClips?: ReviewAnnotationTextClip[];
+  shapeClips?: ReviewShapeClip[];
 }
 
 /** JSON resource descriptor; bytes belong to the existing project-asset authority. */
@@ -136,26 +187,128 @@ export interface ReviewAnnotationEffectSnapshot {
   assets: ReviewAnnotationEffectAsset[];
 }
 
+function graphics(lane: ReviewAnnotationEffects) {
+  return [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])];
+}
+
+export function annotationOrderBounds(lane: ReviewAnnotationEffects) {
+  const orders = graphics(lane).map((c) => c.order);
+  return {
+    back: orders.length ? Math.min(...orders) : 0,
+    front: orders.length ? Math.max(...orders) : 0,
+  };
+}
+
+/** Move into a shared slot. Rotate occupied slots without renumbering gaps. */
+export function moveAnnotationLayer(
+  lane: ReviewAnnotationEffects,
+  id: string,
+  order: number
+): ReviewAnnotationEffects {
+  if (!Number.isSafeInteger(order) || order < 0) throw Error('invalid-layer-order');
+  const clips = graphics(lane).sort((a, b) => a.order - b.order);
+  const from = clips.findIndex((c) => c.id === id);
+  if (from < 0) throw Error('missing-item');
+  const to = clips.findIndex((c) => c.order === order);
+  if (from === to) return lane;
+  const orders = new Map([[id, order]]);
+  if (to >= 0) {
+    const step = Math.sign(to - from);
+    for (let i = from; i !== to; i += step) orders.set(clips[i + step]!.id, clips[i]!.order);
+  }
+  return orderedLane(lane, orders);
+}
+
+/** Reuse only the visible owner's slots. A stale drag must never reorder a newer stack. */
+export function reorderGraphicLayers(
+  lane: ReviewAnnotationEffects,
+  before: readonly string[],
+  after: readonly string[]
+): ReviewAnnotationEffects {
+  const members = new Set(before);
+  if (
+    before.length !== after.length ||
+    members.size !== before.length ||
+    new Set(after).size !== before.length ||
+    after.some((id) => !members.has(id)) ||
+    after.every((id, index) => id === before[index])
+  )
+    return lane;
+  const stack = graphics(lane)
+    .filter((clip) => members.has(clip.id))
+    .sort((a, b) => b.order - a.order);
+  if (stack.length !== before.length || stack.some((item, index) => item.id !== before[index]))
+    return lane;
+  const plane = (item: (typeof stack)[number]) =>
+    'kind' in item ? 'viewport' : (item.attachment ?? 'viewport');
+  if (stack.some((item) => plane(item) !== plane(stack[0]!))) return lane;
+  return orderedLane(lane, new Map(after.map((id, index) => [id, stack[index]!.order])));
+}
+
+function orderedLane(
+  lane: ReviewAnnotationEffects,
+  orders: ReadonlyMap<string, number>
+): ReviewAnnotationEffects {
+  const sort = <T extends { id: string; order: number }>(items: T[]) =>
+    items
+      .map((c) => {
+        const order = orders.get(c.id);
+        return order === undefined || order === c.order ? c : { ...c, order };
+      })
+      .sort((a, b) => a.order - b.order);
+  return {
+    ...lane,
+    instances: sort(lane.instances),
+    ...(lane.shapeClips ? { shapeClips: sort(lane.shapeClips) } : {}),
+    ...(lane.textClips ? { textClips: sort(lane.textClips) } : {}),
+  };
+}
+
 /** Reserves a shared order, compacting exhausted values without changing the stacking order. */
 export function prepareReviewAnnotationAppend(
-  lane: ReviewAnnotationEffects = { enabled: true, instances: [] }
+  lane: ReviewAnnotationEffects = { enabled: true, instances: [] },
+  count = 1
 ): { lane: ReviewAnnotationEffects; order: number } {
-  const clips = [...lane.instances, ...(lane.textClips ?? [])];
+  const clips = graphics(lane);
   const order = Math.max(-1, ...clips.map((item) => item.order)) + 1;
-  if (Number.isSafeInteger(order)) return { lane, order };
+  if (Number.isSafeInteger(order + (count - 1))) return { lane, order };
 
   clips.sort((a, b) => a.order - b.order);
   const orders = new Map(clips.map((clip, index) => [clip.id, index]));
-  const reorder = <Clip extends { id: string; order: number }>(clip: Clip): Clip => ({
-    ...clip,
-    order: orders.get(clip.id) ?? clip.order,
-  });
   return {
-    lane: {
-      ...lane,
-      instances: lane.instances.map(reorder),
-      ...(lane.textClips ? { textClips: lane.textClips.map(reorder) } : {}),
-    },
+    lane: orderedLane(lane, orders),
     order: clips.length,
+  };
+}
+
+type RectangleFrame = {
+  kind: GraphicKind;
+  strokeWidth?: number;
+  attachment: 'viewport';
+  id: string;
+  order: number;
+  frame: RectangleValues;
+};
+export type ReviewGraphic = ReviewAnnotationTextClip | RectangleFrame;
+
+export function removeReviewGraphics(
+  lane: ReviewAnnotationEffects,
+  ids: ReadonlySet<string>
+): ReviewAnnotationEffects {
+  return {
+    ...lane,
+    instances: lane.instances.filter((clip) => !ids.has(clip.id)),
+    ...(lane.shapeClips ? { shapeClips: lane.shapeClips.filter((clip) => !ids.has(clip.id)) } : {}),
+    ...(lane.textClips
+      ? {
+          textClips: lane.textClips
+            .filter((clip) => !ids.has(clip.id))
+            .map((clip) => {
+              if (!clip.parent || !ids.has(clip.parent.id)) return clip;
+              const { parent: _, ...rest } = clip;
+              return { ...rest, clipToBox: true as const };
+            }),
+        }
+      : {}),
   };
 }

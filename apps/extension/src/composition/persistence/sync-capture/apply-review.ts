@@ -36,12 +36,16 @@ import { buildPhysicalDeleteOperation, completePhysicalDeleteOperation } from '.
 import { parseAssetRef, parseAssetOwner } from '../assets/guards';
 import { enqueuePrivateSourceRetirement } from '../assets/private-source-retention';
 import { parseProjectAssetEntry } from '../projects/read-guards';
-import { parseMediaLibraryEntry } from '../media-library/read-guards';
+import { parseMediaLibraryEntry, withoutLocalOriginalClaim } from '../media-library/read-guards';
 import { assertPreparedLibrarySource } from '../projects/source-admission';
 import { putVideoReviewRestore } from '../review-workspaces/backup-restore';
 import { createVideoWorkspaceStore, readWorkspaceStorage } from '../review-workspaces/storage';
-import { parseVideoWorkspace, parseVideoWorkspaceDraft } from '../review-workspaces/parser';
+import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
+import {
+  matchesSequenceMedia,
+  retainedSequenceSources,
+} from '../review-workspaces/sequence-sources';
 import type { VideoWorkspaceSnapshot } from '../review-workspaces/contracts';
 import {
   parsePreparedVideoReviewReplicaRoot,
@@ -154,21 +158,33 @@ function dependenciesMatchReviewSource(
   dependencies: readonly Dependency[]
 ): boolean {
   const expected = new Set([root.sourceMediaId]);
+  const { workspace } = root.review;
+  for (const item of retainedSequenceSources(workspace)) {
+    const dependency = dependencies.find((value) => value.entry.id === item.mediaId);
+    if (!dependency || !matchesSequenceMedia(item, dependency.entry, dependency.ref)) return false;
+    expected.add(dependency.entry.id);
+  }
   for (const asset of root.assets) {
     if (asset.entry.originMediaId) expected.add(asset.entry.originMediaId);
     if (asset.reusePublished) expected.add(`project-asset:${asset.entry.id}`);
   }
   const actual = new Set(dependencies.map((dependency) => dependency.entry.id));
   const source = dependencies.find((dependency) => dependency.entry.id === root.sourceMediaId);
+  const microphone =
+    workspace.formatVersion === 5 &&
+    source?.entry.source.kind === 'recording' &&
+    source.entry.recordingGroup?.role === 'microphone';
   if (
     !source ||
     (source.entry.kind !== 'video' &&
       source.entry.kind !== 'recording' &&
+      !(microphone && source.entry.kind === 'audio') &&
       !(source.entry.kind === 'export' && source.entry.source.kind === 'project-export')) ||
-    !source.ref.mimeType.startsWith('video/') ||
-    source.ref.assetId !== root.review.workspace.sourceAssetId ||
-    source.ref.size !== root.review.workspace.source.size ||
-    !sameReviewVideoContainer(root.review.workspace.source.mimeType, source.ref.mimeType) ||
+    (!microphone && !source.ref.mimeType.startsWith('video/')) ||
+    (workspace.formatVersion !== 5 &&
+      (source.ref.assetId !== workspace.sourceAssetId ||
+        source.ref.size !== workspace.source.size ||
+        !sameReviewVideoContainer(workspace.source.mimeType, source.ref.mimeType))) ||
     actual.size !== dependencies.length ||
     actual.size !== expected.size ||
     [...expected].some((id) => !actual.has(id))
@@ -254,9 +270,7 @@ async function ownPredecessor(tx: WriteTx, input: ApplyPreparedVideoReviewReplic
   )
     refused();
   const draft =
-    rawDraft === undefined
-      ? null
-      : parseVideoWorkspaceDraft(rawDraft, workspace?.source.duration ?? 0);
+    rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
   if (rawDraft !== undefined && (!draft || draft.aggregateId !== id)) refused();
   const stateKey = JSON.stringify(['root-state', rootKey(input)]);
   const rawState: unknown = await tx.objectStore(SYNC_CAPTURE_STORE).get(stateKey);
@@ -284,10 +298,13 @@ async function ownPredecessor(tx: WriteTx, input: ApplyPreparedVideoReviewReplic
     refused();
   if (state?.deleted && !ordinal(state.nativeRevision)) refused();
   if (workspace) {
+    const incoming = input.root.review.workspace;
     if (
-      workspace.sourceAssetId !== input.root.review.workspace.sourceAssetId ||
-      (workspace.sourceMediaId ?? workspace.aggregateId) !== input.root.sourceMediaId ||
-      !same(workspace.source, input.root.review.workspace.source)
+      (workspace.formatVersion === 5) !== (incoming.formatVersion === 5) ||
+      (workspace.formatVersion !== 5 &&
+        (workspace.sourceAssetId !== incoming.sourceAssetId ||
+          (workspace.sourceMediaId ?? workspace.aggregateId) !== input.root.sourceMediaId)) ||
+      !same(workspace.source, incoming.source)
     )
       refused();
     const frozen = await freezeVideoReviewInTransaction(tx, id);
@@ -367,7 +384,7 @@ async function admitDependencies(tx: WriteTx, input: ApplyPreparedVideoReviewRep
       owner.ownerId !== childId ||
       owner.role !== role ||
       owner.assetId !== source.ref.assetId ||
-      !same(source.media, dependency.entry) ||
+      !same(source.media, withoutLocalOriginalClaim(dependency.entry)) ||
       !same(source.ref, dependency.ref) ||
       parsed.nativeDigest !== digestCapturedMediaRows(source)
     )

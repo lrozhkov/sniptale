@@ -612,3 +612,44 @@ it('preserves layer order and inherited opacity when direct and masked borders o
   expect(p.layerRelease).toHaveBeenCalledOnce();
   expect(p.maskRelease).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])(
+  'keeps zoom border and mask in the same pixel grid (rotated %s)',
+  (rotated) => {
+    const p = managedCompositor();
+    Object.assign(p.destination.context, {
+      filter: 'none',
+      shadowColor: 'rgba(0, 0, 0, 0)',
+    });
+    const output = { width: 1920, height: 1080 };
+    const transform = {
+      a: 1.5,
+      b: rotated ? 0.25 : 0,
+      c: rotated ? -0.25 : 0,
+      d: 1.5,
+      e: -480,
+      f: -270,
+    };
+    const bounds = { x: 400, y: 300, width: 300, height: 200 };
+    drawSceneBorders(
+      target(p.destination.context),
+      output,
+      [{ ...frame, bounds, style: 'dashed', end: 0.35 }],
+      undefined,
+      p.resources,
+      transform
+    );
+    const local = rotated ? transform : { ...transform, e: -568, f: -418 };
+    expect(p.mask.context.setTransform).toHaveBeenCalledWith(local);
+    expect(p.layer.context.setTransform).toHaveBeenCalledWith(local);
+    for (const [, size] of p.canvas.mock.calls)
+      expect(size).toEqual(rotated ? output : { width: 514, height: 364 });
+    expect(p.destination.context.drawImage).toHaveBeenCalledWith(
+      p.layer.canvas,
+      rotated ? 0 : 88,
+      rotated ? 0 : 148
+    );
+    expect(p.layerRelease).toHaveBeenCalledOnce();
+    expect(p.maskRelease).toHaveBeenCalledOnce();
+  }
+);

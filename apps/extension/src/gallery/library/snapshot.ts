@@ -61,6 +61,18 @@ export function loadGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOption
   // Both the mounted Gallery and direct local-only callers use this read queue.
   const snapshot = snapshotTail.then(() => {
     options.signal?.throwIfAborted();
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | {
+          read(query: {
+            kind: 'library';
+          }): Promise<{ estimate: StorageEstimateInfo | null; nextItems: GalleryItem[] }>;
+        }
+      | undefined;
+    if (connection)
+      return connection.read({ kind: 'library' }).then(({ estimate, nextItems }) => {
+        options.signal?.throwIfAborted();
+        return { estimate: Promise.resolve(estimate), nextItems, remoteUnavailable: false };
+      });
     return readGalleryLibrarySnapshot(options);
   });
   snapshotTail = snapshot.then(

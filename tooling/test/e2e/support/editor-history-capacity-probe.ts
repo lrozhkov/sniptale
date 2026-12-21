@@ -18,15 +18,6 @@ import {
   captureEditorHistoryCheckpoint,
   restoreEditorHistoryCheckpoint,
 } from '../../../../apps/extension/src/editor/controller/history';
-import { createEmptyVideoProject } from '../../../../apps/extension/src/features/video/project/factories/creation';
-import { createTextClip } from '../../../../apps/extension/src/features/video/project/factories/overlay-clip';
-import {
-  resetVideoEditorProjectHistory,
-  recordVideoEditorProjectHistory,
-  captureVideoEditorProjectHistory,
-} from '../../../../apps/extension/src/video-editor/project/history';
-import { createVideoProjectWorkspaceCommit } from '../../../../apps/extension/src/composition/persistence/projects/workspace-commit';
-import { getVideoProjectWorkspace } from '../../../../apps/extension/src/composition/persistence/projects';
 import {
   createGuideProject,
   createGuideStep,
@@ -45,7 +36,7 @@ import {
   reviewDocumentBaseline,
 } from '../../../../apps/extension/src/features/video/review/document';
 
-export type CapacityEditor = 'image' | 'montage' | 'scenario' | 'gallery';
+export type CapacityEditor = 'image' | 'scenario' | 'gallery';
 const depth = 1000;
 
 /** Seeds accepted history through native publishers; production capacity is never overridden. */
@@ -80,30 +71,6 @@ export async function seed(kind: CapacityEditor) {
       imageContentState: 'edited',
     });
     return { kind, id };
-  }
-  if (kind === 'montage') {
-    let project = createEmptyVideoProject('Capacity montage 0');
-    project.id = 'capacity-montage';
-    project.duration = 12;
-    project.clips = [
-      { ...createTextClip(project.tracks[0]!.id, project.width, project.height, 0), duration: 12 },
-    ];
-    let history = resetVideoEditorProjectHistory(project.id);
-    for (let index = 1; index <= depth; index++) {
-      const next = { ...project, name: `Capacity montage ${index}` };
-      history = recordVideoEditorProjectHistory(history, project, next);
-      project = next;
-    }
-    const captured = captureVideoEditorProjectHistory(history, project);
-    if (!captured || captured.past.length !== depth)
-      throw new Error('Montage capacity was truncated.');
-    await createVideoProjectWorkspaceCommit({
-      project,
-      history: captured,
-      expectedProject: null,
-      expectedWorkspaceRevision: null,
-    })();
-    return { kind, id: project.id };
   }
   if (kind === 'scenario') {
     const project = createGuideProject('Capacity scenario 1000', 'capacity-scenario', 1);
@@ -168,18 +135,6 @@ export async function inspect(kind: CapacityEditor, id: string) {
       cursor: value.history.cursor,
       name: value.document.displayName,
       future: value.history.snapshots.length - value.history.cursor - 1,
-    };
-  }
-  if (kind === 'montage') {
-    const value = await getVideoProjectWorkspace(id);
-    if (value.status !== 'ready' || value.history.status !== 'ready')
-      throw new Error('Missing native Montage history.');
-    return {
-      revision: value.workspaceRevision,
-      count: value.history.value.past.length + value.history.value.future.length,
-      cursor: value.history.value.past.length,
-      name: value.project.name,
-      future: value.history.value.future.length,
     };
   }
   if (kind === 'scenario') {

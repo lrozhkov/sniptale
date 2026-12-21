@@ -1,4 +1,4 @@
-import { Download, Film, Clapperboard, Library, X } from 'lucide-react';
+import { Download, Film, Library, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { PostRecordDeleteButton } from './delete-button';
 import type { VideoPostRecordResult } from '@sniptale/runtime-contracts/video/types/types';
@@ -160,35 +160,25 @@ function PostRecordActionGrid({
       <div className="grid grid-cols-2 gap-2">
         <PostRecordActionButton
           disabled={isBusy}
-          icon={Clapperboard}
-          prominent
-          label={translate('popup.video.postRecordQuickEdit')}
-          onClick={() =>
-            runDecision(() => openLatestRecordingInGallery(result.primaryRecordingId, true))
-          }
-        />
-        <PostRecordActionButton
-          disabled={isBusy}
           icon={Film}
           prominent
           label={translate('popup.video.postRecordOpenEditor')}
           onClick={() => runDecision(() => openSavedRecordingInVideoEditor(result))}
         />
-      </div>
-      <div className="grid grid-cols-2 gap-2">
         <PostRecordActionButton
           disabled={isBusy}
+          prominent
           icon={Library}
           label={translate('popup.video.postRecordOpenGallery')}
           onClick={() => runDecision(() => openLatestRecordingInGallery(result.primaryRecordingId))}
         />
-        <PostRecordActionButton
-          disabled={isBusy}
-          icon={Download}
-          label={translate('popup.video.postRecordDownload')}
-          onClick={() => runDecision(() => downloadSavedRecordingTracks(result.recordingId))}
-        />
       </div>
+      <PostRecordActionButton
+        disabled={isBusy}
+        icon={Download}
+        label={translate('popup.video.postRecordDownload')}
+        onClick={() => runDecision(() => downloadSavedRecordingTracks(result.recordingId))}
+      />
       <div className="mt-auto flex flex-col gap-2 pt-4">
         <PostRecordActionButton
           disabled={isBusy}

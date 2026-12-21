@@ -172,3 +172,16 @@ it('retains the catalog and supplied name when an add is refused and the user re
   expect(io.edit).toHaveBeenNthCalledWith(1, { type: 'add', mediaId: 'a', name: 'Chosen name' });
   expect(io.edit).toHaveBeenNthCalledWith(2, { type: 'add', mediaId: 'a', name: 'Chosen name' });
 });
+
+it('uses the server background catalog without opening client storage', async () => {
+  const backgrounds = vi
+    .fn()
+    .mockResolvedValue({ presets: [{ id: 'builtin:cobalt-silk', enabled: true }], available: [] });
+  vi.stubGlobal('sniptaleConnectedGallery', { backgrounds });
+  await act(async () => root.render(<Harness />));
+  expect(backgrounds).toHaveBeenCalledOnce();
+  expect(io.list).not.toHaveBeenCalled();
+  expect(io.load).not.toHaveBeenCalled();
+  expect(value.status).toBe('ready');
+  expect(value.presets[0]?.available).toBe(true);
+});

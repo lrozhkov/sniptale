@@ -1,3 +1,4 @@
+import { SETTINGS_NAV_ITEMS_BY_ID } from '../navigation/registry';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildSettingsRouteUrl,
@@ -7,6 +8,8 @@ import {
 
 function initializeRouteFromLocation(): SettingsRoute {
   const resolution = resolveSettingsRoute(globalThis.location.href);
+  if (import.meta.env.MODE === 'standalone' && !SETTINGS_NAV_ITEMS_BY_ID[resolution.route.section])
+    return { section: 'interface-browser' };
   if (resolution.shouldReplace) {
     globalThis.history.replaceState(null, '', resolution.normalizedUrl);
   }
@@ -37,7 +40,11 @@ export function useSettingsRoute(options: { navigationBlocked?: boolean } = {}) 
   }, []);
 
   const navigate = useCallback((nextRoute: SettingsRoute) => {
-    if (navigationBlockedRef.current) return;
+    if (
+      navigationBlockedRef.current ||
+      (import.meta.env.MODE === 'standalone' && !SETTINGS_NAV_ITEMS_BY_ID[nextRoute.section])
+    )
+      return;
     const nextUrl = buildSettingsRouteUrl(globalThis.location.href, nextRoute);
     globalThis.history.pushState(null, '', nextUrl);
     setRoute(nextRoute);

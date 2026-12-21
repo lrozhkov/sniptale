@@ -17,7 +17,14 @@ import {
   runWithStoredItemLifecycle,
 } from '../library-lifecycle/trash';
 
-const mocks = vi.hoisted(() => ({ db: vi.fn(), complete: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  db: vi.fn(),
+  complete: vi.fn(),
+  deleteCache: vi.fn(async () => ({ removedCount: 0 })),
+}));
+vi.mock('../video-preview-cache', () => ({
+  deleteVideoPreviewCacheProjectRecords: mocks.deleteCache,
+}));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: mocks.db,
@@ -132,6 +139,7 @@ it('moves only the project to Trash and restores it with unchanged history and s
 it('purges only project head, history and recovery while preserving the source', async () => {
   const before = structuredClone(fixture.rows);
   await deleteVideoWorkspaceProject(id, 1);
+  expect(mocks.deleteCache).toHaveBeenCalledWith(id);
   for (const store of ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'])
     expect(fixture.rows.get(store)?.size).toBe(0);
   for (const store of ['media_library', 'recordings', 'asset_owners', 'asset_refs'])
@@ -142,6 +150,7 @@ it('purges only project head, history and recovery while preserving the source',
 it('rejects a stale purge and rolls back metadata failure without consuming recovery', async () => {
   const before = structuredClone(fixture.rows);
   await expect(deleteVideoWorkspaceProject(id, 0)).rejects.toMatchObject({ code: 'conflict' });
+  expect(mocks.deleteCache).not.toHaveBeenCalled();
   fail = true;
   await expect(renameVideoWorkspaceProject(id, 1, 'Failure')).rejects.toThrow();
   expect(fixture.rows).toEqual(before);
@@ -388,4 +397,13 @@ it('defers Review rename but immediately captures Trash and restore with matchin
     'asset_refs',
   ])
     expect(fixture.rows.get(store)).toEqual(retained.get(store));
+});
+
+it('preserves the review if cache erasure fails and allows an exact retry', async () => {
+  const before = structuredClone(fixture.rows);
+  mocks.deleteCache.mockRejectedValueOnce(new Error('cache unavailable'));
+  await expect(deleteVideoWorkspaceProject(id, 1)).rejects.toThrow('cache unavailable');
+  expect(fixture.rows).toEqual(before);
+  await deleteVideoWorkspaceProject(id, 1);
+  expect(fixture.rows.get('video_workspaces')!.has(id)).toBe(false);
 });

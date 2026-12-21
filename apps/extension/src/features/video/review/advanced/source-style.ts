@@ -1,8 +1,11 @@
+import { windowChannels } from '@sniptale/runtime-contracts/video/background';
+import { hasWindowKeys } from '../../project/scene/window-motion';
 import type { SourceImageFilterStack } from '../../../image-filters/contract';
 import type { ReviewTimeSegment } from '../time-segment';
 import { parseReviewVisualAnchor, type ReviewVisualPlacement } from '../visual-anchor';
 import { parseQuickEditSourceStyleTransition } from './source-style-transitions';
 import type {
+  QuickEditAdvancedContent,
   QuickEditBackgroundSettings,
   QuickEditSourceAppearance,
   QuickEditSourceStyle,
@@ -12,6 +15,35 @@ import type {
   QuickEditSourceStyleTransition,
   QuickEditWindowHeader,
 } from './types';
+
+// A sequence resolves source styles on each video before compositing the frame.
+export function sequenceCanvasContent<T extends QuickEditAdvancedContent>(content: T): T {
+  const background = content.background;
+  const layout = background.enabled && background.layout;
+  const legacyFrame =
+    layout &&
+    (layout.padding ||
+      layout.cornerRadius ||
+      layout.shadow ||
+      hasWindowKeys(background.motion?.keys));
+  if (!content.windowHeader && !content.sourceStyles && !legacyFrame) return content;
+  const canvas = { ...content };
+  // The composition already owns the video frames. Keep only the paint and its animation.
+  if (legacyFrame && background.enabled) {
+    const { blur } = background.layout;
+    const motion = background.motion;
+    const keys = motion?.keys && { ...motion.keys };
+    if (keys) for (const channel of windowChannels) delete keys[channel];
+    canvas.background = {
+      ...background,
+      layout: { padding: 0, cornerRadius: 0, ...(blur === undefined ? {} : { blur }) },
+      ...(motion && keys ? { motion: { ...motion, keys } } : {}),
+    };
+  }
+  delete canvas.windowHeader;
+  delete canvas.sourceStyles;
+  return canvas;
+}
 
 export type { QuickEditSourceAppearance, QuickEditSourceStyleSlice } from './types';
 

@@ -1,7 +1,7 @@
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ReviewStage } from '../../../../apps/extension/src/gallery/video-review/stage';
+import { ReviewStage } from '../../../../apps/extension/src/composition/video-review/stage';
 import { evaluateQuickEditCameraAtTime } from '../../../../apps/extension/src/features/video/review/advanced/scene';
 
 function createSurface() {

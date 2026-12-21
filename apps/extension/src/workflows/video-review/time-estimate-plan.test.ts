@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { createReviewRenderTimeTracking, planReviewExportTime } from './time-estimate-plan';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 
 it('uses fragment-local transition timing and global blur-region timing', () => {
@@ -150,4 +151,34 @@ it('charges additional camera passes only in the separately enabled phase includ
   });
   expect(plan.find((part) => part.start === 3)?.cost).toBeGreaterThan(2);
   expect(plan.find((part) => part.start === 1)?.cost).toBe(1);
+});
+
+it('assigns higher work to a late optical lens and a 3D phase than an ordinary frame', () => {
+  const geometry = createQuickEditZoomRegion({ id: 'spatial', at: 5, duration: 5 });
+  const lens = createQuickEditZoomRegion({ id: 'lens', at: 5, duration: 5 });
+  const work = planReviewExportTime({
+    duration: 10,
+    fragmentOffset: 0,
+    transitions: [],
+    webcam: false,
+    zoomRegions: [
+      { ...geometry, effect: '3d' },
+      {
+        ...lens,
+        spotlight: {
+          area: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+          effect: 'magnify',
+          lensOptics: 'optical',
+          magnification: 2,
+          strength: 1,
+          blur: 0,
+          roundness: 100,
+          reveal: 'fade',
+          exitReveal: 'fade',
+        },
+      },
+    ],
+  });
+  expect(work.find((part) => part.start <= 1 && part.end > 1)?.cost).toBe(1);
+  expect(work.find((part) => part.start <= 7 && part.end > 7)?.cost).toBeGreaterThan(3);
 });

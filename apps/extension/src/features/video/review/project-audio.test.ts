@@ -1,8 +1,11 @@
+import { expandAudioProcessing } from '../audio/effects/catalog';
 import { reviewSpeechTextSignature } from './speech-transcript';
 import { parseVideoProjectSourceVoiceoverDocuments } from '../project/source-voiceover';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { expect, it } from 'vitest';
 import { createVideoProjectFromRecording } from '../project/factories/creation';
+import { hasProjectAudioSolo } from '../project/timeline/track-audio';
+import { createEmptyVideoProject } from '../project/factories/creation';
 import { getClipCompositeAudioGain } from '../project/timeline/presentation.gain';
 import { isExportReadyVideoProject, parseHydratableVideoProject } from '../project/validation/root';
 import type { VideoProject, VideoProjectAsset } from '../project/types/model';
@@ -248,10 +251,19 @@ it('retains normal sliced transcripts and refuses excessive duplicate transfer m
     },
   ];
   input.audio.voiceoverSegments = buildReviewTimeMap(8, speed);
+  const take = input.audio.voiceover[0]!;
+  take.beatMarkers = [0, 1.25, 4];
   const normal = planReviewProjectAudio(input);
   if (normal.status !== 'prepared') throw new Error(JSON.stringify(normal.issues));
   expect(normal.clips).toHaveLength(256);
   expect(normal.clips[255]?.transcript).toEqual(transcript);
+  expect(normal.clips[255]?.beatMarkers).toEqual(take.beatMarkers);
+  take.beatMarkers = Array.from({ length: 2048 }, (_, i) => i / 256);
+  const large = planReviewProjectAudio(input);
+  expect(large.status).toBe('blocked');
+  if (large.status === 'blocked')
+    expect(large.issues).toMatchObject([{ field: 'held-placement-metadata' }]);
+  delete take.beatMarkers;
   phrase.text = 'a'.repeat(16_000);
   phrase.originalText = 'b'.repeat(16_000);
   expect(planReviewProjectAudio(input)).toMatchObject({
@@ -774,12 +786,24 @@ it('keeps dormant anchorless takes with their raw metadata and fallback review r
   const input = wholeFixture();
   const take = input.audio.voiceover[0]!;
   take.dormant = true;
+  input.audio.roleModes = { voiceover: 'solo' };
   delete take.sourceAnchor;
   delete input.audio.voiceoverSegments;
   const before = structuredClone(input);
   const result = planReviewProjectAudio(input);
   if (result.status !== 'prepared') throw new Error(JSON.stringify(result.issues));
   expect(result.clips).toEqual([]);
+  expect(
+    result.tracks.find((track) => track.id === result.sourceVoiceoverDocuments[0]!.trackId)
+      ?.audioMode
+  ).toBe('solo');
+  expect(
+    hasProjectAudioSolo({
+      ...createEmptyVideoProject('Transferred'),
+      tracks: result.tracks,
+      sourceVoiceoverDocuments: result.sourceVoiceoverDocuments,
+    })
+  ).toBe(false);
   expect(result.sourceVoiceoverDocuments[0]).toMatchObject({
     enabled: true,
     reference: input.source.reference,
@@ -1104,4 +1128,163 @@ it('refuses rated cut materialization when result clock or segment count exceeds
     issues: [{ kind: 'audio-input', lane: 'voiceover', clipId: 'over-time' }],
   });
   expect(input).toEqual(before);
+});
+
+it('routes mixed roles to editable Native masters without changing IDs, fades or asset ownership', () => {
+  const input = fixture();
+  const take = input.audio.voiceover[0]!;
+  input.audio.music = [
+    { ...take, id: 'fx', role: 'sfx' },
+    { ...take, id: 'song' },
+    { ...take, id: 'room', role: 'ambience' },
+  ];
+  input.audio.roleProcessing = { sfx: expandAudioProcessing({ effects: [{ kind: 'limiter' }] }) };
+  input.audio.roleModes = { voiceover: 'mute', sfx: 'solo' };
+  input.audio.laneVolumes = { music: 0.4, voiceover: 1.8, sfx: 0.65, ambience: 0.2 };
+  expect(planReviewProjectAudio(input)).toMatchObject({
+    status: 'blocked',
+    issues: [{ kind: 'audio-track' }],
+  });
+  Object.assign(input.resources.tracks, {
+    sfx: { ...input.resources.tracks.music, id: 'effects', order: 5 },
+    ambience: { ...input.resources.tracks.music, id: 'room', order: 6 },
+  });
+  const result = planReviewProjectAudio(input);
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  expect(result.assets).toHaveLength(1);
+  expect(result.tracks[2]?.audioProcessing).toEqual(input.audio.roleProcessing.sfx);
+  expect(result.tracks[2]?.audioProcessing).not.toBe(input.audio.roleProcessing.sfx);
+  expect(result.tracks.map((track) => track.audioMode)).toEqual([
+    'mute',
+    undefined,
+    'solo',
+    undefined,
+  ]);
+  expect(result.tracks.map((track) => [track.id, track.audioVolume])).toEqual([
+    ['voice', 1.8],
+    ['music', 0.4],
+    ['effects', 0.65],
+    ['room', 0.2],
+  ]);
+  expect(result.clips).toMatchObject([
+    { trackId: 'voice' },
+    { id: 'conversion-1:music:1', trackId: 'music' },
+    {
+      id: 'conversion-1:music:0',
+      trackId: 'effects',
+      volume: 1.7,
+      fadeInMs: 3000,
+      fadeOutMs: 3000,
+    },
+    { id: 'conversion-1:music:2', trackId: 'room' },
+  ]);
+});
+
+it('retains the gain curve on trimmed music and rejects a downgrade or duplicate time', () => {
+  const input = fixture();
+  const gainPoints = [
+    { at: 1, gain: 1 },
+    { at: 3, gain: 0.2 },
+    { at: 4, gain: 0.2 },
+    { at: 5, gain: 1 },
+  ];
+  input.audio.music = [{ ...input.audio.voiceover[0]!, id: 'bed', gainPoints }];
+  input.audio.voiceover = [];
+  const result = planReviewProjectAudio(input);
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  const clip = result.clips[0]!;
+  const project: VideoProject = {
+    ...createVideoProjectFromRecording({
+      recordingId: 'recording',
+      filename: 'Original.webm',
+      width: 640,
+      height: 360,
+      duration: 20,
+      mimeType: 'video/webm',
+      size: 100,
+      hasAudio: true,
+    }),
+    version: 66,
+    assets: result.assets,
+    tracks: result.tracks,
+    clips: result.clips,
+  };
+  expect(clip.gainPoints).toEqual(gainPoints);
+  expect(clip.gainPoints).not.toBe(gainPoints);
+  expect(parseHydratableVideoProject(project)?.clips[0]).toMatchObject({ gainPoints });
+  expect(parseHydratableVideoProject({ ...project, version: 65 })).toBeNull();
+  expect(
+    parseHydratableVideoProject({
+      ...project,
+      clips: [{ ...clip, gainPoints: [gainPoints[0], gainPoints[0]] }],
+    })
+  ).toBeNull();
+  const entry = buildQuickEditAudioPlan(input.audio)[0]!;
+  for (const elapsed of [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.8]) {
+    const expected =
+      buildQuickEditClipEnvelope({ entry, duration: entry.duration, elapsed })[0]![1] * 0.4;
+    expect(getClipCompositeAudioGain(project, clip, clip.startTime + elapsed)).toBeCloseTo(
+      expected,
+      10
+    );
+  }
+  expect(getClipCompositeAudioGain(project, clip, clip.startTime + 1)).toBeCloseTo(
+    (1.7 * 0.4 * 0.2) / 3
+  );
+});
+
+it('keeps file markers through trimmed music conversion and validates Native admission', () => {
+  const input = fixture();
+  const beatMarkers = [0, 1.25, 3, 5];
+  input.audio.music = [{ ...input.audio.voiceover[0]!, id: 'bed', beatMarkers }];
+  input.audio.voiceover = [];
+  const result = planReviewProjectAudio(input);
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  const clip = result.clips[0]!;
+  const project: VideoProject = {
+    ...createVideoProjectFromRecording({
+      recordingId: 'recording',
+      filename: 'Original.webm',
+      width: 640,
+      height: 360,
+      duration: 20,
+      mimeType: 'video/webm',
+      size: 100,
+      hasAudio: true,
+    }),
+    version: 67,
+    assets: result.assets,
+    tracks: result.tracks,
+    clips: result.clips,
+  };
+
+  expect(clip.beatMarkers).not.toBe(beatMarkers);
+  expect(parseHydratableVideoProject(project)?.clips[0]).toMatchObject({ beatMarkers });
+  expect(parseHydratableVideoProject({ ...project, version: 66 })).toBeNull();
+  expect(
+    parseHydratableVideoProject({ ...project, clips: [{ ...clip, beatMarkers: [2, 1] }] })
+  ).toBeNull();
+});
+
+it('keeps a timeline take editable in Native across a video cut', () => {
+  const input = fixture();
+  const segments = buildReviewTimeMap(20, [
+    { id: 'cut', kind: 'cut', start: 2, end: 6.85, requestedStart: 2, requestedEnd: 6.85 },
+  ]);
+  input.audio.voiceoverSegments = segments;
+  input.audio.voiceover = [
+    { ...input.audio.voiceover[0]!, timeDomain: 'result', binding: 'timeline', tempo: 1.25 },
+  ];
+  const result = planReviewProjectAudio({ ...input, mainDuration: 15.15 });
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  expect(result.clips).toMatchObject([
+    {
+      type: 'AUDIO',
+      linkMode: 'DETACHED',
+      startTime: 1,
+      sourceStart: 2,
+      duration: 3.2,
+      playbackRate: 1.25,
+    },
+  ]);
 });

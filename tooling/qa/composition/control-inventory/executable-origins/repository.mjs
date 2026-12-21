@@ -39,26 +39,65 @@ export const REGISTRATION_AUTHORITY_PATHS = Object.freeze(
   ].sort()
 );
 
-function toRepositoryPath(root, absolutePath) {
-  return path.relative(root, absolutePath).replaceAll(path.sep, '/');
+const REPOSITORY_SCAN_ROOTS = Object.freeze(['apps', 'packages', 'tooling']);
+const GIT_LS_FILES_MAX_BUFFER = 64 * 1024 * 1024;
+
+function hasNodeModulesSegment(repositoryPath) {
+  return repositoryPath.split('/').includes('node_modules');
 }
 
-function collectFiles(root, directory, predicate) {
-  const absoluteDirectory = path.join(root, directory);
-  if (!fs.existsSync(absoluteDirectory)) return [];
-  const files = [];
-  const pending = [absoluteDirectory];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const absolutePath = path.join(current, entry.name);
-      if (entry.isDirectory() && entry.name !== 'node_modules') pending.push(absolutePath);
-      else if (entry.isFile() && predicate(absolutePath)) {
-        files.push(toRepositoryPath(root, absolutePath));
-      }
+function isExistingRegularFile(root, repositoryPath) {
+  try {
+    return fs.lstatSync(path.join(root, repositoryPath)).isFile();
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') {
+      return false;
     }
+    throw error;
   }
-  return files.sort();
+}
+
+function runGitLsFiles(root, args) {
+  try {
+    return execFileSync('git', ['ls-files', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: GIT_LS_FILES_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`git ls-files ${args.join(' ')} failed in ${root}: ${detail}`, {
+      cause: error,
+    });
+  }
+}
+
+function collectRepositoryFiles(root, directories) {
+  const output = runGitLsFiles(root, [
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    '-z',
+    '--',
+    ...directories,
+  ]);
+  const files = new Set();
+  for (const rawPath of output.split('\0')) {
+    if (!rawPath) continue;
+    const repositoryPath = rawPath.replaceAll('\\', '/');
+    if (hasNodeModulesSegment(repositoryPath)) continue;
+    if (!isExistingRegularFile(root, repositoryPath)) continue;
+    files.add(repositoryPath);
+  }
+  return [...files].sort();
+}
+
+function selectDirectoryFiles(repositoryFiles, directory, predicate) {
+  const prefix = `${directory}/`;
+  return repositoryFiles.filter(
+    (repositoryPath) => repositoryPath.startsWith(prefix) && predicate(repositoryPath)
+  );
 }
 
 function read(root, repositoryPath) {
@@ -66,28 +105,25 @@ function read(root, repositoryPath) {
 }
 
 function collectTrackedExecutablePaths(root) {
-  try {
-    const output = execFileSync('git', ['ls-files', '--stage', '--', 'tooling'], {
-      cwd: root,
-      encoding: 'utf8',
-    });
-    return new Set(
-      output
-        .split(/\r?\n/u)
-        .filter(Boolean)
-        .flatMap((line) => {
-          const match = /^(?<mode>\d+)\s+\S+\s+\d+\t(?<file>.+)$/u.exec(line);
-          return match?.groups.mode === '100755' ? [match.groups.file] : [];
-        })
-    );
-  } catch {
-    return new Set();
-  }
+  const output = runGitLsFiles(root, ['--stage', '-z', '--', 'tooling']);
+  return new Set(
+    output
+      .split('\0')
+      .filter(Boolean)
+      .flatMap((line) => {
+        const match = /^(?<mode>\d+)\s+\S+\s+\d+\t(?<file>.+)$/u.exec(line);
+        return match?.groups.mode === '100755' ? [match.groups.file] : [];
+      })
+  );
 }
 
-function collectPackageAuthorities(root) {
-  const nested = ['apps', 'packages', 'tooling'].flatMap((directory) =>
-    collectFiles(root, directory, (absolutePath) => path.basename(absolutePath) === 'package.json')
+function collectPackageAuthorities(root, repositoryFiles) {
+  const nested = REPOSITORY_SCAN_ROOTS.flatMap((directory) =>
+    selectDirectoryFiles(
+      repositoryFiles,
+      directory,
+      (repositoryPath) => path.posix.basename(repositoryPath) === 'package.json'
+    )
   );
   return ['package.json', ...nested].map((repositoryPath) => ({
     kind: 'package',
@@ -96,9 +132,11 @@ function collectPackageAuthorities(root) {
   }));
 }
 
-function collectSourceAuthorities(root) {
+function collectSourceAuthorities(root, repositoryFiles) {
   const executablePaths = collectTrackedExecutablePaths(root);
-  return collectFiles(root, 'tooling', (absolutePath) => TOOLING_SOURCE.test(absolutePath))
+  return selectDirectoryFiles(repositoryFiles, 'tooling', (repositoryPath) =>
+    TOOLING_SOURCE.test(repositoryPath)
+  )
     .filter(
       (repositoryPath) => repositoryPath !== 'tooling/qa/composition/catalog/catalog.data.mjs'
     )
@@ -123,21 +161,21 @@ function collectCatalogAuthority() {
   };
 }
 
-function collectStaticAuthorities(root) {
-  const docker = collectFiles(root, 'tooling', (absolutePath) =>
-    path.basename(absolutePath).startsWith('Dockerfile')
+function collectStaticAuthorities(root, repositoryFiles) {
+  const docker = selectDirectoryFiles(repositoryFiles, 'tooling', (repositoryPath) =>
+    path.posix.basename(repositoryPath).startsWith('Dockerfile')
   ).map((repositoryPath) => ({
     kind: 'docker',
     path: repositoryPath,
     source: read(root, repositoryPath),
   }));
-  const html = collectFiles(root, 'tooling', (absolutePath) => absolutePath.endsWith('.html')).map(
-    (repositoryPath) => ({
-      kind: 'html',
-      path: repositoryPath,
-      source: read(root, repositoryPath),
-    })
-  );
+  const html = selectDirectoryFiles(repositoryFiles, 'tooling', (repositoryPath) =>
+    repositoryPath.endsWith('.html')
+  ).map((repositoryPath) => ({
+    kind: 'html',
+    path: repositoryPath,
+    source: read(root, repositoryPath),
+  }));
   const records = [
     ...WORKFLOW_AUTHORITIES.map((repositoryPath) => ({
       kind: 'workflow',
@@ -190,9 +228,10 @@ function classifyNonTargetPopulations(authorities) {
 }
 
 export function collectRepositoryExecutableOrigins({ repoRoot = defaultRepoRoot } = {}) {
-  const sourceAuthorities = collectSourceAuthorities(repoRoot);
-  const packageAuthorities = collectPackageAuthorities(repoRoot);
-  const staticAuthorities = collectStaticAuthorities(repoRoot);
+  const repositoryFiles = collectRepositoryFiles(repoRoot, REPOSITORY_SCAN_ROOTS);
+  const sourceAuthorities = collectSourceAuthorities(repoRoot, repositoryFiles);
+  const packageAuthorities = collectPackageAuthorities(repoRoot, repositoryFiles);
+  const staticAuthorities = collectStaticAuthorities(repoRoot, repositoryFiles);
   const authorities = [
     ...sourceAuthorities,
     ...packageAuthorities,

@@ -148,6 +148,32 @@ describe('useResolvedPortalTheme', () => {
       vi.stubGlobal('MutationObserver', originalObserver);
     }
   });
+  it('reacts when a closer ancestor dynamically gains and removes data-theme', async () => {
+    document.documentElement.setAttribute('data-theme', 'light');
+    const player = document.createElement('div');
+    const source = document.createElement('div');
+    player.append(source);
+    document.body.append(player);
+
+    try {
+      await renderHarness(source);
+      expect(latestTheme).toBe('light');
+
+      await act(async () => {
+        player.setAttribute('data-theme', 'dark');
+        await Promise.resolve();
+      });
+      expect(latestTheme).toBe('dark');
+
+      await act(async () => {
+        player.removeAttribute('data-theme');
+        await Promise.resolve();
+      });
+      expect(latestTheme).toBe('light');
+    } finally {
+      player.remove();
+    }
+  });
 });
 
 it('keeps floating controls inside the nearest open native dialog and restores the normal target on close', () => {
@@ -177,6 +203,44 @@ it('keeps floating controls inside their fullscreen element', () => {
   document.body.append(fullscreen);
   Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: fullscreen });
   try {
+    expect(resolveThemeSafePortalTarget(anchor)).toBe(fullscreen);
+  } finally {
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+    fullscreen.remove();
+  }
+});
+
+it('prefers the inner fullscreen element over an ancestor open dialog', () => {
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  const fullscreen = document.createElement('div');
+  const anchor = document.createElement('button');
+  fullscreen.append(anchor);
+  dialog.append(fullscreen);
+  document.body.append(dialog);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: fullscreen });
+  try {
+    expect(resolveThemeSafePortalTarget(anchor)).toBe(fullscreen);
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+    expect(resolveThemeSafePortalTarget(anchor)).toBe(dialog);
+  } finally {
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+    dialog.remove();
+  }
+});
+
+it('prefers an inner open dialog nested inside a fullscreen element', () => {
+  const fullscreen = document.createElement('div');
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  const anchor = document.createElement('button');
+  dialog.append(anchor);
+  fullscreen.append(dialog);
+  document.body.append(fullscreen);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: fullscreen });
+  try {
+    expect(resolveThemeSafePortalTarget(anchor)).toBe(dialog);
+    dialog.open = false;
     expect(resolveThemeSafePortalTarget(anchor)).toBe(fullscreen);
   } finally {
     Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });

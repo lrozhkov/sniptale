@@ -1,3 +1,5 @@
+import { usesCameraLens, usesFocusSpeed } from '../motion/focus-keyframes';
+import { videoSourceStyleImageIds } from '../scene/source-styles';
 import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION } from '../camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from '../camera/visibility';
 import {
@@ -15,12 +17,27 @@ import {
 import { getVideoClipInteractionRate, getVideoClipInteractionTime } from '../timeline/rate';
 import {
   parseVideoProjectTransition,
+  hasValidInactiveTransitions,
   hasValidVideoProjectTransitionReferences,
 } from '../transition/contract';
 import { requiresExtendedBorderSchema } from '../scene/focus-appearance';
 import { mapProjectTimeToSourcePoint } from '../timeline/source-time';
 import { hasValidVideoProjectCursorSourceObservations } from '../cursor-source-observations';
-import { SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION } from '../types/model';
+import {
+  DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
+  RECTANGLE_PROJECT_VERSION,
+  LIVE_REGION_PROJECT_VERSION,
+  TRACK_MIX_PROJECT_VERSION,
+  GAIN_POINTS_PROJECT_VERSION,
+  BEAT_MARKERS_PROJECT_VERSION,
+  SHAPE_PARENT_PROJECT_VERSION,
+  FOCUS_SPEED_PROJECT_VERSION,
+  VIRTUAL_CAMERA_PROJECT_VERSION,
+  GRAPHIC_KEYS_PROJECT_VERSION,
+  TRACK_PROCESSING_PROJECT_VERSION,
+  FOCUS_KEYS_PROJECT_VERSION,
+  SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
+} from '../types/model';
 import { sourceVoiceoverProjectionFits } from '../source-voiceover-projection';
 import {
   parseVideoProjectSourceVoiceoverDocuments,
@@ -147,6 +164,20 @@ function isTransition(value: unknown): boolean {
 /** Minimum schema for present clip fields, independent of later shape admission. */
 function minimumClipSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
+  if (
+    isRecord(value['title']) &&
+    (value['title']['parent'] !== undefined || value['title']['clipToBox'] !== undefined)
+  )
+    return SHAPE_PARENT_PROJECT_VERSION;
+  if (value['rectangle'] !== undefined && value['shapeType'] !== 'RECTANGLE')
+    return GRAPHIC_KEYS_PROJECT_VERSION;
+  if (value['beatMarkers'] !== undefined) return BEAT_MARKERS_PROJECT_VERSION;
+  if (value['gainPoints'] !== undefined) return GAIN_POINTS_PROJECT_VERSION;
+  if (isRecord(value['rectangle']) && value['rectangle']['live'] !== undefined)
+    return LIVE_REGION_PROJECT_VERSION;
+  if (value['rectangle'] !== undefined) return RECTANGLE_PROJECT_VERSION;
+  if (value['title'] !== undefined || value['animationClock'] !== undefined) return 61;
+  if (value['sourceStyles'] !== undefined) return DISABLED_TIMELINE_EDITS_PROJECT_VERSION;
   const cameraTiming = value['cameraTiming'];
   if (isRecord(cameraTiming) && cameraTiming['timeDomain'] === 'result') {
     const positions = value['cameraPositions'];
@@ -199,6 +230,14 @@ function minimumClipSchemaVersion(value: unknown): number {
 /** Minimum schema for motion fields. Shape admission remains with the motion parser. */
 function minimumMotionSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
+  if (usesFocusSpeed(value)) return FOCUS_SPEED_PROJECT_VERSION;
+  if (usesCameraLens(value)) return VIRTUAL_CAMERA_PROJECT_VERSION;
+  if (
+    value['overlapPolicy'] !== undefined ||
+    value['keys'] !== undefined ||
+    (isRecord(value['sourceBinding']) && value['sourceBinding']['linkedEdits'] !== undefined)
+  )
+    return FOCUS_KEYS_PROJECT_VERSION;
   if (value['effect'] !== undefined || value['spatialMotion'] !== undefined) return 55;
   if (value['cursorComposition'] !== undefined) return 51;
   if (requiresExtendedBorderSchema(value['border'])) return 48;
@@ -262,8 +301,20 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, FOCUS_SPEED_PROJECT_VERSION) &&
     Number.isInteger(version) &&
+    (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
+      !Array.isArray(clips) ||
+      clips.every((clip: unknown) => !isRecord(clip) || clip['disabledFreezes'] === undefined)) &&
+    (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
+      !Array.isArray(value['compositionJoins']) ||
+      value['compositionJoins'].every(
+        (join: unknown) =>
+          !isRecord(join) ||
+          (join['disabled'] === undefined &&
+            join['point'] === undefined &&
+            join['scope'] === undefined)
+      )) &&
     (version >= SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION ||
       !Array.isArray(value['sourceVoiceoverDocuments']) ||
       value['sourceVoiceoverDocuments'].every(
@@ -286,6 +337,20 @@ function isProjectSchemaCompatible(
           !isRecord(segment) ||
           !isRecord(segment['binding']) ||
           segment['binding']['kind'] !== 'source'
+      )) &&
+    (version >= BEAT_MARKERS_PROJECT_VERSION ||
+      !Array.isArray(value['sourceVoiceoverDocuments']) ||
+      value['sourceVoiceoverDocuments'].every(
+        (d: unknown) =>
+          !isRecord(d) || !isRecord(d['take']) || d['take']['beatMarkers'] === undefined
+      )) &&
+    (version >= GAIN_POINTS_PROJECT_VERSION ||
+      !Array.isArray(value['sourceVoiceoverDocuments']) ||
+      value['sourceVoiceoverDocuments'].every(
+        (document: unknown) =>
+          !isRecord(document) ||
+          !isRecord(document['take']) ||
+          document['take']['gainPoints'] === undefined
       )) &&
     (version >= 53 ||
       !Array.isArray(value['sourceVoiceoverDocuments']) ||
@@ -390,6 +455,16 @@ function isProjectSchemaCompatible(
       (value['sceneBackground']['remembered'] === undefined &&
         value['sceneBackground']['imageFit'] === undefined)) &&
     (version >= 5 || value['textDocuments'] === undefined) &&
+    (version >= TRACK_PROCESSING_PROJECT_VERSION ||
+      !Array.isArray(value['tracks']) ||
+      value['tracks'].every(
+        (track: unknown) => !isRecord(track) || track['audioProcessing'] === undefined
+      )) &&
+    (version >= TRACK_MIX_PROJECT_VERSION ||
+      !Array.isArray(value['tracks']) ||
+      value['tracks'].every(
+        (track: unknown) => !isRecord(track) || track['audioMode'] === undefined
+      )) &&
     (version >= 7 ||
       !Array.isArray(value['tracks']) ||
       value['tracks'].every(
@@ -448,7 +523,10 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
   const allowVisualAnchors = typeof value['version'] === 'number' && value['version'] >= 57;
   const sourceInteractions = parseVideoProjectSourceInteractionDocuments(
     value['sourceInteractionDocuments'],
-    { allowVisualAnchors }
+    {
+      allowVisualAnchors,
+      allowCursorAppearance: typeof value['version'] === 'number' && value['version'] >= 61,
+    }
   );
   if (!isProjectSchemaCompatible(value, sourceInteractions) || sourceInteractions === null) {
     return false;
@@ -498,6 +576,10 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       typeof value['version'] === 'number' &&
         value['version'] >= CAMERA_SPLIT_FRAMING_PROJECT_VERSION
     ) &&
+    disabledFreezesFitSources(
+      value['clips'] as readonly VideoProjectClip[],
+      value['assets'] as VideoProject['assets']
+    ) &&
     anchoredSourceInteractionsFitClips(
       sourceInteractions,
       value['clips'] as readonly VideoProjectClip[]
@@ -523,14 +605,41 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
     (value['sceneBackground'] === undefined ||
       parseSceneBackgroundSettings(value['sceneBackground']) !== null) &&
     (value['transitions'] === undefined || isBoundedArray(value['transitions'], isTransition)) &&
+    (value['inactiveTransitions'] === undefined ||
+      (isBoundedNumber(
+        value['version'],
+        DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
+        FOCUS_SPEED_PROJECT_VERSION
+      ) &&
+        isBoundedArray(value['inactiveTransitions'], isTransition) &&
+        hasValidInactiveTransitions(value as unknown as VideoProject))) &&
     !Object.hasOwn(value, 'templateInstances') &&
     (effectMode === 'native'
       ? isEffectProjectBranches(value['effectSnapshots'], value['effectInstances'])
       : isEffectProjectMetadataBranches(value['effectSnapshots'], value['effectInstances'])) &&
     (value['objectTracks'] === undefined || isBoundedArray(value['objectTracks'], isObjectTrack)) &&
-    (value['utilityLanes'] === undefined || isUtilityLanes(value['utilityLanes'])) &&
+    (value['utilityLanes'] === undefined ||
+      isUtilityLanes(value['utilityLanes'], value['version'])) &&
     (value['motionRegions'] === undefined || isBoundedArray(value['motionRegions'], isMotionRegion))
   );
+}
+
+function disabledFreezesFitSources(
+  clips: readonly VideoProjectClip[],
+  assets: VideoProject['assets']
+): boolean {
+  let durations: Map<string, number | null> | undefined;
+  for (const clip of clips) {
+    if (clip.type !== 'VIDEO' || !clip.disabledFreezes) continue;
+    durations ??= new Map(assets.map((asset) => [asset.id, asset.metadata.duration]));
+    const duration = durations.get(clip.assetId);
+    if (
+      !duration ||
+      clip.disabledFreezes.some((hold) => hold.sourceTime > duration || hold.frameTime >= duration)
+    )
+      return false;
+  }
+  return true;
 }
 
 function hasValidVideoProjectBaseReferences(project: VideoProject): boolean {
@@ -697,6 +806,14 @@ function hasValidSceneBackgroundReferences(
   assetIds: ReadonlySet<string>
 ): boolean {
   const background = project.sceneBackground;
+  let imageIds: Set<string> | undefined;
+  for (const clip of project.clips) {
+    if (clip.type !== 'VIDEO' || (!clip.sourceStyles && !clip.disabledFreezes)) continue;
+    imageIds ??= new Set(
+      project.assets.filter((asset) => asset.type === 'IMAGE').map((asset) => asset.id)
+    );
+    for (const id of videoSourceStyleImageIds(clip)) if (!imageIds.has(id)) return false;
+  }
   return (
     (background?.kind !== VideoSceneBackgroundKind.IMAGE || assetIds.has(background.assetId)) &&
     (!background?.remembered?.image || assetIds.has(background.remembered.image.assetId))

@@ -364,6 +364,8 @@ type CatalogMaterializationSelection = {
 export async function loadMaterializedCatalogSelections(args: {
   scope: SyncConnectionScope;
   selections: readonly CatalogMaterializationSelection[];
+  /** A saved pending edit can precede the next change of basis or generation. */
+  forOpening?: true;
 }): Promise<readonly CatalogMaterializationSelection[]> {
   const selected = structuredClone(args);
   if (
@@ -402,7 +404,8 @@ export async function loadMaterializedCatalogSelections(args: {
       !state ||
       state.deleted ||
       state.basis.length !== 1 ||
-      state.basis[0] !== selection.operationId
+      state.basis[0] !== selection.operationId ||
+      (selected.forOpening && (await readCheckpointInTransaction(tx, selected.scope, selection)))
     )
       continue;
     const key = JSON.stringify([

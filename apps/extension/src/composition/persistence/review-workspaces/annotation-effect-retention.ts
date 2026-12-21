@@ -1,4 +1,5 @@
 import type { QuickEditAdvancedContent } from '../../../features/video/review/advanced/types';
+import { reviewHistoryContent } from '../../../features/video/review/history-value';
 import type { VideoWorkspace } from './contracts';
 
 /** Authored source closure includes disabled baseline and both sides of retained redo. */
@@ -11,10 +12,10 @@ export function collectReviewAnnotationEffectSnapshotIds(
   };
   collect(workspace.advanced);
   for (const operation of workspace.history) {
-    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
-      continue;
-    collect(operation.before);
-    collect(operation.after);
+    const content = reviewHistoryContent(operation);
+    if (!content) continue;
+    collect(content.before);
+    collect(content.after);
   }
   return ids;
 }

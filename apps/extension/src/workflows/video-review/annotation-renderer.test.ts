@@ -2269,7 +2269,14 @@ it('preserves documents, executor initialization, and warm cancellation on empty
 });
 
 it('prepares an upcoming model on the current GPU executor and renders at the actual play time', async () => {
-  const f = await fixture();
+  await checkModelPreparation(await fixture());
+});
+
+it('prepares the model before a transparent opening without rasterizing the empty frame', async () => {
+  await checkModelPreparation(await sparseShapeFixture(12), true);
+});
+
+async function checkModelPreparation(f: Awaited<ReturnType<typeof fixture>>, emptyStart = false) {
   vi.stubGlobal('ImageBitmap', class {});
   const modelPreparationContext = {};
   const foreground = {
@@ -2342,6 +2349,12 @@ it('prepares an upcoming model on the current GPU executor and renders at the ac
       progress: 0,
       inputFrames: {},
     });
+    if (emptyStart) {
+      const initial = await renderer.prepareGpu(2, density, 30, signal);
+      expect(initial.entries).toHaveLength(0);
+      initial.release();
+      expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+    }
     const playTime = 2.5;
     const frame = await renderer.prepareGpu(playTime, density, 30, signal);
     try {
@@ -2358,7 +2371,7 @@ it('prepares an upcoming model on the current GPU executor and renders at the ac
   } finally {
     renderer.dispose();
   }
-});
+}
 
 it('keeps adoption and warm speculation monotonic until the playback clock resets', async () => {
   const f = await fixture(['title', 'frame']);
@@ -2529,7 +2542,7 @@ it('waits for the resident model and raster headroom instead of creating a cold 
   }
 });
 
-it('offers earliest model uses before raster lookahead without a second verification', async () => {
+it.each([false, true])('bounds speculative model work during playback (%s)', async (playback) => {
   const f = await fixture(['title', 'frame']);
   f.scene.lane.instances[1]!.start = 5;
   for (let index = 0; index < 9; index++)
@@ -2581,22 +2594,38 @@ it('offers earliest model uses before raster lookahead without a second verifica
   const signal = f.deps.signal;
   try {
     (await renderer.prepareGpu(1.5, density, 30, signal)).release();
-    renderer.warmUpcomingGpu({
+    const measurements: string[] = [];
+    const request = {
       time: 1.5,
       fps: 30,
       context: {},
       signal,
       preparationSignal: signal,
+      playback,
+      performanceObserver: (phase: string) => (outcome: string) =>
+        measurements.push(`${phase}:${outcome}`),
       modelSamples: [{ time: 5, firstUse: 4.5 }],
       densityAt: () => density,
       prepare: vi.fn(),
-    });
+    };
+    renderer.warmUpcomingGpu(request);
     const expected = [
       'instance-title:2',
       'instance-frame:4.5',
-      ...Array.from({ length: 6 }, (_, index) => `future-${index}:${6 + index * 0.25}`),
+      ...Array.from(
+        { length: playback ? 0 : 6 },
+        (_, index) => `future-${index}:${6 + index * 0.25}`
+      ),
     ];
     await vi.waitFor(() => expect([...prepared].sort()).toEqual(expected.sort()));
+    await vi.waitFor(() =>
+      expect(measurements).toEqual(expected.map(() => 'annotationModel:completed'))
+    );
+    if (playback) {
+      renderer.warmUpcomingGpu({ ...request, time: 3 });
+      await vi.waitFor(() => expect(prepared).toContain('future-0:6'));
+      expect(prepared).not.toContain('future-8:8');
+    }
     expect(foreground.verifyModelInputs).not.toHaveBeenCalled();
     expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
   } finally {
@@ -3073,6 +3102,82 @@ it('keeps piecewise phase tempo across cuts, speed, and freeze in renderer plann
         frame.release();
       }
     }
+  } finally {
+    renderer.dispose();
+  }
+});
+
+async function sparseShapeFixture(firstFrame: number) {
+  const f = await fixture(['frame']);
+  const layer = (ind: number, ip: number, op: number) => ({
+    ty: 4,
+    ind,
+    ip,
+    op,
+    st: 0,
+    sr: 1,
+    ks: { o: { a: 0, k: 100 } },
+    shapes: [],
+  });
+  const source = JSON.stringify({
+    format: 'sniptale-animation',
+    version: 1,
+    id: 'sparse',
+    label: { en: 'Sparse' },
+    controls: [],
+    bindings: [],
+    resources: [],
+    animation: {
+      v: '5.12.2',
+      w: 100,
+      h: 100,
+      ip: 0,
+      op: 240,
+      fr: 30,
+      layers: [layer(1, 90, 120), layer(2, firstFrame, 30)],
+    },
+  });
+  const sha256 = createHash('sha256').update(source).digest('hex');
+  const id = 'effect:' + sha256;
+  Object.assign(f.scene.snapshots[0]!, {
+    id,
+    documentId: 'sparse',
+    source,
+    sha256,
+    retainedByteLength: source.length,
+  });
+  const instance = f.scene.lane.instances[0]!;
+  instance.snapshotId = id;
+  instance.controls = {};
+  delete instance.anchors;
+  return f;
+}
+
+it('omits empty shape intervals and restores the active layer at both edges after a seek', async () => {
+  const f = await sparseShapeFixture(0);
+  const prepareGpuFrame = vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request));
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => ({ ...f.executor, prepareGpuFrame }),
+  });
+  try {
+    for (const [at, n] of [
+      [3, 0],
+      [4, 0],
+      [5, 1],
+      [6, 0],
+      [2.9, 1],
+      [3, 0],
+    ] as const) {
+      const batch = await renderer.render(at, density, 30, f.deps.signal);
+      expect(batch.entries).toHaveLength(n);
+      batch.release();
+      const gpu = await renderer.prepareGpu(at, density, 30, f.deps.signal);
+      expect(gpu.entries).toHaveLength(n);
+      gpu.release();
+    }
+    expect(prepareGpuFrame).toHaveBeenCalledTimes(2);
+    expect(f.executor.renderFrame).toHaveBeenCalledTimes(2);
   } finally {
     renderer.dispose();
   }

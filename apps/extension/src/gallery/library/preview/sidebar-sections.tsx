@@ -42,6 +42,10 @@ import {
 import { PromotionAction } from './promotion-action';
 import type { PreviewPanelProps } from './types';
 import { ScenarioViewingActions } from './scenario-viewing-actions';
+import { canEditVideo, canOpenReview } from '../review-target';
+import { reviewPlacementLabel } from '../../../composition/video-review/start-source';
+import { ReviewProjectActions } from './review-actions';
+import { listVideoWorkspaceSummaries } from '../../../composition/persistence/review-workspaces/summaries';
 import { ImageEditorActions, VideoReviewActions } from './image-editor-actions';
 import {
   listPreviewMediaAssetProjectUsage,
@@ -51,7 +55,6 @@ import {
 import {
   openGalleryPage,
   openScenarioEditorPage,
-  openVideoEditorPage,
 } from '../../../platform/navigation/extension-pages';
 
 const previewMetadataCardClassName = 'gallery-preview-property';
@@ -266,7 +269,10 @@ export function PreviewProjectUsage({
   item,
   trashMode,
   onRemoveFromOriginals,
-}: Pick<PreviewPanelProps, 'item' | 'trashMode' | 'onRemoveFromOriginals'>) {
+  onReview,
+}: Pick<PreviewPanelProps, 'item' | 'trashMode' | 'onRemoveFromOriginals'> & {
+  onReview?: ((id: string) => void) | undefined;
+}) {
   if (!isGalleryMediaItem(item)) return null;
   const mediaId = item.entityId ?? item.id;
   const canRemoveClaim =
@@ -278,6 +284,7 @@ export function PreviewProjectUsage({
   return (
     <PreviewProjectUsageDetails
       key={mediaId}
+      onReview={onReview}
       mediaId={mediaId}
       trashMode={trashMode}
       {...(canRemoveClaim && onRemoveFromOriginals ? { onRemoveFromOriginals } : {})}
@@ -285,18 +292,49 @@ export function PreviewProjectUsage({
   );
 }
 
+type ProjectLink = MediaAssetProjectUsage & {
+  unavailable?: boolean;
+  historyOnly?: true;
+  detail?: string;
+};
+
+async function previewProjectLinks(mediaId: string): Promise<ProjectLink[]> {
+  const links = await listPreviewMediaAssetProjectUsage(mediaId);
+  const ids = links.filter((link) => link.kind === 'review').map((link) => link.id);
+  if (!ids.length) return links;
+  // Usage includes auxiliary materials and survives Trash. Only active Review targets can open.
+  const available = new Map(
+    (await listVideoWorkspaceSummaries(ids))
+      .filter(
+        (project) => project.lifecycle.trashedAt === undefined && project.unavailableReason === null
+      )
+      .map((project) => [project.aggregateId, project] as const)
+  );
+  return links
+    .map((link) => {
+      if (link.kind !== 'review') return link;
+      const project = available.get(link.id);
+      if (link.historyOnly || !project) return { ...link, unavailable: true };
+      const placement = project.placements?.find((item) => item.mediaId === mediaId);
+      return placement ? { ...link, detail: reviewPlacementLabel(placement) } : link;
+    })
+    .sort((a, b) => Number(!!a.historyOnly) - Number(!!b.historyOnly));
+}
+
 /** Object identity resets disclosure and pending lookup before another source is shown. */
 function PreviewProjectUsageDetails({
   mediaId,
   trashMode,
   onRemoveFromOriginals,
+  onReview,
 }: {
   mediaId: string;
+  onReview?: ((id: string) => void) | undefined;
   trashMode?: boolean | undefined;
   onRemoveFromOriginals?: () => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [usage, setUsage] = useState<MediaAssetProjectUsage[]>([]);
+  const [usage, setUsage] = useState<ProjectLink[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   useEffect(() => {
     if (!expanded) return;
@@ -314,7 +352,7 @@ function PreviewProjectUsageDetails({
       inFlight = true;
       try {
         const result = await Promise.race([
-          listPreviewMediaAssetProjectUsage(mediaId),
+          previewProjectLinks(mediaId),
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => reject(new Error('Project usage lookup timed out.')), 8_000);
           }),
@@ -368,10 +406,31 @@ function PreviewProjectUsageDetails({
         {status === 'ready' ? (
           <div className="space-y-1">
             {usage.map((project) =>
-              trashMode ? (
+              trashMode ||
+              project.kind === 'video' ||
+              (project.kind === 'review' && (!onReview || project.unavailable)) ? (
                 <p key={`${project.kind}:${project.id}`} className="break-words px-3 py-2 text-sm">
                   {project.name}
+                  {project.historyOnly && (
+                    <span className="block text-xs">
+                      {translate('gallery.preview.reviewRetained')}
+                    </span>
+                  )}
+                  {project.detail && <span className="block text-xs">{project.detail}</span>}
+                  {project.kind === 'video' && !trashMode ? (
+                    <span className="block text-xs">
+                      {translate('gallery.preview.legacyMontage')}
+                    </span>
+                  ) : null}
                 </p>
+              ) : project.kind === 'review' && onReview ? (
+                <ReviewProjectActions
+                  key={project.id}
+                  name={project.name}
+                  detail={project.detail}
+                  id={project.id}
+                  onOpen={onReview}
+                />
               ) : (
                 <ProductActionButton
                   compact
@@ -381,10 +440,7 @@ function PreviewProjectUsageDetails({
                   className="gallery-preview-related"
                   title={project.name}
                   onClick={() => {
-                    if (project.kind === 'video') void openVideoEditorPage(project.id, null);
                     if (project.kind === 'scenario') void openScenarioEditorPage(project.id);
-                    if (project.kind === 'review')
-                      void openGalleryPage({ mediaId: project.id, quickEdit: true });
                     if (project.kind === 'image')
                       void browserTabs.create({ url: buildEditorUrl({ assetId: project.id }) });
                   }}
@@ -394,7 +450,7 @@ function PreviewProjectUsageDetails({
                 </ProductActionButton>
               )
             )}
-            {usage.length > 0 && onRemoveFromOriginals ? (
+            {usage.some((project) => !project.historyOnly) && onRemoveFromOriginals ? (
               <PreviewActionButton icon={Archive} onClick={onRemoveFromOriginals}>
                 {translate('gallery.preview.removeFromOriginals')}
               </PreviewActionButton>
@@ -555,15 +611,9 @@ function PreviewRestoreAction(
 }
 
 function getPreviewPrimaryActionLabel(item: PreviewPanelProps['item']) {
+  if (import.meta.env.MODE === 'standalone' || item.type === 'quick-edit-project') return null;
   if (isGalleryMediaItem(item)) {
-    if (item.source.kind === 'recording') return 'gallery.videoReview.openVideoEditor';
     if (item.kind === 'web-archive') return 'gallery.preview.openSnapshot';
-    if (
-      item.recordingGroupView?.projectId !== null &&
-      item.recordingGroupView?.projectId !== undefined
-    ) {
-      return 'gallery.preview.openRecordingGroup';
-    }
     if (isImageKind(item.kind)) return 'gallery.preview.openInEditor';
   }
   return canOpenGalleryProject(item) ||
@@ -575,23 +625,36 @@ function getPreviewPrimaryActionLabel(item: PreviewPanelProps['item']) {
 function PreviewPrimaryActions(
   props: PreviewPanelProps & { onReview?: (projectId?: string) => void }
 ) {
-  const { item, onEdit, onReview } = props;
+  const { item, onEdit } = props;
+  const onReview =
+    canOpenReview(item) || (canEditVideo(item) && props.previewUrl) ? props.onReview : undefined;
   const available = useGalleryProjectOpenAvailability(item);
   const primaryLabel = getPreviewPrimaryActionLabel(item);
   const imageId =
     isGalleryMediaItem(item) && isImageKind(item.kind) ? (item.entityId ?? item.id) : null;
+  const placements =
+    item.type === 'quick-edit-project' && !item.unavailableReason
+      ? item.project.placements
+      : undefined;
   const originalId =
     item.type === 'image-project' && item.sourceAvailable
       ? item.project.sourceMediaId
-      : item.type === 'quick-edit-project' && !item.unavailableReason
+      : item.type === 'quick-edit-project' && !item.unavailableReason && !placements
         ? (item.project.sourceMediaId ?? item.entityId)
         : null;
   return (
     <>
-      {onReview || primaryLabel ? (
+      {onReview || primaryLabel || originalId || placements?.length ? (
         <div className="space-y-1">
-          {onReview && isGalleryMediaItem(item) ? (
-            <VideoReviewActions mediaId={item.entityId ?? item.id} onOpen={onReview} />
+          {onReview && canEditVideo(item) && props.previewUrl ? (
+            <VideoReviewActions
+              mediaId={item.entityId ?? item.id}
+              onOpen={onReview}
+              request={props.reviewRequest?.id}
+              onRequested={props.onReviewRequested}
+            />
+          ) : onReview && item.type === 'quick-edit-project' && canOpenReview(item) ? (
+            <ReviewProjectActions id={item.entityId} onOpen={onReview} />
           ) : null}
           {imageId ? (
             <ImageEditorActions
@@ -613,7 +676,7 @@ function PreviewPrimaryActions(
               {translate(primaryLabel)}
             </ProductActionButton>
           ) : null}
-          {originalId ? (
+          {import.meta.env.MODE !== 'standalone' && originalId ? (
             <ProductActionButton
               compact
               tone="secondary"
@@ -625,6 +688,32 @@ function PreviewPrimaryActions(
               {translate('gallery.preview.openImageOriginal')}
             </ProductActionButton>
           ) : null}
+          {placements?.map((placement) => {
+            const title = placement.filename || translate('gallery.preview.openImageOriginal');
+            const detail = reviewPlacementLabel(placement);
+            return import.meta.env.MODE === 'standalone' ? (
+              <p key={placement.mediaId} className="break-all text-xs">
+                {title} · {detail}
+              </p>
+            ) : (
+              <ProductActionButton
+                key={placement.mediaId}
+                compact
+                tone="secondary"
+                type="button"
+                title={translate('gallery.videoReview.sequenceShowSource') + ' · ' + title}
+                data-ui="gallery.videoReview.showSource"
+                onClick={() => void openGalleryPage({ mediaId: placement.mediaId })}
+                className="gallery-preview-related"
+              >
+                <Images className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block truncate">{title}</span>
+                  <span className="block text-xs">{detail}</span>
+                </span>
+              </ProductActionButton>
+            );
+          })}
         </div>
       ) : null}
       {isGalleryScenarioItem(item) || isGalleryScenarioExportItem(item) ? (
@@ -746,7 +835,7 @@ export function PreviewActions(
 
   const showActionsHeading = Boolean(
     getPreviewPrimaryActionLabel(item) ||
-    props.onReview ||
+    (props.onReview && (canOpenReview(item) || (canEditVideo(item) && props.previewUrl))) ||
     hasChangeActions ||
     isGalleryScenarioItem(item) ||
     isGalleryScenarioExportItem(item)

@@ -1,6 +1,6 @@
 import type { VideoProjectUtilityLanes } from './types/index';
 
-export type VideoProjectUtilityLaneKind = keyof VideoProjectUtilityLanes;
+type VideoProjectUtilityLaneKind = keyof VideoProjectUtilityLanes;
 type VideoProjectUtilityLaneSource = {
   utilityLanes?: Partial<
     Record<

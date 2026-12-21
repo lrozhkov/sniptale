@@ -1,3 +1,5 @@
+import { retainedSequenceSources } from '../review-workspaces/sequence-sources';
+import { activeReviewMedia } from './usage-index-keys';
 import { isRetiredVideoProjectRow, parseProjectAssetEntry } from '../projects/read-guards';
 import { MediaAssetDeletionBlockedError } from './deletion-errors';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
@@ -110,9 +112,13 @@ export function reviewReferencesForMedia(media: MediaDependencyTarget): Readonly
 /** Auxiliary quick-edit refs include saved history/recovery, excluding the root's own sidecar. */
 export function reviewWorkspaceUsesMedia(
   workspace: VideoWorkspace,
-  media: MediaDependencyTarget
+  media: MediaDependencyTarget,
+  includeHistory = true
 ): boolean {
-  if ((workspace.sourceMediaId ?? workspace.aggregateId) === media.id) return true;
+  if (includeHistory && workspace.formatVersion === 5) {
+    if (retainedSequenceSources(workspace).some((source) => source.mediaId === media.id))
+      return true;
+  } else if (activeReviewMedia(workspace).has(media.id)) return true;
   const refs = collectReviewAssetReferences(workspace);
   return [...reviewReferencesForMedia(media)].some((ref) => refs.has(ref));
 }

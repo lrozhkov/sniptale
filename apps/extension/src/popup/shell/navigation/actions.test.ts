@@ -149,12 +149,12 @@ async function verifiesDesktopFrameFailureCancelsPreparation() {
   expect(mocks.captureDesktopScreenshotFrameMock).not.toHaveBeenCalled();
 }
 
-function verifiesExtensionPageNavigation() {
+async function verifiesExtensionPageNavigation() {
   openImageEditor();
   openScenarioEditor();
   openLibrary();
   openDesignSystem();
-  openVideoEditor();
+  await openVideoEditor();
   openSettings();
   openGithubRepository();
 
@@ -285,3 +285,9 @@ function runPopupUtilsSuite() {
 }
 
 describe('popup navigation actions', runPopupUtilsSuite);
+
+it('keeps the popup available when opening the video editor fails', async () => {
+  mocks.browserTabsCreateMock.mockRejectedValueOnce(new Error('refused'));
+  await expect(openVideoEditor()).rejects.toThrow('refused');
+  expect(window.close).not.toHaveBeenCalled();
+});

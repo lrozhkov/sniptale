@@ -1,3 +1,13 @@
+import { effectiveSequence, sequenceOutput } from '../montage/output';
+import type { ReviewSequence } from '../montage/model';
+import type { SequenceAudioMix } from '../montage/audio';
+import { reviewFocusTrack } from './focus-layout';
+import {
+  firstGainPointAfter,
+  MAX_AUDIO_GAIN_POINTS,
+  type AudioGainPoint,
+} from '../../audio/source-envelope';
+import { placementProcessing } from '../../audio/effects/catalog';
 import { hasReviewWebcamAnchors } from '../webcam-anchors';
 import {
   projectReviewAnnotationEffect,
@@ -5,7 +15,11 @@ import {
 } from '../annotation-effects/timing';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { withCursorMotionPath } from '../../project/cursor-motion';
-import { reviewTrackEnabled } from './track-controls';
+import {
+  usesPreviousGraphicsSwitch,
+  reviewTrackEnabled,
+  reviewTrackOutputVisible,
+} from './track-controls';
 import { resolveCameraFollowPolicy } from '../../project/camera/cursor-policy';
 import { windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
 import {
@@ -18,10 +32,10 @@ import {
   type ReviewCursorRecordedFacts,
 } from './cursor-appearance';
 import { resolvePresentationSettings } from './presentation';
-import { resolveOriginalSourceAudio } from './original-audio-mutes';
+import { resolveOriginalSourceAudio, resolveSequenceOriginalAudio } from './original-audio-mutes';
 import { projectReviewVoiceover } from '../voiceover-edits';
 import { projectReviewFocus } from '../focus-edits';
-import { projectQuickEditSourceStyles } from './source-style';
+import { projectQuickEditSourceStyles, sequenceCanvasContent } from './source-style';
 import {
   projectReviewCursorMotions,
   projectReviewCursorPath,
@@ -34,6 +48,7 @@ import type {
   QuickEditAdvancedContent,
   QuickEditAdvancedState,
   QuickEditAudioClip,
+  ReviewAudioRole,
   QuickEditBackgroundSettings,
   QuickEditCanvasSize,
   QuickEditOriginalAudio,
@@ -52,10 +67,12 @@ interface QuickEditEffectiveFeatures {
   musicTrackVisible: boolean;
   webcamTrackVisible: boolean;
   annotationEffectsTrackVisible: boolean;
-  /** In-frame comments follow the advanced-mode overlay visibility control. */
+  /** Visibility of editing handles in advanced mode. */
   overlaysVisible: boolean;
   /** Advanced effects are suppressed while the editor is in basic mode. */
   actionsApplied: boolean;
+  actionAudioApplied: boolean;
+  hasAudioSolo: boolean;
   webcamApplied: boolean;
   watermarkApplied: boolean;
   captionsApplied: boolean;
@@ -75,7 +92,62 @@ interface QuickEditEffectiveFeatures {
 export function resolveQuickEditEffectiveFeatures(
   state: QuickEditAdvancedState
 ): QuickEditEffectiveFeatures {
+  return effectiveFeatures(state);
+}
+
+function projectedMix(state: QuickEditAdvancedState) {
   const advanced = state.ui.mode === 'advanced';
+  const timeline = state.audioTimeline ?? state.audio.voiceoverSegments;
+  const last = state.audio.voiceoverSegments?.at(-1);
+  const voiceover =
+    advanced &&
+    reviewTrackEnabled(state.ui, 'voiceover') &&
+    reviewTrackOutputVisible(state, 'voiceover')
+      ? projectReviewVoiceover(state.audio.voiceover, timeline).filter((clip) => !clip.dormant)
+      : [];
+  const music =
+    advanced && reviewTrackEnabled(state.ui, 'music') && reviewTrackOutputVisible(state, 'music')
+      ? projectReviewVoiceover(state.audio.music, timeline, 'fill').filter(
+          (clip) => !clip.dormant && (!last || clip.timelineStart < last.resultEnd)
+        )
+      : [];
+  return { voiceover, music };
+}
+
+export function reviewBeatGuides(state: QuickEditAdvancedState) {
+  const mix = projectedMix(state);
+  return [...mix.music, ...mix.voiceover].filter((clip) => clip.beatMarkers?.length);
+}
+
+function effectiveFeatures(
+  state: QuickEditAdvancedState,
+  mix?: ReturnType<typeof projectedMix>,
+  sequence?: ReviewSequence
+): QuickEditEffectiveFeatures {
+  const advanced = state.ui.mode === 'advanced';
+  const zoomApplied = advanced && state.ui.tracks.zoom && state.zoom.enabled;
+  const lane = state.annotationEffects;
+  const graphics = advanced && state.ui.tracks.annotationEffects !== false && !!lane?.enabled;
+  const liveGraphics = usesPreviousGraphicsSwitch(state) ? zoomApplied : graphics;
+  const actionsApplied =
+    advanced &&
+    state.actionsEnabled !== false &&
+    ((reviewTrackEnabled(state.ui, 'keyboard') && reviewTrackOutputVisible(state, 'keyboard')) ||
+      (reviewTrackEnabled(state.ui, 'mouse') && reviewTrackOutputVisible(state, 'mouse')));
+  const modes = state.audio.roleModes;
+  let hasAudioSolo = false;
+  if (advanced && modes && Object.values(modes).includes('solo')) {
+    const applied = mix ?? projectedMix(state);
+    hasAudioSolo =
+      !!sequence?.sounds.some(
+        ({ lane }) =>
+          modes[lane] === 'solo' &&
+          reviewTrackEnabled(state.ui, lane) &&
+          reviewTrackOutputVisible(state, lane)
+      ) ||
+      (modes.voiceover === 'solo' && applied.voiceover.length > 0) ||
+      applied.music.some((clip) => modes[clip.role ?? 'music'] === 'solo');
+  }
   return {
     mode: state.ui.mode,
     actionsTrackVisible: advanced,
@@ -89,11 +161,12 @@ export function resolveQuickEditEffectiveFeatures(
     webcamApplied: advanced && !!state.webcam?.enabled && state.ui.tracks.webcam !== false,
     annotationEffectsTrackVisible: advanced && state.ui.tracks.annotationEffects !== false,
     annotationEffectsApplied:
-      advanced &&
-      state.ui.tracks.annotationEffects !== false &&
-      !!state.annotationEffects?.enabled &&
-      (state.annotationEffects.instances.some((instance) => instance.enabled) ||
-        !!state.annotationEffects.textClips?.some((clip) => clip.enabled && clip.text.trim())),
+      !!lane?.shapeClips?.some(
+        (clip) => clip.enabled && (clip.sourceX === undefined ? graphics : liveGraphics)
+      ) ||
+      (graphics &&
+        (lane.instances.some((instance) => instance.enabled) ||
+          !!lane.textClips?.some((clip) => clip.enabled && clip.text.trim()))),
     watermarkApplied:
       advanced &&
       (state.watermark?.mode === 'text' ||
@@ -104,16 +177,19 @@ export function resolveQuickEditEffectiveFeatures(
       !!state.captions?.enabled &&
       !!state.text?.fragments.some((fragment) => fragment.showInVideo && fragment.text.trim()),
     presentationApplied: advanced && hasPresentationEffects(state),
-    actionsApplied:
-      advanced &&
-      state.actionsEnabled !== false &&
-      (reviewTrackEnabled(state.ui, 'keyboard') || reviewTrackEnabled(state.ui, 'mouse')),
+    actionsApplied,
+    hasAudioSolo,
+    actionAudioApplied: actionsApplied && !hasAudioSolo,
     overlaysVisible: advanced && state.ui.overlaysVisible,
-    zoomApplied: advanced && state.ui.tracks.zoom && state.zoom.enabled,
+    zoomApplied,
     backgroundApplied: advanced && state.background.enabled,
     originalAudioApplied: reviewTrackEnabled(state.ui, 'originalAudio'),
-    voiceoverApplied: advanced && reviewTrackEnabled(state.ui, 'voiceover'),
-    musicApplied: advanced && reviewTrackEnabled(state.ui, 'music'),
+    voiceoverApplied:
+      advanced &&
+      reviewTrackEnabled(state.ui, 'voiceover') &&
+      reviewTrackOutputVisible(state, 'voiceover'),
+    musicApplied:
+      advanced && reviewTrackEnabled(state.ui, 'music') && reviewTrackOutputVisible(state, 'music'),
   };
 }
 
@@ -122,6 +198,7 @@ export function resolveQuickEditEffectiveFeatures(
  * consumes this instead of interpreting stored settings independently.
  */
 interface QuickEditEffectiveState extends QuickEditEffectiveFeatures {
+  sequenceMix?: SequenceAudioMix;
   sourceFilters?: QuickEditAdvancedState['sourceFilters'];
   sourceStyles?: QuickEditAdvancedState['sourceStyles'];
   zoomRegions: readonly QuickEditZoomRegion[];
@@ -157,30 +234,94 @@ const cursorRegions = new WeakMap<
   CursorRegionCache[]
 >();
 
+export function visibleReviewGraphics(
+  lane: QuickEditAdvancedState['annotationEffects'],
+  annotations: boolean,
+  previousView?: boolean
+): QuickEditAdvancedState['annotationEffects'] {
+  if (!lane) return undefined;
+  const show = annotations && lane.enabled;
+  if (previousView === undefined || previousView === show) return show ? lane : undefined;
+  const shapes = lane.shapeClips?.filter((clip) => (clip.sourceX !== undefined) === previousView);
+  if (!show)
+    return shapes?.length ? { enabled: true, instances: [], shapeClips: shapes } : undefined;
+  const { shapeClips: _, ...rest } = lane;
+  return shapes?.length ? { ...rest, shapeClips: shapes } : rest;
+}
+
+/** Keep the authored order, including links, when the two rows share the motion renderer. */
+export function appliedReviewMotion(state: QuickEditAdvancedState) {
+  const regions = state.zoom.regions;
+  const view = state.ui.tracks.zoom && state.zoom.enabled;
+  const graphics = usesPreviousGraphicsSwitch(state)
+    ? view
+    : state.ui.tracks.annotationEffects !== false && state.annotationEffects?.enabled !== false;
+  if (state.ui.mode !== 'advanced' || (!view && !graphics)) return [];
+  if (view && graphics) return regions;
+  return regions.filter(
+    (region) => reviewFocusTrack(region) === (view ? 'zoom' : 'annotationEffects')
+  );
+}
+
 /** Derives the applied configuration without mutating the stored document. */
 export function resolveQuickEditEffectiveState(
   state: QuickEditAdvancedState,
-  cursorFacts?: CursorFactsInput
+  cursorFacts?: CursorFactsInput,
+  sequence?: ReviewSequence
 ): QuickEditEffectiveState {
+  if (sequence) state = sequenceCanvasContent(state);
   const advanced = state.ui.mode === 'advanced';
-  const features = resolveQuickEditEffectiveFeatures(state);
+  const mix = projectedMix(state);
+  const features = effectiveFeatures(state, mix, sequence);
   const segments = state.audio.voiceoverSegments;
   const focusTimeline = state.focusTimeline ?? segments;
   const audioTimeline = state.audioTimeline ?? segments;
+  const roleVolume = (role: ReviewAudioRole) => {
+    const mode = state.audio.roleModes?.[role];
+    return mode === 'mute' || (features.hasAudioSolo && mode !== 'solo')
+      ? 0
+      : (state.audio.laneVolumes?.[role] ?? 1);
+  };
+  const applyMix = (clip: QuickEditAudioClip, role: ReviewAudioRole) => {
+    const master = roleVolume(role);
+    const audioProcessing = placementProcessing(
+      clip.audioProcessing,
+      state.audio.roleProcessing?.[role]
+    );
+    return {
+      ...clip,
+      volume: clip.volume * master,
+      ...(audioProcessing ? { audioProcessing } : {}),
+    };
+  };
   const webcam = state.webcam;
   const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
   const cameraTimeline = state.cameraTimeline ?? (anchoredCamera ? undefined : segments);
   const resultDuration = segments ? (segments.at(-1)?.resultEnd ?? 0) : Infinity;
+  const visible = features.annotationEffectsApplied
+    ? visibleReviewGraphics(
+        state.annotationEffects,
+        features.annotationEffectsTrackVisible,
+        usesPreviousGraphicsSwitch(state) ? features.zoomApplied : undefined
+      )
+    : undefined;
   const annotationEffects =
-    features.annotationEffectsApplied &&
-    (state.annotationEffects?.instances.some(
+    visible &&
+    (visible?.instances.some(
       (instance) =>
         instance.enabled &&
         (!instance.visualAnchor ||
           !segments ||
           projectReviewAnnotationEffect(instance, segments).slices.length)
     ) ||
-      state.annotationEffects?.textClips?.some(
+      visible?.shapeClips?.some(
+        (clip) =>
+          clip.enabled &&
+          (clip.visualAnchor
+            ? !segments || projectReviewAnnotationTextClip(clip, segments).slices.length > 0
+            : clip.start < resultDuration)
+      ) ||
+      visible?.textClips?.some(
         (clip) =>
           clip.enabled &&
           clip.text.trim() &&
@@ -188,12 +329,39 @@ export function resolveQuickEditEffectiveState(
             ? !segments || projectReviewAnnotationTextClip(clip, segments).slices.length > 0
             : clip.start < resultDuration)
       ))
-      ? state.annotationEffects
+      ? visible
       : undefined;
   const cursorTrackActive =
     advanced && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false;
+  const sources =
+    sequence && resolveSequenceOriginalAudio(state.audio, features.voiceoverApplied, audioTimeline);
+  const originalAudio = {
+    ...(sources?.original ??
+      resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline)),
+    ...(!features.originalAudioApplied || features.hasAudioSolo ? { muted: true } : {}),
+  };
+  const laneMaster = (role: 'music' | 'voiceover', enabled: boolean) => {
+    const audioProcessing = state.audio.roleProcessing?.[role];
+    const volume = roleVolume(role);
+    return {
+      muted: !enabled || volume === 0,
+      volume,
+      ...(audioProcessing ? { audioProcessing } : {}),
+    };
+  };
   return {
     ...features,
+    ...(sequence
+      ? {
+          sequenceMix: {
+            mode: features.mode,
+            original: originalAudio,
+            ...(sources?.occurrences?.length ? { occurrences: sources.occurrences } : {}),
+            voiceover: laneMaster('voiceover', features.voiceoverApplied),
+            music: laneMaster('music', features.musicApplied),
+          },
+        }
+      : {}),
     ...(state.sourceFilters ? { sourceFilters: state.sourceFilters } : {}),
     ...(advanced && state.sourceStyles?.length ? { sourceStyles: state.sourceStyles } : {}),
     ...(cursorTrackActive && state.cursorAppearance
@@ -221,30 +389,9 @@ export function resolveQuickEditEffectiveState(
       features.presentationApplied && state.presentation
         ? resolvePresentationSettings(state.presentation)
         : undefined,
-    originalAudio: {
-      ...resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline),
-      ...(!features.originalAudioApplied ? { muted: true } : {}),
-    },
-    voiceover: projectReviewVoiceover(
-      features.voiceoverApplied ? state.audio.voiceover : [],
-      audioTimeline
-    )
-      .filter((clip) => !clip.dormant)
-      .map((clip) => ({
-        ...clip,
-        volume: clip.volume * (state.audio.laneVolumes?.voiceover ?? 1),
-      })),
-    music: projectReviewVoiceover(
-      features.musicApplied ? state.audio.music : [],
-      audioTimeline,
-      'fill'
-    )
-      .filter((clip) => !clip.dormant)
-      .filter((clip) => {
-        const last = state.audio.voiceoverSegments?.at(-1);
-        return !last || clip.timelineStart < last.resultEnd;
-      })
-      .map((clip) => ({ ...clip, volume: clip.volume * (state.audio.laneVolumes?.music ?? 1) })),
+    originalAudio,
+    voiceover: mix.voiceover.map((clip) => applyMix(clip, 'voiceover')),
+    music: mix.music.map((clip) => applyMix(clip, clip.role ?? 'music')),
   };
 }
 
@@ -269,13 +416,12 @@ function resolveCursorRegions(
 ) {
   const advanced = state.ui.mode === 'advanced';
   const focusTimeline = state.focusTimeline ?? state.audio.voiceoverSegments;
-  const needsCursor =
-    features.zoomApplied &&
-    state.zoom.regions.some((region) =>
-      region.effect === '3d'
-        ? (region.cursorComposition?.mode ?? 'off') !== 'off'
-        : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
-    );
+  const applied = appliedReviewMotion(state);
+  const needsCursor = applied.some((region) =>
+    region.effect === '3d'
+      ? (region.cursorComposition?.mode ?? 'off') !== 'off'
+      : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
+  );
   const manualCursorMotions =
     state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
       ? state.cursorMotions?.filter((motion) => !isQuickEditCursorMotionPathInherited(motion))
@@ -331,9 +477,7 @@ function resolveCursorRegions(
     if (cached.length > 4) cached.shift();
     cursorRegions.set(owner, cached);
   }
-  return projectReviewFocus(features.zoomApplied ? state.zoom.regions : [], focusTimeline).map(
-    project
-  );
+  return projectReviewFocus(applied, focusTimeline).map(project);
 }
 
 /** Source-clock observations do not depend on scene geometry, policy or the edit clock. */
@@ -675,6 +819,11 @@ function hasRemovedAuthoredResultItems(
       (item) => item.id
     ) ||
     hasRemovedKey(
+      before.annotationEffects?.shapeClips,
+      after.annotationEffects?.shapeClips,
+      (clip) => clip.id
+    ) ||
+    hasRemovedKey(
       before.annotationEffects?.textClips,
       after.annotationEffects?.textClips,
       (clip) => clip.id
@@ -711,7 +860,8 @@ function hasRemovedAuthoredResultItems(
  * changes route to the frame renderer; audio-only changes require audio encoding.
  */
 export function resolveQuickEditExportPlan(args: {
-  document: Pick<ReviewDocument, 'edits' | 'canvasComments'>;
+  document: Pick<ReviewDocument, 'edits' | 'canvasComments' | 'sequence'>;
+  sequenceCanvasChanged?: boolean;
   advanced: QuickEditAdvancedState;
   /** Capability hint; undefined defers the authoritative check to the exporter. */
   audioProcessingAvailable?: boolean;
@@ -733,7 +883,13 @@ export function resolveQuickEditExportPlan(args: {
     reviewVisibleEditBoundaries(effectiveEdits).some(
       (time) => !args.videoCopyBoundaries!.some((boundary) => Math.abs(boundary - time) < 0.000001)
     );
-  const visual: QuickEditExportReason[] = preciseEdits ? ['precise-edits'] : [];
+  const sequence =
+    args.document.sequence && effectiveSequence(args.document.sequence, args.advanced.ui.mode);
+  const output =
+    sequence && sequenceOutput(sequence, args.videoCopyBoundaries, args.advanced.audio);
+  const needsFrames =
+    output && (output.cuts === null || args.sequenceCanvasChanged || effectiveEdits.length > 0);
+  const visual: QuickEditExportReason[] = preciseEdits || needsFrames ? ['precise-edits'] : [];
   if (effectiveEdits.some((edit) => edit.kind === 'cut' && edit.transition))
     visual.push('cut-transition');
   if (effectiveEdits.some((edit) => edit.kind === 'transition')) visual.push('source-transition');
@@ -747,8 +903,8 @@ export function resolveQuickEditExportPlan(args: {
     )
   )
     visual.push('freeze-frame');
-  const features = resolveQuickEditEffectiveFeatures(args.advanced);
-  const effective = resolveQuickEditEffectiveState(args.advanced);
+  const effective = resolveQuickEditEffectiveState(args.advanced, undefined, sequence);
+  const features = effective;
   const audio: QuickEditExportReason[] = [];
   if (features.presentationApplied) {
     visual.push('presentation');
@@ -764,7 +920,7 @@ export function resolveQuickEditExportPlan(args: {
   }
   if (features.voiceoverApplied && effective.voiceover.length > 0) audio.push('voiceover');
   if (features.musicApplied && effective.music.length > 0) audio.push('music');
-  if (features.actionsApplied && args.actionAudioPresent) audio.push('action-audio');
+  if (features.actionAudioApplied && args.actionAudioPresent) audio.push('action-audio');
   if (
     (args.originalAudioPresent !== false &&
       (args.originalAudioTimelineIndependent ??
@@ -796,12 +952,17 @@ export function resolveQuickEditExportPlan(args: {
     )
   )
     audio.push('original-audio');
-  if (
+  const mouseApplied =
     features.actionsApplied &&
-    args.advanced.clickAnimations?.some((item) => item.effect !== 'off')
-  )
+    reviewTrackEnabled(args.advanced.ui, 'mouse') &&
+    reviewTrackOutputVisible(args.advanced, 'mouse');
+  const keyboardApplied =
+    features.actionsApplied &&
+    reviewTrackEnabled(args.advanced.ui, 'keyboard') &&
+    reviewTrackOutputVisible(args.advanced, 'keyboard');
+  if (mouseApplied && args.advanced.clickAnimations?.some((item) => item.effect !== 'off'))
     visual.push('click-animations');
-  if (features.actionsApplied && args.advanced.keyAnimations?.some((item) => item.enabled))
+  if (keyboardApplied && args.advanced.keyAnimations?.some((item) => item.enabled))
     visual.push('key-animations');
   if (effective.sourceFilters && hasSourceImageFilters(effective.sourceFilters))
     visual.push('source-filters');
@@ -825,13 +986,14 @@ export function resolveQuickEditExportPlan(args: {
   )
     visual.push('cursor-motion');
   if (effective.annotationEffects) visual.push('annotation-effects');
-  if (features.zoomApplied && effective.zoomRegions.length > 0) visual.push('zoom');
+  if (effective.zoomRegions.length > 0) visual.push('zoom');
   if (features.backgroundApplied) visual.push('background');
   if (
-    features.overlaysVisible &&
-    args.document.canvasComments.some((comment) => comment.visible && comment.renderToVideo)
+    output &&
+    (output.mix || (!output.native && (visual.length || audio.length))) &&
+    (args.originalAudioPresent || sequence?.sources.some((item) => item.hasAudio))
   )
-    visual.push('comments');
+    audio.push('original-audio');
   if (visual.length) {
     if (args.videoRenderAvailable === false)
       return { kind: 'unavailable', reasons: ['video-encoder', ...audio] };
@@ -876,6 +1038,7 @@ export function hasSuppressedAdvancedFeatures(
     !!state.sourceStyles?.length ||
     !!state.webcam?.enabled ||
     !!state.annotationEffects?.instances.length ||
+    !!state.annotationEffects?.shapeClips?.length ||
     !!state.annotationEffects?.textClips?.length ||
     (!!state.captions?.enabled &&
       !!state.text?.fragments.some((fragment) => fragment.showInVideo && fragment.text.trim())) ||
@@ -907,4 +1070,106 @@ function audioEncoderRequired(
     reasons.some((reason) => reason !== 'presentation') ||
     (reasons.includes('presentation') && presentationAudioPresent === true)
   );
+}
+
+/** One-shot edit. Only the resulting file-time points survive later voice edits. */
+export function musicGainPoints(
+  state: QuickEditAdvancedState,
+  id: string,
+  options: { underVoice: number; attack?: number; release?: number; resultEnd: number }
+): AudioGainPoint[] {
+  const { underVoice, attack = 0.15, release = 0.35 } = options;
+  if (
+    !Number.isFinite(underVoice) ||
+    underVoice < 0 ||
+    underVoice >= 1 ||
+    ![attack, release].every((n) => Number.isFinite(n) && n >= 0.01 && n <= 10)
+  )
+    throw Error('invalid-ducking');
+  const clip = state.audio.music.find((c) => c.id === id);
+  if (!clip || clip.dormant || clip.muted || !clip.volume || (clip.role ?? 'music') !== 'music')
+    return [];
+  const mix = projectedMix(state);
+  const features = effectiveFeatures(state, mix);
+  for (const role of ['music', 'voiceover'] as const) {
+    const mode = state.audio.roleModes?.[role];
+    if (
+      mode === 'mute' ||
+      (features.hasAudioSolo && mode !== 'solo') ||
+      state.audio.laneVolumes?.[role] === 0
+    )
+      return [];
+  }
+  if (!features.musicApplied) return [];
+  const speech: { timelineStart: number; duration: number }[] = [];
+  for (const voice of mix.voiceover
+    .flatMap(audibleVoiceIntervals)
+    .sort((a, b) => a.timelineStart - b.timelineStart)) {
+    const last = speech.at(-1);
+    if (last && voice.timelineStart <= last.timelineStart + last.duration)
+      last.duration = Math.max(
+        last.duration,
+        voice.timelineStart - last.timelineStart + voice.duration
+      );
+    else speech.push({ timelineStart: voice.timelineStart, duration: voice.duration });
+  }
+  const music = projectReviewVoiceover(
+    [clip],
+    state.audioTimeline ?? state.audio.voiceoverSegments,
+    'fill'
+  ).sort((a, b) => a.timelineStart - b.timelineStart);
+  const spans: { start: number; end: number }[] = [];
+  let i = 0;
+  for (const slice of music) {
+    const from = slice.timelineStart,
+      to = Math.min(options.resultEnd, from + slice.duration),
+      rate = slice.playbackRate ?? 1;
+    while (i < speech.length && speech[i]!.timelineStart + speech[i]!.duration <= from) i++;
+    for (let j = i; j < speech.length; j++) {
+      const voice = speech[j]!;
+      if (voice.timelineStart >= to) break;
+      const start = Math.max(from, voice.timelineStart),
+        end = Math.min(to, voice.timelineStart + voice.duration);
+      if (end > start)
+        spans.push({
+          start: slice.sourceOffset + (start - from) * rate,
+          end: slice.sourceOffset + (end - from) * rate,
+        });
+    }
+  }
+  const merged: typeof spans = [];
+  for (const span of spans.sort((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last && span.start - attack <= last.end + release) last.end = Math.max(last.end, span.end);
+    else merged.push({ ...span });
+  }
+  const points: AudioGainPoint[] = [];
+  for (const { start, end } of merged) {
+    if (start > 0) points.push({ at: Math.max(0, start - attack), gain: 1 });
+    points.push({ at: start, gain: underVoice }, { at: end, gain: underVoice });
+    if (end < 86400) points.push({ at: Math.min(86400, end + release), gain: 1 });
+  }
+  if (points.length > MAX_AUDIO_GAIN_POINTS) throw Error('too-many-gain-points');
+  return points;
+}
+
+/** A linear segment is silent throughout only if both endpoints are zero. */
+function audibleVoiceIntervals(
+  voice: QuickEditAudioClip
+): { timelineStart: number; duration: number }[] {
+  if (voice.muted || voice.volume <= 0) return [];
+  const { gainPoints: points, sourceOffset, playbackRate = 1, duration, timelineStart } = voice;
+  if (!points?.length) return [{ timelineStart, duration }];
+  const spans: { timelineStart: number; duration: number }[] = [];
+  let start = 0;
+  for (let i = firstGainPointAfter(points, sourceOffset); i <= points.length; i++) {
+    const left = points[i - 1],
+      right = points[i];
+    const end = right ? Math.min(duration, (right.at - sourceOffset) / playbackRate) : duration;
+    if (end > start && (left?.gain || right?.gain))
+      spans.push({ timelineStart: timelineStart + start, duration: end - start });
+    if (end >= duration) break;
+    start = end;
+  }
+  return spans;
 }

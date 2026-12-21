@@ -1,3 +1,4 @@
+import { syncProjectTransitions } from './transition/project';
 import { getSceneBackgroundLegacyColor } from './scene/background';
 import { materializeVideoProjectCursorSourceObservations } from './cursor-source-observations';
 import { reconcileVideoProjectCompositionJoins } from './scene/joins';
@@ -39,7 +40,7 @@ export function removeVideoProjectLibrarySources(
       .filter(
         (clip) =>
           ('assetId' in clip && removedAssetIds.has(clip.assetId)) ||
-          (clip.type === 'EFFECT' &&
+          ((clip.type === 'EFFECT' || clip.type === 'TEXT') &&
             clip.attachment?.kind === 'source' &&
             removedAssetIds.has(clip.attachment.assetId)) ||
           (clip.type === 'EFFECT' &&
@@ -59,6 +60,21 @@ export function removeVideoProjectLibrarySources(
     .filter(({ id }) => !removedClipIds.has(id))
     .map((clip) => {
       const next = { ...clip };
+      if (next.type === 'VIDEO' && (next.sourceStyles || next.disabledFreezes)) {
+        const removeImage = (style: import('./scene/source-styles').VideoSourceStyle) => {
+          if (!style.background) return style;
+          const { sceneBackground: fill } = removeSourceBackground(
+            { ...project, sceneBackground: style.background.fill },
+            removedAssetIds
+          );
+          return fill ? { ...style, background: { ...style.background, fill } } : style;
+        };
+        if (next.sourceStyles) next.sourceStyles = next.sourceStyles.map(removeImage);
+        if (next.disabledFreezes)
+          next.disabledFreezes = next.disabledFreezes.map((hold) =>
+            hold.sourceStyles ? { ...hold, sourceStyles: hold.sourceStyles.map(removeImage) } : hold
+          );
+      }
       if (
         next.type === 'AUDIO' &&
         next.transcript?.replacements.some((replacement) =>
@@ -174,6 +190,15 @@ export function removeVideoProjectLibrarySources(
         }
       : {}),
     actionEvents,
+    ...(project.inactiveTransitions
+      ? {
+          inactiveTransitions: project.inactiveTransitions.filter(
+            (transition) =>
+              !removedClipIds.has(transition.leadingClipId) &&
+              !removedClipIds.has(transition.trailingClipId)
+          ),
+        }
+      : {}),
     ...(project.transitions
       ? { transitions: project.transitions.filter(({ id }) => !removedTransitionIds.has(id)) }
       : {}),
@@ -213,10 +238,13 @@ export function removeVideoProjectLibrarySources(
     ...next,
     ...reconcileVideoProjectInteractionSources(project, next),
   });
-  const reconciled = {
+  const detached = {
     ...reconciledProject,
     cursorTrack: materializeVideoProjectCursorSourceObservations(reconciledProject),
   };
+  const reconciled = detached.inactiveTransitions?.length
+    ? syncProjectTransitions(detached, { createMissingTransitions: false })
+    : detached;
   assertExportReadyVideoProject(reconciled);
   return reconciled;
 }

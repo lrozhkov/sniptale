@@ -277,8 +277,8 @@
     {
       "file": "apps/extension/src/composition/persistence/video-preview-cache/mutations.ts",
       "owner": "video-preview-cache",
-      "justification": "The video preview cache owner persists bounded local-only derived MP4 segments in its dedicated IndexedDB database.",
-      "reviewNote": "Only validated AVC preview segments may persist here; records remain advisory, excluded from backup/export/diagnostics, bounded by retention policy, and subject to required erasure verification.",
+      "justification": "The video preview cache owner stores validated AVC preview segments and completed Gallery export checkpoints in its local IndexedDB database.",
+      "reviewNote": "Only validated preview and export segments may persist here. Keep a maximum of 512 MiB and 12 records for 14 days. Exclude the cache from backup, sync, diagnostics, and traces. Gallery maintenance removes expired records. Project and media deletion remove applicable records and invalidate jobs. Verified local-data erasure removes the database.",
       "storageWrites": [
         {
           "sink": "transaction.putRecord",

@@ -293,6 +293,8 @@ export async function restoreMediaHubBackupV6(args: {
           )
         );
         if (metadata.linkedSourceMediaId) dependencies.push(metadata.linkedSourceMediaId);
+        for (const source of metadata.reviewSources ?? [])
+          if (source.libraryMediaId) dependencies.push(source.libraryMediaId);
         return dependencies;
       });
       for (const descriptor of descriptors) {

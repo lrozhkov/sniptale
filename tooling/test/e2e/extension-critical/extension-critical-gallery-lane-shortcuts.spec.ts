@@ -86,21 +86,86 @@ for (const size of viewports) {
 
       await selectTrack('source');
       await seek(2);
+      const video = dialog.locator('[data-review-video-clip]').first();
+      const actions = dialog.locator('[data-ui="gallery.videoReview.selectionActions"]');
+      const split = actions.locator('[data-ui="gallery.videoReview.sequenceSplit"]');
+      const cut = actions.locator('[data-ui="gallery.videoReview.sequenceCut"]');
+      await expect(split).toHaveCount(0);
+      await video.click();
+      await expect(split).toBeEnabled();
+      await expect(split).toHaveText('');
+      await expect(tools.locator('[data-ui="gallery.videoReview.sequenceInsert"]')).toBeEnabled();
+      await expect(cut).toHaveCount(0);
+      await expect(
+        dialog.locator('[data-ui="gallery.videoReview.sequenceClipActions"]')
+      ).toHaveCount(0);
+      for (const edge of ['start', 'end']) {
+        const grip = dialog.locator(`[data-review-clip-target] [data-edge="${edge}"]`);
+        await expect(grip).toHaveCSS('opacity', '1');
+        await grip.click({ trial: true });
+      }
+      await press('Control+i');
+      await expect(split).toHaveCount(0);
+      await expect(cut).toBeVisible();
+      const lift = actions.locator('[data-ui="gallery.videoReview.sequenceBackground"]');
+      await expect(cut).toHaveText('');
+      await expect(lift).toHaveText('');
+      await lift.hover();
+      await expect(dialog.getByRole('tooltip')).toContainText(
+        label('gallery.videoReview.sequenceBackground')
+      );
+      await cut.hover();
+      await expect(dialog.getByRole('tooltip')).toContainText(
+        label('gallery.videoReview.sequenceRippleCut')
+      );
+      await expect(dialog.locator('[data-ui="gallery.videoReview.sequenceSpeed"]')).toBeVisible();
+      await video.click();
+      await expect(cut).toHaveCount(0);
+      await expect(split).toBeVisible();
+      await selectTrack('source');
+      await expect(split).toHaveCount(0);
+      await seek(2);
       const styleAdd = dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]');
       await expect(styleAdd).toBeEnabled();
-      await expect(styleAdd).toHaveAttribute('aria-keyshortcuts', '5');
-      expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5']);
-      await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4', '5']);
+      await expect(styleAdd).toHaveAttribute('aria-keyshortcuts', '3');
+      await expect(tools.locator('[data-ui="gallery.videoReview.sequenceInsert"]')).toHaveAttribute(
+        'aria-keyshortcuts',
+        '1'
+      );
+      await expect(
+        tools.locator('[data-ui="gallery.videoReview.sequencePosition"]')
+      ).toHaveAttribute('aria-keyshortcuts', '4');
+      await expect(
+        tools.locator(
+          [
+            '[data-ui="gallery.videoReview.sequenceSplit"]',
+            '[data-ui="gallery.videoReview.sequenceSpeedButton"]',
+            '[data-ui="gallery.videoReview.sequenceCut"]',
+          ].join(',')
+        )
+      ).toHaveCount(0);
+      expect(await toolNumbers()).toEqual(['1', '2', '3', '4']);
+      await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4']);
       await page.screenshot({ path: info.outputPath('lane-shortcut-badges.png'), fullPage: false });
       await styleAdd.hover();
       const hint = dialog.getByRole('tooltip');
-      await expect(hint).toContainText(label('gallery.videoReview.overlayStyle'));
-      await expect(hint).toContainText('5');
+      const caption = styleAdd.locator('[data-review-toolbar-label]');
+      if (await caption.isVisible()) {
+        await expect(caption).toHaveText(label('gallery.videoReview.overlayStyle'));
+        await expect(hint).toHaveCount(0);
+        await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4']);
+      } else {
+        await expect(hint).toContainText(label('gallery.videoReview.overlayStyle'));
+        await expect(hint).toContainText('3');
+      }
       await page.screenshot({ path: info.outputPath('lane-shortcut-hint.png'), fullPage: false });
       const styleBlocks = dialog.locator('[data-ui="gallery.videoReview.sourceStyleBlock"]');
-      await press('5');
+      await press('3');
       await expect(styleBlocks).toHaveCount(1);
       if (size.width === 1920) {
+        const style = styleBlocks.locator('button[aria-pressed]').first();
+        await style.click();
+        await expect(style).toHaveAttribute('aria-pressed', 'true');
         await press('Control+i');
         await expect(
           dialog.locator('[data-ui="gallery.videoReview.playbackRangeOverlay"]')
@@ -115,10 +180,20 @@ for (const size of viewports) {
       );
       await expect(tools.locator('[data-ui="gallery.videoReview.focusAddKey"]')).toHaveCount(0);
       await expect(tools.locator('button[aria-keyshortcuts="6"]')).toHaveCount(0);
-      expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5']);
-      await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4', '5']);
+      expect(await toolNumbers()).toEqual(['1', '2', '3']);
+      await expect.poll(paintedNumbers).toEqual(['1', '2', '3']);
       await press('6');
       await expect(plane).toBeFocused();
+      await selectTrack('annotationEffects');
+      await expect(tool('gallery.videoReview.focusBorder')).toHaveAttribute(
+        'aria-keyshortcuts',
+        '3'
+      );
+      await expect(tool('gallery.videoReview.focusSpotlight')).toHaveAttribute(
+        'aria-keyshortcuts',
+        '4'
+      );
+      await selectTrack('zoom');
 
       if (size.width === 1920) {
         await seek(6);
@@ -218,9 +293,9 @@ for (const size of viewports) {
         await selectTrack('annotationEffects');
         await seek(8);
         const addAnnotation = tool('gallery.videoReview.annotationEffectsAdd');
-        await expect(addAnnotation).toHaveAttribute('aria-keyshortcuts', '1');
+        await expect(addAnnotation).toHaveAttribute('aria-keyshortcuts', '6');
         await expect.poll(paintedNumbers).toEqual(await toolNumbers());
-        await press('1');
+        await press('6');
         const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
         const search = drawer.getByRole('searchbox');
         await expect(search).toBeVisible();

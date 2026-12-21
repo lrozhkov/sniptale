@@ -3,10 +3,6 @@ import { translate } from './support/catalog-fixture';
 import { createExactBrowserFrameHarnessPayload } from '../harness/editor/scenarios/browser-frame-exact';
 import { CaptureMode, VideoRecordingStatus } from '@sniptale/runtime-contracts/video/types/types';
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
-import {
-  VideoExportFormat,
-  VideoProjectExportPhase,
-} from '../../../apps/extension/src/features/video/project/types';
 import type {
   SniptaleHarnessApiBehaviorOverrides,
   SniptaleHarnessBootstrap,
@@ -16,7 +12,6 @@ export const POPUP_HARNESS_PATH = '/tooling/test/harness/popup.html';
 export const EDITOR_HARNESS_PATH = '/tooling/test/harness/editor.html';
 export const GALLERY_HARNESS_PATH = '/tooling/test/harness/gallery.html';
 export const SETTINGS_HARNESS_PATH = '/tooling/test/harness/settings.html';
-export const VIDEO_EDITOR_HARNESS_PATH = '/tooling/test/harness/video-editor.html';
 export const SCENARIO_EDITOR_VISUAL_HARNESS_PATH =
   '/tooling/test/harness/scenario-editor-visual.html';
 export const OFFSCREEN_HARNESS_PATH = '/tooling/test/harness/offscreen.html';
@@ -43,39 +38,6 @@ export const POPUP_VIDEO_PAUSE_LABEL = translate('popup.video.pauseButton', 'ru'
 export const POPUP_VIDEO_RESUME_LABEL = translate('popup.video.resumeButton', 'ru');
 export const POPUP_VIDEO_STOP_LABEL = translate('popup.video.stopButton', 'ru');
 export const POPUP_VIDEO_CANCEL_LABEL = translate('popup.video.cancelButton', 'ru');
-export const VIDEO_EDITOR_EXPORT_BUTTON_LABEL = translate('videoEditor.app.exportButton', 'ru');
-export const VIDEO_EDITOR_EXPORT_SUBMIT_LABEL = translate('videoEditor.exportDialog.submit', 'ru');
-export const VIDEO_EDITOR_PROGRESS_CANCEL_LABEL = translate('videoEditor.progress.cancel', 'ru');
-export const VIDEO_EDITOR_EXPORT_FAILURE_TITLE = translate(
-  'videoEditor.exportDialog.failureTitle',
-  'ru'
-);
-export const VIDEO_EDITOR_EXPORT_FAILURE_CLOSE_LABEL = translate(
-  'videoEditor.exportDialog.failureClose',
-  'ru'
-);
-export const VIDEO_EDITOR_EXPORT_FAILURE_RETRY_LABEL = translate(
-  'videoEditor.exportDialog.failureRetry',
-  'ru'
-);
-export const VIDEO_EDITOR_EFFECT_ADD_LABEL = translate(
-  'videoEditor.effectsLibrary.applyButton',
-  'ru'
-);
-export const VIDEO_EDITOR_EFFECT_IMPORT_LABEL = translate(
-  'videoEditor.effectsLibrary.importPack',
-  'ru'
-);
-export const VIDEO_EDITOR_EFFECT_DISABLE_LABEL = translate(
-  'videoEditor.effectsLibrary.disablePack',
-  'ru'
-);
-export const VIDEO_EDITOR_EFFECT_ENABLE_LABEL = translate(
-  'videoEditor.effectsLibrary.enablePack',
-  'ru'
-);
-export const VIDEO_EDITOR_PLAY_LABEL = translate('videoEditor.timeline.play', 'ru');
-export const VIDEO_EDITOR_PAUSE_LABEL = translate('videoEditor.timeline.pause', 'ru');
 export const QUICK_ACTIONS_KEY = 'sniptale_quick_actions';
 
 export type HarnessRuntimeMessage = {
@@ -264,23 +226,9 @@ export function createRecordingRuntimeState(status: VideoRecordingStatus) {
   };
 }
 
-export function createVideoExportStatus(
-  phase: VideoProjectExportPhase,
-  progress: number,
-  message = `Harness ${phase.toLowerCase()}`
-) {
-  return {
-    phase,
-    progress,
-    message,
-  };
-}
-
 export {
   createExactBrowserFrameHarnessPayload,
-  VideoExportFormat,
   VideoMessageType,
-  VideoProjectExportPhase,
   CaptureMode,
   VideoRecordingStatus,
 };

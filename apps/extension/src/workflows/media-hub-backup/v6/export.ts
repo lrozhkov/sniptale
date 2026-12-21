@@ -140,6 +140,7 @@ function extractRootDependencies(
     const parsed = parsePortableMediaMetadata(metadata, { allowLibraryRelationships: true });
     privateOrigin = parsed.savedIndependently === false;
     addMedia(parsed.linkedSourceMediaId);
+    for (const source of parsed.reviewSources ?? []) addMedia(source.libraryMediaId);
     addMedia(parsed.projectAsset?.originMediaId);
     for (const asset of parsed.reviewAssets ?? []) {
       addMedia(asset.libraryMediaId);

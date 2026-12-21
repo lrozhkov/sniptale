@@ -1,3 +1,5 @@
+import { canEditVideo, canOpenReview } from '../review-target';
+import { connectedLibraryChange } from './connected-library';
 import { readGalleryImagePreview } from '../items/image-preview-source';
 import {
   runWithNativePublicationResources,
@@ -16,7 +18,6 @@ import { getMediaAssetBlob } from '../../../composition/persistence/media-librar
 import type { MediaLibraryEntry } from '../../../composition/persistence/media-library/contracts';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import {
-  openGalleryPage,
   openVideoEditorPage,
   openWebSnapshotViewerPage,
 } from '../../../platform/navigation/extension-pages/index';
@@ -26,8 +27,6 @@ import {
   isGalleryMediaItem,
   isGalleryRemoteItem,
   isGalleryScenarioItem,
-  isGalleryVideoProjectAvailable,
-  isGalleryVideoProjectItem,
   type GalleryItem,
 } from '../items';
 import { isImageKind } from '../ui';
@@ -80,21 +79,16 @@ export function openInEditor(item: GalleryItem) {
     return;
   }
   if (item.type === 'quick-edit-project') {
-    if (canOpenGalleryProject(item))
-      void openGalleryPage({ mediaId: item.entityId, quickEdit: true });
+    if (canOpenReview(item)) return openVideoEditorPage({ kind: 'workspace', id: item.entityId });
     return;
   }
+  if (canEditVideo(item))
+    return openVideoEditorPage({ kind: 'media', id: item.entityId ?? item.id });
 
   if (isGalleryScenarioItem(item)) {
     if (item.lifecycle?.trashedAt !== undefined) return;
     if (canOpenGalleryProject(item) || isGalleryScenarioPending(item))
       return openCommittedScenarioInEditor(item);
-    return;
-  }
-
-  if (isGalleryVideoProjectItem(item)) {
-    if (!isGalleryVideoProjectAvailable(item)) return;
-    void openVideoEditorPage(item.entityId, null);
     return;
   }
 
@@ -106,14 +100,9 @@ async function openCommittedScenarioInEditor(item: GalleryScenarioItem) {
     throw createGalleryUserFacingActionError(translate('gallery.preview.projectUnavailable'));
 }
 
-/** Media routes create recording projects or open the matching asset editor. */
 function openMediaInEditor(item: import('../items').GalleryMediaItem) {
-  if (item.source.kind === 'recording') {
-    void openVideoEditorPage(null, item.source.recordingId);
-  } else if (isImageKind(item.kind)) {
+  if (isImageKind(item.kind)) {
     void browserTabs.create({ url: buildEditorUrl({ assetId: item.entityId ?? item.id }) });
-  } else if (item.recordingGroupView?.projectId) {
-    void openVideoEditorPage(item.recordingGroupView.projectId, null);
   } else if (item.kind === 'web-archive') {
     void openWebSnapshotViewerPage(item.entityId ?? item.id);
   }
@@ -153,14 +142,7 @@ async function withPreviewItemBlob(
       completed = true;
       return;
     }
-    const assetId = previewItem.entityId ?? previewItem.id;
-    const blob = usesGalleryImagePresentation(previewItem)
-      ? await readGalleryImagePreview(previewItem)
-      : await getMediaAssetBlob(assetId);
-    if (!blob) {
-      throw createMissingBlobError(previewItem.filename);
-    }
-
+    const blob = await previewMediaFile(previewItem);
     await effect(previewItem, blob);
     completed = true;
   });
@@ -172,6 +154,9 @@ export function downloadPreviewItem(
   withBusy: GalleryBusyAction,
   saveMetadata?: () => Promise<boolean | null>
 ): Promise<boolean> {
+  const item = controller.state.preview.session.item;
+  if (item && isGalleryMediaItem(item) && Reflect.get(globalThis, 'sniptaleConnectedGallery'))
+    return downloadConnectedItem(item, withBusy, false);
   return withPreviewItemBlob(
     controller,
     withBusy,
@@ -198,6 +183,8 @@ export async function downloadOriginalPreviewItem(
 ): Promise<boolean> {
   const item = getEditedPreviewImageAggregate(controller);
   if (!item) return false;
+  if (Reflect.get(globalThis, 'sniptaleConnectedGallery'))
+    return downloadConnectedItem(item, withBusy, true);
   let completed = false;
   await withBusy(async () => {
     const blob = await getMediaAssetBlob(item.entityId ?? item.id);
@@ -318,7 +305,24 @@ export async function persistPreviewMetadata(
 
   const { filename: nextFilename, tags: nextTags } = getPreviewMetadataValues(previewItem, draft);
   const baseline = snapshot?.baseline ?? previewItem;
-
+  if (nextFilename === baseline.filename && areTagsEqual(nextTags, baseline.tags)) return false;
+  const remote = connectedLibraryChange([previewItem], {
+    action: 'rename',
+    filename: nextFilename,
+    tags: nextTags,
+  });
+  if (remote) {
+    await remote;
+    return true;
+  }
+  return persistLibraryMetadata(previewItem, baseline, nextFilename, nextTags);
+}
+export async function persistLibraryMetadata(
+  previewItem: GalleryItem,
+  baseline: Pick<GalleryItem, 'filename' | 'tags'>,
+  nextFilename: string,
+  nextTags: string[]
+) {
   if (previewItem.type === 'quick-edit-project') {
     if (nextFilename === baseline.filename) return false;
     await renameQuickEditProject(previewItem.entityId, previewItem.project.revision, nextFilename);
@@ -412,4 +416,48 @@ export function resetPreviewChanges(controller: GalleryPreviewController) {
   controller.actions.preview.setFilenameDraft(previewItem.filename);
   controller.actions.preview.setTagDraft('');
   controller.actions.preview.setTagDrafts(previewItem.tags);
+}
+
+export async function previewMediaFile(
+  previewItem: import('../items').GalleryMediaItem,
+  original = false
+) {
+  const assetId = previewItem.entityId ?? previewItem.id;
+  const blob =
+    !original && usesGalleryImagePresentation(previewItem)
+      ? await readGalleryImagePreview(previewItem)
+      : await getMediaAssetBlob(assetId);
+  if (!blob) {
+    throw createMissingBlobError(previewItem.filename);
+  }
+
+  return blob;
+}
+
+async function downloadConnectedItem(
+  item: GalleryItem,
+  withBusy: GalleryBusyAction,
+  original: boolean
+) {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as {
+    read(query: {
+      kind: 'library-download';
+      target: { id: string; revision: string };
+      original: boolean;
+    }): Promise<{ id: string }>;
+  };
+  let completed = false;
+  await withBusy(async () => {
+    const result = await connection.read({
+      kind: 'library-download',
+      target: { id: item.id, revision: Reflect.get(item, 'libraryRevision') as string },
+      original,
+    });
+    const anchor = document.createElement('a');
+    anchor.href = '/download/' + result.id;
+    anchor.download = '';
+    anchor.click();
+    completed = true;
+  });
+  return completed;
 }

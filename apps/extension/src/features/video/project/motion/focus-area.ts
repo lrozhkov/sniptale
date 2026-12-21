@@ -118,10 +118,7 @@ export function motionFocusAreaScale(project: ProjectFrame, area: VideoProjectMo
 }
 
 /** Invert a pointer displacement without translating its origin. */
-export function motionFocusAreaDelta(
-  area: VideoProjectMotionArea,
-  delta: { x: number; y: number }
-) {
+function motionFocusAreaDelta(area: VideoProjectMotionArea, delta: { x: number; y: number }) {
   if (!area.axes) return delta;
   const { x, y } = area.axes;
   const determinant = x.x * y.y - x.y * y.x;

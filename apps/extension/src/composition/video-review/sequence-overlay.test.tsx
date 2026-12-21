@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import type { SequenceTrack } from '../../features/video/review/montage/model';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import {
+  createReviewAnnotationGeometry,
+  reviewAnnotationCanonicalPointer,
+} from './annotation-effects-geometry';
+import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
+import { ReviewSequenceOverlay, selectedSequenceGeometry } from './sequence-overlay';
+import { ReviewSequenceContext } from './use-sequence';
+
+const size = { width: 960, height: 540 };
+const output = { width: 1920, height: 1080 };
+const geometry = createReviewAnnotationGeometry({
+  source: output,
+  output,
+  camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  background: { enabled: false },
+})!;
+
+function fixture(
+  header = false,
+  shape: 'rounded' | 'circle' = 'rounded',
+  fit?: 'contain' | 'cover'
+) {
+  const sequence = sequenceFixture();
+  const screen = sequence.tracks[0]!;
+  const source = {
+    ...sequence.sources[0]!,
+    id: 'B',
+    assetId: 'camera',
+    mediaId: 'portrait',
+    width: 540,
+    height: 960,
+  };
+  const camera = createQuickEditWebcam(source.assetId, source, output);
+  const local = createReviewRectangle(0, 8, 1);
+  const global = createReviewRectangle(0, 8, 2);
+  const lane = { enabled: true, instances: [], shapeClips: [local, global] };
+  const content = { ...createQuickEditAdvancedContent(), annotationEffects: lane };
+  const video: SequenceTrack = {
+    ...screen,
+    id: 'camera',
+    hidden: [{ start: 3, end: 4 }],
+    ...(header
+      ? { appearance: { ...screen.appearance, windowHeader: DEFAULT_WINDOW_HEADER } }
+      : {}),
+    position: { layout: { kind: 'window' }, placement: { x: 0.5, y: 0, width: 0.5, height: 1 } },
+    decoration: { appearance: { ...camera.appearance, shape }, mirrored: true },
+    clips: [
+      {
+        ...screen.clips[0]!,
+        id: 'B1',
+        occurrenceId: 'camera-1',
+        sourceId: 'B',
+        bindings: [
+          { kind: 'shape', id: 'linked', itemId: local.id, position: 'layer', time: 'material' },
+        ],
+      },
+    ],
+  };
+  const exec = prepareSequenceExecution(
+    {
+      ...sequence,
+      tracks: [screen, video],
+      ...(fit ? { composition: { initial: { items: [{ id: video.id, fit }] }, points: [] } } : {}),
+      sources: [...sequence.sources, source],
+    },
+    output,
+    { read: vi.fn() },
+    content
+  );
+  const binding: ReviewAnnotationEditing = {
+    editor: {
+      previewLane: lane,
+      bodyMeasurements: new Map(),
+      cancelGesture: vi.fn(),
+    } as unknown as ReviewAnnotationEditing['editor'],
+    selectedId: local.id,
+    segments: [],
+    snapshots: [],
+    time: 1,
+    busy: false,
+    onSelect: vi.fn(),
+  };
+  return { exec, binding, local, global };
+}
+
+it('maps the selected layer through portrait cover, mirror, CSS fitting and the inverse pointer transform', () => {
+  const { exec, binding, global } = fixture();
+  const local = selectedSequenceGeometry(exec, binding, geometry, size, 1)!;
+  expect(local.viewport).toEqual({ width: 540, height: 960 });
+  const center = projectQuickEditPoint(local.layer!.matrix, { x: 270, y: 480 })!;
+  expect(center.x).toBeCloseTo(720, 8);
+  expect(center.y).toBeCloseTo(270, 8);
+  const host = document.createElement('div');
+  host.setAttribute('data-ui', 'gallery.videoReview.stage');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  expect(reviewAnnotationCanonicalPointer(svg, local, { clientX: 0, clientY: 0 })).toBeNull();
+  host.append(svg);
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 480, 270));
+  const pointer = reviewAnnotationCanonicalPointer(svg, local, {
+    clientX: 10 + 400,
+    clientY: 20 + 135,
+  })!;
+  expect(pointer.x).toBeCloseTo(180, 8);
+  expect(pointer.y).toBeCloseTo(480, 8);
+  expect(
+    selectedSequenceGeometry(exec, { ...binding, selectedId: global.id }, geometry, size, 1)
+  ).toBe(geometry);
+});
+
+it('fits the camera into a styled window without placing controls on its title bar', () => {
+  const { exec, binding } = fixture(true, 'rounded', 'contain');
+  const local = selectedSequenceGeometry(exec, binding, geometry, size, 1)!;
+  const toStage = (x: number, y: number) =>
+    projectQuickEditPoint(
+      local.layer!.matrix,
+      projectQuickEditPoint(local.contentToViewport, { x, y })!
+    )!;
+  const topLeft = toStage(540, 0);
+  const bottomRight = toStage(0, 960);
+  expect(topLeft.x).toBeLessThan(bottomRight.x);
+  expect(topLeft.y).toBeGreaterThan(0);
+  expect(topLeft.x).toBeGreaterThan(480);
+  expect(bottomRight.x).toBeLessThan(960);
+  expect(bottomRight.y).toBeLessThanOrEqual(540.000001);
+});
+
+it('keeps the visible crop below the local title bar when the portrait fills the cell', () => {
+  const { exec, binding } = fixture(true);
+  const local = selectedSequenceGeometry(exec, binding, geometry, size, 1)!;
+  const crop = local.clip.crop!;
+  expect(crop.y).toBeGreaterThan(local.clip.rect.y);
+  expect(crop.y + crop.height).toBeCloseTo(local.clip.rect.y + local.clip.rect.height, 6);
+});
+
+it.each(['rounded', 'circle'] as const)(
+  'clips local overlays to the %s camera and hides them with the layer',
+  (shape) => {
+    const { exec, binding, local, global } = fixture(false, shape);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const draw = (time: number) =>
+      act(() =>
+        root.render(
+          <ReviewSequenceContext.Provider value={exec}>
+            <ReviewSequenceOverlay
+              binding={{ ...binding, time }}
+              geometry={geometry}
+              size={size}
+              time={time}
+            />
+          </ReviewSequenceContext.Provider>
+        )
+      );
+    const targets = (id: string) => host.querySelectorAll('[data-shape-id="' + id + '"]');
+    try {
+      draw(1);
+      expect(targets(local.id)).toHaveLength(1);
+      expect(targets(global.id)).toHaveLength(1);
+      const layer = host.querySelector('[data-review-annotation-layer="camera"]')!;
+      expect(layer.contains(targets(local.id)[0]!)).toBe(true);
+      expect(layer.contains(targets(global.id)[0]!)).toBe(false);
+      expect(targets(local.id)[0]?.getAttribute('aria-pressed')).toBe('true');
+      draw(3.1);
+      expect(host.querySelector('[role="status"]')).not.toBeNull();
+      expect(binding.editor.cancelGesture).not.toHaveBeenCalled();
+      expect(targets(local.id)).toHaveLength(0);
+      expect(targets(global.id)).toHaveLength(1);
+      draw(4);
+      expect(host.querySelector('[role="status"]')).toBeNull();
+      expect(targets(local.id)).toHaveLength(1);
+    } finally {
+      act(() => root.unmount());
+    }
+  }
+);

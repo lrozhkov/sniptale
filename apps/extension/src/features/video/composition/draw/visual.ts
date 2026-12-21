@@ -1,3 +1,4 @@
+import { drawReviewAnnotationText } from './annotation-text';
 import { admittedVisualWindowHeader } from './window-header';
 import { drawVideoLayer } from './video';
 import { getFittedMediaContentFrame, getFittedMediaWindowFrame } from './fitted-media';
@@ -7,6 +8,8 @@ import type { VideoCompositionVisualLayer } from '../types';
 import { drawAnnotationCompositionLayer } from './annotation';
 import { drawFittedMediaLayer } from './fitted-media';
 import { drawTextCompositionLayer } from './overlays';
+import { drawLiveRegion } from './live-region';
+import { isVideoCompositionFrameSource } from './media-source';
 import { drawShapeCompositionLayer } from './shape';
 import { type VideoCompositionMediaSource } from './media-source';
 
@@ -19,6 +22,34 @@ export function drawCompositionVisualLayer(
   clipMediaElements: ReadonlyMap<string, VideoCompositionMediaSource>,
   opacityMultiplier = 1
 ): void {
+  if (layer.kind === 'text' && layer.clip.titleSample) {
+    const { document, time, plane } = layer.clip.titleSample;
+    const paint = (ownerOpacity: number) => {
+      context.save();
+      try {
+        applyLayerTransform(
+          context,
+          { ...layer, rotation: 0 },
+          layer.renderState,
+          getScaledLayerFrame(layer, scaleX, scaleY),
+          scaleX,
+          scaleY
+        );
+        drawReviewAnnotationText(context, document, time, plane, {
+          width: plane.width * scaleX,
+          height: plane.height * scaleY,
+          opacity: layer.opacity * ownerOpacity * opacityMultiplier,
+          layerBlur: (layer.renderState.blurAmount * (scaleX + scaleY)) / 2,
+        });
+      } finally {
+        context.restore();
+      }
+    };
+    if (layer.sourceAttachment)
+      drawAttachedContent(context, layer.sourceAttachment, scaleX, scaleY, paint);
+    else paint(1);
+    return;
+  }
   const frame = getScaledLayerFrame(layer, scaleX, scaleY);
   const displayScale = (scaleX + scaleY) / 2;
   const renderState = layer.renderState ?? IDENTITY_TRANSITION_VISUAL_STATE;
@@ -48,14 +79,17 @@ export function drawCompositionVisualLayerBitmap(
   bitmapBounds = { x: 0, y: 0, width: 1, height: 1 }
 ): void {
   if (layer.kind === 'effect' && layer.sourceAttachment) {
-    drawSourceAttachedEffectBitmap(
-      context,
-      layer,
-      bitmap,
-      scaleX,
-      scaleY,
-      opacityMultiplier,
-      bitmapBounds
+    const { sourceAttachment, ...body } = layer;
+    drawAttachedContent(context, sourceAttachment, scaleX, scaleY, (ownerOpacity) =>
+      drawCompositionVisualLayerBitmap(
+        context,
+        body,
+        bitmap,
+        scaleX,
+        scaleY,
+        opacityMultiplier * ownerOpacity,
+        bitmapBounds
+      )
     );
     return;
   }
@@ -82,17 +116,15 @@ export function drawCompositionVisualLayerBitmap(
 }
 
 /** Uses the source's static window mask before its disposable inner content camera. */
-function drawSourceAttachedEffectBitmap(
+function drawAttachedContent(
   context: CanvasRenderingContext2D,
-  layer: Extract<VideoCompositionVisualLayer, { kind: 'effect' }>,
-  bitmap: ImageBitmap,
+  sourceAttachment: NonNullable<
+    Extract<VideoCompositionVisualLayer, { kind: 'effect' }>['sourceAttachment']
+  >,
   scaleX: number,
   scaleY: number,
-  opacityMultiplier: number,
-  bitmapBounds: { x: number; y: number; width: number; height: number }
-): void {
-  const { sourceAttachment, ...body } = layer;
-  if (!sourceAttachment) return;
+  paint: (opacity: number) => void
+) {
   const { owner, mapping, innerTransform } = sourceAttachment;
   const window = getFittedMediaWindowFrame(mapping);
   const content = getFittedMediaContentFrame(mapping);
@@ -150,15 +182,7 @@ function drawSourceAttachedEffectBitmap(
       );
     context.translate(content.x * scaleX, content.y * scaleY);
     context.scale(content.width / mapping.sourceWidth, content.height / mapping.sourceHeight);
-    drawCompositionVisualLayerBitmap(
-      context,
-      body,
-      bitmap,
-      scaleX,
-      scaleY,
-      opacityMultiplier * owner.opacity,
-      bitmapBounds
-    );
+    paint(owner.opacity);
   } finally {
     context.restore();
   }
@@ -196,6 +220,43 @@ function drawVisualLayerContent(
     case 'effect':
       break;
     case 'shape':
+      if (layer.clip.rectangle?.live) {
+        const owner = layer.sampleOwner;
+        const source = owner && clipMediaElements.get(owner.clipId);
+        if (!owner || !source) return;
+        const drawable = isVideoCompositionFrameSource(source);
+        drawLiveRegion(
+          context,
+          {
+            width: drawable
+              ? source.sourceWidth
+              : source instanceof HTMLVideoElement
+                ? source.videoWidth
+                : 0,
+            height: drawable
+              ? source.sourceHeight
+              : source instanceof HTMLVideoElement
+                ? source.videoHeight
+                : 0,
+            filters: owner.clip.sourceFilters,
+            time: owner.compositionTime ?? owner.clip.startTime,
+            resources: drawable ? source.renderResources : undefined,
+            isolateSample: layer.isolateSample,
+            crop: owner.clip.sourceCrop,
+            sample: drawable
+              ? source
+              : {
+                  draw: (ctx, x, y, w, h) => {
+                    if (source instanceof HTMLVideoElement) ctx.drawImage(source, x, y, w, h);
+                  },
+                },
+          },
+          layer.clip.rectangle.live,
+          frame,
+          layer.clip.style.borderRadius * displayScale
+        );
+        return;
+      }
       drawShapeCompositionLayer(
         context,
         layer.clip,

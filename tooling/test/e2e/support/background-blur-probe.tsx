@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ReviewBackgroundBlurPreview } from '../../../../apps/extension/src/gallery/video-review/background-blur-preview';
+import { ReviewBackgroundBlurPreview } from '../../../../apps/extension/src/composition/video-review/background-blur-preview';
 import { drawReviewBackgroundPaint } from '../../../../apps/extension/src/workflows/video-review/scene-background';
 import { drawReviewSceneFrame } from '../../../../apps/extension/src/workflows/video-review/scene-frame';
 import { computeQuickEditSceneLayout } from '../../../../apps/extension/src/features/video/review/advanced/scene';

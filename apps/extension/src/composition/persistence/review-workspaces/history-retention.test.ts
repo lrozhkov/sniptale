@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 import {
   applyReviewOperation,
   replayReviewHistory,
@@ -46,6 +48,58 @@ it.each([0, 600, 1190])(
     }
   }
 );
+
+it('folds sequence edits into the baseline without changing clip IDs or the retained redo', () => {
+  const advanced = createQuickEditAdvancedState();
+  const sequence = sequenceFixture();
+  let serial = 0;
+  const split = planSequenceEdit(
+    sequence,
+    { kind: 'split', trackId: 'screen', clipId: 'a1', time: 5 },
+    () => 'split-' + ++serial
+  )!;
+  const input: VideoWorkspace = {
+    aggregateId: 'review',
+    sourceAssetId: 'bytes-A',
+    source: { duration: 12, width: 1920, height: 1080, mimeType: 'video/webm', size: 100 },
+    formatVersion: 5,
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    cursor: 55,
+    project: {
+      name: 'Recording',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    },
+    advanced,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      sequence,
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    history: [
+      { id: 'split', at: 1, target: 'sequence', action: 'split', change: split.change },
+      ...Array.from({ length: 60 }, (_, i) => ({
+        id: 'note-' + i,
+        at: i + 2,
+        target: 'annotation' as const,
+        before: null,
+        after: { id: 'note-' + i, text: 'Memo', anchor: { kind: 'point' as const, time: 1 } },
+      })),
+    ],
+  };
+  const original = inspectVideoWorkspace(input);
+  expect(original.failure).toBeNull();
+  const { workspace, start, end } = compactVideoWorkspaceHistory(original.workspace!);
+  expect(start).toBeGreaterThan(0);
+  expect(workspace.formatVersion).toBe(5);
+  expect(workspace.baseline?.sequence).toEqual(split.after);
+  expect(retainedWorkspaceReplacementStart(input, workspace)).toBe(start);
+  expect(inspectVideoWorkspace(workspace).document).toEqual(original.document);
+  expect(workspace.history.slice(workspace.cursor)).toEqual(input.history.slice(input.cursor, end));
+});
 
 it('saves a valid oversized compound action as current baseline with no Undo refusal', () => {
   const advanced = createQuickEditAdvancedState();

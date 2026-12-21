@@ -1,6 +1,9 @@
+import { shapeFrameCoverage } from '../../features/video/composition/effect-runtime/runtime/gpu-frame-content';
 import { createEffectRuntimeGpuFrameReuse } from '../../features/video/composition/effect-runtime/runtime/gpu-frame-reuse';
+import type { PreviewPerformanceObserver } from '../video/preview-performance-observation';
 import {
   animationRuntimeDuration,
+  animationRuntimeFrameIndex,
   effectRuntimeFrameIndex,
   resolveRuntimeAnimationSceneScale,
 } from '../../contracts/effect-runtime/animation';
@@ -199,7 +202,10 @@ export async function createReviewAnnotationRenderer(
     segments: scene.segments,
     planes: scene.planes,
   });
-  const definitions = new Map<string, Definition>();
+  const definitions = new Map<
+    string,
+    Definition & { coverage: ReturnType<typeof shapeFrameCoverage> }
+  >();
   const reservations: { release(): void }[] = [];
   const ledger = createEffectRuntimeCompositionResourceLedger();
   const gpuFrameReuse = createEffectRuntimeGpuFrameReuse();
@@ -212,6 +218,9 @@ export async function createReviewAnnotationRenderer(
     deps.scheduler ?? createReviewFramePreparationScheduler((dispatch) => dispatch());
   let dispatchScope = {};
   const warmLookaheadSeconds = 2;
+  // Model construction can compete with current-frame preparation. During Play,
+  // leave a longer lead than raster preparation without starting distant models.
+  const liveModelLookaheadSeconds = 4;
   const maximumWarmCohort = 4;
   let preparedCohort:
     | { key: string; executor: EffectRuntimeSandboxExecutor; context: object | undefined }
@@ -280,6 +289,7 @@ export async function createReviewAnnotationRenderer(
         inputs: readonly object[];
         instances: readonly ReviewAnnotationEffect[];
         fps: number;
+        playback: boolean;
       }
     | undefined;
   const disposeCutSamples = (samples: readonly CutInputSample[]) => {
@@ -351,13 +361,14 @@ export async function createReviewAnnotationRenderer(
         deps.signal
       );
       deps.signal.throwIfAborted();
-      definitions.set(id, definition);
+      definitions.set(id, { ...definition, coverage: shapeFrameCoverage(definition.document) });
     }
   } catch (error) {
     dispose();
     throw error;
   }
-  const describe = (
+  const planEntries = (
+    purpose: 'model' | 'raster',
     time: number,
     density: Record<Plane, Size>,
     fps: number,
@@ -383,6 +394,14 @@ export async function createReviewAnnotationRenderer(
           fps,
         });
         if (!planned) return [];
+        if (
+          purpose === 'raster' &&
+          definition.coverage &&
+          !definition.coverage(
+            animationRuntimeFrameIndex(definition.document.animation, planned.plan.time)
+          )
+        )
+          return [];
         const frozen = geometryPreview?.id === instance.id ? geometryPreview : null;
         const renderDimensions = frozen
           ? {
@@ -411,6 +430,12 @@ export async function createReviewAnnotationRenderer(
         ];
       });
   };
+  const describe = (
+    time: number,
+    density: Record<Plane, Size>,
+    fps: number,
+    instances?: readonly ReviewAnnotationEffect[]
+  ) => planEntries('raster', time, density, fps, instances);
   const documentsFor = (entries: ReturnType<typeof describe>) =>
     new Map(
       entries.map((entry) => {
@@ -535,6 +560,8 @@ export async function createReviewAnnotationRenderer(
     inputs?: readonly object[];
     signal: AbortSignal;
     preparationSignal?: AbortSignal;
+    playback?: boolean;
+    performanceObserver?: PreviewPerformanceObserver;
     modelSamples?: readonly ReviewFrameSampleDemand[];
     instances?: readonly ReviewAnnotationEffect[];
     cutInputs?: {
@@ -940,11 +967,16 @@ export async function createReviewAnnotationRenderer(
         .map(({ instance }) => instance)
     );
     const capacity = Math.max(0, EFFECT_RUNTIME_MODEL_CACHE_ENTRIES - active.size);
+    const lookahead = args.playback
+      ? liveModelLookaheadSeconds
+      : interest
+        ? Infinity
+        : warmLookaheadSeconds;
     for (const demand of projected.demands) {
       if (inputs.size >= capacity) break;
       if (demand.firstUse <= now || active.has(demand.instance) || inputs.has(demand.instance))
         continue;
-      if (!interest && demand.firstUse > now + warmLookaheadSeconds) break;
+      if (demand.firstUse > now + lookahead) break;
       inputs.set(demand.instance, demand);
     }
 
@@ -1012,7 +1044,8 @@ export async function createReviewAnnotationRenderer(
     }
     if (!preparation.result) {
       if (preparation.building) return;
-      const entry = describe(time, args.densityAt(time), args.fps, [instance])[0];
+      // The first sample identifies the model even when no layer is visible yet.
+      const entry = planEntries('model', time, args.densityAt(time), args.fps, [instance])[0];
       const definition = definitions.get(instance.snapshotId);
       if (!entry || !definition) return false;
       preparation.building = true;
@@ -1046,17 +1079,42 @@ export async function createReviewAnnotationRenderer(
         else if (result.code !== 'stale') preparation.refusedVerificationContext = context;
       });
     }
-    return primary.prepareModel?.(preparation.result, signal, schedule)?.then((result) => {
-      if (
-        !signal.aborted &&
-        primary.modelPreparationContext === context &&
-        (result.kind !== 'error' || result.code !== 'stale')
-      ) {
-        preparation.attemptedContext = context;
-        if (result.kind === 'model-ready') preparation.prepared = true;
-        else delete preparation.prepared;
+    if (!primary.prepareModel) return;
+    const finish = args.performanceObserver?.('annotationModel');
+    let result: ReturnType<NonNullable<typeof primary.prepareModel>>;
+    try {
+      result = primary.prepareModel(preparation.result, signal, schedule);
+    } catch (error) {
+      finish?.(signal.aborted ? 'aborted' : 'failed');
+      throw error;
+    }
+    if (!result) {
+      finish?.('discarded');
+      return;
+    }
+    return result.then(
+      (result) => {
+        const stale = signal.aborted || primary.modelPreparationContext !== context;
+        finish?.(
+          stale
+            ? 'aborted'
+            : result.kind === 'model-ready'
+              ? 'completed'
+              : result.kind === 'error' && result.code === 'stale'
+                ? 'discarded'
+                : 'failed'
+        );
+        if (!stale && (result.kind !== 'error' || result.code !== 'stale')) {
+          preparation.attemptedContext = context;
+          if (result.kind === 'model-ready') preparation.prepared = true;
+          else delete preparation.prepared;
+        }
+      },
+      (error: unknown) => {
+        finish?.(signal.aborted ? 'aborted' : 'failed');
+        throw error;
       }
-    });
+    );
   };
 
   const exactWarmJobs = (inputs: CutInputPreparation, fps: number): WarmJob[] => {
@@ -1313,7 +1371,13 @@ export async function createReviewAnnotationRenderer(
           warmClock.inputs.length === (args.inputs?.length ?? 0) &&
           warmClock.inputs.every((value, index) => value === args.inputs?.[index])
         );
-        if (sameWarmScope && warmClock && args.time < warmClock.time) return;
+        if (
+          sameWarmScope &&
+          warmClock &&
+          args.time < warmClock.time &&
+          warmClock.playback === Boolean(args.playback)
+        )
+          return;
         warmClock = {
           time: args.time,
           context: args.context,
@@ -1321,6 +1385,7 @@ export async function createReviewAnnotationRenderer(
           inputs: args.inputs ?? [],
           instances,
           fps: args.fps,
+          playback: Boolean(args.playback),
         };
         const inputs = args.cutInputs
           ? reconcileCutInputs(args, args.cutInputs, sameWarmScope)

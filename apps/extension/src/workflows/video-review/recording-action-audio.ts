@@ -33,7 +33,7 @@ type Admission = ReturnType<ReturnType<typeof createReviewActionAudioAdmission>[
   firstCueTime: number | null;
 };
 const SCAN_WINDOW_SECONDS = 30;
-const SAMPLE_TAIL_SECONDS = Math.max(
+export const SAMPLE_TAIL_SECONDS = Math.max(
   ...Object.values(ACTION_SOUND_CATALOG).map((sample) => sample.durationFrames / 44100)
 );
 
@@ -58,14 +58,7 @@ export function createRecordingProjectActionAudioSource(
     )
   )
     throw new Error('Recording action audio interaction projection exceeds budget.');
-  const lifetime = new AbortController();
-  const renderer = dependencies.createRenderer();
   const generations = new Map<string, string>();
-  let admission: Promise<Admission> | null = null;
-  let scan: ReturnType<typeof createRecordingEventsRenderer> | null = null;
-  let reading = false;
-  const scopedSignal = (signal?: AbortSignal) =>
-    signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
   const plan = async (
     owner: ReturnType<typeof createRecordingEventsRenderer>,
     range: { start: number; end: number },
@@ -142,20 +135,43 @@ export function createRecordingProjectActionAudioSource(
     }
     return { duration: prepared.duration, descriptors };
   };
+  return createWindowedActionAudioSource(project.duration, dependencies.createRenderer, plan, () =>
+    generations.clear()
+  );
+}
+
+/** Separate playback from admission. Both use the same event windows and tail policy. */
+export function createWindowedActionAudioSource<Reader extends { clear(): void }>(
+  duration: number,
+  createReader: () => Reader,
+  plan: (
+    reader: Reader,
+    range: { start: number; end: number },
+    signal: AbortSignal
+  ) => Promise<ReviewActionAudioPlan>,
+  release?: () => void
+) {
+  const lifetime = new AbortController();
+  const renderer = createReader();
+  let admission: Promise<Admission> | null = null;
+  let scan: Reader | null = null;
+  let reading = false;
+  const scopedSignal = (signal?: AbortSignal) =>
+    signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
   return {
-    duration: project.duration,
+    duration,
     admit(signal?: AbortSignal): Promise<Admission> {
       const active = scopedSignal(signal);
       active.throwIfAborted();
       if (admission) return admission;
-      const owner = dependencies.createRenderer();
+      const owner = createReader();
       scan = owner;
       const pending = (async () => {
         const state = createReviewActionAudioAdmission();
         let firstCueTime: number | null = null;
         try {
-          for (let start = 0; start < project.duration; start += SCAN_WINDOW_SECONDS) {
-            const range = { start, end: Math.min(project.duration, start + SCAN_WINDOW_SECONDS) };
+          for (let start = 0; start < duration; start += SCAN_WINDOW_SECONDS) {
+            const range = { start, end: Math.min(duration, start + SCAN_WINDOW_SECONDS) };
             const prepared = await plan(owner, range, active);
             for (const batch of iterateReviewActionAudioCues(prepared, range)) {
               active.throwIfAborted();
@@ -198,7 +214,7 @@ export function createRecordingProjectActionAudioSource(
       renderer.clear();
       scan?.clear();
       scan = null;
-      generations.clear();
+      release?.();
     },
   };
 }

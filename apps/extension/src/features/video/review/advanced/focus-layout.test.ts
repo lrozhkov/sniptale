@@ -2,14 +2,15 @@ import {
   createQuickEditBorder,
   createQuickEditSpotlight,
 } from '../../project/scene/focus-appearance';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { QuickEditZoomRegion } from './types';
 const unlink = ({ linkTo: _link, ...region }: QuickEditZoomRegion) => region;
 import { createQuickEditZoomRegion, updateQuickEditZoomRegion } from './zoom';
 import { evaluateQuickEditSpotlightsAtTime, evaluateQuickEditSpotlightAtTime } from './focus';
 
 import { resolveQuickEditFocusLink } from './focus-layout';
-import { evaluateQuickEditCameraAtTime } from './scene';
+import * as focusLayout from './focus-layout';
+import { evaluateQuickEditCameraAtTime, sampleQuickEditFocusAtTime } from './scene';
 
 const focus = (id: string, start: number, end: number, kind: 'zoom' | 'spotlight' | 'border') => ({
   ...createQuickEditZoomRegion({ id, at: start, duration: end - start }),
@@ -24,6 +25,49 @@ const geometry = {
   video: { x: 0, y: 0, width: 800, height: 450 },
   scale: 1,
 };
+
+it('samples a linked camera without resolving unrelated future focus regions', () => {
+  const transition = { type: 'linear', duration: 1 } as const;
+  const source = { ...focus('source', 1, 3, 'zoom'), enter: transition, linkTo: 'target' };
+  const target = { ...focus('target', 5, 7, 'zoom'), enter: transition, exit: transition };
+  const later = Array.from({ length: 48 }, (_, index) =>
+    focus(`later-${index}`, 10 + index * 2, 11 + index * 2, 'zoom')
+  );
+  const regions = [...later, target, source];
+  const resolve = vi.spyOn(focusLayout, 'resolveQuickEditFocusLink');
+  try {
+    expect(sampleQuickEditFocusAtTime(regions, 0.5)).toBeNull();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(sampleQuickEditFocusAtTime(regions, 1.5)).toMatchObject({
+      from: null,
+      to: source,
+      progress: 0.5,
+      phase: 'enter',
+    });
+    expect(sampleQuickEditFocusAtTime(regions, 4)).toMatchObject({
+      from: source,
+      to: target,
+      progress: 0.5,
+      phase: 'link',
+    });
+    expect(sampleQuickEditFocusAtTime(regions, 5)).toMatchObject({
+      from: null,
+      to: target,
+      progress: 1,
+    });
+    expect(sampleQuickEditFocusAtTime(regions, 6.5)).toMatchObject({
+      from: null,
+      to: target,
+      progress: 0.5,
+      phase: 'exit',
+    });
+    expect(sampleQuickEditFocusAtTime(regions, 7)).toBeNull();
+    expect(resolve.mock.calls.every(([, id]) => id === source.id)).toBe(true);
+    expect(resolve.mock.calls.length).toBeLessThanOrEqual(7);
+  } finally {
+    resolve.mockRestore();
+  }
+});
 
 it.each(['zoom', 'spotlight'] as const)(
   'blocks %s transitions only across the same focus family in authoring and rendering',

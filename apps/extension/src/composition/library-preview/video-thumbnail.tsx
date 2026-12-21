@@ -8,12 +8,13 @@ export function VideoThumbnail({ snapshot }: { snapshot: VideoFrameSnapshot }) {
     <div
       data-ui="gallery.preview.player.frame"
       data-sample-time={snapshot.sampleTime}
-      className="pointer-events-none w-full overflow-hidden rounded-[var(--sniptale-radius-md)]
+      className="pointer-events-none w-full -translate-y-1.5 overflow-hidden rounded-[8px]
         border border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]
-        p-1.5 text-center text-xs text-[var(--sniptale-color-text-primary)] shadow-lg"
+        p-1 text-center text-xs text-[var(--sniptale-color-text-primary)]
+        shadow-[0_10px_28px_rgba(0,0,0,0.38)]"
     >
       <div
-        className="grid aspect-video w-full place-items-center overflow-hidden rounded-sm
+        className="grid aspect-video w-full place-items-center overflow-hidden rounded-[4px]
         bg-[var(--sniptale-color-surface-canvas)]"
       >
         {ready ? (
@@ -28,7 +29,9 @@ export function VideoThumbnail({ snapshot }: { snapshot: VideoFrameSnapshot }) {
           </span>
         )}
       </div>
-      <div className="pt-1 font-medium tabular-nums">{videoTime(snapshot.sampleTime)}</div>
+      <div className="pt-1 pb-0.5 text-[12px] leading-4 font-medium tabular-nums">
+        {videoTime(snapshot.sampleTime)}
+      </div>
     </div>
   );
 }

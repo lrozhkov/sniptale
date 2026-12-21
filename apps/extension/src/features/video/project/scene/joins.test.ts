@@ -495,3 +495,135 @@ it('admits exact GL join settings through Native root validation and refuses for
     ])
   ).toBeNull();
 });
+
+it('retains a disabled transition without publishing a blend or admitting ambiguous states', () => {
+  const project = fixture();
+  const first = project.compositionJoins![0]!;
+  const paused = { ...first, disabled: true as const };
+  const saved = applyVideoProjectMutationPatch(project, { compositionJoins: [paused] });
+  expect(saved.version).toBe(61);
+  expect(isHydratableVideoProject({ ...saved, version: 60 })).toBe(false);
+  expect(isExportReadyVideoProject(saved)).toBe(true);
+  const reopened = hydrateVideoProject(saved);
+  expect(reopened.compositionJoins).toEqual([paused]);
+  expect(resolveVideoProjectCompositionJoinPlans(reopened)).toEqual([]);
+  expect(parseVideoProjectCompositionJoins([{ ...paused, transition: undefined }])).toBeNull();
+  expect(parseVideoProjectCompositionJoins([{ ...paused, disabled: false }])).toBeNull();
+  expect(parseVideoProjectCompositionJoins([{ ...paused, disabled: 1 }])).toBeNull();
+});
+
+it('retains a source transition on its split descendant and resolves its own speed and scope', () => {
+  const main = createVideoClip({
+    id: 'moving',
+    startTime: 1,
+    duration: 2,
+    sourceStart: 2,
+    sourceDuration: 4,
+    playbackRate: 2,
+  });
+  const point = {
+    id: 'inside',
+    sampling: 'cut',
+    clipId: main.id,
+    edge: 'start',
+    point: { clock: 'source', time: 5 },
+    scope: 'video',
+    transition,
+  } as const;
+  const project = applyVideoProjectMutationPatch(createProject([main]), {
+    compositionJoins: [point],
+  });
+  expect(project.version).toBe(61);
+  expect(parseVideoProjectCompositionJoins([point])).toEqual([point]);
+  expect(isHydratableVideoProject({ ...project, version: 60 })).toBe(false);
+  for (const patch of [
+    { scope: 'other' },
+    { sampling: undefined },
+    { edge: 'end' },
+    { point: {} },
+    { point: { clock: 'source', time: -1 } },
+    { point: { clock: 'source', time: 2, other: 1 } },
+  ])
+    expect(parseVideoProjectCompositionJoins([{ ...point, ...patch }])).toBeNull();
+  const split = reconcileVideoProjectCompositionJoins(
+    {
+      ...project,
+      duration: 3,
+      clips: [
+        { ...main, duration: 1, sourceDuration: 2 },
+        { ...main, id: 'tail', startTime: 2, sourceStart: 4, duration: 1, sourceDuration: 2 },
+      ],
+    },
+    new Map([[main.id, 'tail']])
+  );
+  expect(resolveVideoProjectCompositionJoinPlans(split)).toMatchObject([
+    { boundary: { clipId: 'tail', scope: 'video' }, seam: 2.5 },
+  ]);
+  expect(
+    resolveVideoProjectCompositionJoinPlans({
+      ...split,
+      clips: [{ ...main, id: 'tail', sourceStart: 5.1, duration: 0.45, sourceDuration: 0.9 }],
+    })
+  ).toEqual([]);
+});
+
+it('keeps distinct positions inside a frozen clip and ignores the trimmed prefix', () => {
+  const clip = createVideoClip({
+    id: 'hold',
+    startTime: 1,
+    duration: 2,
+    playbackWindow: { offset: 1, extent: 3, holdAt: 0 },
+  });
+  const points = [0.2, 1.5, 2.5].map(
+    (time) =>
+      ({
+        id: String(time),
+        clipId: clip.id,
+        edge: 'start',
+        sampling: 'cut',
+        point: { clock: 'hold', time },
+        transition,
+      }) as const
+  );
+  expect(parseVideoProjectCompositionJoins(points)).toEqual(points);
+  expect(
+    resolveVideoProjectCompositionJoinPlans({
+      ...createProject([clip]),
+      duration: 3,
+      compositionJoins: points,
+    }).map((plan) => plan.seam)
+  ).toEqual([1.5, 2.5]);
+});
+
+it('reserves standalone transition time before allocating a physical cut and restores a shadowed cut', () => {
+  const clip = createVideoClip({
+    id: 'moving',
+    startTime: 1,
+    duration: 2,
+    sourceStart: 2,
+    sourceDuration: 2,
+  });
+  const point = {
+    id: 'inside',
+    sampling: 'cut',
+    clipId: clip.id,
+    edge: 'start',
+    point: { clock: 'source', time: 2.5 },
+    transition,
+  } as const;
+  const cut = { id: 'cut', sampling: 'cut', clipId: clip.id, edge: 'start', transition } as const;
+  const project = { ...createProject([clip]), duration: 3, compositionJoins: [cut, point] };
+  const plans = resolveVideoProjectCompositionJoinPlans(project);
+  expect(plans[0]!.after).toBeCloseTo(0.1, 12);
+  expect(plans[1]!.before).toBe(0.4);
+  const splice = { ...point, point: { clock: 'splice' as const, time: 2 } };
+  expect(
+    resolveVideoProjectCompositionJoinPlans({ ...project, compositionJoins: [cut, splice] })
+  ).toMatchObject([{ boundary: { id: 'inside' }, seam: 1 }]);
+  expect(
+    resolveVideoProjectCompositionJoinPlans({
+      ...project,
+      compositionJoins: [cut, { ...splice, disabled: true }],
+    })
+  ).toMatchObject([{ boundary: { id: 'cut' }, seam: 1, after: 0.4 }]);
+});

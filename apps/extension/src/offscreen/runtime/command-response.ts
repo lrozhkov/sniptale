@@ -4,7 +4,6 @@ import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
 import type { VideoRecordingMediaDevice } from '@sniptale/runtime-contracts/video/types/messages.surface';
 import type { HandledOffscreenRuntimeMessageType } from './message-types';
-import { buildProjectExportCommandSuccessResponse } from './project-export-response';
 import { isRecordingPointTransform } from '../../features/video/project/validation/recording-telemetry';
 import { isRecordingEventsDescriptor } from '../../features/video/project/recording-events/records';
 import { isCursorTrajectoryDescriptor } from '../../features/video/project/cursor-trajectory/records';
@@ -234,15 +233,6 @@ function buildStopRecordingResponse(result: unknown): OffscreenCommandSuccessRes
   return invalidCompletion(type);
 }
 
-function buildProjectExportResponse(
-  type:
-    | typeof VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT
-    | typeof VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT,
-  result: unknown
-): OffscreenCommandSuccessResponse {
-  return buildProjectExportCommandSuccessResponse(type, result) ?? invalidCompletion(type);
-}
-
 export function buildOffscreenCommandResponse(
   type: HandledOffscreenRuntimeMessageType,
   result: unknown
@@ -293,12 +283,8 @@ export function buildOffscreenCommandResponse(
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_CLOSE:
     case VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_SWITCH:
       return buildAcceptedVoidResponse(type, result);
-    case VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT:
-    case VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT:
-      return buildProjectExportResponse(type, result);
     case MessageType.OFFSCREEN_PRIVACY_ERASURE_PAGE_STORAGE:
     case VideoMessageType.OFFSCREEN_START_RECORDING:
-    case VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES:
     case VideoMessageType.OFFSCREEN_GET_RECORDING_CLOCK_TIMING:
       return invalidCompletion(type);
   }

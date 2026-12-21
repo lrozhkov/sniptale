@@ -159,11 +159,13 @@ function prefixCommentDocuments(
             anchor:
               annotation.anchor.kind === 'point'
                 ? { ...annotation.anchor, time: shift(annotation.anchor.time) }
-                : {
-                    ...annotation.anchor,
-                    start: shift(annotation.anchor.start),
-                    end: shift(annotation.anchor.end),
-                  },
+                : annotation.anchor.kind !== 'range'
+                  ? annotation.anchor
+                  : {
+                      ...annotation.anchor,
+                      start: shift(annotation.anchor.start),
+                      end: shift(annotation.anchor.end),
+                    },
           })),
           canvasComments: entry.canvasComments.map((comment) => ({
             ...comment,

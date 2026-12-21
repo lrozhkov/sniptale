@@ -27,7 +27,11 @@ export interface VideoPreviewCacheRecord {
   fps: number;
   height: number;
   lastAccessedAt: number;
-  mimeType: typeof VIDEO_PREVIEW_CACHE_MIME_TYPE;
+  mimeType: typeof VIDEO_PREVIEW_CACHE_MIME_TYPE | 'video/webm';
+  /** Completed export intermediates are derived data, not a published media item. */
+  purpose?: 'export';
+  /** Opaque Library identities only, including previously used visual resources. */
+  mediaDependencies?: string[];
   projectId: string;
   range: VideoPreviewCacheRange;
   schemaVersion: typeof VIDEO_PREVIEW_CACHE_SCHEMA_VERSION;
@@ -57,7 +61,8 @@ function parseRange(value: unknown): VideoPreviewCacheRange | null {
 
 function parseSegment(
   value: unknown,
-  range: VideoPreviewCacheRange
+  range: VideoPreviewCacheRange,
+  mimeType: VideoPreviewCacheRecord['mimeType']
 ): VideoPreviewCacheSegment | null {
   if (!isRecord(value)) return null;
   const blob = value['blob'];
@@ -67,7 +72,7 @@ function parseSegment(
   const index = value['index'];
   if (!(blob instanceof Blob) || blob.size <= 0 || blob.size > VIDEO_PREVIEW_CACHE_MAX_BYTES)
     return null;
-  if (blob.type !== VIDEO_PREVIEW_CACHE_MIME_TYPE) return null;
+  if (blob.type !== mimeType) return null;
   if (!isSafeNonNegativeInteger(startFrame) || !isSafeNonNegativeInteger(endFrame)) return null;
   if (startFrame >= endFrame || startFrame < range.startFrame || endFrame > range.endFrame)
     return null;
@@ -78,13 +83,14 @@ function parseSegment(
 
 function parseSegments(
   value: unknown,
-  range: VideoPreviewCacheRange
+  range: VideoPreviewCacheRange,
+  mimeType: VideoPreviewCacheRecord['mimeType']
 ): VideoPreviewCacheSegment[] | null {
   if (!Array.isArray(value)) return null;
   const segments: VideoPreviewCacheSegment[] = [];
   const indexes = new Set<number>();
   for (const rawSegment of value) {
-    const segment = parseSegment(rawSegment, range);
+    const segment = parseSegment(rawSegment, range, mimeType);
     if (!segment || indexes.has(segment.index)) return null;
     indexes.add(segment.index);
     segments.push(segment);
@@ -129,6 +135,19 @@ function parseRecordMetadata(value: Record<string, unknown>) {
   return { createdAt, fps, height: value['height'], lastAccessedAt, range, width: value['width'] };
 }
 
+function isExportCodec(
+  value: unknown,
+  mimeType: VideoPreviewCacheRecord['mimeType']
+): value is string {
+  return (
+    typeof value === 'string' &&
+    (mimeType === 'video/mp4'
+      ? /^(avc1\.[a-f0-9]{6}|hvc1\.[a-z0-9.]+|vp09\.[0-9.]+)$/iu.test(value)
+      : /^(vp8|vp09\.[0-9.]+)$/u.test(value)) &&
+    value.length <= 128
+  );
+}
+
 export function parseVideoPreviewCacheRecord(value: unknown): VideoPreviewCacheRecord | null {
   if (!isRecord(value)) return null;
   const metadata = parseRecordMetadata(value);
@@ -141,22 +160,44 @@ export function parseVideoPreviewCacheRecord(value: unknown): VideoPreviewCacheR
   if (typeof storageKey !== 'string' || !isSha256Digest(storageKey)) return null;
   if (typeof contentRevision !== 'string' || !isSha256Digest(contentRevision)) return null;
   if (value['schemaVersion'] !== VIDEO_PREVIEW_CACHE_SCHEMA_VERSION) return null;
-  if (
-    !isVideoPreviewCacheCodec(value['codec']) ||
-    value['mimeType'] !== VIDEO_PREVIEW_CACHE_MIME_TYPE
-  ) {
-    return null;
+  const purpose = value['purpose'];
+  const mimeType = value['mimeType'];
+  const codec = value['codec'];
+  if (purpose !== undefined && purpose !== 'export') return null;
+  const dependencyInput = value['mediaDependencies'];
+  let mediaDependencies: string[] | undefined;
+  if (dependencyInput !== undefined) {
+    if (
+      purpose !== 'export' ||
+      !Array.isArray(dependencyInput) ||
+      dependencyInput.length === 0 ||
+      dependencyInput.length > 1024 ||
+      dependencyInput.some((id) => typeof id !== 'string' || id.length === 0 || id.length > 512)
+    )
+      return null;
+    mediaDependencies = [...new Set(dependencyInput as string[])].sort();
+    if (mediaDependencies.length !== dependencyInput.length) return null;
   }
-  const segments = parseSegments(value['segments'], metadata.range);
+  if (mimeType !== VIDEO_PREVIEW_CACHE_MIME_TYPE && mimeType !== 'video/webm') return null;
+  if (
+    purpose === 'export'
+      ? !isExportCodec(codec, mimeType)
+      : mimeType !== VIDEO_PREVIEW_CACHE_MIME_TYPE || !isVideoPreviewCacheCodec(codec)
+  )
+    return null;
+  if (typeof codec !== 'string') return null;
+  const segments = parseSegments(value['segments'], metadata.range, mimeType);
   if (!segments) return null;
   const byteLength = segments.reduce((sum, segment) => sum + segment.blob.size, 0);
   if (!Number.isSafeInteger(byteLength) || byteLength > VIDEO_PREVIEW_CACHE_MAX_BYTES) return null;
   return {
     ...metadata,
     byteLength,
-    codec: value['codec'],
+    codec,
     contentRevision,
-    mimeType: VIDEO_PREVIEW_CACHE_MIME_TYPE,
+    mimeType,
+    ...(purpose === 'export' ? { purpose } : {}),
+    ...(mediaDependencies ? { mediaDependencies } : {}),
     projectId,
     schemaVersion: VIDEO_PREVIEW_CACHE_SCHEMA_VERSION,
     segments,

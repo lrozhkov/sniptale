@@ -893,3 +893,45 @@ it('separates FX sampling from the visible body and retains physical dimensions'
   );
   expect(createBitmap).toHaveBeenCalledWith(expect.objectContaining({ width: 80, height: 40 }));
 });
+
+it('retains the flat zoom beside a spatial clip in a group input', async () => {
+  const flat = {
+    ...createDefaultCameraState({ width: 20, height: 10 }),
+    sourceClipId: 'a',
+    scale: 2,
+    viewportX: 3,
+  };
+  const tilt = {
+    ...flat,
+    sourceClipId: 'b',
+    spatial: {
+      rotation: [0, 0, 0, 1] as const,
+      perspective: 0.5,
+      windowMotion: 1,
+      lockBackground: true,
+      focus: [],
+      reference: { x: 0, y: 0, width: 20, height: 10 },
+    },
+  };
+  const visualLayers = [createLayer('a'), createLayer('b')];
+  await createEffectRuntimeInputMaterializer({
+    camera: { ...flat, sourceCameras: [flat, tilt] },
+    spatialRenderer: () => ({
+      validateSizes: vi.fn(),
+      surface: vi.fn(),
+      draw: vi.fn(),
+      dispose: vi.fn(),
+    }),
+    createBitmap: async () => new FakeBitmap(20, 10),
+    clipMediaElements: new Map(),
+    imageBank: {},
+    visualLayers,
+  }).materializeTargetSource(createPlan({ kind: 'track', trackId: 'track', clipIds: ['a', 'b'] }));
+  expect(drawLayer).toHaveBeenCalledOnce();
+  expect(drawLayer.mock.calls[0]?.[1].clipId).toBe('a');
+  expect(context.translate).toHaveBeenCalledWith(-3, -0);
+  expect(drawSpatialCompositionGroup).toHaveBeenCalledOnce();
+  expect(drawSpatialCompositionGroup).toHaveBeenCalledWith(
+    expect.objectContaining({ camera: tilt, layers: [visualLayers[1]] })
+  );
+});

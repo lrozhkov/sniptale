@@ -283,34 +283,19 @@ it('maps each moved extension UI entrypoint to its app-root smoke proof', async 
   ).toEqual(['apps/extension/src/web-snapshot-viewer/shell/app/index.test.tsx']);
 });
 
-it('limits NH5 contract adapter mappings to the changed contract files', async () => {
+it('keeps direct geometry and Review consumers in the video composition map', async () => {
   const module = await importOwnerMap();
-
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/runtime/controller/contracts/header.ts'
-    )
-  ).not.toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/runtime/controller/contracts/index.ts'
-    )
-  ).toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/workspace/sidebar/contracts/props.ts'
-    )
-  ).not.toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/workspace/sidebar/contracts/index.ts'
-    )
-  ).toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/workspace/sidebar/contracts/panel-content.ts'
-    )
-  ).toEqual([]);
+  const root = 'apps/extension/src/features/video/composition';
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/action-occurrence-geometry.ts`)).toEqual([
+    `${root}/action-occurrence-geometry.test.ts`,
+  ]);
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/canvas/gpu-preview.ts`)).toEqual(
+    expect.arrayContaining([
+      `${root}/canvas/gpu-preview.test.ts`,
+      'apps/extension/src/workflows/video-review/gpu-preview.test.ts',
+      'apps/extension/src/workflows/video-review/gpu-preview-annotations.test.ts',
+    ])
+  );
 });
 
 it('flags mapped production files that no longer exist', async () => {
@@ -518,12 +503,14 @@ it('retains existing authorization policy proof when mapping editor catalog call
 it('retains pending-opening, cancellation and disposal proof for the Gallery reader owner', async () => {
   const module = await importOwnerMap();
   expect(
-    module.resolveMappedCoverageOwnerTests('apps/extension/src/gallery/video-review/use-session.ts')
+    module.resolveMappedCoverageOwnerTests(
+      'apps/extension/src/composition/video-review/use-session.ts'
+    )
   ).toEqual(
     expect.arrayContaining([
-      'apps/extension/src/gallery/video-review/use-session.purge.test.tsx',
-      'apps/extension/src/gallery/video-review/use-session.loaded.test.tsx',
-      'apps/extension/src/gallery/video-review/use-session.resources.test.tsx',
+      'apps/extension/src/composition/video-review/use-session.purge.test.tsx',
+      'apps/extension/src/composition/video-review/use-session.loaded.test.tsx',
+      'apps/extension/src/composition/video-review/use-session.resources.test.tsx',
     ])
   );
 });
@@ -893,7 +880,7 @@ it('keeps source-style timeline changes on exact mounted gesture and commit proo
   const module = await importOwnerMap();
   const { resolveLocalFocusedCoverageOwnerTests } =
     await import('./focused-coverage-owner-tests.mjs');
-  const root = 'apps/extension/src/gallery/video-review';
+  const root = 'apps/extension/src/composition/video-review';
   const expected = [`${root}/timeline-selection.test.tsx`, `${root}/use-source-styles.test.tsx`];
 
   expect(module.resolveMappedCoverageOwnerTests(`${root}/source-style-timeline.tsx`)).toEqual(
@@ -913,6 +900,7 @@ it.each([
     'keyframe-markers.tsx',
     [
       'cursor-motion-editor.test.tsx',
+      'keyframe-markers.test.tsx',
       'review-selection.integration.test.tsx',
       'use-review-selection.test.ts',
       'zoom-track.test.tsx',
@@ -921,7 +909,7 @@ it.each([
 ] as const)('selects exact Gallery proof for %s', async (file, tests) => {
   const { resolveLocalFocusedCoverageOwnerTests } =
     await import('./focused-coverage-owner-tests.mjs');
-  const root = 'apps/extension/src/gallery/video-review';
+  const root = 'apps/extension/src/composition/video-review';
   expect(resolveLocalFocusedCoverageOwnerTests(`${root}/${file}`)).toEqual(
     tests.map((test) => `${root}/${test}`)
   );
@@ -940,4 +928,45 @@ it('selects source-style retained-byte, retry and future-version admission proof
       `${root}/upgrade/branch-integration.test.ts`,
     ])
   );
+});
+
+it('routes live tracking and source access to the inspector and protected frame tests', async () => {
+  const { resolveMappedCoverageOwnerTests: tests } = await importOwnerMap();
+  const review = 'apps/extension/src/composition/video-review';
+  const workflow = 'apps/extension/src/workflows/video-review';
+  const tracking = `${workflow}/track-region.test.ts`;
+  expect(tests(`${review}/live-region-follow.tsx`)).toEqual(
+    expect.arrayContaining([tracking, `${review}/annotation-shape-inspector.test.tsx`])
+  );
+  expect(tests(`${workflow}/source-access.ts`)).toEqual(
+    expect.arrayContaining([
+      tracking,
+      'apps/extension/src/gallery/video-review/agent-output.test.ts',
+    ])
+  );
+});
+
+it('keeps track control request queue changes on exact mounted and persistence proof', async () => {
+  const module = await importOwnerMap();
+  const { resolveLocalFocusedCoverageOwnerTests } =
+    await import('./focused-coverage-owner-tests.mjs');
+  const review = 'apps/extension/src/composition/video-review';
+  const workflow = 'apps/extension/src/workflows/video-review';
+  const expected = [
+    `${review}/annotation-effects-editor.test.tsx`,
+    `${review}/review-selection.integration.test.tsx`,
+    `${review}/timeline-binding.test.tsx`,
+    `${review}/track-row.test.tsx`,
+    `${review}/use-advanced.autosave.test.tsx`,
+    `${review}/use-advanced.test.tsx`,
+    'apps/extension/src/gallery/video-review/connected-edits.test.ts',
+    `${workflow}/session-buffer-autosave.test.ts`,
+    `${workflow}/session.autosave.test.ts`,
+    `${workflow}/session.project-purge.test.ts`,
+    `${workflow}/session.test.ts`,
+  ];
+
+  const file = `${review}/use-track-control-requests.ts`;
+  expect(module.resolveMappedCoverageOwnerTests(file)).toEqual(expected);
+  expect(resolveLocalFocusedCoverageOwnerTests(file)).toEqual(expected);
 });

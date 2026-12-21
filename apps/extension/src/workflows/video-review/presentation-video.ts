@@ -22,6 +22,7 @@ export async function renderPresentationVideo(args: {
   overlap?: boolean;
   maximumInFlightCompose?: 1 | 2;
   windows?: readonly VideoExportSampleWindow[];
+  ticks?: { startTick: number; endTick: number };
   window?: PresentationPreviewWindow;
   onProgress?(fraction: number): void;
 }): Promise<number> {
@@ -103,12 +104,13 @@ export function* iteratePresentationVideoFrames(
   selection: {
     window?: PresentationPreviewWindow | undefined;
     windows?: readonly VideoExportSampleWindow[] | undefined;
+    ticks?: { startTick: number; endTick: number };
   } = {}
 ) {
   const frames = selection.window
     ? presentationPreviewFrames(plan, selection.window)
     : (function* () {
-        for (const candidate of iteratePresentationCandidates(plan))
+        for (const candidate of iteratePresentationCandidates(plan, selection.ticks))
           yield { candidate, timestampUs: candidate.timestampUs, durationUs: candidate.durationUs };
       })();
   for (const frame of frames) {

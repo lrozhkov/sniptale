@@ -1,3 +1,4 @@
+import { sampleBackgroundPaint } from '../../features/video/project/scene/background-keys';
 import type {
   RenderCanvasLease,
   RenderResources,
@@ -28,12 +29,18 @@ const rasters = new WeakMap<
   }
 >();
 
+function sampled(args: BackgroundPaint): BackgroundPaint {
+  if (!args.background.motion?.keys) return args;
+  return { ...args, background: sampleBackgroundPaint(args.background, args.currentTime ?? 0) };
+}
+
 /** Static paint only: edge-safe filtering is cached per render target, before camera transforms. */
 export function drawReviewBackgroundPaint(
   context: CanvasRenderingContext2D,
   args: BackgroundPaint,
   cacheOwner = context
 ) {
+  args = sampled(args);
   const { background, image, width, height } = args;
   if (paintMotion(context, args, cacheOwner)) return;
   releaseSceneBackgroundMotionRaster(cacheOwner);
@@ -67,7 +74,7 @@ export function drawReviewBackgroundPaint(
 
 /** Owns the retained blurred background for one prepared preview session. */
 export function createReviewBackgroundPainter(resources: RenderResources) {
-  let motionOwner: CanvasRenderingContext2D | null = null;
+  const motionOwner = {};
   let cached: { key: string; image: BackgroundPaint['image']; lease: RenderCanvasLease } | null =
     null;
   let disposed = false;
@@ -78,22 +85,20 @@ export function createReviewBackgroundPainter(resources: RenderResources) {
   return {
     /** Geometry only; the painter retains exclusive ownership of its cache lease. */
     get retainedCacheSize() {
-      if (motionOwner) return getSceneBackgroundMotionRasterSize(motionOwner);
+      const motion = getSceneBackgroundMotionRasterSize(motionOwner);
+      if (motion) return motion;
       return cached
         ? { width: cached.lease.canvas.width, height: cached.lease.canvas.height }
         : null;
     },
     draw(context: CanvasRenderingContext2D, args: BackgroundPaint) {
       if (disposed) throw new Error('Background painter is disposed.');
-      if (paintMotion(context, args, context, resources)) {
+      args = sampled(args);
+      if (paintMotion(context, args, motionOwner, resources)) {
         clear();
-        if (motionOwner && motionOwner !== context) releaseSceneBackgroundMotionRaster(motionOwner);
-        motionOwner = context;
         return;
       }
-      releaseSceneBackgroundMotionRaster(context);
-      if (motionOwner && motionOwner !== context) releaseSceneBackgroundMotionRaster(motionOwner);
-      motionOwner = null;
+      releaseSceneBackgroundMotionRaster(motionOwner);
       const { background, image, width, height } = args;
       const blur = background.enabled ? (background.layout.blur ?? 0) : 0;
       if (!background.enabled || background.type === 'solid' || blur <= 0) {
@@ -128,8 +133,7 @@ export function createReviewBackgroundPainter(resources: RenderResources) {
       if (disposed) return;
       disposed = true;
       clear();
-      if (motionOwner) releaseSceneBackgroundMotionRaster(motionOwner);
-      motionOwner = null;
+      releaseSceneBackgroundMotionRaster(motionOwner);
     },
   };
 }
@@ -137,7 +141,7 @@ export function createReviewBackgroundPainter(resources: RenderResources) {
 function paintMotion(
   context: CanvasRenderingContext2D,
   args: BackgroundPaint,
-  cacheOwner = context,
+  cacheOwner: object = context,
   resources?: RenderResources
 ) {
   const background = args.background;

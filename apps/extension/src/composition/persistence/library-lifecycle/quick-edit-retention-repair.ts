@@ -1,3 +1,4 @@
+import { retainedSequenceSources } from '../review-workspaces/sequence-sources';
 import {
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
@@ -90,10 +91,18 @@ async function repairReviewWorkspace(
 
   const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
   const recordingStore = tx.objectStore(STORE_NAME);
-  const sourceMediaId = workspace.sourceMediaId ?? workspace.aggregateId;
-  const media = parseMediaLibraryEntry(await mediaStore.get(sourceMediaId));
+  const sourceIds =
+    workspace.formatVersion === 5
+      ? retainedSequenceSources(workspace).flatMap((source) =>
+          source.mediaId ? [source.mediaId] : []
+        )
+      : [workspace.sourceMediaId ?? workspace.aggregateId];
+  const sources = await Promise.all(
+    [...new Set(sourceIds)].map(async (id) => parseMediaLibraryEntry(await mediaStore.get(id)))
+  );
+  const media = sources[0];
   await promoteReferencedMediaLifecycles({
-    mediaIds: new Set([sourceMediaId]),
+    mediaIds: new Set(sourceIds),
     mediaStore,
     recordingStore,
     now,
@@ -112,7 +121,9 @@ async function repairReviewWorkspace(
     { assets: tx.objectStore(PROJECT_ASSETS_STORE), media: mediaStore, recordings: recordingStore },
     { assets: new Map(), libraryAudioClaims: [] }
   );
-  return addProject || media?.lifecycle?.storageClass === 'temporary' ? 1 : 0;
+  return addProject || sources.some((item) => item?.lifecycle?.storageClass === 'temporary')
+    ? 1
+    : 0;
 }
 
 /** Re-admit the selected graph in primary key order to preserve legacy source visibility. */

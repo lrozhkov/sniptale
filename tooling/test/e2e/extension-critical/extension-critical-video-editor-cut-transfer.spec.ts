@@ -1,23 +1,14 @@
-import { numericControl, openNumericControl } from '../support/inspector-numeric';
+import { openNumericControl } from '../support/inspector-numeric';
 import { inspectVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
-import { readNativeReviewWorkspace } from '../support/native-review-workspace';
-import { hydrateVideoProject } from '../../../../apps/extension/src/features/video/project/hydration';
-import { resolveVideoProjectCompositionJoinPlans } from '../../../../apps/extension/src/features/video/project/scene/joins';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from 'mediabunny';
 import { translate } from '../support/catalog-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { startHostServer } from '../support/host-server';
-import { seedReviewVideo } from '../support/quick-editor-media-fixture';
+import { readFixtureReviewWorkspace, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { checkInspectorPaintedFont, chooseInspectorValue } from '../support/inspector-utilities';
-import { readNativeVideoProject } from '../support/native-video-project';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 async function readGalleryPixels(
   page: Page,
@@ -77,6 +68,30 @@ async function readGalleryPixels(
   );
 }
 
+async function openGalleryCutFixture(
+  page: Page,
+  host: { origin: string },
+  theme: 'dark' | 'light'
+) {
+  await applyHarnessBootstrap(page, {
+    preserveMediaLibrary: true,
+    storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
+  });
+  await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  await page.locator('[data-ui="gallery.page.root"]').waitFor();
+  await seedReviewVideo(page, 'review-cut-vfr.webm', { width: 160, height: 90, duration: 6 });
+  await page.reload();
+  await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+  await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+  const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
+  const button = (key: Parameters<typeof translate>[0]) =>
+    dialog.getByRole('button', { name: label(key), exact: true });
+  await button('gallery.videoReview.advancedEditing').click();
+  return { dialog, button, label };
+}
+
 for (const variant of [
   {
     type: 'dissolve',
@@ -122,7 +137,7 @@ for (const variant of [
   },
 ] as const) {
   test(
-    `Gallery cut VFR pixels survive Native transfer and real ${variant.format} export ` +
+    `Gallery cut VFR pixels survive real ${variant.format} export ` +
       `${variant.type}${variant.inactive ? ' retained edge-adjacent' : ''}` +
       `${variant.imageEdges ? ' fractional-image-edges' : ''}`,
     async ({ page }, info) => {
@@ -154,22 +169,7 @@ for (const variant of [
         } finally {
           source.dispose();
         }
-        await applyHarnessBootstrap(page, {
-          preserveMediaLibrary: true,
-          storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
-        });
-        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
-        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-        await page.locator('[data-ui="gallery.page.root"]').waitFor();
-        await seedReviewVideo(page, 'review-cut-vfr.webm', { width: 160, height: 90, duration: 6 });
-        await page.reload();
-        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
-        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-        const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
-        const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
-        const button = (key: Parameters<typeof translate>[0]) =>
-          dialog.getByRole('button', { name: label(key), exact: true });
-        await button('gallery.videoReview.advancedEditing').click();
+        const { dialog, button, label } = await openGalleryCutFixture(page, host, theme);
         const ranges = variant.inactive
           ? [
               [0, 0.3],
@@ -210,10 +210,7 @@ for (const variant of [
                 await field.press('Enter');
                 await expect
                   .poll(async () => {
-                    const workspace = await readNativeReviewWorkspace(
-                      page,
-                      'recording:beta-v1-recording'
-                    );
+                    const workspace = await readFixtureReviewWorkspace(page);
                     const cut = workspace
                       ? inspectVideoWorkspace(workspace).document?.edits.find(
                           (edit) => edit.kind === 'cut'
@@ -377,310 +374,6 @@ for (const variant of [
             sample.mediaTime < (variant.imageEdges ? 125 / 30 : 4)
           )
             expect(sample.pixel[0]).toBeLessThan(15);
-        await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-        await expect
-          .poll(
-            async () =>
-              (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])).length
-          )
-          .toBe(1);
-        const tab = (
-          await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])
-        )[0]!;
-        const nativeQuery = new URL(tab.url!).searchParams;
-        nativeQuery.set('theme', theme);
-        await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?${nativeQuery}`);
-        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-        await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-        let native = (await readNativeVideoProject(page))!;
-        expect(native.compositionJoins?.[0]).toMatchObject({
-          sampling: 'cut',
-          transition: { type: variant.type },
-        });
-        expect(native.duration).toBeCloseTo(
-          variant.inactive ? 3.6 : variant.imageEdges ? 4.3 : 4,
-          5
-        );
-        if (variant.imageEdges) {
-          expect(native.bookendPresets?.intro.image?.duration).toBe(0.15);
-          expect(native.bookendPresets?.outro.image?.duration).toBe(0.15);
-          const intro = native.clips.find(({ id }) => id === `${native.id}:bookend:intro:media`)!;
-          const outro = native.clips.find(({ id }) => id === `${native.id}:bookend:outro:media`)!;
-          expect(intro).toMatchObject({ type: 'IMAGE', startTime: 0, duration: 5 / 30 });
-          expect(outro.type).toBe('IMAGE');
-          expect(outro.startTime).toBeCloseTo(125 / 30, 12);
-          expect(outro.duration).toBeCloseTo(4.3 - 125 / 30, 12);
-          await page.locator('[data-ui="video-editor.timeline.toolbar.fit-project"]').click();
-          await page.locator(`[data-project-timeline-clip="${intro.id}"]`).click();
-          await page
-            .getByRole('button', {
-              name: label('videoEditor.sidebar.inspectorGroupTransform'),
-              exact: true,
-            })
-            .click();
-          const rotation = page.getByRole('textbox', {
-            name: label('videoEditor.sidebar.rotationLabel'),
-            exact: true,
-          });
-          await rotation.fill('5');
-          await rotation.press('Enter');
-          await expect
-            .poll(
-              async () =>
-                (await readNativeVideoProject(page))?.clips.find(({ id }) => id === intro.id)
-                  ?.transform.rotation
-            )
-            .toBe(5);
-          await checkInspectorPaintedFont(page, rotation, 'numeric');
-          await page.screenshot({
-            path: info.outputPath('fractional-native-card-inspector.png'),
-            fullPage: false,
-          });
-          await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-          await expect
-            .poll(async () => (await readNativeVideoProject(page))?.clips)
-            .toEqual(hydrateVideoProject(native).clips);
-          native = (await readNativeVideoProject(page))!;
-        }
-        if (variant.inactive) {
-          const workspace = (await readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))!;
-          const cuts = inspectVideoWorkspace(workspace).document!.edits.filter(
-            (edit) => edit.kind === 'cut'
-          );
-          expect(cuts).toHaveLength(3);
-          expect(native.compositionJoins).toHaveLength(3);
-          expect(native.clips.filter((clip) => clip.type === 'VIDEO')).toHaveLength(2);
-          expect(resolveVideoProjectCompositionJoinPlans(native)).toEqual([]);
-          for (const cut of cuts) {
-            const join = native.compositionJoins!.find((join) =>
-              join.id.endsWith(`:cut:${cut.id}`)
-            )!;
-            expect(join.clipId).toBeUndefined();
-            expect(join.edge).toBeUndefined();
-            expect(join.transition).toEqual(cut.transition);
-            expect(join.sourceRange).toMatchObject({ start: cut.start, end: cut.end });
-          }
-          await page.locator('[data-ui="video-editor.materials.show-use"] button').click();
-          const uses = page
-            .getByRole('option')
-            .filter({ hasText: label('videoEditor.sidebar.compositionJoins') });
-          await expect(uses).toHaveText([
-            `${label('videoEditor.sidebar.compositionJoins')} · 0:00.000 – 0:00.300`,
-            `${label('videoEditor.sidebar.compositionJoins')} · 0:02.100 – 0:03.000`,
-            `${label('videoEditor.sidebar.compositionJoins')} · 0:03.000 – 0:04.200`,
-          ]);
-          await page.screenshot({
-            path: info.outputPath('retained-cut-material-uses.png'),
-            fullPage: false,
-          });
-          await uses.last().scrollIntoViewIfNeeded();
-          await page.screenshot({
-            path: info.outputPath('retained-cut-material-uses-scrolled.png'),
-            fullPage: false,
-          });
-          await uses.last().click();
-          await expect(
-            page.getByRole('button', { name: label('videoEditor.sidebar.sceneEdges'), exact: true })
-          ).toHaveAttribute('aria-pressed', 'true');
-          const inspector = page.locator('[data-ui="video-editor.scene-edges.inspector"]');
-          await expect(
-            inspector.getByRole('button', {
-              name: label('videoEditor.sidebar.compositionJoinSeek'),
-              exact: true,
-            })
-          ).toHaveCount(0);
-          await expect(
-            inspector.getByText(label('videoEditor.sidebar.sourceIn'), { exact: true })
-          ).toHaveCount(3);
-          const fields = inspector
-            .locator('[data-ui="shared.ui.presentation-join-fields"]')
-            .first();
-          const firstJoin = native.compositionJoins!.find((join) => join.sourceRange?.start === 0)!;
-          const other = variant.type === 'dissolve' ? 'fade-black' : 'dissolve';
-          for (const type of [other, variant.type]) {
-            await chooseInspectorValue(
-              page,
-              fields,
-              label('videoEditor.sidebar.compositionJoin'),
-              label(
-                type === 'dissolve'
-                  ? 'gallery.videoReview.cutDissolve'
-                  : 'gallery.videoReview.cutFadeColor'
-              )
-            );
-            await expect
-              .poll(
-                async () =>
-                  (await readNativeVideoProject(page))?.compositionJoins?.find(
-                    (join) => join.id === firstJoin.id
-                  )?.transition?.type
-              )
-              .toBe(type);
-          }
-          await expect
-            .poll(async () => (await readNativeVideoProject(page))?.compositionJoins)
-            .toEqual(native.compositionJoins);
-          await page.screenshot({
-            path: info.outputPath('retained-cut-inspector.png'),
-            fullPage: false,
-          });
-        }
-        const settings = {
-          format: variant.format,
-          fps: 30,
-          width: native.width,
-          height: native.height,
-          resolution: 'SOURCE',
-          quality: 'MEDIUM',
-          scope: 'project',
-          burnInSubtitles: false,
-          downloadAfterExport: false,
-          subtitleSidecarFormats: [],
-          ...(variant.format === 'MP4' ? { mp4VideoCodec: 'VP9' } : { webmVideoCodec: 'VP9' }),
-        } as const;
-
-        if (!variant.inactive && !variant.imageEdges) {
-          const originalNative = native;
-          const outgoing = native.clips.find(
-            (clip) => clip.type === 'VIDEO' && clip.startTime === 0
-          )!;
-          const incoming = native.clips.find(
-            (clip) => clip.type === 'VIDEO' && clip.startTime > 0
-          )!;
-          const sourceNode = page.locator(`[data-project-timeline-clip="${outgoing.id}"]`);
-          await sourceNode.scrollIntoViewIfNeeded();
-          await sourceNode.evaluate((node) =>
-            node.scrollIntoView({ block: 'center', inline: 'nearest' })
-          );
-          await sourceNode.click();
-          await page
-            .getByRole('button', {
-              name: label('videoEditor.sidebar.inspectorGroupTiming'),
-              exact: true,
-            })
-            .click();
-          const rate = page.getByRole('textbox', {
-            name: label('videoEditor.sidebar.playbackRateLabel'),
-            exact: true,
-          });
-          await rate.fill('2');
-          await rate.press('Enter');
-          await expect
-            .poll(
-              async () =>
-                (await readNativeVideoProject(page))?.clips.find((clip) => clip.id === outgoing.id)
-                  ?.duration
-            )
-            .toBeCloseTo(1, 5);
-          expect(
-            resolveVideoProjectCompositionJoinPlans((await readNativeVideoProject(page))!)
-          ).toEqual([]);
-          await page
-            .locator(`[data-track-lane-id="${incoming.trackId}"]`)
-            .getByRole('button', { name: label('videoEditor.timeline.closeGap'), exact: true })
-            .first()
-            .click();
-          await expect
-            .poll(
-              async () =>
-                resolveVideoProjectCompositionJoinPlans((await readNativeVideoProject(page))!)[0]
-                  ?.seam
-            )
-            .toBeCloseTo(1, 5);
-          const edited = (await readNativeVideoProject(page))!;
-          const worker = await page.context().newPage();
-          try {
-            await applyHarnessBootstrap(worker, {
-              preserveMediaLibrary: true,
-              storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
-            });
-            const modified = await encodedNativeVideoSamples(
-              worker,
-              host.origin,
-              edited,
-              variant.format,
-              [
-                {
-                  time: 0.501,
-                  x: Math.floor(edited.width / 2),
-                  y: Math.floor(edited.height / 2),
-                  expected: variant.type === 'dissolve' ? [0, 127, 127] : [0, 0, 0],
-                },
-              ],
-              { start: 0.5, end: 1.5 },
-              undefined,
-              { ...settings, scope: 'selected-range', rangeStartSeconds: 0.5, rangeEndSeconds: 1.5 }
-            );
-            expect(modified.samples[0]!.error).toBeLessThanOrEqual(12);
-            await writeFile(
-              info.outputPath('native-edited-source-export.json'),
-              JSON.stringify({ edited, modified }, null, 2)
-            );
-          } finally {
-            await worker.close();
-          }
-          expect(await readNativeVideoProject(page)).toEqual(edited);
-          for (let step = 0; step < 2; step++)
-            await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-          await expect
-            .poll(async () => (await readNativeVideoProject(page))?.clips)
-            .toEqual(hydrateVideoProject(originalNative).clips);
-          native = (await readNativeVideoProject(page))!;
-        }
-
-        await page.reload();
-        await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-        expect((await readNativeVideoProject(page))!.compositionJoins).toEqual(
-          native.compositionJoins
-        );
-        const output = await encodedNativeVideoSamples(
-          page,
-          host.origin,
-          native,
-          variant.format,
-          gallery.samples.map((sample) => ({
-            time: sample.time,
-            x: sample.x,
-            y: sample.y,
-            expected: sample.pixel,
-          })),
-          undefined,
-          undefined,
-          settings
-        );
-        expect({ width: output.width, height: output.height }).toEqual({
-          width: gallery.width,
-          height: gallery.height,
-        });
-        await writeFile(
-          info.outputPath('actual-cut-parity.json'),
-          JSON.stringify({ gallery, native: output }, null, 2)
-        );
-        for (const [index, sample] of output.samples.entries()) {
-          expect(
-            Math.abs(sample.mediaTime - gallery.samples[index]!.mediaTime)
-          ).toBeLessThanOrEqual(0.000001);
-          expect(
-            sample.error,
-            JSON.stringify({ native: sample, gallery: gallery.samples[index] })
-          ).toBeLessThanOrEqual(12);
-          if (
-            !variant.inactive &&
-            sample.mediaTime >= 1.8 + (variant.imageEdges ? 5 / 30 : 0) &&
-            sample.mediaTime < (variant.imageEdges ? 125 / 30 : 4)
-          )
-            expect(sample.pixel[0]).toBeLessThan(15);
-          if (variant.inactive && index === gallery.samples.length - 1) {
-            const reference = gallery.samples[index]!;
-            expect(reference.mediaTime).toBeCloseTo(3.3, 6);
-            for (const [channel, value] of sample.pixel.slice(0, 3).entries())
-              expect(Math.abs(value - reference.pixel[channel]!)).toBeLessThanOrEqual(3);
-          }
-        }
-        await writeFile(
-          info.outputPath('actual-cut-parity.json'),
-          JSON.stringify({ gallery, native: output }, null, 2)
-        );
       } finally {
         host.server.closeAllConnections();
         await new Promise<void>((resolve) => host.server.close(() => resolve()));
@@ -690,7 +383,7 @@ for (const variant of [
 }
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
-  test(`muted Gallery audio can be restored in Native ${viewport.size.width}`, async ({
+  test(`muted Gallery audio can be restored after reopening ${viewport.size.width}`, async ({
     page,
   }, info) => {
     test.setTimeout(120_000);
@@ -764,145 +457,120 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(master).toHaveAttribute('aria-checked', 'false');
       await expect
         .poll(
-          async () =>
-            (await readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))?.advanced.ui
-              .tracks.originalAudio
+          async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.tracks.originalAudio
         )
         .toBe(false);
-      const sourceBefore = await readNativeReviewWorkspace(page, 'recording:beta-v1-recording');
-      await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-      await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-      await expect
-        .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length ?? 0))
-        .toBe(1);
-      const tab = (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []))[0]!;
-      const query = new URL(tab.url!).searchParams;
-      query.set('theme', 'dark');
-      const nativeUrl = `${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?${query}`;
-      await page.goto(nativeUrl);
-      await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-      const project = (await readNativeVideoProject(page))!;
-      const reopenUrl =
-        `${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=` +
-        `${encodeURIComponent(project.id)}&theme=dark`;
-      const audio = project.clips.find((clip) => clip.type === 'AUDIO')!;
-      expect(project.tracks.find((track) => track.id === audio.trackId)?.visible).toBe(false);
-      expect(audio.muted).toBe(false);
-      expect(await readNativeReviewWorkspace(page, 'recording:beta-v1-recording')).toEqual(
-        sourceBefore
-      );
-      const play = page.getByRole('button', {
-        name: label('videoEditor.timeline.play'),
-        exact: true,
-      });
-      const pause = page.getByRole('button', {
-        name: label('videoEditor.timeline.pause'),
-        exact: true,
-      });
-      await play.click();
-      await pause.waitFor();
-      await expect.poll(rms).toBeLessThan(0.001);
-      await page
-        .getByRole('button', { name: label('videoEditor.timeline.trackAudioMuted'), exact: true })
-        .click();
-      if (await play.isVisible()) await play.click();
-      await expect.poll(rms).toBeGreaterThan(0.01);
-      await pause.click();
-      await expect
-        .poll(
-          async () =>
-            (await readNativeVideoProject(page))?.tracks.find((track) => track.id === audio.trackId)
-              ?.visible
-        )
-        .toBe(true);
-      await page.screenshot({
-        path: info.outputPath('transferred-track-restored.png'),
-        fullPage: false,
-      });
-      // Reopen a project with the exact legacy failure shape, without changing its media bytes.
-      const legacy = (await readNativeVideoProject(page))!;
-      legacy.clips = legacy.clips.map((clip) =>
-        clip.type === 'AUDIO' ? { ...clip, muted: true } : clip
-      );
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=dark`);
-      await page.locator('[data-ui="gallery.page.root"]').waitFor();
-      await page.evaluate(async (project) => {
-        const db = await new Promise<IDBDatabase>((resolve, reject) => {
-          const request = indexedDB.open('sniptale-db');
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        try {
-          const tx = db.transaction('video_projects', 'readwrite');
-          const done = new Promise<void>((resolve, reject) => {
-            tx.oncomplete = () => resolve();
-            tx.onabort = () => reject(tx.error);
-          });
-          tx.objectStore('video_projects').put({
-            id: project.id,
-            createdAt: project.createdAt,
-            updatedAt: project.updatedAt,
-            project,
-          });
-          await done;
-        } finally {
-          db.close();
-        }
-      }, legacy);
-      await page.goto(reopenUrl);
-      await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-      await page.locator(`[data-project-timeline-clip="${audio.id}"]`).click();
-      const group = page.getByRole('button', {
-        name: label('videoEditor.sidebar.inspectorGroupAudio'),
-        exact: true,
-      });
-      await group.click();
-      const volume = numericControl(page, label('videoEditor.sidebar.volumeLabel'));
-      await expect(volume).toHaveValue('0');
-      await (await openNumericControl(page, label('videoEditor.sidebar.volumeLabel'))).fill('70');
-      await volume.press('Enter');
-      await expect
-        .poll(
-          async () =>
-            (await readNativeVideoProject(page))?.clips.find((clip) => clip.id === audio.id)?.muted
-        )
-        .toBe(false);
-      await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-      await expect(volume).toHaveValue('0');
-      await expect
-        .poll(
-          async () =>
-            (await readNativeVideoProject(page))?.clips.find((clip) => clip.id === audio.id)?.muted
-        )
-        .toBe(true);
-      await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
-      await expect(volume).toHaveValue('70');
-      await expect
-        .poll(
-          async () =>
-            (await readNativeVideoProject(page))?.clips.find((clip) => clip.id === audio.id)?.muted
-        )
-        .toBe(false);
-      await play.click();
-      await expect.poll(rms).toBeGreaterThan(0.01);
-      await pause.click();
-      await page.screenshot({
-        path: info.outputPath('legacy-muted-clip-restored.png'),
-        fullPage: false,
-      });
       await page.reload();
-      await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-      expect(
-        (await readNativeVideoProject(page))?.clips.find((clip) => clip.id === audio.id)?.muted
-      ).toBe(false);
-      await page
-        .getByRole('button', { name: label('videoEditor.timeline.play'), exact: true })
-        .click();
+      await expect(dialog.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
+      if (!(await master.isVisible()))
+        await dialog
+          .getByRole('button', { name: label('gallery.videoReview.trackSettings'), exact: true })
+          .click();
+      await expect(master).toHaveAttribute('aria-checked', 'false');
+      await master.click();
+      await expect(master).toHaveAttribute('aria-checked', 'true');
+      await expect
+        .poll(
+          async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.tracks.originalAudio
+        )
+        .toBe(true);
+      await dialog.locator('[data-play-toggle]').first().click();
       await expect.poll(rms).toBeGreaterThan(0.01);
       await writeFile(
         info.outputPath('audio-signal-proof.json'),
         JSON.stringify({ restoredRms: await rms(), minimumAudibleSignalRms: 0.01 })
       );
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}
+
+async function reopenBasicEdit(
+  page: Page,
+  host: { origin: string },
+  info: TestInfo,
+  kind: 'freeze' | 'cut'
+) {
+  const { dialog, button, label } = await openGalleryCutFixture(page, host, 'light');
+  const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+  const box = (await ruler.boundingBox())!;
+  await ruler.click({ position: { x: box.width / 3, y: 8 } });
+  if (kind === 'freeze') {
+    await button('gallery.videoReview.freezeFrame').click();
+    await expect(dialog.locator('[data-ui="gallery.videoReview.freezeBlock"]')).toHaveCount(1);
+  } else {
+    await button('gallery.videoReview.cutMode').click();
+    const fields = dialog.locator('[data-ui="gallery.videoReview.cutTransition"]');
+    await fields
+      .getByRole('button', { name: label('gallery.videoReview.cutTransition'), exact: true })
+      .click();
+    await page
+      .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+      .getByRole('button', { name: label('gallery.videoReview.cutDissolve'), exact: true })
+      .dblclick();
+    const total = await openNumericControl(
+      fields,
+      label('gallery.videoReview.zoomTransitionDuration')
+    );
+    await total.fill('1');
+    await total.press('Tab');
+    await chooseInspectorValue(
+      page,
+      fields,
+      label('gallery.videoReview.transitionScope'),
+      label('gallery.videoReview.transitionScopeVideo')
+    );
+  }
+  const mode = button('gallery.videoReview.advancedEditing');
+  await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+  await page.getByRole('menuitem', { name: label('gallery.videoReview.returnBasicMode') }).click();
+  await expect(mode).toHaveAttribute('data-suppressed-advanced', 'true');
+  await expect
+    .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.mode)
+    .toBe('basic');
+  const original = (await readFixtureReviewWorkspace(page))!;
+  await page.reload();
+  await expect(mode).toHaveAttribute('data-suppressed-advanced', 'true');
+  await page.screenshot({ path: info.outputPath(`basic-${kind}-restored.png`), fullPage: false });
+  expect(await readFixtureReviewWorkspace(page)).toEqual(original);
+  return original;
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`Basic cut transition remains saved after reopening at ${viewport.size.width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ ...viewport.size });
+    const host = await startHostServer();
+    try {
+      const original = await reopenBasicEdit(page, host, info, 'cut');
+      const cut = inspectVideoWorkspace(original).document?.edits.find(
+        (edit) => edit.kind === 'cut'
+      );
+      // Ruler coordinates round to screen pixels.
+      expect(cut?.start).toBeCloseTo(2, 2);
+      expect(cut?.end).toBeCloseTo(4, 2);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+
+  test(`Basic freeze remains saved after reopening at ${viewport.size.width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ ...viewport.size });
+    const host = await startHostServer();
+    try {
+      const original = await reopenBasicEdit(page, host, info, 'freeze');
+      const hold = inspectVideoWorkspace(original).document?.edits.find(
+        (edit) => edit.kind === 'freeze'
+      );
+      if (!hold) throw new Error('Missing Gallery freeze');
     } finally {
       await new Promise<void>((resolve, reject) =>
         host.server.close((error) => (error ? reject(error) : resolve()))

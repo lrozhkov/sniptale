@@ -191,6 +191,39 @@ function processedFixture(original = false) {
   };
   return { engine, decoder, worklet, createWorklet, openSource, entry };
 }
+it('schedules a dry sequence clip through the worklet with ramps and exact mute steps', async () => {
+  const { engine, decoder, createWorklet, entry } = processedFixture(true);
+  engine.setOriginalProcessing!(true);
+  delete entry.audioProcessing;
+  entry.source = { kind: 'sequence', sourceId: 'B' };
+  entry.lane = 'original';
+  const prepared = await engine.prepareProcessedClip!(
+    new Blob(),
+    entry,
+    0,
+    new AbortController().signal,
+    vi.fn()
+  );
+  expect(createWorklet.mock.calls[0]![0].processing).toMatchObject({ bypassed: true });
+  prepared.schedule({
+    when: 1,
+    offset: 0.5,
+    duration: 3,
+    envelope: [
+      [1, 0.8],
+      [2, 0.2],
+      [2, 0],
+      [3, 0],
+    ],
+  });
+  const gain = contexts[0]!.gains[3]!.gain;
+  expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.2, 2);
+  expect(gain.setValueAtTime).toHaveBeenCalledWith(0, 2);
+  expect(engine.readActiveClock!()?.nativeDryMuted).toBe(true);
+  engine.dispose();
+  expect(decoder.dispose).toHaveBeenCalledOnce();
+});
+
 it('prepares bounded source PCM and schedules gain once on the owning graph', async () => {
   const { engine, decoder, worklet, createWorklet, entry } = processedFixture();
   const onError = vi.fn();
@@ -499,4 +532,53 @@ it('reports nativeDryMuted on readActiveClock only while original processing hol
   const detached = createReviewAudioEngine(null)!;
   expect(detached.readActiveClock?.()?.nativeDryMuted).toBe(false);
   detached.dispose();
+});
+
+it('reports processed clip preparation stages in order and suppresses late stages after abort', async () => {
+  const f = processedFixture();
+  try {
+    const stages: Array<{ stage: string; durationMs: number }> = [];
+    const prepared = await f.engine.prepareProcessedClip!(
+      new Blob(),
+      f.entry,
+      0,
+      new AbortController().signal,
+      vi.fn(),
+      (stage, durationMs) => stages.push({ stage, durationMs })
+    );
+    expect(stages.map((entry) => entry.stage)).toEqual([
+      'resume',
+      'decode',
+      'source',
+      'worklet',
+      'prime',
+    ]);
+    for (const entry of stages) expect(entry.durationMs).toBeGreaterThanOrEqual(0);
+    prepared.dispose();
+
+    // Aborting during decode prevents any later stages from firing.
+    const abortedStages: string[] = [];
+    const controller = new AbortController();
+    let releaseResume!: () => void;
+    contexts[0]!.resume.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          releaseResume = () => resolve(undefined);
+        })
+    );
+    const pending = f.engine.prepareProcessedClip!(
+      new Blob(),
+      f.entry,
+      0,
+      controller.signal,
+      vi.fn(),
+      (stage) => abortedStages.push(stage)
+    );
+    controller.abort();
+    releaseResume();
+    await expect(pending).rejects.toThrow();
+    expect(abortedStages).toEqual([]);
+  } finally {
+    f.engine.dispose();
+  }
 });

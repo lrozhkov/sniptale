@@ -28,6 +28,13 @@ export type GpuPreviewPaintSource = {
   height: number;
   paint: EffectRuntimeGpuPaint;
 };
+/** Premultiplied RGBA8 texels uploaded directly via queue.writeTexture without a 2D canvas. */
+export type GpuPreviewRgbaSource = {
+  kind: 'rgba-data';
+  width: number;
+  height: number;
+  data: Uint8Array;
+};
 export type GpuPreviewSpotlightDimRegion = {
   x: number;
   y: number;
@@ -52,6 +59,43 @@ export type GpuPreviewSpotlightDimSource = {
   lutBytes: Uint8ClampedArray;
   outside: number;
 };
+export type GpuPreviewPhase =
+  | 'gpuEncode'
+  | 'gpuFence'
+  | 'gpuValidation'
+  | 'gpuSharedInputs'
+  | 'gpuHandoff';
+
+export type GpuPreviewPhaseObserver = (
+  phase: GpuPreviewPhase
+) => ((outcome: 'completed' | 'failed') => void) | undefined;
+
+type GpuPreviewBarrier = 'fence' | 'validation';
+type GpuPreviewBarrierOutcome = 'completed' | 'failed';
+type GpuPreviewBarrierObserver = (
+  barrier: GpuPreviewBarrier,
+  outcome: GpuPreviewBarrierOutcome
+) => void;
+export interface GpuPreviewFenceState {
+  readonly pendingQualityReadbacks: number;
+  readonly pendingPreparations: number;
+  readonly pendingMaterials: number;
+  readonly pendingPresentations: number;
+}
+export interface GpuPreviewDeviceTiming {
+  readonly startMs: number;
+  readonly endMs: number;
+}
+export type GpuPreviewFenceStateObserver = (state: GpuPreviewFenceState) => void;
+export type GpuPreviewPresentationMode = 'offscreen-bitmap' | 'offscreen-canvas' | 'direct-canvas';
+export type GpuPreviewPresentationStep = 'acquireTexture' | 'handoff';
+export type GpuPreviewPresentationObserver = {
+  mode(mode: GpuPreviewPresentationMode): void;
+  begin(
+    step: GpuPreviewPresentationStep
+  ): ((outcome: GpuPreviewBarrierOutcome) => void) | undefined;
+};
+
 type Request = Parameters<GpuPreviewRenderer['render']>[0];
 
 /** A retained scene description becomes a GPU render target, never a CPU-composited screenshot. */
@@ -72,6 +116,7 @@ export interface GpuPreviewLayer {
     | GpuPreviewGroup
     | GpuPreviewMaterial
     | GpuPreviewPaintSource
+    | GpuPreviewRgbaSource
     | GpuPreviewSpotlightDimSource;
   rect: CameraSpatialRect;
   inverse: QuickEditHomography;
@@ -191,8 +236,20 @@ export interface GpuPreviewRenderer {
     retainDraws?: true;
     /** Synchronous notice after submit; inputs remain borrowed until this request settles. */
     onSubmitted?: () => void;
+    /** Optional wall-clock observation; does not control submission or publication. */
+    observePhase?: GpuPreviewPhaseObserver;
+    /** Optional same-frame barrier settlement notice; does not control submission or publication. */
+    observeBarriers?: GpuPreviewBarrierObserver;
+    /** Optional same-renderer in-flight counts at queue fence registration. */
+    observeFenceState?: GpuPreviewFenceStateObserver;
+    /** Optional presentation surface mode and CPU sync step observation; never controls presentation. */
+    observePresentation?: GpuPreviewPresentationObserver;
     /** Advisory asynchronous execution duration, undefined if timing becomes unavailable. */
-    onGpuWork?: (gpuMs: number | undefined) => void;
+    onGpuWork?: (gpuMs: number | undefined, timing?: GpuPreviewDeviceTiming) => void;
+    /** A later quality sample may replace this diagnostic-only readback in the same slot. */
+    diagnosticGpuWork?: true;
+    /** Include relative device execution span on onGpuWork when diagnostics are active. */
+    recordGpuTiming?: true;
   }): Promise<ImageBitmap>;
   dispose(): void;
 }

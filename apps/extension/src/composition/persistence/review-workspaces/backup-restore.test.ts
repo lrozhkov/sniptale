@@ -5,7 +5,13 @@ import {
 import { createReviewAnnotationTextClip } from '../../../features/video/review/annotation-effects/text-animation';
 import type { CursorFocusPath } from '../../../features/video/project/cursor-focus-path/types';
 import { createQuickEditSpotlight } from '../../../features/video/project/scene/focus-appearance';
-import { annotation, workspace, snapshotDatabase } from './backup-restore.test-support';
+import {
+  annotation,
+  workspace,
+  snapshotDatabase,
+  sequenceBackupWorkspace,
+} from './backup-restore.test-support';
+import { retainedSequenceSources, sequenceCarrier } from './sequence-sources';
 import { workspaceStorageHead, workspaceStorageRows } from './storage-format';
 import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
 
@@ -20,7 +26,12 @@ import {
   remapVideoReviewRecordingSource,
 } from './backup-restore';
 import type { VideoWorkspace } from './contracts';
-import { collectReviewAssetReferences, encodePortableReviewAssetRefs } from './asset-refs';
+import {
+  assertPortableReviewAssetRefs,
+  decodePortableReviewAssetRefs,
+  collectReviewAssetReferences,
+  encodePortableReviewAssetRefs,
+} from './asset-refs';
 import {
   createQuickEditAdvancedState,
   createQuickEditAdvancedContent,
@@ -31,6 +42,91 @@ import {
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
 import type { ReviewEdit } from '../../../features/video/review/types';
+
+it.each([0, 1, 2] as const)(
+  'restores sequence identities through undo and redo at cursor %i',
+  async (cursor) => {
+    const native = sequenceBackupWorkspace(cursor);
+    const draft = {
+      aggregateId: native.aggregateId,
+      revision: 1,
+      annotation: { id: 'tail', text: 'on B', anchor: { kind: 'point' as const, time: 3 } },
+      before: null,
+      updatedAt: 3,
+    };
+    const carrier = sequenceCarrier(native)!;
+    expect(carrier.id).toBe(cursor === 2 ? 'B' : 'A');
+    const portable = await readVideoReviewForBackup({
+      aggregateId: native.aggregateId,
+      sourceAssetId: carrier.assetId,
+      db: snapshotDatabase(workspaceStorageHead(native, []), draft, workspaceStorageRows(native)),
+      expectedSnapshot: { workspace: native, draft },
+    });
+    const encoded = encodePortableReviewAssetRefs(portable);
+    expect(JSON.stringify(encoded)).not.toMatch(/original-local|local-second|first-generation/);
+    const review = parsePortableVideoReview(encoded, native.aggregateId);
+    expect(review.primaryMediaId).toBe(carrier.mediaId);
+    const a = {
+      mediaId: 'recording:copied',
+      assetId: 'new-a',
+      recordingId: 'copied',
+      groupId: 'new-group',
+    };
+    const b = { mediaId: 'project-asset:new', assetId: 'new-b' };
+    const input = {
+      review,
+      sourceAggregateId: native.aggregateId,
+      targetAggregateId: 'recording:quick-project:copy',
+      sourceAssetId: cursor === 2 ? b.assetId : a.assetId,
+    };
+    expect(() =>
+      prepareVideoReviewRestore({
+        ...input,
+        sequenceSources: new Map([['recording:one', a]]),
+      })
+    ).toThrow('inventory');
+    const { workspace: restored, draft: copied } = prepareVideoReviewRestore({
+      ...input,
+      sequenceSources: new Map([
+        ['project-asset:two', b],
+        ['recording:one', a],
+      ]),
+    });
+    expect(copied).toEqual({ ...draft, aggregateId: input.targetAggregateId });
+    expect(restored).toMatchObject({
+      aggregateId: input.targetAggregateId,
+      sourceMediaId: cursor === 2 ? b.mediaId : a.mediaId,
+      cursor,
+    });
+    expect(retainedSequenceSources(restored)).toMatchObject([
+      {
+        id: 'A',
+        assetId: a.assetId,
+        mediaId: a.mediaId,
+        recording: { id: 'copied', groupId: 'new-group' },
+      },
+      { id: 'B', ...b },
+    ]);
+    const states = [2, 1, 0, 1, 2].map((at) =>
+      replayReviewHistory(
+        restored.history,
+        at,
+        restored.source,
+        restored.baseline
+      ).sequence?.sources.map((item) => item.mediaId)
+    );
+    expect(states).toEqual([
+      [b.mediaId],
+      [a.mediaId, b.mediaId],
+      [a.mediaId],
+      [a.mediaId, b.mediaId],
+      [b.mediaId],
+    ]);
+    expect(() =>
+      parsePortableVideoReview({ ...encoded, primaryMediaId: 'unrelated' }, native.aggregateId)
+    ).toThrow();
+  }
+);
 
 const draft = {
   aggregateId: workspace.aggregateId,
@@ -1311,4 +1407,23 @@ it('imports format 4 portable review into physical format 6 without storageForma
   expect(
     fixture.rows.get('video_workspace_history')!.get(JSON.stringify(['recording:imported-f6', 0]))
   ).not.toHaveProperty('effectSnapshots');
+});
+
+it('translates and rejects local composition image keys in the baseline and both history directions', () => {
+  const initial = { background: { assetId: 'image' } };
+  const points = [{ background: { rememberedImage: { assetId: 'previous' } } }];
+  const composition = { initial, points };
+  const change = { composition: { before: composition, after: composition } };
+  const workspace = {
+    advanced: {},
+    baseline: { advancedContent: {}, sequence: { composition } },
+    history: [{ target: 'sequence', change }],
+  };
+  const portable = encodePortableReviewAssetRefs({ workspace }).workspace;
+  expect(JSON.stringify(portable)).not.toContain('"assetId"');
+  expect(JSON.stringify(portable).match(/"assetRef"/g)).toHaveLength(6);
+  assertPortableReviewAssetRefs(portable);
+  expect(decodePortableReviewAssetRefs(portable)).toEqual(workspace);
+  for (const part of [{ baseline: workspace.baseline }, { history: workspace.history }])
+    expect(() => assertPortableReviewAssetRefs(part)).toThrow('local asset id');
 });

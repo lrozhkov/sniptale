@@ -145,3 +145,33 @@ it('authorizes only the exact scenario editor document for text dictation', () =
   }
   expect(authorizeVoiceInputPortSender({ url: path })).toBeNull();
 });
+
+it('admits voice input on Review media and workspaces only in an active editor document', () => {
+  vi.stubGlobal('chrome', { runtime: { id: 'extension-id' } });
+  try {
+    const base = 'chrome-extension://extension-id/apps/extension/src/video-editor/index.html';
+    const owner = {
+      id: 'extension-id',
+      documentId: 'review',
+      frameId: 0,
+      url: base + '?workspaceId=a',
+    };
+    for (const url of [owner.url, base + '?mediaId=recording:a'])
+      expect(authorizeVoiceInputPortSender({ ...owner, url })).toEqual({
+        consumerId: 'video-review',
+        documentId: 'review',
+        maxDurationMs: null,
+      });
+    for (const patch of [
+      { frameId: 1 },
+      { documentLifecycle: 'cached' as const },
+      { documentId: '' },
+      { url: base },
+      { url: base + '?project=a' },
+      { url: base + '?groupId=a' },
+    ])
+      expect(authorizeVoiceInputPortSender({ ...owner, ...patch })).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

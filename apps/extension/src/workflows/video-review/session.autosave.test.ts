@@ -616,3 +616,102 @@ it('retains authored presses and timing overrides through Undo, failed Save retr
     await session.dispose();
   }
 });
+
+it('rejects a stale command behind an unsaved edit without suspending the editor', async () => {
+  const { session, deps } = setup();
+  session.setAutosaveEnabled(false);
+  const basis = session.getSnapshot().document;
+  const note = {
+    target: 'annotation' as const,
+    id: 'manual',
+    at: 1,
+    before: null,
+    after: { id: 'note', text: 'Keep', anchor: { kind: 'point' as const, time: 1 } },
+  };
+  const manual = session.commit(note);
+  const command = session.applyCommand(basis, () => true, { kind: 'history', direction: 'undo' });
+  await manual;
+  await expect(command).rejects.toThrow('stale');
+  expect(session.getSnapshot().document.annotations).toEqual([note.after]);
+  expect(session.getSnapshot().error).toBeNull();
+  expect(deps.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+  await session.history('undo');
+  expect(session.getSnapshot().document.annotations).toEqual([]);
+  await session.dispose();
+});
+
+it('checks command admission inside the queue and allows retry after refusal', async () => {
+  const { session } = setup();
+  session.setAutosaveEnabled(false);
+  const basis = session.getSnapshot().document;
+  const change = {
+    kind: 'commit' as const,
+    consumeDraft: false as const,
+    operation: {
+      target: 'annotation' as const,
+      id: 'program',
+      at: 1,
+      before: null,
+      after: { id: 'note', text: 'Note', anchor: { kind: 'point' as const, time: 1 } },
+    },
+  };
+  let idle = true;
+  const command = session.applyCommand(basis, () => idle, change);
+  idle = false;
+  await expect(command).rejects.toThrow('busy');
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(0);
+  idle = true;
+  await session.applyCommand(basis, () => idle, change);
+  expect(session.getSnapshot()).toMatchObject({
+    dirty: true,
+    error: null,
+    snapshot: { workspace: { cursor: 1 } },
+  });
+  await session.dispose();
+});
+
+it('keeps a programmatic edit on save failure and retries without a second history entry', async () => {
+  const { session, deps } = setup();
+  session.setAutosaveEnabled(false);
+  await session.applyCommand(session.getSnapshot().document, () => true, {
+    kind: 'commit',
+    consumeDraft: false,
+    operation: {
+      id: 'program',
+      target: 'annotation',
+      at: 1,
+      before: null,
+      after: { id: 'note', text: 'Keep', anchor: { kind: 'point', time: 1 } },
+    },
+  });
+  deps.saveVideoWorkspaceSnapshot.mockRejectedValueOnce(new Error('failed'));
+  await expect(session.saveBuffered()).rejects.toThrow();
+  expect(session.getSnapshot()).toMatchObject({
+    dirty: true,
+    snapshot: { workspace: { cursor: 1 } },
+  });
+  const saved = await session.saveBuffered();
+  expect(saved.workspace.history.map((item) => item.id)).toEqual(['program']);
+  await session.dispose();
+});
+
+it('refuses a stale animation before admission without a storage failure', async () => {
+  const { session, deps, args } = await annotationFixture();
+  session.setAutosaveEnabled(false);
+  let current = true;
+  const insertion = session.applyAnnotationEffect({
+    ...args,
+    assertCurrentTarget() {
+      if (!current) throw new Error('stale');
+    },
+  });
+  current = false;
+  await expect(insertion).rejects.toThrow('stale');
+  expect(session.getSnapshot()).toMatchObject({ error: null, dirty: false, pending: 0 });
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  expect(deps.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+  await session.applyAnnotationEffect(args);
+  await session.saveBuffered();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+  expect(session.getSnapshot().dirty).toBe(false);
+});

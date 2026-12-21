@@ -174,9 +174,11 @@ export function rebaseReviewPublicationBuffer(
   let rebased = canonical;
   for (const operation of pending.history.slice(old.history.length)) {
     if (
+      operation.target === 'sequence' ||
       operation.target === 'edit' ||
       operation.target === 'editBatch' ||
-      operation.target === 'timelineDeleteBatch'
+      operation.target === 'timelineDeleteBatch' ||
+      operation.target === 'timelineInsertBatch'
     )
       throw new Error('Review publication conflicts with local timing.');
     const adopted =

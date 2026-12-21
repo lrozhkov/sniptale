@@ -20,8 +20,14 @@ export interface BookendVideoPresentation extends BookendMediaFraming {
 }
 
 /** Each caller receives independent authored settings. Source facts remain caller-owned. */
+export const imageSeconds = { min: 0.1, max: 60, step: 0.1, initial: 3 };
 export function createBookendImagePresentation(): BookendImagePresentation {
-  return { fit: 'contain', fillColor: '#000000ff', crop: { panX: 0, panY: 0 }, duration: 3 };
+  return {
+    fit: 'contain',
+    fillColor: '#000000ff',
+    crop: { panX: 0, panY: 0 },
+    duration: imageSeconds.initial,
+  };
 }
 export function createBookendVideoPresentation(duration: number): BookendVideoPresentation {
   const { duration: _duration, ...framing } = createBookendImagePresentation();
@@ -48,7 +54,9 @@ function parseFraming(value: unknown): BookendMediaFraming | null {
 /** Image-card duration limits do not limit an ordinary editable timeline clip. */
 export function parseBookendImagePresentation(value: unknown): BookendImagePresentation | null {
   const framing = parseFraming(value);
-  return framing && isRecord(value) && isBoundedNumber(value['duration'], 0.1, 60)
+  return framing &&
+    isRecord(value) &&
+    isBoundedNumber(value['duration'], imageSeconds.min, imageSeconds.max)
     ? { ...framing, duration: value['duration'] }
     : null;
 }

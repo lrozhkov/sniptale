@@ -157,3 +157,39 @@ it('applies the optional calibration to snapshots and forwards warmup and comple
   expect(seen).toContain(1000);
   expect(seen.at(-1)).toBeNull();
 });
+
+it('does not train throughput on already encoded checkpoint frames', () => {
+  let clock = 0;
+  const estimator = createExportTimeEstimator([{ start: 0, end: 100, cost: 1 }], () => clock);
+  clock = 100;
+  estimator.skipTo(90);
+  expect(estimator.snapshot()).toBeNull();
+  for (let i = 91; i <= 93; i++) {
+    clock += 1000;
+    estimator.observe(i);
+  }
+  expect(estimator.snapshot()?.remainingMs).toBeCloseTo(7000);
+});
+
+it('excludes a retained suffix before a missing middle starts rendering', () => {
+  let clock = 0;
+  const estimator = createExportTimeEstimator(
+    [{ start: 0, end: 100, cost: 1 }],
+    () => clock,
+    undefined,
+    [
+      { start: 0, end: 40 },
+      { start: 60, end: 100 },
+    ]
+  );
+  estimator.skipTo(40);
+  for (let i = 41; i <= 43; i++) {
+    clock += 1000;
+    estimator.observe(i);
+  }
+  expect(estimator.snapshot()?.remainingMs).toBeCloseTo(17000);
+  clock += 17000;
+  expect(estimator.observe(60)).toBeNull();
+  estimator.skipTo(100);
+  expect(estimator.snapshot()).toBeNull();
+});

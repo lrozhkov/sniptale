@@ -10,6 +10,7 @@ export function createQuickEditAdvancedState(): QuickEditAdvancedState {
     schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
     ui: {
       mode: 'basic',
+      independentGraphics: true,
       liveSeekEnabled: true,
       annotationMagnetEnabled: true,
       tracks: { actions: true, zoom: false, audio: false },

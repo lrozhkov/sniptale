@@ -97,6 +97,8 @@
     "agents:remove": "node tooling/agent-tooling/remove.mjs",
     "backup:repo": "bash tooling/backup/sc-backup.sh",
     "backup:prod": "bash tooling/backup/sc-prod-backup.sh",
+    "test:editor": "node --test apps/editor/service.test.mjs apps/editor/provider.test.mjs && npm run build:editor && node tooling/release/package/editor-smoke.mjs",
+    "build:editor": "vite build --config apps/extension/vite.config.ts --mode standalone && node tooling/release/package/editor.mjs",
     "build": "vite build --config apps/extension/vite.config.ts",
     "build:release": "vite build --config apps/extension/vite.config.ts --mode release",
     "release:legal": "node tooling/release/dependency-legal/generate-dependency-legal.mjs",
@@ -208,6 +210,7 @@
     "ajv": "8.20.0",
     "@grame/faustwasm": "0.20.2",
     "@jitsi/rnnoise-wasm": "0.2.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "signalsmith-stretch": "1.3.2"
   },
   "overrides": {
@@ -250,7 +253,11 @@
     "vitest": {
       "picomatch": "^4.0.7"
     },
-    "minimatch@>=7.0.0 <11.0.10": "11.0.10"
+    "minimatch@>=7.0.0 <11.0.10": "11.0.10",
+    "semver": "^7.8.6",
+    "@crxjs/vite-plugin": {
+      "node-html-parser": "^9.0.21"
+    }
   },
   "allowScripts": {
     "canvas@3.2.3": true

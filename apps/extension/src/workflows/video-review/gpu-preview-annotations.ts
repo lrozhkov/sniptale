@@ -108,8 +108,8 @@ export function reviewGpuStyleAnnotationGeometry(
   cameraOverride?: QuickEditCameraTransform
 ) {
   const sideScenes = [
-    resolveReviewPreviewSceneForSlice(scene, style.fromSlice),
-    resolveReviewPreviewSceneForSlice(scene, style.toSlice),
+    resolveReviewPreviewSceneForSlice(scene, style.fromSlice, time),
+    resolveReviewPreviewSceneForSlice(scene, style.toSlice, time),
   ] as const;
   const sidePoses = [
     reviewPresentedGeometry(sideScenes[0], dimensions, time, cameraOverride),
@@ -174,7 +174,8 @@ export function planReviewGpuAnnotationInputs(args: {
     style?.transition.type === 'fade-black'
       ? resolveReviewPreviewSceneForSlice(
           scene,
-          style.beforeMidpoint ? style.fromSlice : style.toSlice
+          style.beforeMidpoint ? style.fromSlice : style.toSlice,
+          resultTime
         )
       : resolveReviewPreviewSceneAtTime(scene, resultTime);
   const geometry = reviewPresentedGeometry(current, dimensions, resultTime, cameraOverride);

@@ -56,17 +56,16 @@ const WORKSPACE_CHILDREN_MENU_CLASS = [
   '[&_.sniptale-select-value-label]:!font-normal',
 ].join(' ');
 
-const INSPECT_PANEL_BODY_CLASS = [
-  'flex flex-col overflow-y-auto',
-  'has-[[data-scroll-layout="content"]]:overflow-hidden',
-  'has-[[data-scroll-layout="content"]]:[&>[data-ui="content.design-review.inspector-controls"]]:flex',
-  'has-[[data-scroll-layout="content"]]:[&>[data-ui="content.design-review.inspector-controls"]]:min-h-0',
-  'has-[[data-scroll-layout="content"]]:[&>[data-ui="content.design-review.inspector-controls"]]:flex-1',
-  'has-[[data-scroll-layout="content"]]:[&>[data-ui="content.design-review.inspector-controls"]]:flex-col',
-  'has-[[data-scroll-layout="content"]]:[&_[data-ui="content.design-review.settings"]]:flex',
-  'has-[[data-scroll-layout="content"]]:[&_[data-ui="content.design-review.settings"]]:min-h-0',
-  'has-[[data-scroll-layout="content"]]:[&_[data-ui="content.design-review.settings"]]:flex-1',
-  'has-[[data-scroll-layout="content"]]:[&_[data-ui="content.design-review.settings"]]:flex-col',
+const INSPECT_CONTENT_SCROLL_CLASS = [
+  'flex flex-col overflow-hidden',
+  '[&>[data-ui="content.design-review.inspector-controls"]]:flex',
+  '[&>[data-ui="content.design-review.inspector-controls"]]:min-h-0',
+  '[&>[data-ui="content.design-review.inspector-controls"]]:flex-1',
+  '[&>[data-ui="content.design-review.inspector-controls"]]:flex-col',
+  '[&_[data-ui="content.design-review.settings"]]:flex',
+  '[&_[data-ui="content.design-review.settings"]]:min-h-0',
+  '[&_[data-ui="content.design-review.settings"]]:flex-1',
+  '[&_[data-ui="content.design-review.settings"]]:flex-col',
 ].join(' ');
 
 function WorkspaceTree(props: {
@@ -393,6 +392,8 @@ function restoreChecksFocus(body: HTMLElement, previous: HTMLElement | null): vo
 function ToolPanelContents(props: ToolPanelProps) {
   const [computedFilter, setComputedFilter] = useState('');
   const isInspect = !props.checkOpen && props.tool === 'inspect';
+  const inspectOwnsContentScroll =
+    isInspect && Boolean(props.state.selection || props.actions.tools?.cssDrafts.items.length);
   const checksBodyRef = useRef<HTMLDivElement>(null);
   const previousChecks = useRef<{ focused: HTMLElement | null; scrollTop: number } | null>(null);
   const returning = Boolean(props.workspace.returnToChecks);
@@ -454,7 +455,11 @@ function ToolPanelContents(props: ToolPanelProps) {
           data-ui="content.design-review.tool-panel-body"
           className={[
             'min-h-0 flex-1 overscroll-contain text-[12px] leading-[18px] font-normal',
-            isInspect ? INSPECT_PANEL_BODY_CLASS : 'overflow-y-auto px-3 pb-3',
+            isInspect
+              ? inspectOwnsContentScroll
+                ? INSPECT_CONTENT_SCROLL_CLASS
+                : 'flex flex-col overflow-y-auto'
+              : 'overflow-y-auto px-3 pb-3',
           ].join(' ')}
         >
           {!props.checkOpen && props.state.valueError ? (

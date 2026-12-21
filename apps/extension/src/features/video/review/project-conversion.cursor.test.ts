@@ -1,3 +1,5 @@
+import { resolveVideoCompositionFrame, sceneOverlayFrames } from '../composition/timeline/frame';
+import { createGlTransitionSelection } from '../project/transition/gl-catalog';
 import { applyVideoProjectMutationPatch } from '../project/mutation';
 import type { CursorTrajectoryDescriptor } from '../project/cursor-trajectory/types';
 import { expect, it } from 'vitest';
@@ -494,7 +496,7 @@ it.each(['recording', 'project-asset'] as const)(
   }
 );
 
-it('retains authored cursor artwork and source-time motion through cut conversion and Native reopen', () => {
+function authoredCursorFixture() {
   const input = fixture();
   const motion = {
     id: 'authored-cursor',
@@ -514,6 +516,51 @@ it('retains authored cursor artwork and source-time motion through cut conversio
   };
   input.document.advancedContent.cursorMotions = [motion];
   input.document.advancedContent.cursorMotionEnabled = true;
+  return { input, motion };
+}
+
+it('maps concurrent authored pointers once per visible instance with and without a GL junction', () => {
+  const { input, motion } = authoredCursorFixture();
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error('Missing cursor');
+  const project = hydrateVideoProject(result.project);
+  const a = project.clips.find((clip) => clip.type === 'VIDEO')!;
+  const track = { ...project.tracks.find((item) => item.id === a.trackId)!, id: 'upper' };
+  const b = { ...a, id: 'second', sourceInstanceId: 'other', trackId: track.id, startTime: 0.5 };
+  const doc = structuredClone(project.sourceInteractionDocuments![0]!);
+  doc.binding.sourceInstanceId = b.sourceInstanceId;
+  doc.cursorMotions[0]!.color = '#ff0000';
+  project.sourceInteractionDocuments!.push(doc);
+  project.clips.push(b);
+  project.tracks.push(track);
+  const frame = resolveVideoCompositionFrame(project, 2);
+  expect(frame.sourceCursors?.get(a.id)?.color).toBe(motion.color);
+  expect(frame.sourceCursors?.get(b.id)?.color).toBe('#ff0000');
+  expect(frame.cursor).toBeNull();
+  expect(sceneOverlayFrames(frame).filter((item) => item.cursor)).toHaveLength(2);
+  track.visible = false;
+  expect(resolveVideoCompositionFrame(project, 2).cursor?.color).toBe(motion.color);
+  b.trackId = a.trackId;
+  project.transitions = [
+    {
+      id: 'ab',
+      leadingClipId: a.id,
+      trailingClipId: b.id,
+      duration: a.duration - 0.5,
+      easing: 'LINEAR',
+      kind: 'gl',
+      selection: createGlTransitionSelection('CrossZoom')!,
+    },
+  ];
+  const gl = resolveVideoCompositionFrame(project, 2);
+  expect(gl.glTrackPlans?.size).toBe(1);
+  expect(gl.sourceCursors?.size).toBe(2);
+  expect(gl.cursor).toBeNull();
+  expect(sceneOverlayFrames(gl).some((item) => item.cursor)).toBe(false);
+});
+
+it('retains authored cursor artwork and source-time motion through cut conversion and Native reopen', () => {
+  const { input, motion } = authoredCursorFixture();
   const before = structuredClone(input);
   const result = planReviewProjectConversion(input);
   expect(result.status).toBe('prepared');
@@ -628,7 +675,7 @@ it('retains authored result cursor phase after relocation and Native rate change
   }
 });
 
-it('refuses unmapped Gallery cursorAppearance track settings without mutating the source', () => {
+it('transfers Gallery cursorAppearance track settings without mutating the source', () => {
   const input = fixture();
   input.document.advancedContent.cursorAppearance = {
     mode: 'fixed',
@@ -640,15 +687,19 @@ it('refuses unmapped Gallery cursorAppearance track settings without mutating th
     shadow: true,
   };
   const before = structuredClone(input);
-  expect(planReviewProjectConversion(input)).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'cursorAppearance' }],
-  });
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
+  expect(parseHydratableVideoProject({ ...plan.project, version: 60 })).toBeNull();
+  const project = hydrateVideoProject(structuredClone(plan.project));
+  expect(project.sourceInteractionDocuments?.[0]?.cursorAppearance).toEqual(
+    input.document.advancedContent.cursorAppearance
+  );
+  expect(resolveVideoCompositionCursor(project, 1, [])).toBeNull();
   expect(input).toEqual(before);
 });
 
 it.each([{ appearance: true }, { path: true }, { appearance: true, path: true }] as const)(
-  'refuses unmapped Gallery cursorMotions inheritance %j without mutating the source',
+  'transfers Gallery cursorMotions inheritance %j without mutating the source',
   (inherit) => {
     const input = fixture();
     input.document.advancedContent.cursorMotionEnabled = true;
@@ -672,10 +723,68 @@ it.each([{ appearance: true }, { path: true }, { appearance: true, path: true }]
       },
     ];
     const before = structuredClone(input);
-    expect(planReviewProjectConversion(input)).toEqual({
-      status: 'blocked',
-      issues: [{ kind: 'unmapped-content', field: 'cursorMotions' }],
-    });
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
+    const project = hydrateVideoProject(structuredClone(plan.project));
+    expect(project.sourceInteractionDocuments?.[0]?.cursorMotions[0]?.inherit).toEqual(inherit);
+    const cursor = resolveVideoCompositionCursor(project, 2, []);
+    if ('path' in inherit) expect(cursor).toBeNull();
+    else expect(cursor?.artwork?.shape).toBe('arrow');
     expect(input).toEqual(before);
   }
 );
+
+it('uses separated observations for inherited motion through speed, gaps and Basic after reopen', () => {
+  const { input } = convertedCursorProject();
+  input.seed.cursorTrack!.captureMode = 'separate';
+  input.document.advancedContent.cursorAppearance = {
+    mode: 'fixed',
+    shape: 'text',
+    size: 52,
+    set: 'apple',
+    color: '#abcdef',
+    outline: '#111111',
+    shadow: false,
+  };
+  input.document.advancedContent.cursorMotions = [
+    {
+      id: 'inherit',
+      start: 3,
+      end: 6,
+      enabled: true,
+      shape: 'arrow',
+      color: '#ffffff',
+      outline: '#000000',
+      size: 32,
+      shadow: false,
+      easing: 'smooth',
+      points: [
+        { id: 'one', at: 0, x: 0, y: 0, easing: 'hold' },
+        { id: 'two', at: 1, x: 1, y: 1 },
+      ],
+      inherit: { appearance: true, path: true },
+    },
+  ];
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
+  const project = hydrateVideoProject(structuredClone(plan.project));
+  for (const [time, x] of [
+    [0.5, 0.275],
+    [1.25, 0.35],
+    [3.25, null],
+    [3.5, 0.7],
+  ] as const) {
+    const cursor = resolveVideoCompositionCursor(project, time, []);
+    if (x === null) expect(cursor).toBeNull();
+    else {
+      expect(cursor?.artwork).toMatchObject({ shape: 'text', color: '#abcdef' });
+      expect(cursor!.x / project.width).toBeCloseTo(x, 7);
+    }
+  }
+  const basic = planReviewProjectConversion({ ...input, ui: { ...input.ui, mode: 'basic' } });
+  if (basic.status !== 'prepared') throw new Error(JSON.stringify(basic));
+  expect(basic.project.sourceInteractionDocuments?.[0]?.cursorAppearance).toEqual(
+    input.document.advancedContent.cursorAppearance
+  );
+  expect(resolveVideoCompositionCursor(basic.project, 3.5, [])).toBeNull();
+});

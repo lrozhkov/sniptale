@@ -419,12 +419,12 @@ it('duplicates a private representation without recreating a Library card', asyn
   expect(values.get('media_library')).toBeUndefined();
 });
 
-it('rolls back promoted recording and parent when the later archive checkpoint fails', async () => {
+async function recordingRestoreDatabase(id = 'recording') {
   const { createMediaLibraryEntry } =
     await import('../../../../composition/persistence/projects/index.test-support');
   const lifecycle = { storageClass: 'temporary' as const, savedAt: null, updatedAt: 1 };
   const recording = {
-    id: 'recording',
+    id,
     assetId: 'bytes',
     filename: 'source.webm',
     mimeType: 'video/webm',
@@ -433,7 +433,7 @@ it('rolls back promoted recording and parent when the later archive checkpoint f
     lifecycle,
   };
   const media = createMediaLibraryEntry({
-    id: 'recording:recording',
+    id: 'recording:' + id,
     source: { kind: 'recording', recordingId: recording.id },
     lifecycle,
   });
@@ -486,14 +486,78 @@ it('rolls back promoted recording and parent when the later archive checkpoint f
       },
     })
   );
+  return { persisted, before, media, recording, abort, pending: () => pending };
+}
+
+it('restores a title and join with remapped media and rejects invalid timing before publication', async () => {
+  const { fixture } =
+    await import('../../../../features/video/review/project-conversion.test-support');
+  const { createReviewAnnotationTextClip } =
+    await import('../../../../features/video/review/annotation-effects/text-animation');
+  const { planReviewProjectConversion } =
+    await import('../../../../features/video/review/project-conversion');
+  const input = fixture();
+  input.seed.id = 'p';
+  input.document.advancedContent.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [createReviewAnnotationTextClip('title', 'Restored', 1, 2, 0)],
+  };
+  input.document.edits.push({
+    kind: 'transition',
+    id: 'blend',
+    start: 5,
+    requestedStart: 5,
+    split: 5.5,
+    end: 6,
+    requestedEnd: 6,
+    effect: { type: 'dissolve', scope: 'video' },
+  });
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const project = result.project;
+  const entry = createVideoProjectEntry(project);
+  const { persisted, media } = await recordingRestoreDatabase('restored-source');
+  const args = (candidate: typeof project) => {
+    const metadata = {
+      entry: { ...entry, project: encodePortableVideoProjectAssetRefs(candidate) },
+      projectAssets: [],
+      projectExports: [],
+    };
+    assertPortableJson(metadata);
+    return publishArgs(JSON.parse(JSON.stringify(metadata)), [], {
+      'media:library-item:recording:recording': media.id,
+    });
+  };
+  const broken = structuredClone(project);
+  broken.compositionJoins!.find((item) => item.point)!.point!.time = -1;
+  const damaged = args(broken);
+  await expect(videoProjectRootPublisher.publish(damaged)).rejects.toThrow();
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(mocks.checkpoint).not.toHaveBeenCalled();
+  await videoProjectRootPublisher.publish(args(project));
+  const restored = parseVideoProjectEntry(
+    [...persisted.get('video_projects')!.values()][0]
+  )!.project;
+  expect(restored.version).toBe(61);
+  expect(restored.compositionJoins).toEqual(project.compositionJoins);
+  expect(restored.clips.find((clip) => clip.type === 'TEXT')).toEqual(
+    project.clips.find((clip) => clip.type === 'TEXT')
+  );
+  expect(restored.assets[0]!.source).toEqual(media.source);
+  expect(mocks.checkpoint).toHaveBeenCalledOnce();
+});
+
+it('rolls back promoted recording and parent when the later archive checkpoint fails', async () => {
+  const { persisted, before, media, recording, abort, pending } = await recordingRestoreDatabase();
   mocks.checkpoint.mockImplementationOnce(async () => {
-    expect(pending.get('media_library')!.get(media.id)).toMatchObject({
+    expect(pending().get('media_library')!.get(media.id)).toMatchObject({
       lifecycle: { storageClass: 'library' },
     });
-    expect(pending.get('recordings')!.get(recording.id)).toMatchObject({
+    expect(pending().get('recordings')!.get(recording.id)).toMatchObject({
       lifecycle: { storageClass: 'library' },
     });
-    expect(pending.get('video_projects')!.size).toBe(1);
+    expect(pending().get('video_projects')!.size).toBe(1);
     expect(persisted).toEqual(before);
     throw new Error('Late checkpoint rejected');
   });

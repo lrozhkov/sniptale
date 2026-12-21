@@ -70,3 +70,33 @@ export function hasValidVideoProjectTransitionReferences(project: VideoProject):
   }
   return true;
 }
+
+/** Inactive records have no current junction. Both source clips and their domains must survive. */
+export function hasValidInactiveTransitions(project: VideoProject) {
+  if (!project.inactiveTransitions?.length) return true;
+  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
+  const pair = (item: VideoProjectTransition) =>
+    JSON.stringify([item.leadingClipId, item.trailingClipId]);
+  const pairs = new Set(project.transitions?.map(pair));
+  for (const { leadingClip, trailingClip } of getTrackJunctions(project)) {
+    pairs.add(JSON.stringify([leadingClip.id, trailingClip.id]));
+  }
+  const ids = new Set(project.transitions?.map((item) => item.id));
+  for (const item of project.inactiveTransitions) {
+    const leading = clips.get(item.leadingClipId);
+    const trailing = clips.get(item.trailingClipId);
+    const key = pair(item);
+    if (
+      !leading ||
+      !trailing ||
+      pairs.has(key) ||
+      ids.has(item.id) ||
+      (item.kind === 'audio') !== (leading.type === 'AUDIO') ||
+      (item.kind === 'audio') !== (trailing.type === 'AUDIO')
+    )
+      return false;
+    pairs.add(key);
+    ids.add(item.id);
+  }
+  return true;
+}

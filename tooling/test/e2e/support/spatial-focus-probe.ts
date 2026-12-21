@@ -5,7 +5,7 @@ import {
 import {
   unprojectReviewSpatialPoint,
   type resolveReviewSpatialFocusGeometry,
-} from '../../../../apps/extension/src/gallery/video-review/spatial-control-geometry';
+} from '../../../../apps/extension/src/composition/video-review/spatial-control-geometry';
 import type { QuickEditRect } from '../../../../apps/extension/src/features/video/review/advanced/scene';
 import type { CameraDepthOfField as QuickEditDepthOfField } from '../../../../apps/extension/src/features/video/project/motion/spatial';
 

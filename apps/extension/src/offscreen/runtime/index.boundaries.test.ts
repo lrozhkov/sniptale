@@ -7,23 +7,19 @@ import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
 
 const {
   browserRuntimeSubscribeToMessagesMock,
-  cancelProjectExportMock,
   parseOffscreenRuntimeMessageMock,
   pauseRecordingMock,
   requestDesktopMediaMock,
   resumeRecordingMock,
-  startProjectExportMock,
   startRecordingMock,
   stopRecordingMock,
   updateViewportCropMock,
 } = vi.hoisted(() => ({
   browserRuntimeSubscribeToMessagesMock: vi.fn(),
-  cancelProjectExportMock: vi.fn(),
   parseOffscreenRuntimeMessageMock: vi.fn(),
   pauseRecordingMock: vi.fn(),
   requestDesktopMediaMock: vi.fn(),
   resumeRecordingMock: vi.fn(),
-  startProjectExportMock: vi.fn(),
   startRecordingMock: vi.fn(),
   stopRecordingMock: vi.fn(),
   updateViewportCropMock: vi.fn(),
@@ -68,13 +64,6 @@ vi.mock('../recording/controller', () => ({
   stopRecording: stopRecordingMock,
   updateRecordingSettings: vi.fn(),
   updateViewportCrop: updateViewportCropMock,
-}));
-
-vi.mock('../project-export/index', () => ({
-  cancelProjectExport: cancelProjectExportMock,
-  getProjectExportCapabilities: vi.fn(),
-  reconcileProjectExportJobs: vi.fn(),
-  startProjectExport: startProjectExportMock,
 }));
 
 type SubscriptionListener = (
@@ -166,8 +155,6 @@ async function verifiesValidNonOffscreenMessagesIgnored() {
   expect(stopRecordingMock).not.toHaveBeenCalled();
   expect(pauseRecordingMock).not.toHaveBeenCalled();
   expect(resumeRecordingMock).not.toHaveBeenCalled();
-  expect(startProjectExportMock).not.toHaveBeenCalled();
-  expect(cancelProjectExportMock).not.toHaveBeenCalled();
 }
 
 function emitUnauthorizedOffscreenMessages(

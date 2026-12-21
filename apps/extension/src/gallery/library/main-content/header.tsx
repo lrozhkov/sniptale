@@ -2,7 +2,14 @@ import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { GalleryKeyboardHelp } from './keyboard-help';
 import type { GalleryDeletionOpening } from '../deletion/types';
-import { useEffect, useRef, useState, type RefObject, type MouseEventHandler } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEventHandler,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   AlignJustify,
   Download,
@@ -526,6 +533,7 @@ export function GalleryHeader(
       onSearchCommit: (value: string) => void;
       searchNavigation?: GallerySearchNavigation;
       resultActions: GalleryFoundResultsProps & { visible: boolean };
+      titleAction?: ReactNode;
     }
 ) {
   const hasSelection = !props.trashMode && props.selectedItems.length > 0;
@@ -533,6 +541,7 @@ export function GalleryHeader(
 
   return (
     <header
+      aria-busy={props.isBusy}
       className={cx(
         'relative z-30 flex h-12 min-h-12 shrink-0 items-center gap-4',
         'rounded-[4px] border py-1.5',
@@ -558,6 +567,7 @@ export function GalleryHeader(
           <h1 className="truncate text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">
             {translate(props.trashMode ? 'gallery.app.trashTitle' : 'gallery.app.title')}
           </h1>
+          {props.titleAction}
         </div>
       </div>
       <div

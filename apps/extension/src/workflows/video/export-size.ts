@@ -7,8 +7,10 @@ import {
   supportsVideoExportConfig,
 } from '../../features/video/project/export/encoding-quality';
 import {
-  projectVideoExportSize,
+  findVideoExportSampleWindowIndex,
   normalizeVideoExportSample,
+  projectVideoExportSize,
+  selectVideoExportSampleFrame,
   type VideoExportSampleWindow,
 } from '../../features/video/project/export/size-estimate';
 
@@ -70,10 +72,7 @@ export async function measureVideoExportSize(args: {
   let failure: Error | null = null;
   const encoder = new VideoEncoder({
     output(chunk) {
-      const index = args.windows.findIndex(
-        (window) =>
-          chunk.timestamp / 1e6 >= window.start - 1e-6 && chunk.timestamp / 1e6 < window.end
-      );
+      const index = findVideoExportSampleWindowIndex(args.windows, chunk.timestamp / 1e6);
       if (index >= 0) {
         const sample = samples[index]!;
         sample.bytes += chunk.byteLength;
@@ -109,16 +108,10 @@ export async function measureVideoExportSize(args: {
     await args.render(async (frame) => {
       signal.throwIfAborted();
       if (failure) throw failure;
-      if (frame.displayWidth !== profile.width || frame.displayHeight !== profile.height)
-        throw new Error('Sample dimensions changed');
-      const time = frame.timestamp / 1e6;
-      const index = args.windows.findIndex(
-        (window) => time >= window.start - 1e-6 && time < window.end
-      );
-      if (index < 0) throw new Error('Sample outside export window');
+      const { index, time, window } = selectVideoExportSampleFrame(frame, profile, args.windows);
       samples[index]!.seconds += Math.min(
         (frame.duration ?? 1e6 / profile.fps) / 1e6,
-        args.windows[index]!.end - time
+        window.end - time
       );
       encoder.encode(frame, {
         ...options,

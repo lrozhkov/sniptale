@@ -1,3 +1,4 @@
+import { subscribeStandaloneChanges } from './standalone';
 import { subscribeToChromeEvent } from '@sniptale/platform/browser/callback';
 import type { BrowserStorageAdapter } from '@sniptale/platform/browser/storage-types';
 import { createStorageAreaAdapter } from './area-adapter';
@@ -9,10 +10,12 @@ export const browserStorage = {
   session: createStorageAreaAdapter('session', true),
 
   canObserveChanges() {
+    if (import.meta.env.MODE === 'standalone') return true;
     return typeof chrome !== 'undefined' && Boolean(chrome.storage?.onChanged);
   },
 
   subscribeToChanges(listener) {
+    if (import.meta.env.MODE === 'standalone') return subscribeStandaloneChanges(listener);
     return subscribeToChromeEvent(chrome.storage?.onChanged, listener);
   },
 } satisfies BrowserStorageAdapter;

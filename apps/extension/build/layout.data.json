@@ -169,12 +169,6 @@
       "mode": "test-e2e"
     },
     {
-      "outputPath": "tooling/test/harness/video-editor.html",
-      "sourcePath": "tooling/test/harness/video-editor.html",
-      "rollupName": "testHarnessVideoEditor",
-      "mode": "test-e2e"
-    },
-    {
       "outputPath": "tooling/test/harness/offscreen.html",
       "sourcePath": "tooling/test/harness/offscreen.html",
       "rollupName": "testHarnessOffscreen",
@@ -196,12 +190,6 @@
       "outputPath": "tooling/test/harness/full-page-capture.html",
       "sourcePath": "tooling/test/harness/full-page-capture.html",
       "rollupName": "testHarnessFullPageCapture",
-      "mode": "test-e2e"
-    },
-    {
-      "outputPath": "tooling/test/harness/preview-audio-diagnostic.html",
-      "sourcePath": "tooling/test/harness/preview-audio-diagnostic.html",
-      "rollupName": "testHarnessPreviewAudioDiagnostic",
       "mode": "test-e2e"
     },
     {

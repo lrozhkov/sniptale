@@ -1084,3 +1084,21 @@ it('exposes real phases for bundled and legacy snapshots without trusting id alo
     )
   ).toBe(false);
 });
+
+it('keeps projected and sampled titles within the admitted paint intervals', () => {
+  const segments = buildReviewTimeMap(12, []);
+  const clips = Array.from({ length: 3 }, (_, i) => {
+    const start = 1 + (i + 1) * 4e-12;
+    return {
+      ...createReviewAnnotationTextClip(String(i), 'T'.repeat(4096), 1, 2, i),
+      visualAnchor: [{ start, end: start + 2e-12, offset: 0.5, rate: 1 }],
+    };
+  });
+  expect(reviewAnnotationTextWorkFitsSegments(clips, segments)).toBe(true);
+  for (const clip of clips) {
+    expect(resolveReviewAnnotationTextTime(clip, 1, segments)).toBeNull();
+    const start = clip.visualAnchor[0]!.start;
+    expect(projectReviewAnnotationTextClip(clip, segments).slices[0]?.start).toBe(start);
+    expect(resolveReviewAnnotationTextTime(clip, start, segments)).not.toBeNull();
+  }
+});

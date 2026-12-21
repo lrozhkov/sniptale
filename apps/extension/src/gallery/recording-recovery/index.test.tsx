@@ -22,7 +22,7 @@ vi.mock('../../workflows/video/recording-recovery', () => ({
   deleteRecoveryRecording: mocks.remove,
   isRecoveryActionSettled: mocks.settled,
 }));
-vi.mock('../shared/download', () => ({ downloadGalleryBlob: mocks.launch }));
+vi.mock('../../platform/media-utils/blob-download', () => ({ downloadGalleryBlob: mocks.launch }));
 vi.mock('@sniptale/ui/product-feedback/confirm-dialog', () => ({
   ProductConfirmDialog: (props: {
     isOpen: boolean;

@@ -3,6 +3,20 @@ import { MINUTE_MS, SECOND_MS } from './constants';
 
 export const capabilityPolicyStateDescriptors = [
   {
+    authorityFamily: 'llm-provider-relay-issuance',
+    failClosedOnRestart: true,
+    id: 'llm-provider-relay-grants',
+    oneShot: true,
+    ownerModule: 'apps/extension/src/background/ai/llm/transport/http.ts',
+    proofModules: ['apps/extension/src/background/ai/llm/transport/http.test.ts'],
+    requiresTtl: false,
+    restartBehavior:
+      'Disposable one-shot standalone provider relay grants fail closed on reload, abort, or disposal.',
+    restartClass: 'disposable-fail-closed',
+    stateClass: 'capability',
+    storageClass: 'memory-only',
+  },
+  {
     authorityFamily: 'llm-session-issuance',
     failClosedOnRestart: true,
     id: 'llm-session-tokens',
@@ -147,10 +161,10 @@ export const capabilityPolicyStateDescriptors = [
     oneShot: true,
     ownerModule: 'apps/extension/src/background/media/video/runtime/export-capabilities.ts',
     proofModules: [
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.capability-reissue.test.ts',
+      'apps/extension/src/background/runtime/routing/action-kernel/handlers.project-export.test.ts',
     ],
     requiresTtl: true,
-    restartBehavior: 'Export jobs reconcile through the ledger and reissue owner-scoped controls.',
+    restartBehavior: 'Startup reconciles the retired export ledger. Controls remain unavailable.',
     restartClass: 'durable-lease',
     stateClass: 'capability',
     storageClass: 'browser-session-storage',

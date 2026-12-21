@@ -8,7 +8,7 @@ import { enableGpuPreviewProof } from '../support/gpu-preview-proof';
 enableGpuPreviewProof();
 test.use({ trace: 'off', screenshot: 'off' });
 
-test('click lenses cross video edges and retain projected overflow in both editors', async ({
+test('click lenses cross video edges and retain projected overflow in Gallery', async ({
   page,
 }, info) => {
   test.setTimeout(120_000);
@@ -25,14 +25,13 @@ test('click lenses cross video edges and retain projected overflow in both edito
     const path = info.outputPath('click-lens-overflow.json');
     await writeFile(path, JSON.stringify(sanitizeStructuredDiagnosticExportData(report)));
     await info.attach('click-lens-overflow', { path, contentType: 'application/json' });
-    expect(report.rows).toHaveLength(12);
-    for (const editor of ['Gallery', 'Native'])
-      for (const backend of ['legacy', 'gpu'])
-        expect(
-          report.rows
-            .filter((row) => row.editor === editor && row.backend === backend)
-            .map((row) => row.variant)
-        ).toEqual(['edge', 'projected-overflow', 'cropped-header']);
+    expect(report.rows).toHaveLength(6);
+    for (const backend of ['legacy', 'gpu'])
+      expect(
+        report.rows
+          .filter((row) => row.editor === 'Gallery' && row.backend === backend)
+          .map((row) => row.variant)
+      ).toEqual(['edge', 'projected-overflow', 'cropped-header']);
     for (const row of report.rows) {
       expect(row.samples, `${row.editor}/${row.backend}/${row.variant} samples`).toBeGreaterThan(0);
       expect(

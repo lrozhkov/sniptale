@@ -1,19 +1,11 @@
-import type { CompositionJoinSettings } from '../project/scene/composition-join';
+import type { SequenceAction } from './montage/model';
+import type { ReviewTransitionSettings } from './source-types';
+export type { ReviewSource, ReviewTransitionSettings } from './source-types';
 /** Commands move the existing history cursor without appending an operation. */
 /** An exact selection uses a retained operation identity rather than a mutable array position. */
 export type ReviewHistoryMove = 'undo' | 'redo' | 'start' | { entryId: string };
 
 import type { Paint } from '@sniptale/foundation/paint';
-import type { ReviewSpeedRate } from './speed';
-
-/** Immutable media facts. All review times are seconds on the original video. */
-export interface ReviewSource {
-  duration: number;
-  width: number;
-  height: number;
-  mimeType: string;
-  size: number;
-}
 
 /** Coordinates in the oriented intrinsic video, excluding player letterboxing. */
 export interface ReviewRegion {
@@ -27,10 +19,27 @@ export type ReviewAnchor =
   | { kind: 'point'; time: number }
   | { kind: 'range'; start: number; end: number };
 
+export type ReviewNoteContext =
+  | ReviewAnchor
+  | { kind: 'project' }
+  | {
+      kind: 'element';
+      type:
+        | 'text'
+        | 'title'
+        | 'zoom'
+        | 'edit'
+        | 'voiceover'
+        | 'music'
+        | 'effect'
+        | 'canvas-comment';
+      id: string;
+    };
+
 export interface ReviewAnnotation {
   id: string;
   text: string;
-  anchor: ReviewAnchor;
+  anchor: ReviewNoteContext;
   region?: ReviewRegion;
   telemetryRef?: { kind: 'action' | 'signal' | 'cursor'; id: string };
 }
@@ -42,9 +51,6 @@ interface ReviewEditRange {
   start: number;
   end: number;
 }
-
-/** Gallery joins default to the scene; an explicit override limits the effect to source pixels. */
-export type ReviewTransitionSettings = CompositionJoinSettings & { scope?: 'video' };
 
 /** Display-clock seconds from the start of an inserted freeze. */
 export type ReviewTransitionFreezeStart = { freezeId: string; offset: number };
@@ -70,7 +76,7 @@ export type ReviewEdit =
   | (ReviewEditRange &
       (
         | { kind: 'cut'; transition?: ReviewTransitionSettings }
-        | { kind: 'speed'; rate: ReviewSpeedRate; audio: 'speed' | 'mute' }
+        | { kind: 'speed'; rate: number; audio: 'speed' | 'mute' }
         | {
             kind: 'freeze';
             /** Added project seconds; the original source interval stays empty. */
@@ -84,7 +90,13 @@ export type ReviewEdit =
           }
       ));
 
+export type ReviewTimelineStep =
+  | ReviewEdit
+  | { kind: 'replace'; before: ReviewEdit; after: ReviewEdit | null };
+
 export interface ReviewDocument {
+  /** Required for montage baselines. Source-only projections have no authored tracks. */
+  sequence?: import('./montage/model').ReviewSequence;
   annotations: ReviewAnnotation[];
   edits: ReviewEdit[];
   canvasComments: CanvasComment[];
@@ -146,6 +158,8 @@ export interface ReviewEditPolicyFlags {
   preserveTextAnchors?: true;
   /** Result-time text keeps offsets inside inserted holds; absent on legacy history. */
   preserveResultText?: true;
+  /** Limits result-clock retiming to text that overlaps an inserted hold. */
+  preserveHeldResultText?: true;
   /** New Speed commands restore native sample timing before applying their absolute rate. */
   normalizeVoiceoverTempo?: true;
 }
@@ -158,6 +172,18 @@ export interface ReviewEditBatchDeleteStep {
 
 /** One user commit; before/after values make linear undo deterministic after a restart. */
 export type ReviewOperation = { id: string; at: number } & (
+  | {
+      target: 'sequence';
+      action: SequenceAction;
+      change: import('./montage/change').SequenceChange;
+      /** An atomic content edit on the resulting timeline, stored only when it changed. */
+      content?: {
+        before: import('./advanced/types').QuickEditAdvancedContent;
+        after: import('./advanced/types').QuickEditAdvancedContent;
+      };
+      before?: never;
+      after?: never;
+    }
   | { target: 'annotation'; before: ReviewAnnotation | null; after: ReviewAnnotation | null }
   | ({
       target: 'edit';
@@ -175,6 +201,13 @@ export type ReviewOperation = { id: string; at: number } & (
       /** Atomic mixed deletion of 1+ distinct source edits followed by an advancedContent change. */
       target: 'timelineDeleteBatch';
       edits: readonly ReviewEditBatchDeleteStep[];
+      before: import('./advanced/types').QuickEditAdvancedContent;
+      after: import('./advanced/types').QuickEditAdvancedContent;
+    } & ReviewEditPolicyFlags)
+  | ({
+      /** Legacy insertions replay in order. A recut projects all replacements together. */
+      target: 'timelineInsertBatch';
+      edits: readonly ReviewTimelineStep[];
       before: import('./advanced/types').QuickEditAdvancedContent;
       after: import('./advanced/types').QuickEditAdvancedContent;
     } & ReviewEditPolicyFlags)
@@ -214,7 +247,6 @@ export type ReviewSelection =
   | { kind: 'source-style'; id: string }
   | { kind: 'annotation'; id: string }
   | { kind: 'annotation-effect'; id: string }
-  | { kind: 'canvas-comment'; id: string }
   | { kind: 'text'; id: string }
   | { kind: 'original-audio'; id: string }
   | { kind: 'zoom'; id: string; keyId?: string }

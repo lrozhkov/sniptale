@@ -10,6 +10,7 @@ import {
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
+import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 import { createReviewWorkspaceStoreFixture } from './store.test-support';
 import {
   createVideoWorkspaceStore,
@@ -136,7 +137,7 @@ it('reads exact workspace history and keeps orphan evidence in the full graph', 
 });
 
 it.each(
-  ([2, 4] as const).flatMap((formatVersion) =>
+  ([2, 4, 5] as const).flatMap((formatVersion) =>
     (['cursor', 'branch', 'replace', 'rollover'] as const).map((kind) => ({ formatVersion, kind }))
   )
 )(
@@ -154,7 +155,7 @@ it.each(
     const previous: VideoWorkspace = {
       ...workspace,
       formatVersion,
-      ...(formatVersion === 4
+      ...(formatVersion === 4 || formatVersion === 5
         ? {
             project: {
               name: 'Retained project',
@@ -170,6 +171,7 @@ it.each(
       history: [first, second],
       cursor: kind === 'branch' ? 1 : 2,
       baseline: {
+        ...(formatVersion === 5 ? { sequence: sequenceFixture() } : {}),
         annotations: [],
         edits: [],
         canvasComments: [],
@@ -211,6 +213,13 @@ it.each(
     });
     await tx.done;
     const reader = fixture.database.transaction(stores, 'readonly');
+    if (formatVersion === 5) {
+      expect(fixture.rows.get('video_workspaces')!.get('review')).toMatchObject({
+        formatVersion: 8,
+        historyStart: kind === 'rollover' ? 1 : 0,
+      });
+      expect(await readWorkspaceEffectSnapshots(reader, 'review')).toEqual([]);
+    }
     expect(parseVideoWorkspace((await readWorkspaceStorage(reader, 'review')).logical)).toEqual(
       next
     );
@@ -218,6 +227,47 @@ it.each(
     expect(fixture.rows.get('video_workspace_history')!.get(JSON.stringify(['other', 1]))).toEqual(
       foreign
     );
+  }
+);
+
+it.each([true, false])(
+  'protects stored projects across clock changes (sequence first %s)',
+  async (sequenceFirst) => {
+    const sequence: VideoWorkspace = {
+      ...workspace,
+      formatVersion: 5,
+      project: {
+        name: 'Editing',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+      },
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        sequence: sequenceFixture(),
+        advancedContent: reviewAdvancedContentBaseline(workspace.advanced),
+      },
+    };
+    const previous = sequenceFirst ? sequence : workspace;
+    const next = sequenceFirst ? workspace : sequence;
+    const fixture = createReviewWorkspaceStoreFixture(() => false);
+    const initial = fixture.database.transaction(stores, 'readwrite');
+    await createVideoWorkspaceStore(initial).put(previous);
+    await initial.done;
+    const before = structuredClone(fixture.rows);
+    const tx = fixture.database.transaction(stores, 'readwrite');
+    await expect(createVideoWorkspaceStore(tx).put(next)).rejects.toThrow('clock replacement');
+    await expect(
+      writeWorkspaceStorage(tx, {
+        storage: await readWorkspaceStorage(tx, previous.aggregateId),
+        previous,
+        workspace: next,
+        usageReferenceKeys: [],
+        mode: 'replace',
+      })
+    ).rejects.toThrow('clock replacement');
+    await tx.done;
+    expect(fixture.rows).toEqual(before);
   }
 );
 

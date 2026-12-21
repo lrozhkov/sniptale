@@ -1,6 +1,6 @@
 import type { CameraShadowDirection } from './shadow-direction';
 import {
-  getMediaClipSourceTime,
+  getVideoClipSourceTime,
   getCameraLayoutTime,
   getCameraLayoutRate,
   getCameraLayoutTimelineTime,
@@ -327,7 +327,7 @@ export function hasCameraMediaAt(
   time: number
 ): boolean {
   if (clip.type !== 'VIDEO' || !clip.cameraTiming) return true;
-  const mediaTime = getMediaClipSourceTime(clip, time);
+  const mediaTime = getVideoClipSourceTime(clip, time, project.fps);
   const duration = project.assets.find((asset) => asset.id === clip.assetId)?.metadata.duration;
   return (
     Number.isFinite(mediaTime) &&

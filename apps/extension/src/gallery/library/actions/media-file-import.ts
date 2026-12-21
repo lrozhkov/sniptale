@@ -1,133 +1,28 @@
-import { assertSafeProjectAssetStorageInput } from '../../../features/media-hub/project-assets';
-import {
-  saveRecordingsBatchSafely,
-  saveProjectAssetSafely,
-} from '../../../workflows/media-hub/store';
+import { importLocalMediaFile } from '../../../workflows/media-hub/import-file';
 import type { GalleryImportController } from './controller-types';
 import { registerGalleryImportAbortController } from './backup';
 import type { GalleryBusyAction } from './shared';
 import {
-  resolveGalleryMediaImportCreatedAt,
-  resolveGalleryMediaImportMimeType,
-} from '../media-import-profile';
+  requireMediaImportMimeType,
+  resolveMediaImportMimeType,
+} from '../../../features/media-hub/media-import-profile';
 import type { MediaFileImportConflictStrategy } from '../import-types';
 import { hasPotentialMediaFileConflicts, inspectMediaFileConflicts } from './media-file-conflicts';
 
 let mediaImportRunSequence = 0;
 
-interface VideoFileMetadata {
-  duration: number;
-  height: number;
-  width: number;
-}
-
-function loadVideoFileMetadata(file: File, signal: AbortSignal): Promise<VideoFileMetadata> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const video = document.createElement('video');
-    let hasDecodedFrame = false;
-    let settled = false;
-    const cleanup = () => {
-      window.clearTimeout(timeoutId);
-      video.onloadedmetadata = null;
-      video.ondurationchange = null;
-      video.onloadeddata = null;
-      video.ontimeupdate = null;
-      video.onerror = null;
-      signal.removeEventListener('abort', fail);
-      video.src = '';
-      URL.revokeObjectURL(url);
-    };
-    const finish = () => {
-      if (settled) return;
-      if (
-        !hasDecodedFrame ||
-        !video.videoWidth ||
-        !video.videoHeight ||
-        !Number.isFinite(video.duration)
-      )
-        return;
-      settled = true;
-      const metadata = {
-        duration: Math.max(0, video.duration),
-        height: video.videoHeight,
-        width: video.videoWidth,
-      };
-      cleanup();
-      resolve(metadata);
-    };
-    const fail = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error('Video metadata is unavailable.'));
-    };
-    const probeDuration = () => {
-      finish();
-      if (!settled) {
-        try {
-          video.currentTime = 1e101;
-        } catch {
-          fail();
-        }
+export async function importMediaFile(
+  file: File,
+  signal: AbortSignal
+): Promise<string | undefined> {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | {
+        libraryFile(file: File, action: 'import', signal: AbortSignal): Promise<string | undefined>;
       }
-    };
-    const decodeFrame = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = 1;
-        canvas.height = 1;
-        const context = canvas.getContext('2d');
-        if (!context) return fail();
-        context.drawImage(video, 0, 0, 1, 1);
-        hasDecodedFrame = true;
-        finish();
-      } catch {
-        fail();
-      }
-    };
-    const timeoutId = window.setTimeout(fail, 5_000);
-    video.preload = 'auto';
-    video.muted = true;
-    video.playsInline = true;
-    video.onloadedmetadata = probeDuration;
-    video.ondurationchange = finish;
-    video.onloadeddata = decodeFrame;
-    video.ontimeupdate = finish;
-    video.onerror = fail;
-    signal.addEventListener('abort', fail, { once: true });
-    video.src = url;
-  });
-}
-
-async function importMediaFile(file: File, signal: AbortSignal): Promise<void> {
-  const mimeType = resolveGalleryMediaImportMimeType(file);
-  if (!mimeType) throw new Error('Unsupported media file.');
-  assertSafeProjectAssetStorageInput(file, mimeType);
-  const createdAt = resolveGalleryMediaImportCreatedAt(file);
-  const typedBlob = file.type === mimeType ? file : file.slice(0, file.size, mimeType);
-  if (mimeType.startsWith('image/')) {
-    if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
-    await saveProjectAssetSafely(crypto.randomUUID(), typedBlob, mimeType, file.name, createdAt);
-    return;
-  }
-  if (mimeType.startsWith('audio/')) {
-    if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
-    await saveProjectAssetSafely(crypto.randomUUID(), typedBlob, mimeType, file.name, createdAt);
-    return;
-  }
-  const metadata = await loadVideoFileMetadata(file, signal);
-  if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
-  await saveRecordingsBatchSafely([
-    {
-      blob: typedBlob,
-      createdAt,
-      filename: file.name,
-      id: crypto.randomUUID(),
-      mediaMetadata: { ...metadata, kind: 'video' },
-      mimeType,
-    },
-  ]);
+    | undefined;
+  if (!connection) return importLocalMediaFile(file, signal);
+  requireMediaImportMimeType(file);
+  return connection.libraryFile(file, 'import', signal);
 }
 
 interface MediaFileOutcome {
@@ -141,7 +36,7 @@ async function processMediaFile(args: {
   signal: AbortSignal;
 }): Promise<MediaFileOutcome> {
   if (args.isConflict) return { failed: false, imported: false };
-  if (!resolveGalleryMediaImportMimeType(args.file)) return { failed: true, imported: false };
+  if (!resolveMediaImportMimeType(args.file)) return { failed: true, imported: false };
   try {
     await importMediaFile(args.file, args.signal);
     return { failed: false, imported: true };

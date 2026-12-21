@@ -1,3 +1,4 @@
+import { createAudioClipFromAsset } from '../project/factories/clip';
 import { prepareCursorTrajectoryProject } from '../project/cursor-trajectory/project-window';
 import type {
   CursorTrajectoryDescriptor,
@@ -11,7 +12,10 @@ import { materializeVideoProjectCursorSourceObservations } from '../project/curs
 import { normalizeVideoProjectCursorSkin } from '../project/cursor';
 import { getVideoProjectActionPresentation } from '../project/action-presentation';
 import { expect, it } from 'vitest';
-import { createVideoProjectFromRecording } from '../project/factories/creation';
+import {
+  createVideoProjectTrack,
+  createVideoProjectFromRecording,
+} from '../project/factories/creation';
 import { encodeRecordingKeyboardRhythm } from '../project/keyboard-rhythm';
 import {
   buildProjectActionAudioPlan,
@@ -93,6 +97,22 @@ function fixture() {
   ];
   return project;
 }
+
+it('silences automatic sounds in solo without changing presentation', () => {
+  const project = fixture();
+  const track = createVideoProjectTrack('Music', 4, 'AUDIO');
+  const active = buildProjectActionAudioPlan(project);
+  expect(active.descriptors.length).toBeGreaterThan(0);
+  const isolated = {
+    ...project,
+    tracks: [...project.tracks, { ...track, audioMode: 'solo' as const }],
+    clips: [...project.clips, createAudioClipFromAsset(track.id, project.assets[0]!)],
+  };
+  expect(buildProjectActionAudioPlan(isolated).descriptors).toEqual([]);
+  expect(getVideoProjectActionPresentation(isolated)).toEqual(
+    getVideoProjectActionPresentation(project)
+  );
+});
 
 it('keeps the real down attack but emits no release or click ripple from an incomplete short press prefix', () => {
   const project = fixture();

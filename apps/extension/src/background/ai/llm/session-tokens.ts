@@ -1,5 +1,6 @@
 import { runtimeInfo } from '@sniptale/platform/browser/runtime';
 import { isOwnedExtensionPagePath } from '../../../platform/navigation/extension-pages/sender-url';
+import { videoEditorWorkspaceId } from '../../../platform/navigation/extension-pages/video-editor';
 import type { LlmSessionPurpose } from '../../../contracts/messaging/llm';
 import {
   createAiEgressAuthorityKey,
@@ -69,7 +70,10 @@ function getSenderUrlOriginAndPath(
 }
 
 function resolveContentAiPickSenderKey(sender: chrome.runtime.MessageSender): string | null {
-  if (typeof sender.tab?.id !== 'number') {
+  if (
+    typeof sender.tab?.id !== 'number' ||
+    isOwnedExtensionPagePath(sender.url, 'apps/extension/src/video-editor/index.html')
+  ) {
     return null;
   }
 
@@ -119,14 +123,10 @@ export function resolveLlmSessionSenderKey(
     isOwnedExtensionPagePath(sender.url, 'apps/extension/src/gallery/index.html')
   )
     return `review-text:document:${sender.documentId}`;
-  if (
-    purpose === 'review-text' &&
-    sender.id === chrome.runtime.id &&
-    sender.frameId === 0 &&
-    sender.documentId &&
-    isOwnedExtensionPagePath(sender.url, 'apps/extension/src/video-editor/index.html')
-  )
-    return `review-text:project:document:${sender.documentId}`;
+  if (purpose === 'review-text') {
+    const workspaceId = videoEditorWorkspaceId(sender);
+    if (workspaceId) return `review-text:editor:${sender.documentId}:workspace:${workspaceId}`;
+  }
   return null;
 }
 

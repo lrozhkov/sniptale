@@ -8,7 +8,7 @@ import {
   parseVideoProjectCommentDocuments,
 } from './validation';
 
-export type VideoProjectCommentEdit =
+type VideoProjectCommentEdit =
   | { kind: 'add-note'; note: ReviewAnnotation }
   | { kind: 'note'; id: string; patch: Partial<Omit<ReviewAnnotation, 'id'>> }
   | { kind: 'remove-note'; id: string }
@@ -19,7 +19,7 @@ type VideoProjectCommentMutation =
   | { ok: false; reason: 'stale' | 'locked' | 'invalid' };
 
 /** A hidden source stays editable. A locked bound placement protects the shared authored document. */
-export function isVideoProjectCommentEditable(
+function isVideoProjectCommentEditable(
   project: VideoProject,
   document: VideoProjectCommentDocument
 ): boolean {
@@ -34,7 +34,7 @@ export function isVideoProjectCommentEditable(
 }
 
 /** One initial note belongs to an explicit project or source clock. */
-export interface VideoProjectCommentDocumentInput {
+interface VideoProjectCommentDocumentInput {
   id: string;
   target: { kind: 'project' } | { kind: 'source'; clipId: string };
   note: ReviewAnnotation;
