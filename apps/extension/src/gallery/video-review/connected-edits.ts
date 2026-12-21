@@ -217,10 +217,12 @@ export function connectedEdits(
         case 'composition':
         case 'position':
         case 'remove-position':
+        case 'clip-fade':
         case 'sync':
         case 'decoration':
         case 'hidden':
         case 'add-track':
+        case 'webcam-layout':
         case 'rename-track':
         case 'delete-track':
         case 'clip-timing':

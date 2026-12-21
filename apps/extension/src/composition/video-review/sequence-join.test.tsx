@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { it, vi, expect } from 'vitest';
+import { translate } from '../../platform/i18n';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
@@ -78,7 +79,8 @@ it('previews both sides and only publishes a transition for a current seam', asy
         />
       )
     );
-    host.querySelector('button')!.click();
+    const preview = translate('gallery.videoReview.sequencePreviewJoin');
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${preview}"]`)!.click();
     expect(previewJoin).toHaveBeenCalledWith(5.5, 6.5);
     capture.mockReturnValueOnce({ document: { sequence: sequenceFixture() } });
     expect(await commit()).toBe(false);
@@ -105,5 +107,40 @@ it('previews both sides and only publishes a transition for a current seam', asy
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
+  }
+});
+
+import { ClipFadeField } from './sequence-join';
+
+it.each(['start', 'end'] as const)('previews and disables the free %s fade', (edge) => {
+  const host = document.createElement('div'),
+    root = createRoot(host);
+  const apply = vi.fn(),
+    previewJoin = vi.fn();
+  const controls = { apply, previewJoin } as unknown as Controls;
+  const clip = { ...track.clips[0]!, fadeIn: 1, fadeOut: 1 };
+  try {
+    act(() =>
+      root.render(
+        <ClipFadeField
+          controls={controls}
+          clip={clip}
+          edge={edge}
+          track={{ ...track, clips: [clip] }}
+        />
+      )
+    );
+    host
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="' + translate('gallery.videoReview.clipFadePreview') + '"]'
+      )!
+      .click();
+    expect(previewJoin.mock.calls[0]).toEqual(edge === 'start' ? [0, 1.5] : [4.5, 6]);
+    host.querySelector<HTMLButtonElement>('[role=radio][aria-checked=false]')!.click();
+    expect(apply).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'clip-fade', edge, seconds: 0 })
+    );
+  } finally {
+    act(() => root.unmount());
   }
 });

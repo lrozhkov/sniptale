@@ -1,3 +1,4 @@
+import { screenSequence } from '../../features/video/review/montage/webcam';
 import { compositionOf } from '../../features/video/review/montage/composition';
 import { createPortal } from 'react-dom';
 import { duplicatePositionAction } from './sequence-position';
@@ -47,6 +48,7 @@ import {
 import {
   memo,
   useCallback,
+  useMemo,
   useContext,
   useLayoutEffect,
   useEffect,
@@ -434,8 +436,14 @@ export function ReviewToolbar(props: {
   const clip = sequence?.clip;
   const track = sequence?.track;
   const leftId = sequence?.focus.leftId;
-  const composition = sequence && compositionOf(sequence.sequence);
-  const point = composition?.points.find((item) => item.id === sequence?.focus.positionId);
+  const composition = useMemo(
+    () => sequence?.sequence && compositionOf(screenSequence(sequence.sequence)),
+    [sequence?.sequence]
+  );
+  const webcam = track?.webcam?.enabled ? track.webcam : undefined;
+  const point = (webcam?.positions ?? composition?.points)?.find(
+    (item) => item.id === sequence?.focus.positionId
+  );
   const join =
     leftId && track?.joins.find((item) => item.leftId === leftId && item.rightId === clip?.id);
   const videoLane = !!sequence?.active && !sequence.selectedObject && !sequence.editing;
@@ -549,7 +557,7 @@ export function ReviewToolbar(props: {
             !interval &&
             (join || point) &&
             sequence &&
-            (join || !sequence.compositionLocked) &&
+            (join || webcam || !sequence.compositionLocked) &&
             track &&
             !track.locked &&
             sequence.active &&
@@ -579,13 +587,22 @@ export function ReviewToolbar(props: {
                             rightId: join.rightId,
                             settings: null,
                           }
-                        : {
-                            kind: 'composition',
-                            value: {
-                              ...composition!,
-                              points: composition!.points.filter((item) => item !== point),
-                            },
-                          }
+                        : webcam
+                          ? {
+                              kind: 'webcam-layout',
+                              trackId: track.id,
+                              value: {
+                                ...webcam,
+                                positions: webcam.positions.filter((item) => item !== point),
+                              },
+                            }
+                          : {
+                              kind: 'composition',
+                              value: {
+                                ...composition!,
+                                points: composition!.points.filter((item) => item !== point),
+                              },
+                            }
                     ),
                   clear: sequence.clear,
                 }

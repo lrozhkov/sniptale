@@ -3226,10 +3226,20 @@ it('projects transient cut transition preview edits into preview stage inputs in
   const container = document.createElement('div');
   const root = createRoot(container);
   let result!: ReturnType<typeof useReviewPreviewInputs>;
+  const bytes = new Blob(['asset']);
+  const readAnnotationResource = vi.fn(async () => bytes);
+  const dismissOriginalFeedback = vi.fn();
+  const setActiveSelection = vi.fn();
+  const setSelection = vi.fn();
+  const onMediaError = vi.fn();
+  const retryAssetAvailability = vi.fn();
+  const seek = vi.fn();
+  const play = vi.fn();
   const resource = {
     file: new File(['video'], 'clip.webm', { type: 'video/webm' }),
     url: 'blob:preview-cut',
     session: {
+      readAnnotationResource,
       getSnapshot: () => ({
         snapshot: { workspace: { revision: 1, effectSnapshots: [] } },
         document: { edits: [cutEdit], annotations: [], canvasComments: [] },
@@ -3247,19 +3257,19 @@ it('projects transient cut transition preview edits into preview stage inputs in
       message: null,
       setMessage: vi.fn(),
       beforeAction: (fn: () => void) => fn(),
-      play: vi.fn(),
-      setActiveSelection: vi.fn(),
-      seek: vi.fn(),
+      play,
+      setActiveSelection,
+      seek,
       keyCues: [],
       clickCues: [],
       source: { duration: 4, width: 1280, height: 720, mimeType: 'video/webm', size: 100 },
       video: { current: null },
       displayRegion: undefined,
       onTime: () => 0.9,
-      setSelection: vi.fn(),
+      setSelection,
       onMediaPlayback: vi.fn(),
       onEnded: vi.fn(),
-      onMediaError: vi.fn(),
+      onMediaError,
       recovering: false,
       readPosition: () => ({ source: { sourceTime: 0.9, mediaTime: 0.9 }, resultTime: 0.9 }),
       text: { jump: vi.fn() },
@@ -3281,7 +3291,7 @@ it('projects transient cut transition preview edits into preview stage inputs in
       },
       composer: { annotation: null, change: vi.fn() },
       snapshot: { document: { edits: [cutEdit], canvasComments: [], annotations: [] } },
-      audio: { originalFeedback: null, dismissOriginalFeedback: vi.fn() },
+      audio: { originalFeedback: null, dismissOriginalFeedback },
       webcam: {
         failed: false,
         pending: false,
@@ -3307,7 +3317,7 @@ it('projects transient cut transition preview edits into preview stage inputs in
         onResourceError: vi.fn(),
         resourceRetryGeneration: 0,
       },
-      exporter: { retryAssetAvailability: vi.fn(), index: null, renderSettings: {} },
+      exporter: { retryAssetAvailability, index: null, renderSettings: {} },
       backgroundImport: { pending: false },
       zoom: {
         selected: null,
@@ -3346,7 +3356,33 @@ it('projects transient cut transition preview edits into preview stage inputs in
       }),
     ]);
 
+    const commands = result.commands;
     act(() => root.render(<Probe mode="advanced" preview={null} />));
+    expect(result.commands).toBe(commands);
+    commands.onTime();
+    const updatePoint = setSelection.mock.lastCall![0];
+    expect(updatePoint({ kind: 'point', time: 0 })).toEqual({ kind: 'point', time: 0.9 });
+    const range = { kind: 'range', start: 0, end: 1 };
+    expect(updatePoint(range)).toBe(range);
+    commands.onError();
+    expect(onMediaError).toHaveBeenCalledOnce();
+    commands.onAssetsReady();
+    expect(retryAssetAvailability).toHaveBeenCalledOnce();
+    commands.dismissFeedback();
+    expect(dismissOriginalFeedback).toHaveBeenCalledOnce();
+    commands.select({ kind: 'none' });
+    expect(setActiveSelection).toHaveBeenCalledWith({ kind: 'none' });
+    commands.beforeAction(() => commands.seek(2, false));
+    expect(seek).toHaveBeenCalledWith(2, false);
+    commands.play();
+    expect(play).toHaveBeenCalledOnce();
+    const abort = new AbortController();
+    expect(await commands.readAsset('local', abort.signal)).toBe(bytes);
+    abort.abort();
+    await expect(commands.readAsset('local', abort.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(readAnnotationResource).toHaveBeenCalledOnce();
     expect(result.scene.edits).toEqual([
       expect.objectContaining({
         id: 'cut-preview',

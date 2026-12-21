@@ -29,7 +29,8 @@ async function mount(
   portrait = false,
   bind?: NonNullable<LoadedReview['sequenceMedia']>['bind'],
   toolbar = false,
-  split: boolean | 'trimmed' = false
+  split: boolean | 'trimmed' = false,
+  presenter = false
 ) {
   let sequence = sequenceFixture(20);
   if (split)
@@ -71,6 +72,14 @@ async function mount(
       () => crypto.randomUUID()
     );
   }
+  // These shared-layout scenarios exercise the legacy window in the composition.
+  if (!presenter)
+    sequence = {
+      ...sequence,
+      tracks: sequence.tracks.map(({ webcam, ...track }) =>
+        webcam ? { ...track, position: webcam.position, decoration: webcam.decoration } : track
+      ),
+    };
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   const session = createVideoReviewSession({
@@ -1211,6 +1220,29 @@ it('retains the only virtual picture-in-picture window when adding another from 
     });
     expect(test.tracks()[0]!.position.layout.kind).toBe('full');
     expect(test.raw().tracks).toEqual(base);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('edits the webcam base and key separately from the screen', async () => {
+  const test = await mount(false, undefined, false, false, true);
+  const camera = () => test.raw().tracks.find((item) => item.id === 'C')!.webcam!;
+  try {
+    const before = test.raw().composition;
+    await test.click('[data-layer=C]');
+    await test.named(translate('gallery.videoReview.presenterSide'));
+    expect(camera().position.split).toBe('right');
+    await test.button('sequencePosition');
+    expect(camera().positions[0]?.time).toBe(5);
+    await test.named(translate('gallery.videoReview.webcamPlacement_full'));
+    expect(camera().positions[0]?.layout.kind).toBe('full');
+    await test.named(translate('gallery.videoReview.presenterHidden'));
+    expect(camera().positions[0]?.cameraHidden).toBe(true);
+    await test.named(translate('gallery.videoReview.sequenceLayoutWindow'));
+    expect(camera().positions[0]?.cameraHidden).toBe(false);
+    expect(camera().position.split).toBe('right');
+    expect(test.raw().composition).toEqual(before);
   } finally {
     await test.dispose();
   }

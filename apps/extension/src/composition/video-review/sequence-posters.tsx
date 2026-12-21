@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { Film } from 'lucide-react';
 import type { SequenceClip } from '../../features/video/review/montage/model';
 import { prepareTrackClock, spanDuration } from '../../features/video/review/montage/clock';
@@ -105,24 +105,27 @@ export const SequencePoster = memo(function SequencePoster({
       active?.abort();
     };
   }, [media, id, time, duration]);
-  return (
-    <span
-      aria-hidden
-      className={
-        cell
-          ? 'absolute inset-0 flex items-center justify-center'
-          : 'relative flex h-[82%] max-h-7 aspect-video shrink-0 items-center ' +
-            'justify-center overflow-hidden rounded-sm @max-[128px]/clip:hidden'
-      }
-    >
-      <Film size={13} />
-      <canvas
-        hidden
-        ref={ref}
-        width={96}
-        height={54}
-        className="absolute inset-0 h-full w-full object-contain"
-      />
-    </span>
+  return useMemo(
+    () => (
+      <span
+        aria-hidden
+        className={
+          cell
+            ? 'absolute inset-0 flex items-center justify-center'
+            : 'relative flex h-[82%] max-h-7 aspect-video shrink-0 items-center ' +
+              'justify-center overflow-hidden rounded-sm @max-[128px]/clip:hidden'
+        }
+      >
+        <Film size={13} />
+        <canvas
+          hidden
+          ref={ref}
+          width={96}
+          height={54}
+          className="absolute inset-0 h-full w-full object-contain"
+        />
+      </span>
+    ),
+    [cell]
   );
 });

@@ -119,6 +119,16 @@ export function divideClip(
   const target = track.clips[index];
   if (!target) throw new RangeError('missing-clip');
   const [left, right] = splitAt(target, time, ids);
+  delete left.fadeOut;
+  delete right.fadeIn;
+  if (left.audio?.fadeOut) {
+    left.audio = { ...left.audio };
+    delete left.audio.fadeOut;
+  }
+  if (right.audio?.fadeIn) {
+    right.audio = { ...right.audio };
+    delete right.audio.fadeIn;
+  }
   return {
     ...track,
     clips: [...track.clips.slice(0, index), left, right, ...track.clips.slice(index + 1)],

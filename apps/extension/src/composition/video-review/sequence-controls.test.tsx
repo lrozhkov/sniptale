@@ -959,23 +959,29 @@ it('confirms shared layouts and removes the separate camera track in one operati
       item.textContent?.includes(translate('gallery.videoReview.sequenceNewTrack'))
     );
     await act(async () => option!.click());
-    const cameraLabel = translate('gallery.videoReview.sequenceCameraWindow');
+    const cameraLabel = translate('gallery.videoReview.presenterRole');
     const toggle = [...test.host.querySelectorAll('aside *')].find(
       (el) => el.textContent === cameraLabel
     );
     const buttons = toggle!.parentElement!.querySelectorAll<HTMLButtonElement>('button');
     await act(async () => buttons[buttons.length - 1]!.click());
-    expect(document.body.textContent).toContain(
-      translate('gallery.videoReview.sequenceCameraWindow')
-    );
+    expect(document.body.textContent).toContain(translate('gallery.videoReview.presenterRole'));
     await test.confirm();
     const [main, camera] = test.current().tracks;
     expect(camera).toMatchObject({
-      decoration: { mirrored: false },
-      position: { layout: { kind: 'window' } },
+      webcam: {
+        enabled: true,
+        decoration: { mirrored: false },
+        position: { layout: { kind: 'window' } },
+      },
       audio: { muted: true },
     });
     await act(async () => {
+      await test.session.commitSequence({
+        kind: 'webcam-layout',
+        trackId: camera!.id,
+        value: { ...camera!.webcam!, enabled: false },
+      });
       await test.session.commitSequence({
         kind: 'position',
         trackId: camera!.id,

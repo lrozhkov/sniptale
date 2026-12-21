@@ -105,6 +105,9 @@ export interface SequenceClip extends SequenceMediaSpan {
   occurrenceId: string;
   /** File seconds subtracted from the picture only. This never relocates a key or an edit. */
   syncOffset?: number;
+  /** Requested picture fades in result seconds. A configured join takes precedence. */
+  fadeIn?: number;
+  fadeOut?: number;
   bindings?: readonly SequenceBinding[];
   /** A ripple cut retains the material at its collapsed boundary for explicit recovery. */
   cut?: {
@@ -120,6 +123,8 @@ export interface SequenceClip extends SequenceMediaSpan {
     volume?: number;
     muted?: boolean;
     detached?: boolean;
+    fadeIn?: number;
+    fadeOut?: number;
     speedMode?: 'speed' | 'mute';
   };
 }
@@ -135,6 +140,8 @@ export interface SequenceGain extends SequenceRange {
 
 /** A transfer retains the sampled material, never a live reference to its former clip. */
 export interface SequenceSound extends SequenceMediaSpan {
+  fadeIn?: number;
+  fadeOut?: number;
   id: string;
   lane: 'voiceover' | 'music';
   speedMode?: 'speed' | 'mute';
@@ -153,6 +160,7 @@ export type SequenceLayout =
   | { kind: 'grid' | 'column'; partnerIds: readonly string[]; ownerIndex?: number };
 
 export interface SequencePosition {
+  cameraHidden?: boolean;
   layout: SequenceLayout;
   placement: QuickEditWebcamPosition['placement'];
   crop?: QuickEditWebcamPosition['crop'];
@@ -181,7 +189,15 @@ export const videoOutputLanes = [
 ] as const;
 export type VideoOutputLane = (typeof videoOutputLanes)[number];
 
+export interface WebcamLayout {
+  enabled: boolean;
+  position: SequencePosition;
+  positions: readonly SequencePositionKey[];
+  decoration: NonNullable<SequenceTrack['decoration']>;
+}
+
 export interface SequenceTrack {
+  webcam?: WebcamLayout;
   name?: string;
   id: string;
   bindings?: readonly SequenceBinding[];
@@ -247,6 +263,7 @@ export interface Carousel {
 }
 
 export interface CompositionScene {
+  automatic?: boolean;
   carousel?: Carousel;
   /** An explicit null leaves single-video mode inherited from the project. */
   soloId?: string | null;
@@ -314,6 +331,7 @@ export const sequenceActions = [
   'order',
   'add-track',
   'rename-track',
+  'webcam-layout',
   'delete-track',
   'clip-audio',
   'detach',
@@ -324,6 +342,7 @@ export const sequenceActions = [
   'track-audio',
   'remove-gain',
   'sync',
+  'clip-fade',
   'hidden',
   'decoration',
 ] as const;

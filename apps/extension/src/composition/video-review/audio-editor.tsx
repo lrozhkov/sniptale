@@ -128,6 +128,16 @@ export function ReviewAudioClipEditor(props: {
       ),
     },
     {
+      id: 'audio-fades',
+      label: translate('gallery.videoReview.audioFades'),
+      icon: Waves,
+      content: (
+        <ReviewInspectorColumns>
+          <AudioTakeFadeFields clip={props.clip} disabled={props.busy} onPatch={props.onPatch} />
+        </ReviewInspectorColumns>
+      ),
+    },
+    {
       id: 'audio-effects',
       label: translate('audioProcessing.title'),
       icon: SlidersHorizontal,
@@ -157,8 +167,8 @@ export function ReviewAudioClipEditor(props: {
     },
     {
       id: 'animation',
-      label: translate('gallery.videoReview.gainFades'),
-      icon: Waves,
+      label: translate('gallery.videoReview.audioClipVolume'),
+      icon: SlidersHorizontal,
       content: (
         <ReviewInspectorColumns>
           <BeatFields
@@ -186,7 +196,6 @@ export function ReviewAudioClipEditor(props: {
             disabled={props.busy}
             onChange={(beatMarkers) => props.onPatch({ beatMarkers })}
           />
-          <AudioTakeFadeFields clip={props.clip} disabled={props.busy} onPatch={props.onPatch} />
           <div className="min-w-0 space-y-1">
             <AudioGainFields
               key={ownerKey}

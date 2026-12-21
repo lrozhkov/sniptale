@@ -1,4 +1,5 @@
 import type { BackgroundImageSource } from '../background-resources/picker';
+import { webcamTrack, screenSequence } from '../../features/video/review/montage/webcam';
 import { FragmentFields } from './sequence-fragment';
 import { fragmentClock } from '../../features/video/review/montage/composition-media';
 import { defaultCarousel } from '../../features/video/review/montage/carousel';
@@ -27,6 +28,7 @@ import { ReviewBackgroundInspector } from './background-inspector';
 import { useCallback, useContext, useMemo, useState } from 'react';
 import {
   Film,
+  EyeOff,
   RotateCcw,
   GalleryHorizontal,
   Columns2,
@@ -406,7 +408,9 @@ function Framing({ controls, track, value, patch }: PositionProps) {
   const video = useCompositionVideoSize(time, track.id);
   const composition = compositionOf(sequence);
   const index = composition.points.findLastIndex((point) => point.time <= time);
-  const override = fragmentClock(composition, track.id, controls.duration, new Set())(index, time);
+  const override = track.webcam?.enabled
+    ? undefined
+    : fragmentClock(composition, track.id, controls.duration, new Set())(index, time);
   const sample = override === undefined ? prepareTrackClock(track.clips).sample(time) : override;
   const source = sequence.sources.find((entry) => entry.id === sample?.clip.sourceId);
   const current = sample ? sample.address.sourceTime - (sample.clip.syncOffset ?? 0) : -1;
@@ -674,38 +678,78 @@ function PositionInspector(
     carousel?.ids ??
     (shared && !solo ? arrangementMembers(owner.id, layoutValue.layout) : undefined);
   const videos = participants ? all.filter((entry) => participants.includes(entry.id)) : all;
-  const videoSelector = videos.length > 1 && (
-    <SelectField
-      className={reviewSelectFieldClassName}
-      label={translate(
-        solo ? 'gallery.videoReview.sequenceFullVideo' : 'gallery.videoReview.sequenceElement'
-      )}
-      value={track.id}
-      options={videos.map(({ id, locked }) => ({
-        value: id,
-        label: trackName(controls, id),
-        disabled: !!solo && locked,
-      }))}
-      onChange={(trackId) => {
-        if (trackId === track.id) return;
-        const select = () => controls.select({ trackId, positionId: point?.id ?? null });
-        if (!solo) return select();
-        const selected = all.find((entry) => entry.id === trackId);
-        if (!selected || selected.locked) return;
-        const view = compositionTrack(composition, selected);
-        const pose = view.positions[index] ?? view.position;
-        const next = updateCompositionPosition(
-          controls.sequence,
-          trackId,
-          { ...pose, layout: { kind: 'full' } },
-          true
-        );
-        controls.apply({ kind: 'composition', value: next }, () =>
-          controls.focus.select(trackId, undefined, undefined, point?.id ?? null)
-        );
-      }}
-    />
-  );
+  const automatic =
+    !solo && !carousel && !shared && (scene.automatic ?? composition.initial.automatic);
+  const full =
+    !carousel &&
+    !shared &&
+    (!!solo ||
+      automatic ||
+      (value.layout.kind === 'full' &&
+        all.every(
+          (entry) =>
+            (compositionItem(composition, scene, entry.id).position ?? entry.position).layout
+              .kind === 'full'
+        )));
+  const autoOption = Array.from({ length: all.length + 1 }, (_, i) => 'auto:' + i).find(
+    (id) => !all.some((t) => t.id === id)
+  )!;
+  const videoSelector = (source: boolean) =>
+    (videos.length > 1 || (full && source)) && (
+      <SelectField
+        className={reviewSelectFieldClassName}
+        label={translate(
+          full && source
+            ? 'gallery.videoReview.sequenceFullVideo'
+            : 'gallery.videoReview.sequenceElement'
+        )}
+        value={source && full && !solo ? autoOption : track.id}
+        options={[
+          ...(source && full
+            ? [{ value: autoOption, label: translate('gallery.videoReview.sequenceAuto') }]
+            : []),
+          ...videos.map(({ id, locked }) => ({
+            value: id,
+            label: trackName(controls, id),
+            disabled: full && source && locked,
+          })),
+        ]}
+        onChange={(trackId) => {
+          if (source && full && trackId === autoOption) {
+            const items = all.map((entry) => {
+              const item = compositionItem(composition, scene, entry.id);
+              return {
+                ...item,
+                hidden: false,
+                position: {
+                  ...(item.position ?? entry.position),
+                  layout: { kind: 'full' as const },
+                },
+              };
+            });
+            return save(
+              withScene(composition, point?.id, { automatic: true, soloId: null, items })
+            );
+          }
+          if (trackId === track.id && !(source && full && !solo)) return;
+          const select = () => controls.select({ trackId, positionId: point?.id ?? null });
+          if ((!source && !solo) || !full) return select();
+          const selected = all.find((entry) => entry.id === trackId);
+          if (!selected || selected.locked) return;
+          const view = compositionTrack(composition, selected);
+          const pose = view.positions[index] ?? view.position;
+          const next = updateCompositionPosition(
+            controls.sequence,
+            trackId,
+            { ...pose, layout: { kind: 'full' } },
+            true
+          );
+          controls.apply({ kind: 'composition', value: next }, () =>
+            controls.focus.select(trackId, undefined, undefined, point?.id ?? null)
+          );
+        }}
+      />
+    );
   const positionBar = (
     <div
       className={
@@ -874,9 +918,13 @@ function PositionInspector(
                       onCarousel={() => {
                         if (carousel || carouselDisabled) return;
                         const ids = all.map((entry) => entry.id);
-                        patchScene({ soloId: null, carousel: defaultCarousel(ids, track.id) });
+                        patchScene({
+                          automatic: false,
+                          soloId: null,
+                          carousel: defaultCarousel(ids, track.id),
+                        });
                       }}
-                      exclusive={!!solo || all.length === 1}
+                      exclusive={full || all.length === 1}
                       key={JSON.stringify([point?.id, owner.id])}
                       controls={controls}
                       track={owner}
@@ -892,7 +940,7 @@ function PositionInspector(
                         change={(next) => patchScene({ carousel: next })}
                       />
                     ) : (
-                      (!shared || solo) && videoSelector
+                      (!shared || solo) && videoSelector(true)
                     )}
                   </div>
                   <div className="sniptale-parameter-stack">
@@ -987,7 +1035,7 @@ function PositionInspector(
               content: (
                 <div className="sniptale-parameter-stack">
                   {!solo && <CompositionTargets controls={controls} />}
-                  {videoSelector}
+                  {videoSelector(false)}
                   <fieldset disabled={disabled} className="min-w-0">
                     <FragmentFields
                       controls={controls}
@@ -1007,7 +1055,7 @@ function PositionInspector(
               content: (
                 <div className="sniptale-parameter-stack">
                   {!solo && <CompositionTargets controls={controls} />}
-                  {videoSelector}
+                  {videoSelector(false)}
                   <SegmentedRow
                     columns={2}
                     ariaLabel={translate('gallery.videoReview.sequenceVideo')}
@@ -1180,12 +1228,30 @@ export function ReviewSequencePositionInspector(props: BackgroundProps = {}) {
   const [picked, setPicked] = useState<string>();
   const expanded = useMemo(() => {
     if (!input?.sequence) return;
-    const tracks = compositionTracks(input.sequence);
-    return tracks === input.sequence.tracks ? input.sequence : { ...input.sequence, tracks };
+    const screens = screenSequence(input.sequence);
+    const tracks = compositionTracks(screens);
+    return tracks === screens.tracks ? screens : { ...screens, tracks };
   }, [input?.sequence]);
   if (!input?.track || !expanded) return null;
+  if (input.track.webcam?.enabled) {
+    if (
+      !input.active ||
+      input.focus.positionId === undefined ||
+      input.selectedObject ||
+      input.editing ||
+      input.cuts?.mode === 'basic'
+    )
+      return null;
+    return (
+      <WebcamPositionInspector
+        key={input.track.id}
+        controls={input}
+        track={webcamTrack(input.track)}
+      />
+    );
+  }
   const tracks = expanded.tracks;
-  const real = input.track;
+  const real = tracks.find((entry) => entry.id === input.track?.id) ?? input.track;
   const isSlot = (id: string) => input.sequence.composition?.slots?.includes(id);
   const controls: Controls = {
     ...input,
@@ -1231,4 +1297,223 @@ export function ReviewSequencePositionInspector(props: BackgroundProps = {}) {
     controls.sequence.tracks.find((entry) => entry.id === selectedId) ?? controls.track;
   const track = compositionTrack(composition, selected);
   return <PositionInspector {...props} controls={controls} track={track} pick={setPicked} />;
+}
+
+function WebcamPositionInspector({ controls, track }: Target) {
+  const role = track.webcam!;
+  const { point, open, move, add, change, problem } = usePositionCommands({ controls, track });
+  const value = point ?? role.position;
+  const patch = (update: Partial<SequencePosition>) => change({ ...value, ...update });
+  const mode = value.cameraHidden
+    ? 'hidden'
+    : value.layout.kind === 'full'
+      ? 'full'
+      : value.split
+        ? 'side'
+        : 'window';
+  const disabled = track.locked || controls.blocked;
+  const framing = value.splitFraming ?? DEFAULT_CAMERA_SPLIT_FRAMING;
+  return (
+    <fieldset disabled={disabled} className="min-w-0">
+      <ReviewInspectorSectionNavigationVariantContext value="track">
+        <ReviewInspectorSections
+          beforeContent={
+            <div className="sniptale-parameter-stack">
+              <SelectField
+                label={translate('gallery.videoReview.webcamPosition')}
+                value={point ? 'point:' + point.id : 'base'}
+                options={[
+                  { value: 'base', label: translate('gallery.videoReview.webcamBasePosition') },
+                  ...role.positions.map((key) => ({
+                    value: 'point:' + key.id,
+                    label: formatPreciseTime(key.time),
+                  })),
+                ]}
+                onChange={(id) => open(role.positions.find((key) => 'point:' + key.id === id))}
+              />
+              <div className="flex items-center gap-1">
+                <ReviewButton
+                  className={reviewTextButtonClassName}
+                  label={translate('gallery.videoReview.webcamAddPosition')}
+                  disabled={!!pointNear(track, controls.time) || controls.time >= controls.duration}
+                  onClick={add}
+                >
+                  <DiamondPlus size={15} />
+                  {translate('gallery.videoReview.webcamAddPosition')}
+                </ReviewButton>
+                <ReviewButton
+                  className={reviewIconButtonClassName}
+                  disabled={!point}
+                  label={translate('gallery.videoReview.deleteCameraKey')}
+                  onClick={() => change(null)}
+                >
+                  <Trash2 size={15} />
+                </ReviewButton>
+              </div>
+              {(problem || controls.failed) && (
+                <span role="alert">
+                  {problem || translate('gallery.videoReview.sequencePositionBlocked')}
+                </span>
+              )}
+            </div>
+          }
+          sections={[
+            {
+              id: 'webcam-placement',
+              label: translate('gallery.videoReview.webcamPosition'),
+              icon: PictureInPicture2,
+              content: (
+                <div className="sniptale-parameter-stack">
+                  <SegmentedRow
+                    ariaLabel={translate('gallery.videoReview.webcamPlacement')}
+                    layout="stacked"
+                    columns={2}
+                    showOptionLabels
+                    value={mode}
+                    options={[
+                      {
+                        value: 'window',
+                        label: translate('gallery.videoReview.sequenceLayoutWindow'),
+                        icon: <PictureInPicture2 size={16} />,
+                      },
+                      {
+                        value: 'full',
+                        label: translate('gallery.videoReview.webcamPlacement_full'),
+                        icon: <Maximize size={16} />,
+                      },
+                      {
+                        value: 'side',
+                        label: translate('gallery.videoReview.presenterSide'),
+                        icon: <Columns2 size={16} />,
+                      },
+                      {
+                        value: 'hidden',
+                        label: translate('gallery.videoReview.presenterHidden'),
+                        icon: <EyeOff size={16} />,
+                      },
+                    ]}
+                    onChange={(next) =>
+                      patch({
+                        cameraHidden: next === 'hidden',
+                        layout: { kind: next === 'full' ? 'full' : 'window' },
+                        split: next === 'side' ? (value.split ?? 'right') : null,
+                      })
+                    }
+                  />
+                  {mode === 'window' && (
+                    <>
+                      <SequenceWindowHandles controls={controls} track={track} value={value} />
+                      <WebcamPlacement
+                        editor={{
+                          camera: role.decoration,
+                          placement: value.placement,
+                          place: (placement) => patch({ placement }),
+                        }}
+                      />
+                    </>
+                  )}
+                  {mode === 'side' && (
+                    <>
+                      <SelectField
+                        label={translate('gallery.videoReview.webcamSplit')}
+                        value={value.split ?? 'right'}
+                        options={(['left', 'right', 'top', 'bottom'] as const).map((side) => ({
+                          value: side,
+                          label: translate(`gallery.videoReview.webcamSplit_${side}`),
+                        }))}
+                        onChange={(side) => {
+                          if (
+                            side === 'left' ||
+                            side === 'right' ||
+                            side === 'top' ||
+                            side === 'bottom'
+                          )
+                            patch({ split: side });
+                        }}
+                      />
+                      <SegmentedRow
+                        ariaLabel={translate('gallery.videoReview.webcamSplitRatio')}
+                        label={translate('gallery.videoReview.webcamSplitRatio')}
+                        columns={3}
+                        showOptionLabels
+                        options={CAMERA_SPLIT_RATIOS.map((ratio) => ({
+                          value: ratio,
+                          label: ratio,
+                        }))}
+                        value={framing.ratio}
+                        onChange={(ratio) => {
+                          if (ratio === '1/2' || ratio === '1/3' || ratio === '1/4')
+                            patch({ splitFraming: { ...framing, ratio } });
+                        }}
+                      />
+                    </>
+                  )}
+                  {point && (
+                    <>
+                      <NumberRow
+                        label={translate('gallery.videoReview.webcamPositionTime')}
+                        value={point.time}
+                        min={0}
+                        max={Math.max(0, controls.duration - 0.001)}
+                        step={0.01}
+                        precision={3}
+                        unit="s"
+                        onChange={(time) => move(point.id, time)}
+                      />
+                      <WebcamTransitionField
+                        label={translate('gallery.videoReview.webcamTransition')}
+                        value={point.transition.type}
+                        onChange={(type) =>
+                          change({ ...point, transition: { ...point.transition, type } })
+                        }
+                      />
+                      {point.transition.type !== 'none' && (
+                        <NumberRow
+                          label={translate('gallery.videoReview.webcamTransitionDuration')}
+                          value={point.transition.duration}
+                          min={0}
+                          max={60}
+                          step={0.05}
+                          precision={2}
+                          unit="s"
+                          onChange={(duration) =>
+                            change({ ...point, transition: { ...point.transition, duration } })
+                          }
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: 'webcam-crop',
+              label: translate('gallery.videoReview.sequenceFrameCrop'),
+              icon: Film,
+              content: <Framing controls={controls} track={track} value={value} patch={patch} />,
+            },
+            {
+              id: 'webcam-appearance',
+              label: translate('gallery.videoReview.webcamAppearance'),
+              icon: Palette,
+              content: (
+                <WebcamAppearance
+                  editor={{
+                    camera: role.decoration,
+                    preview: false,
+                    patch: (update) =>
+                      controls.apply({
+                        kind: 'webcam-layout',
+                        trackId: track.id,
+                        value: { ...role, decoration: { ...role.decoration, ...update } },
+                      }),
+                  }}
+                />
+              ),
+            },
+          ]}
+        />
+      </ReviewInspectorSectionNavigationVariantContext>
+    </fieldset>
+  );
 }

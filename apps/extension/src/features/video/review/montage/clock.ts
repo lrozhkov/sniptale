@@ -1,6 +1,6 @@
 import { reviewSegmentAtResult, reviewSegmentSourceTime } from '../timeline';
 import type { ReviewTimeSegment } from '../time-segment';
-import type { ReviewSequence, SequenceClip, SequenceMediaSpan } from './model';
+import type { ReviewSequence, SequenceClip, SequenceMediaSpan, SequenceTrack } from './model';
 
 /** Greatest representable time below a positive, exclusive endpoint (before decoder rounding). */
 export function previousInstant(time: number): number {
@@ -20,6 +20,30 @@ export function spanDuration(span: SequenceMediaSpan): number {
 
 export function clipEnd(clip: SequenceMediaSpan & Pick<SequenceClip, 'cut'>): number {
   return clip.cut?.mode === 'ripple' ? clip.start : clip.start + spanDuration(clip);
+}
+
+/** Keep the requested durations on the clip. Fit only the visible ramps to the
+ * time left by joins, so extending the clip restores the original settings. */
+export function prepareClipFades(track: Pick<SequenceTrack, 'clips' | 'joins'>) {
+  const windows = new Map<string, { fadeIn: number; fadeOut: number }>();
+  const incoming = new Map(track.joins.map((join) => [join.rightId, join.settings.after]));
+  const outgoing = new Map(track.joins.map((join) => [join.leftId, join.settings.before]));
+  for (const clip of track.clips) {
+    if (clip.cut || (!clip.fadeIn && !clip.fadeOut)) continue;
+    const start = incoming.get(clip.id);
+    const end = outgoing.get(clip.id);
+    const fadeIn = start === undefined ? (clip.fadeIn ?? 0) : 0;
+    const fadeOut = end === undefined ? (clip.fadeOut ?? 0) : 0;
+    if (!fadeIn && !fadeOut) continue;
+    const available = Math.max(0, spanDuration(clip) - (start ?? 0) - (end ?? 0));
+    const scale = Math.min(1, available / (fadeIn + fadeOut));
+    windows.set(clip.id, { fadeIn: fadeIn * scale, fadeOut: fadeOut * scale });
+  }
+  return { windows, starts: incoming, ends: outgoing };
+}
+
+export function clipFadeWindows(track: Pick<SequenceTrack, 'clips' | 'joins'>) {
+  return prepareClipFades(track).windows;
 }
 
 /** Bound round-off from file subtraction, scaling, and accumulated holds, only when joining endpoints. */

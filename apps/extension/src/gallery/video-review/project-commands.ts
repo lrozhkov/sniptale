@@ -1,3 +1,4 @@
+import { MAX_AUDIO_FADE_SECONDS } from '../../features/video/audio/fades';
 import {
   importSequenceImage,
   type StillInput,
@@ -42,6 +43,7 @@ import {
   isSequenceAudioSettings,
   isSequenceDecoration,
   isSequenceComposition,
+  isWebcamLayout,
   isSequencePosition,
 } from '../../features/video/review/montage/parser';
 import { audioClipFields } from '../../features/video/review/advanced/types';
@@ -77,6 +79,7 @@ const tracks = {
 
 const id = z.string().min(1).max(512);
 const instant = z.number().nonnegative();
+const audioFade = instant.max(MAX_AUDIO_FADE_SECONDS);
 const range = z.strictObject({ start: instant, end: z.number().positive() });
 const selection = { trackId: id, clipId: id };
 const sync = z.array(id).exactOptional();
@@ -182,6 +185,12 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('position'), trackId: id, value: z.custom(isSequencePosition) }),
   z.strictObject({ kind: z.literal('remove-position'), trackId: id, keyId: id }),
   z.strictObject({
+    kind: z.literal('clip-fade'),
+    ...selection,
+    edge: z.enum(['start', 'end']),
+    seconds: z.number().min(0).max(172800),
+  }),
+  z.strictObject({
     kind: z.literal('sync'),
     ...selection,
     seconds: z.number().min(-86400).max(86400),
@@ -198,6 +207,11 @@ const sequenceSchema = z.discriminatedUnion('kind', [
     after: range.nullable(),
   }),
   z.strictObject({ kind: z.literal('add-track'), trackId: id }),
+  z.strictObject({
+    kind: z.literal('webcam-layout'),
+    trackId: id,
+    value: z.custom(isWebcamLayout),
+  }),
   z.strictObject({ kind: z.literal('rename-track'), trackId: id, name: z.string().max(256) }),
   z.strictObject({ kind: z.literal('delete-track'), trackId: id }),
   z.strictObject({
@@ -217,6 +231,8 @@ const sequenceSchema = z.discriminatedUnion('kind', [
           .max(audioClipFields.volume.max)
           .nullable()
           .exactOptional(),
+        fadeIn: audioFade.exactOptional(),
+        fadeOut: audioFade.exactOptional(),
         speedMode: z.enum(['speed', 'mute']).exactOptional(),
       })
       .refine((value) => Object.keys(value).length > 0),
@@ -234,6 +250,11 @@ const sequenceSchema = z.discriminatedUnion('kind', [
     soundId: id,
     edit: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('remove') }),
+      z.strictObject({
+        kind: z.literal('fade'),
+        edge: z.enum(['fadeIn', 'fadeOut']),
+        seconds: audioFade,
+      }),
       z.strictObject({ kind: z.enum(['move', 'split', 'trim-start', 'trim-end']), time: instant }),
       z.strictObject({ kind: z.literal('settings'), audio: z.custom(isSequenceAudioSettings) }),
     ]),

@@ -334,6 +334,7 @@ export function requiresLayerComposition(sequence: ReviewSequence) {
     !track ||
     !track.clips.length ||
     sequence.sources.length > 1 ||
+    track.webcam?.enabled ||
     !track.visible ||
     track.hidden.length ||
     track.hiddenLanes?.length ||
@@ -348,7 +349,12 @@ export function requiresLayerComposition(sequence: ReviewSequence) {
     track.appearance.sourceFilters ||
     hasCameraAndGraphics(track) ||
     track.clips.some(
-      (clip) => clip.appearance || clip.syncOffset || clip.cut?.mode === 'background'
+      (clip) =>
+        clip.appearance ||
+        clip.syncOffset ||
+        clip.fadeIn ||
+        clip.fadeOut ||
+        clip.cut?.mode === 'background'
     )
   );
 }

@@ -206,7 +206,7 @@ it('executes a gesture directly only when no admission owner is attached', () =>
   const action = vi.fn();
   const gate = vi.fn();
   runReviewBeforeAction(gate, action);
-  expect(gate).toHaveBeenCalledWith(action);
+  expect(gate).toHaveBeenCalledWith(action, undefined);
   expect(action).not.toHaveBeenCalled();
   runReviewBeforeAction(undefined, action);
   expect(action).toHaveBeenCalledOnce();

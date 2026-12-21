@@ -97,7 +97,43 @@ it('keeps the fixed left endpoint out of the following interval, even across fil
     id
   );
   const input = prepareSequenceExecution(joined, a, media);
-  expect((await planSequenceFrame(input, 5.9, signal)).demands).toMatchObject([
+  const before = await planSequenceFrame(input, 5.5, signal);
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const prefetch = vi.fn(() => {
+    started.resolve();
+    return gate.promise;
+  });
+  const source = { sourceWidth: 1, sourceHeight: 1, draw: vi.fn() };
+  const drawing = { draw: async () => ({ source, release: vi.fn() }), dispose: vi.fn() };
+  const provider = {
+    prefetch,
+    acquire: async () => ({
+      bindings: new Map([
+        [left!.id, { source, url: 'blob:A', timestamp: 5, nextTimestamp: 6, target: 5.5 }],
+      ]),
+      release: vi.fn(),
+    }),
+  };
+  (await acquireSequenceFrame(input, drawing, provider, 5.5, signal)).release();
+  expect(prefetch).not.toHaveBeenCalled();
+  (await acquireSequenceFrame(input, drawing, provider, 5.5, signal, {}, 60, a)).release();
+  await started.promise;
+  expect(prefetch).toHaveBeenCalledOnce();
+  expect(prefetch).toHaveBeenCalledWith(
+    [expect.objectContaining({ url: 'blob:B', time: 0 })],
+    expect.any(AbortSignal),
+    5.75
+  );
+  gate.reject(new Error('optional frame unavailable'));
+  const across = await planSequenceFrame(input, 5.9, signal);
+  const after = await planSequenceFrame(input, 6.5, signal);
+  expect(across.demands.map((d) => d.cursor)).toEqual([
+    before.demands[0]!.cursor,
+    after.demands[0]!.cursor,
+  ]);
+  expect(across.demands[0]!.cursor).not.toBe(across.demands[1]!.cursor);
+  expect(across.demands).toMatchObject([
     { url: 'blob:A', time: 5.9 },
     { url: 'blob:B', time: 0 },
   ]);
@@ -403,4 +439,45 @@ it('keeps the incoming tick of a fractional seam when a montage moves, loops or 
       expect(await at(seam)).toMatchObject({ url: 'blob:B', time: 0 });
     }
   }
+});
+
+it('limits only the playing composite and restores full pixels on pause and export', async () => {
+  const full = { width: 1920, height: 1080 };
+  const input = prepareSequenceExecution(sequence, full, media);
+  const source = { sourceWidth: 1920, sourceHeight: 1080, draw: vi.fn() };
+  const draw = vi.fn(async () => ({ source, release: vi.fn() }));
+  const drawing = { draw, dispose: vi.fn() };
+  const provider: Parameters<typeof acquireSequenceFrame>[2] = {
+    acquire: async (demands) => ({
+      bindings: new Map(
+        demands.map((entry) => [
+          entry.id,
+          { source, url: entry.url, timestamp: 1, nextTimestamp: 2, target: 1 },
+        ])
+      ),
+      release: vi.fn(),
+    }),
+  };
+  const live = { ...input, live: true };
+  (
+    await acquireSequenceFrame(live, drawing, provider, 1, signal, undefined, 60, {
+      width: 800,
+      height: 450,
+    })
+  ).release();
+  (await acquireSequenceFrame(live, drawing, provider, 1, signal)).release();
+  (await acquireSequenceFrame(input, drawing, provider, 1, signal)).release();
+  for (const [index, size] of [{ width: 800, height: 450 }, full, full].entries()) {
+    expect(draw).toHaveBeenNthCalledWith(
+      index + 1,
+      expect.anything(),
+      size,
+      expect.any(Map),
+      signal,
+      input.layerContext,
+      index === 0 ? 60 : 30,
+      ...(index === 0 ? [full] : [])
+    );
+  }
+  expect(input.canvas).toEqual(full);
 });

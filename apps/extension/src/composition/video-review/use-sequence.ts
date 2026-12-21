@@ -180,15 +180,19 @@ export function useSequenceResource(
     if (last.current !== next && !sameReviewValue(last.current, next)) last.current = next;
     return last.current;
   });
-  const savedUi = useSyncExternalStore(
-    session.subscribe,
-    () => session.getSnapshot().snapshot.workspace.advanced.ui
-  );
+  const lastUi = useRef(session.getSnapshot().snapshot.workspace.advanced.ui);
+  const savedUi = useSyncExternalStore(session.subscribe, () => {
+    const next = session.getSnapshot().snapshot.workspace.advanced.ui;
+    if (!sameReviewValue(lastUi.current, next)) lastUi.current = next;
+    return lastUi.current;
+  });
   const ui = buffer ?? savedUi;
-  const snapshots = useSyncExternalStore(
-    session.subscribe,
-    () => session.getSnapshot().snapshot.workspace.effectSnapshots
-  );
+  const lastEffects = useRef(session.getSnapshot().snapshot.workspace.effectSnapshots);
+  const snapshots = useSyncExternalStore(session.subscribe, () => {
+    const next = session.getSnapshot().snapshot.workspace.effectSnapshots;
+    if (!sameReviewValue(lastEffects.current, next)) lastEffects.current = next;
+    return lastEffects.current;
+  });
   const mode = ui.mode;
   const sequence = useMemo(() => authored && effectiveSequence(authored, mode), [authored, mode]);
   const previousContent = useRef<

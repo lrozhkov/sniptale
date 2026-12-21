@@ -113,9 +113,9 @@ function canCompleteHandoff(
 ): boolean {
   const target = pending.target;
   if (target === null || target === undefined || Math.abs(time - target) > 0.000002) return false;
+  if (currentScene === false) return false;
   if (!pending.keyDrop) return true;
   if (pending.committedInput === null || pending.committedInput === undefined) return false;
-  if (currentScene === false) return false;
   if (
     generation !== undefined &&
     pending.minGeneration !== undefined &&
@@ -432,7 +432,7 @@ export function useReviewLiveSeek(
   const front = useRef<Frame | null>(null);
   const queue = useRef<ReturnType<typeof createReviewLiveSeekQueue> | null>(null);
   const shown = useRef<{
-    input: object;
+    input: Omit<ReviewPresentationMainInput, 'signal' | 'readAsset'>;
     anchor: LiveSeekAnchor;
     time: number;
     fps: number;
@@ -853,7 +853,11 @@ export function useReviewLiveSeek(
       return;
     }
     if (!pending.keyDrop) {
-      if (pending.frame.input !== input) cancelHandoff();
+      // Selecting a different video track rebuilds the inspector's effective
+      // settings, sometimes on pointerdown before the click has a seek target.
+      // Keep the published composite while the same montage owns the picture.
+      const held = pending.frame.input;
+      if (held !== input && (!held.montage || held.montage !== input.montage)) cancelHandoff();
       return;
     }
     if (pending.frame.input === input) return;
@@ -1132,11 +1136,13 @@ export function useReviewLiveSeek(
     };
   }, [cancelHandoff, completeHandoffTarget, dismiss, syncVisibility]);
   const finishIntent = useCallback(
-    (readTime: () => number | undefined) => {
+    (readTime: () => number | undefined, awaitSelectionClick = false) => {
       const pending = handoff.current;
       if (!pending || pending.target !== null || pending.keyDrop) return;
-      // Track selection and seeking can be separate handlers of the same pointer event.
-      queueMicrotask(() => {
+      // Timeline items can seek on click, after the pointerup microtask checkpoint.
+      // A committed seek owns the frame until presentation. If click was suppressed,
+      // release the unclaimed frame before the next paint.
+      const finish = () => {
         if (handoff.current !== pending || pending.target !== null) return;
         const time = readTime();
         if (
@@ -1146,7 +1152,9 @@ export function useReviewLiveSeek(
         )
           commit(time);
         else cancelHandoff();
-      });
+      };
+      if (awaitSelectionClick) requestAnimationFrame(finish);
+      else queueMicrotask(finish);
     },
     [cancelHandoff, commit]
   );

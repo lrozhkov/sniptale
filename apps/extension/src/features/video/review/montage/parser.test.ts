@@ -330,6 +330,7 @@ it('round trips the sequence and both sides of edits with retained sources and i
       time: 2,
       camera: true,
     },
+    { kind: 'decoration', trackId: 'camera', value: project.tracks[0]!.decoration! },
     { kind: 'sync', trackId, clipId, seconds: -0.5 },
     { kind: 'hidden', trackId: 'camera', before: null, after: { start: 5, end: 7 } },
     { kind: 'decoration', trackId: 'camera', value: null },

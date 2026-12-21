@@ -1,7 +1,14 @@
-import { useState, type ComponentType } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { ToggleField } from '../../ui/compact-inspector-controls';
+import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { Blend, Play } from 'lucide-react';
-import { clipEnd, endsAt } from '../../features/video/review/montage/clock';
-import type { SequenceTrack } from '../../features/video/review/montage/model';
+import {
+  clipEnd,
+  clipFadeWindows,
+  endsAt,
+  spanDuration,
+} from '../../features/video/review/montage/clock';
+import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
 import type { ReviewTransitionSettings } from '../../features/video/review/types';
 import { sameReviewValue } from '../../features/video/review/history-value';
 import { translate } from '../../platform/i18n';
@@ -21,49 +28,162 @@ export function trackSeams(track: SequenceTrack) {
 type Seam = ReturnType<typeof trackSeams>[number];
 type Props = { track: SequenceTrack; controls: Controls };
 
-function label(time: number) {
+function labelForJoin(time: number) {
   return translate('gallery.videoReview.sequenceJoin').replace('{time}', reviewTimeLabel(time));
 }
 
 /** Reserve the centre of both trim handles. The join is reached at the top of the seam. */
 export function SequenceJoinMarkers({ controls, track }: Props) {
+  const select = useRef(controls.select);
+  useLayoutEffect(() => {
+    select.current = controls.select;
+  }, [controls.select]);
+  const { blocked, duration } = controls;
+  const leftId = controls.focus.leftId;
+  const rightId = leftId ? controls.clip?.id : undefined;
+  const seams = useMemo(() => trackSeams(track), [track]);
+  return useMemo(
+    () => (
+      <>
+        {seams.map(({ left, right, settings }) => {
+          const active = leftId === left.id && rightId === right.id;
+          return (
+            <button
+              key={right.id}
+              type="button"
+              aria-label={labelForJoin(right.start)}
+              title={labelForJoin(right.start)}
+              data-ui="gallery.videoReview.sequenceJoin"
+              disabled={blocked}
+              aria-pressed={active}
+              style={{ left: (100 * right.start) / duration + '%' }}
+              className={[
+                'absolute top-0 z-10 flex size-4 -translate-x-1/2 items-center ' +
+                  'justify-center rounded border bg-[var(--sniptale-color-surface)]',
+                active
+                  ? 'border-current'
+                  : settings
+                    ? 'border-transparent'
+                    : 'border-transparent opacity-0 hover:opacity-100 focus-visible:opacity-100',
+              ].join(' ')}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                select.current(
+                  { trackId: track.id, clipId: right.id, leftId: left.id },
+                  right.start
+                );
+              }}
+            >
+              <Blend aria-hidden size={12} />
+            </button>
+          );
+        })}
+      </>
+    ),
+    [seams, leftId, rightId, blocked, duration, track.id]
+  );
+}
+
+export function ClipFadeField({
+  controls,
+  track,
+  clip,
+  edge,
+  atSeam = false,
+}: Props & { clip: SequenceClip; edge: 'start' | 'end'; atSeam?: boolean }) {
+  const entering = edge === 'start';
+  const label = translate(
+    entering
+      ? atSeam
+        ? 'gallery.videoReview.clipRightFadeIn'
+        : 'gallery.videoReview.clipFadeIn'
+      : atSeam
+        ? 'gallery.videoReview.clipLeftFadeOut'
+        : 'gallery.videoReview.clipFadeOut'
+  );
+  const join = track.joins.find((item) => (entering ? item.rightId : item.leftId) === clip.id);
+  if (join)
+    return (
+      <ReviewButton
+        label={translate('gallery.videoReview.clipFadeJoin')}
+        className={reviewTextButtonClassName}
+        disabled={controls.blocked}
+        onClick={() =>
+          controls.select(
+            { trackId: track.id, clipId: join.rightId, leftId: join.leftId },
+            entering ? clip.start : clipEnd(clip)
+          )
+        }
+      >
+        <Blend size={14} aria-hidden />
+        {label} · {labelForJoin(entering ? clip.start : clipEnd(clip))}
+      </ReviewButton>
+    );
+  const field = entering ? 'fadeIn' : 'fadeOut';
+  const requested = clip[field] ?? 0;
+  const duration = spanDuration(clip);
+  const actual = clipFadeWindows(track).get(clip.id)?.[field] ?? 0;
+  const disabled = track.locked || controls.blocked;
+  const change = (seconds: number) =>
+    controls.apply({
+      kind: 'clip-fade',
+      trackId: track.id,
+      clipId: clip.id,
+      edge,
+      seconds,
+    });
+  const preview = translate('gallery.videoReview.clipFadePreview');
   return (
-    <>
-      {trackSeams(track).map(({ left, right, settings }) => {
-        const active = controls.focus.leftId === left.id && controls.clip?.id === right.id;
-        return (
-          <button
-            key={right.id}
-            type="button"
-            aria-label={label(right.start)}
-            title={label(right.start)}
-            data-ui="gallery.videoReview.sequenceJoin"
-            disabled={controls.blocked}
-            aria-pressed={active}
-            style={{ left: (100 * right.start) / controls.duration + '%' }}
-            className={[
-              'absolute top-0 z-10 flex size-4 -translate-x-1/2 items-center ' +
-                'justify-center rounded border bg-[var(--sniptale-color-surface)]',
-              active
-                ? 'border-current'
-                : settings
-                  ? 'border-transparent'
-                  : 'border-transparent opacity-0 hover:opacity-100 focus-visible:opacity-100',
-            ].join(' ')}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              controls.select(
-                { trackId: track.id, clipId: right.id, leftId: left.id },
-                right.start
-              );
-            }}
-          >
-            <Blend aria-hidden size={12} />
-          </button>
-        );
-      })}
-    </>
+    <div className="sniptale-parameter-stack" data-clip-fade={edge}>
+      <ToggleField
+        presentation="segments"
+        allowSwitchFallback={false}
+        label={label}
+        disabled={disabled}
+        value={requested > 0}
+        onChange={(enabled) => change(enabled ? Math.min(0.4, duration / 2) : 0)}
+      />
+      {requested > 0 && (
+        <>
+          <DraftNumericRow
+            label={translate('gallery.videoReview.zoomTransitionDuration')}
+            unit="s"
+            min={0}
+            max={Math.max(requested, duration)}
+            step={0.05}
+            precision={3}
+            value={requested}
+            disabled={disabled}
+            onChange={change}
+          />
+          {actual < requested && (
+            <span className="text-xs text-[var(--sniptale-color-text-secondary)]">
+              {translate('gallery.videoReview.clipFadeFit').replace(
+                '{time}',
+                reviewTimeLabel(actual)
+              )}
+            </span>
+          )}
+          {!atSeam && controls.previewJoin && (
+            <ReviewButton
+              className={reviewTextButtonClassName}
+              label={preview}
+              disabled={controls.blocked || actual <= 0}
+              onClick={() =>
+                controls.previewJoin?.(
+                  entering ? clip.start : Math.max(clip.start, clipEnd(clip) - actual - 0.5),
+                  entering ? Math.min(clipEnd(clip), clip.start + actual + 0.5) : clipEnd(clip)
+                )
+              }
+            >
+              <Play size={14} aria-hidden />
+              {preview}
+            </ReviewButton>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -108,9 +228,15 @@ export function SequenceJoinInspector({
   const preview = translate('gallery.videoReview.sequencePreviewJoin');
   return (
     <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.sequenceJoinInspector">
-      <h3 className="text-xs font-medium">{label(right.start)}</h3>
+      <h3 className="text-xs font-medium">{labelForJoin(right.start)}</h3>
       <Fields key={right.id} disabled={disabled} value={settings} onChange={commit} />
-      {failed ? (
+      {!settings && (
+        <>
+          <ClipFadeField controls={controls} track={track} clip={left} edge="end" atSeam />
+          <ClipFadeField controls={controls} track={track} clip={right} edge="start" atSeam />
+        </>
+      )}
+      {failed || controls.failed ? (
         <span className="text-xs" role="alert">
           {translate('gallery.videoReview.sequenceJoinConflict')}
         </span>
@@ -121,8 +247,8 @@ export function SequenceJoinInspector({
         disabled={controls.blocked || !controls.previewJoin}
         onClick={() => {
           controls.previewJoin?.(
-            Math.max(left.start, right.start - (settings?.before ?? 0) - 0.5),
-            Math.min(clipEnd(right), right.start + (settings?.after ?? 0) + 0.5)
+            Math.max(left.start, right.start - (settings?.before ?? left.fadeOut ?? 0) - 0.5),
+            Math.min(clipEnd(right), right.start + (settings?.after ?? right.fadeIn ?? 0) + 0.5)
           );
         }}
       >

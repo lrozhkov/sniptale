@@ -24,6 +24,7 @@ import {
 } from './note-transitions';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
 import { ReviewOriginalAudioTrack } from './original-audio-track';
+import { AudioFadeHandles } from './sequence-fades';
 import { SequenceSoundBlock, useSequenceSounds } from './sequence-audio';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
@@ -275,6 +276,9 @@ type ReviewAudioTimelineProps = {
   selectedId: string | null;
   busy: boolean;
   onSelect(id: string | null): void;
+  onFadeClip?:
+    | ((lane: ReviewAudioLane, id: string, field: 'fadeIn' | 'fadeOut', seconds: number) => void)
+    | undefined;
   onPlaceHeldClip?: ((lane: ReviewAudioLane, clip: QuickEditAudioClip) => void) | undefined;
   onMoveClip(lane: ReviewAudioLane, id: string, timelineStart: number): void;
   onTrimClip(
@@ -462,10 +466,10 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
     const shown = current?.preview ?? preview;
     drag.current = null;
     laneMagnet.highlight(null);
-    setPreview(null);
     if (current?.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     if (!current) return;
+    if (!current.moved || !shown) setPreview(null);
     if (!current.moved) {
       if (current.edge === 'move') current.admission.select();
       else current.admission.cancel();
@@ -483,7 +487,12 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
       range.end !== originalRange.end ||
       shown.clip.duration !== current.original.duration ||
       shown.clip.sourceOffset !== current.original.sourceOffset;
+    // Release the guide now, but keep the final pointer geometry until admission.
+    const landing = { clip: shown.clip, guide: null };
+    const clear = () => setPreview((value) => (value === landing ? null : value));
+    setPreview(landing);
     current.admission.commit(() => {
+      clear();
       if (current.edge !== 'move' && changed) commitResize(current);
       if (shown.clip.freezePlacement) props.onPlaceHeldClip?.(current.lane, shown.clip);
       else if (current.edge === 'start')
@@ -491,7 +500,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
       else if (current.edge === 'end')
         props.onTrimClip(current.lane, current.original.id, 'end', range.end, assetDuration);
       else props.onMoveClip(current.lane, current.original.id, range.start);
-    });
+    }, clear);
   };
   const split = useReviewMusicSplit(props.lane);
   const sounds = useSequenceSounds(props.lane);
@@ -560,6 +569,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
             clips={props.clips}
             beforeAction={props.beforeAction}
             onSelect={props.onSelect}
+            onFadeClip={props.onFadeClip}
             onPreview={setPreview}
             onCommit={commit}
             onCancel={cancelDrag}
@@ -569,6 +579,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
           <SequenceSoundBlock
             key={sound.id}
             sound={sound}
+            busy={props.busy}
             compact={props.compact}
             muted={!!props.muted}
             row={rows.get('sequence:' + sound.id) ?? 0}
@@ -607,6 +618,7 @@ type ReviewAudioClipBlockProps = {
   clips: readonly QuickEditAudioClip[];
   beforeAction?: ReviewBeforeAction | undefined;
   onSelect(id: string): void;
+  onFadeClip?: ReviewAudioTimelineProps['onFadeClip'];
   onPreview(value: { clip: QuickEditAudioClip; guide: number | null } | null): void;
   onCommit(): void;
   onCancel(): void;
@@ -769,6 +781,25 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
           </div>
         );
       })}
+      {props.onFadeClip && (
+        <AudioFadeHandles
+          owner={clip}
+          fades={props.shown}
+          duration={props.shown.duration}
+          selected={props.selected}
+          editable={!props.busy && !props.dragging}
+          change={(field, seconds, settle) =>
+            runReviewBeforeAction(
+              props.beforeAction,
+              () => {
+                props.onFadeClip?.(props.lane, clip.id, field, seconds);
+                settle();
+              },
+              settle
+            )
+          }
+        />
+      )}
     </div>
   );
 }
@@ -1252,6 +1283,7 @@ export function ReviewAudioTrack(props: ReviewAudioTrackProps) {
           onSelect={props.onSelect}
           onMoveClip={props.onMoveClip}
           onTrimClip={props.onTrimClip}
+          onFadeClip={props.onFadeClip}
           onPlaceHeldClip={props.onPlaceHeldClip}
           onImportFile={props.onImportFile}
           lane={props.lane}
@@ -1274,6 +1306,7 @@ function ReviewClipLanes(props: ReviewClipLanesProps) {
     onSelect: props.onSelect,
     onMoveClip: props.onMoveClip,
     onTrimClip: props.onTrimClip,
+    onFadeClip: props.onFadeClip,
     onPlaceHeldClip: props.onPlaceHeldClip,
     onImportFile: props.onImportFile,
     onToggleOutput: props.onToggleOutput,
@@ -1282,13 +1315,19 @@ function ReviewClipLanes(props: ReviewClipLanesProps) {
   const committed = useCommittedReviewAudioCommands(receivers);
   const commands = useMemo(
     () => ({
-      beforeAction: ((action) =>
-        runReviewBeforeAction(committed.current.beforeAction, action)) satisfies ReviewBeforeAction,
+      beforeAction: ((action, refused) =>
+        runReviewBeforeAction(
+          committed.current.beforeAction,
+          action,
+          refused
+        )) satisfies ReviewBeforeAction,
       onSelect: (id: string | null) => committed.current.onSelect(id),
       onMoveClip: (...args: Parameters<ReviewAudioTimelineProps['onMoveClip']>) =>
         committed.current.onMoveClip(...args),
       onTrimClip: (...args: Parameters<ReviewAudioTimelineProps['onTrimClip']>) =>
         committed.current.onTrimClip(...args),
+      onFadeClip: (...args: Parameters<NonNullable<ReviewAudioTimelineProps['onFadeClip']>>) =>
+        committed.current.onFadeClip?.(...args),
       onPlaceHeldClip: (lane: ReviewAudioLane, clip: QuickEditAudioClip) =>
         committed.current.onPlaceHeldClip?.(lane, clip),
       onImportFile: (...args: Parameters<ReviewClipLanesProps['onImportFile']>) =>
@@ -1315,6 +1354,7 @@ function ReviewClipLanes(props: ReviewClipLanesProps) {
       selectedId={props.selectedId}
       busy={props.busy}
       {...commands}
+      onFadeClip={props.onFadeClip ? commands.onFadeClip : undefined}
       onToggleOutput={props.onToggleOutput ? commands.onToggleOutput : undefined}
     />
   );
@@ -1357,6 +1397,7 @@ const ReviewClipLanesPresentation = memo(function ReviewClipLanesPresentation(
             onSelect={props.onSelect}
             onMoveClip={props.onMoveClip}
             onTrimClip={props.onTrimClip}
+            onFadeClip={props.onFadeClip}
             onPlaceHeldClip={props.onPlaceHeldClip}
             onDropFile={(file: File, timelineTime: number) =>
               props.onImportFile(file, lane.key, timelineTime)

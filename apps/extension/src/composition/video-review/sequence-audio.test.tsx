@@ -14,6 +14,7 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { SequenceControlsContext, useReviewSequenceControls } from './sequence-controls';
 import {
+  laneFadeItems,
   SequenceClipSound,
   SequenceSoundBlock,
   SequenceSoundInspector,
@@ -335,4 +336,43 @@ it('edits both boundaries of a manual gain and resets the level on that track', 
   await test.click('[aria-label="' + translate('gallery.videoReview.sequenceGainReset') + '"]');
   expect(gains()[0]!.volume).toBe(1);
   expect(test.current().tracks[0]!.gains).toEqual([]);
+});
+
+it('applies fades to a detached sound without changing its source clip', async () => {
+  const test = await fixture();
+  await test.click('[data-review-detach=music]');
+  const original = test.current().tracks;
+  for (const edge of ['start', 'end']) {
+    const button = test.host.querySelector<HTMLButtonElement>(
+      '[data-audio-fades] [data-fade-edge="' + edge + '"]'
+    )!;
+    await act(async () => {
+      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+  }
+  expect(test.current().sounds[0]).toMatchObject({ fadeIn: 0.01, fadeOut: 0.01 });
+  expect(test.current().tracks).toEqual(original);
+});
+
+it('routes original fades to the audible track and respects its lock', () => {
+  const sequence = sequenceFixture();
+  const advanced = createQuickEditAdvancedState();
+  const apply = vi.fn();
+  const controls = {
+    sequence,
+    apply,
+    focus: { trackId: 'screen' },
+    resource: { session: { getSnapshot: () => ({ snapshot: { workspace: { advanced } } }) } },
+  } as unknown as Parameters<typeof laneFadeItems>[0];
+  const items = () => laneFadeItems(controls, 'originalAudio', advanced.audio, [], undefined);
+  expect(items()).toMatchObject([{ id: 'a1', disabled: false }]);
+  items()[0]!.change('fadeOut', 0.4);
+  expect(apply).toHaveBeenCalledWith({
+    kind: 'clip-audio',
+    trackId: 'screen',
+    clipId: 'a1',
+    patch: { fadeOut: 0.4 },
+  });
+  sequence.tracks[0]!.locked = true;
+  expect(items()[0]!.disabled).toBe(true);
 });

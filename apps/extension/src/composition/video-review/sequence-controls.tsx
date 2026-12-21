@@ -1,3 +1,4 @@
+import { OriginalClipFades } from './sequence-audio';
 import { useInsertPosition } from './sequence-placement';
 import { mediaDisplayName } from '../../ui/media-library-list';
 import { SequenceInsertPreview } from './sequence-insert-preview';
@@ -47,7 +48,12 @@ import {
   placementSummary,
 } from './sequence-operation';
 import { planClipPlacement, type ClipPlacement } from '../../features/video/review/montage/clips';
-import { clipEnd, endsAt, sequenceDuration } from '../../features/video/review/montage/clock';
+import {
+  clipEnd,
+  prepareClipFades,
+  endsAt,
+  sequenceDuration,
+} from '../../features/video/review/montage/clock';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductModalHeader, ProductModalBody } from '@sniptale/ui/product-modal';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
@@ -71,6 +77,7 @@ import { ClipSelectionPreview } from './sequence-drag-preview';
 import { gestureTime, ReviewSequenceClip, ReviewVideoTrackSettings } from './sequence-clip';
 import { useSourceNames } from './project-sources';
 import { compositionOf, compositionTrack } from '../../features/video/review/montage/composition';
+import { webcamTrack, screenSequence } from '../../features/video/review/montage/webcam';
 import { pointAt, ReviewSequencePositionLane } from './sequence-position';
 import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineHint } from './timeline-hints';
@@ -128,8 +135,12 @@ export function ReviewVideoRows(props: RowProps) {
 
 export function ReviewCompositionRow(props: { compact?: boolean | undefined }) {
   const controls = useContext(SequenceControlsContext);
-  const selected = controls?.track ?? controls?.sequence.tracks[0];
-  const sequence = controls?.sequence;
+  const sequence = useMemo(
+    () => controls?.sequence && screenSequence(controls.sequence),
+    [controls?.sequence]
+  );
+  const selected =
+    sequence?.tracks.find((track) => track.id === controls?.track?.id) ?? sequence?.tracks[0];
   const composition = useMemo(
     () => sequence && selected && compositionTrack(compositionOf(sequence), selected),
     [sequence, selected]
@@ -141,7 +152,10 @@ export function ReviewCompositionRow(props: { compact?: boolean | undefined }) {
       label={translate('gallery.videoReview.sequenceArrangement')}
       icon={LayoutDashboard}
       videoTrack={{
-        selected: controls.active && controls.focus.positionId !== undefined,
+        selected:
+          controls.active &&
+          !controls.track?.webcam?.enabled &&
+          controls.focus.positionId !== undefined,
         select: () =>
           controls.select({
             trackId: selected.id,
@@ -248,7 +262,9 @@ function VideoGroup({
   const activeLane = current ? controls.selectedLane : undefined;
   const activeDetail = styleLane
     ? 'style'
-    : nested?.order.find((row) => row === activeLane && videoDetail(row));
+    : position && track.webcam?.enabled
+      ? 'position'
+      : nested?.order.find((row) => row === activeLane && videoDetail(row));
   const hasNested = !!nested;
   const [expanded, setExpanded] = useState(hasNested && single && advanced);
   const enteredAdvanced = useRef(advanced);
@@ -267,9 +283,11 @@ function VideoGroup({
   const open = advanced && (expanded || !!controls.configuring);
   const label =
     track.name ??
-    (single
-      ? translate('gallery.videoReview.sourceVideo')
-      : translate('gallery.videoReview.sequenceTrack').replace('{number}', String(index + 1)));
+    (track.webcam?.enabled
+      ? translate('gallery.videoReview.webcam')
+      : single
+        ? translate('gallery.videoReview.sourceVideo')
+        : translate('gallery.videoReview.sequenceTrack').replace('{number}', String(index + 1)));
   const selection = useMemo(
     () => ({
       selected: controls.active && current && !position && !styleLane,
@@ -281,8 +299,9 @@ function VideoGroup({
   const details = useMemo(() => {
     const common = identity;
     return new Map(
-      [...lanesForVideo, 'style' as const].map((detail) => {
+      [...lanesForVideo, 'style' as const, 'position' as const].map((detail) => {
         const output =
+          detail === 'position' ||
           detail === 'style' ||
           detail === 'originalAudio' ||
           (single && !track.hiddenLanes?.includes(detail))
@@ -309,7 +328,7 @@ function VideoGroup({
       })
     );
   }, [identity, single, track.id, track.hiddenLanes, track.locked]);
-  function detail(key: VideoDetail | 'style', row: ReactNode) {
+  function detail(key: VideoDetail | 'style' | 'position', row: ReactNode) {
     if (!row) return null;
     const values = details.get(key)!;
     return (
@@ -483,7 +502,7 @@ function VideoGroup({
           }
           muted={!track.visible}
           label={label}
-          icon={Film}
+          icon={track.webcam?.enabled ? Video : Film}
         >
           {current ? (
             children
@@ -501,6 +520,31 @@ function VideoGroup({
           )}
         </ReviewTrackRow>
       </VideoOwnerContext.Provider>
+      {open &&
+        track.webcam?.enabled &&
+        detail(
+          'position',
+          <ReviewTrackRow
+            track="source"
+            muted={!track.visible}
+            label={translate('gallery.videoReview.webcamPosition')}
+            icon={LayoutDashboard}
+            videoTrack={{
+              selected: position,
+              select: () =>
+                controls.select({
+                  trackId: track.id,
+                  positionId: pointAt(webcamTrack(track), controls.time)?.id ?? null,
+                }),
+            }}
+          >
+            <ReviewSequencePositionLane
+              controls={controls}
+              track={webcamTrack(track)}
+              compact={compact}
+            />
+          </ReviewTrackRow>
+        )}
       {open && (
         <>
           {lanes.map((lane) => {
@@ -519,9 +563,11 @@ function VideoGroup({
                 >
                   <div
                     className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
+                    data-audio-fade-owner
                     style={{ height: reviewTrackMetrics(compact).step }}
                   >
                     <VideoWave track={track} controls={controls} detail />
+                    <OriginalClipFades track={track} />
                   </div>
                 </ReviewTrackRow>
               )
@@ -543,6 +589,7 @@ export function ReviewSequenceClips(props: { track?: SequenceTrack }) {
     props.track ?? tracks?.find((item) => item.id === controls?.track?.id) ?? tracks?.[0];
   const name = useSourceNames(controls?.sequence.sources ?? noSources);
   const wave = useVideoWave(controls, track);
+  const fades = useMemo(() => track && prepareClipFades(track), [track]);
 
   if (!controls || !track) return null;
   const duration = controls.duration;
@@ -573,6 +620,9 @@ export function ReviewSequenceClips(props: { track?: SequenceTrack }) {
             clip={clip}
             name={name}
             waveform={wave}
+            fades={fades?.windows.get(clip.id)}
+            joinedStart={fades?.starts.get(clip.id)}
+            joinedEnd={fades?.ends.get(clip.id)}
           />
         )
       )}
@@ -862,7 +912,8 @@ function InsertionConfirmation(props: {
           <div className="review-insert-option">
             <ToggleField
               presentation="segments"
-              label={translate('gallery.videoReview.sequenceCameraWindow')}
+              label={translate('gallery.videoReview.presenterRole')}
+              allowSwitchFallback={false}
               value={target.camera ?? preview.role === 'camera'}
               disabled={busy}
               onChange={(camera) => props.onChange({ ...target, camera })}

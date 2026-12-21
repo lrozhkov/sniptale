@@ -266,13 +266,44 @@ it('separates active B from retained A, restores A and releases it only on clear
   rows.get('recordings')!.delete('beta-v1-recording');
   const alone = await reopen();
   expect(current(alone).sequence!.sources).toEqual([other]);
-  await commit(alone, {
+  const resaved = await saveVideoWorkspaceSnapshot({
+    ...basis(alone),
+    workspace: alone,
+    expectedDraftRevision: null,
+    draft: null,
+  });
+  expect(resaved.workspace.project).toEqual(alone.project);
+  await commit(resaved.workspace, {
     kind: 'split',
     trackId,
     clipId: current(alone).sequence!.tracks[0]!.clips[0]!.id,
     time: 2,
   });
   expect(current(await reopen()).sequence!.tracks[0]!.clips).toHaveLength(2);
+});
+
+it('rolls back a warm sequence append and retries without duplicating the new source', async () => {
+  const { workspace: base } = await saveVideoWorkspaceSnapshot(
+    await capture({ kind: 'split', trackId, clipId: 'initial-clip', time: 4 })
+  );
+  const request = {
+    ...basis(base),
+    expectedDraftRevision: null,
+    draft: null,
+    workspace: { ...base, history: [...base.history, command(base, append)], cursor: 2 },
+  };
+  fail = true;
+  await expect(saveVideoWorkspaceSnapshot(request)).rejects.toMatchObject({
+    name: 'QuotaExceededError',
+  });
+  fail = false;
+  expect(await reopen()).toEqual(base);
+  expect(retention()).not.toContain(rowReferenceKey('media', other.mediaId!));
+  const saved = await saveVideoWorkspaceSnapshot(request);
+  expect(await reopen()).toEqual(saved.workspace);
+  expect(saved.workspace.history).toHaveLength(2);
+  expect(current(saved.workspace).sequence!.sources).toEqual([source, other]);
+  expect(retention()).toContain(rowReferenceKey('media', other.mediaId!));
 });
 
 it('rejects stale sequence snapshots without publishing losing references', async () => {

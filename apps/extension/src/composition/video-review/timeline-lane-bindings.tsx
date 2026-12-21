@@ -168,6 +168,9 @@ export function ReviewAudioLane(props: {
       onSelect={props.audio.setSelectedId}
       onMoveClip={props.audio.moveClip}
       onTrimClip={props.audio.trimClip}
+      onFadeClip={(lane, id, field, seconds) =>
+        props.audio.patchClip(lane, id, { [field]: seconds })
+      }
       onPlaceHeldClip={(lane, clip) => {
         const { id, timelineStart, duration, sourceOffset, fadeIn, fadeOut, freezePlacement } =
           clip;

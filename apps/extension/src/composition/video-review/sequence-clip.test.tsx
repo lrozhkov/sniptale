@@ -764,17 +764,20 @@ it('separates timing, source bounds and sound in one tab row without nested disc
   try {
     await view.click('[data-review-video-clip]');
     const panel = view.host.querySelector('[data-ui="gallery.videoReview.sequenceProperties"]')!;
-    expect(panel.querySelectorAll('[role=tab]')).toHaveLength(3);
+    expect(panel.querySelectorAll('[role=tab]')).toHaveLength(4);
     expect(panel.querySelector('[data-section=timing]')).not.toBeNull();
     expect(panel.querySelector('details[open]')).toBeNull();
     expect(panel.querySelectorAll('details')).toHaveLength(1);
     expect(panel.querySelector('details[data-level=group] > summary')).not.toBeNull();
     expect(panel.querySelector('details details')).toBeNull();
     expect(panel.querySelector('[data-ui="gallery.videoReview.sequenceClipSound"]')).toBeNull();
-    await act(async () => panel.querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!.click());
+    const tabs = panel.querySelectorAll<HTMLButtonElement>('[role=tab]');
+    await act(async () => tabs[1]!.click());
+    expect(panel.querySelector('[data-section=clip-fades]')).not.toBeNull();
+    await act(async () => tabs[2]!.click());
     expect(panel.querySelector('[data-section=source]')).not.toBeNull();
     expect(panel.querySelectorAll('details')).toHaveLength(0);
-    await act(async () => panel.querySelectorAll<HTMLButtonElement>('[role=tab]')[2]!.click());
+    await act(async () => tabs[3]!.click());
     expect(panel.querySelector('[data-ui="gallery.videoReview.sequenceClipSound"]')).not.toBeNull();
     expect(panel.querySelectorAll('details')).toHaveLength(0);
     expect(panel.querySelector('[data-section=timing]')).toBeNull();

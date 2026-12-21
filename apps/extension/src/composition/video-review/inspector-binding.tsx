@@ -1326,6 +1326,7 @@ function ReviewScenePropertiesBinding({
           : state.output.index === null || !!state.output.index.audioCodec
       }
       onOriginalVolume={(volume) => audio.setOriginal({ volume })}
+      onFadeClip={audio.patchClip}
       onLaneVolume={audio.setLaneVolume}
       onRoleMode={audio.setRoleMode}
       onRoleProcessing={audio.setRoleProcessing}

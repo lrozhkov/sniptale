@@ -30,7 +30,7 @@ it('labels clip operations separately from notes', () => {
   )!;
   const entry = { id: 's', at: 1, target: 'sequence', action: 'split', change } as const;
   expect(reviewEditHistoryTitle(entry, 'ru')).toBe('Разрезать');
-  expect(reviewEditHistoryTitle({ ...entry, action: 'insert' }, 'en')).toBe('Insert video');
+  expect(reviewEditHistoryTitle({ ...entry, action: 'insert' }, 'en')).toBe('Insert media');
   expect(reviewEditHistoryTitle({ ...entry, action: 'replace-source' }, 'ru')).toBe(
     'Заменить исходник'
   );

@@ -58,7 +58,7 @@ export function useReviewAdvanced(
   onLocked?: () => void,
   videoTrackId?: string
 ) {
-  const snapshot = useReviewEditorSnapshot(session);
+  const snapshot = useReviewEditorSnapshot(session, true);
   const persisted = snapshot.snapshot.workspace.advanced;
   const rawEdits = snapshot.document.edits;
   const previousEdits = useRef<{ session: Session; value: ReviewDocument['edits'] } | null>(null);

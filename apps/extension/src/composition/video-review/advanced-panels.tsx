@@ -23,6 +23,7 @@ import {
   Palette,
   Stamp,
   AudioLines,
+  Waves,
   Clapperboard,
   Captions,
   Navigation,
@@ -42,7 +43,7 @@ import { reviewFocusLinkPositions } from '../../features/video/review/focus-edit
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import { ReviewRoleProcessing, ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
-import { useSequenceSounds } from './sequence-audio';
+import { LaneFadeFields, laneFadeItems, useSequenceSounds } from './sequence-audio';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { SequenceAppearance } from './sequence-appearance';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
@@ -215,6 +216,7 @@ export function ReviewSceneProperties(props: {
         mode: import('../../features/video/project/types/layout').AudioMixMode
       ) => void)
     | undefined;
+  onFadeClip?: ReturnType<typeof import('./use-review-audio').useReviewAudio>['patchClip'];
   onLaneVolume(lane: ReviewAudioRole, volume: number): void;
   busy: boolean;
   pending: boolean;
@@ -227,6 +229,7 @@ export function ReviewSceneProperties(props: {
   const sounds = useSequenceSounds();
   const sequence = useContext(SequenceControlsContext);
   const track = sequence?.track;
+  const fadeItems = laneFadeItems(sequence, props.track, props.audio, sounds, props.onFadeClip);
   const renderSections =
     props.renderSections ??
     ((sections: readonly ReviewInspectorSection[]) => (
@@ -419,6 +422,21 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
+            ...((props.track === 'originalAudio' ||
+              props.track === 'music' ||
+              props.track === 'voiceover') &&
+            fadeItems.length
+              ? [
+                  {
+                    id: 'audio-fades',
+                    label: translate('gallery.videoReview.audioFades'),
+                    icon: Waves,
+                    content: (
+                      <LaneFadeFields key={props.track} items={fadeItems} disabled={props.busy} />
+                    ),
+                  },
+                ]
+              : []),
             ...(props.onRoleProcessing && (props.track === 'music' || props.track === 'voiceover')
               ? [
                   {
@@ -469,7 +487,7 @@ export function ReviewSceneProperties(props: {
                     : props.track === 'voiceover' ||
                         props.track === 'music' ||
                         props.track === 'originalAudio'
-                      ? ['audio', 'role-processing']
+                      ? ['audio', 'audio-fades', 'role-processing']
                       : []
               ).includes(section.id)
           )

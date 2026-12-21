@@ -1,3 +1,4 @@
+import { screenSequence, moveWebcamWindow } from '../../features/video/review/montage/webcam';
 import {
   compositionOf,
   compositionTracks,
@@ -101,18 +102,25 @@ export function previewSequencePaint(
 ) {
   if (!preview) return sequence;
   const { track } = preview;
-  const participants = preview.basis ? compositionTracks(sequence) : sequence.tracks;
+  const screens = preview.basis && !track.webcam?.enabled ? screenSequence(sequence) : sequence;
+  const participants =
+    preview.basis && !track.webcam?.enabled ? compositionTracks(screens) : sequence.tracks;
   const index = participants.findIndex(
     (item) => item === track || (item.id === track.id && sameReviewValue(item, track))
   );
   if (index < 0) return sequence;
   const tracks = sequence.tracks.slice();
   const { placement, keyId } = preview;
+  if (track.webcam?.enabled) {
+    if (preview.basis && !sameReviewValue(preview.basis, sequence)) return sequence;
+    tracks[index] = { ...track, webcam: moveWebcamWindow(track.webcam, keyId, placement) };
+    return { ...sequence, tracks };
+  }
   if (preview.basis) {
-    const expanded = { ...sequence, tracks: participants };
-    if (!sameReviewValue(preview.basis, expanded) && !sameReviewValue(preview.basis, sequence))
+    const expanded = { ...screens, tracks: participants };
+    if (!sameReviewValue(preview.basis, expanded) && !sameReviewValue(preview.basis, screens))
       return sequence;
-    const view = compositionTrack(compositionOf(sequence), track);
+    const view = compositionTrack(compositionOf(screens), track);
     const current = keyId ? view.positions.find((item) => item.id === keyId) : view.position;
     if (current?.layout.kind !== 'window') return sequence;
     return {

@@ -757,6 +757,18 @@ function encodeWorkspaceHistory(
   });
 }
 
+async function retainedProject(tx: WriteTransaction, previous: VideoWorkspace) {
+  let project = previous.project;
+  if (!project) {
+    const media = parseMediaLibraryEntry(
+      await tx.objectStore(MEDIA_LIBRARY_STORE).get(previous.sourceMediaId ?? previous.aggregateId)
+    );
+    if (!media) throw new VideoWorkspaceError('missing-media');
+    project = materializeVideoWorkspaceProject(previous, media.filename).project;
+  }
+  return project;
+}
+
 async function writeWarmFormat5Snapshot(
   tx: WriteTransaction,
   previous: VideoWorkspace,
@@ -766,10 +778,6 @@ async function writeWarmFormat5Snapshot(
   prepared: ReviewReadySources,
   currentDocument?: ReviewDocument
 ): Promise<WrittenWorkspace> {
-  const media = parseMediaLibraryEntry(
-    await tx.objectStore(MEDIA_LIBRARY_STORE).get(captured.sourceMediaId ?? captured.aggregateId)
-  );
-  if (!media) throw new VideoWorkspaceError('missing-media');
   const nextRevision = previous.revision + 1;
   const updatedAt = Math.max(Date.now(), previous.updatedAt, captured.updatedAt);
   const fallback = () =>
@@ -791,7 +799,7 @@ async function writeWarmFormat5Snapshot(
   ) {
     return fallback();
   }
-  const project = materializeVideoWorkspaceProject(previous, media.filename).project;
+  const project = await retainedProject(tx, previous);
   const finalizeCanonical = prepareCanonicalWarmVideoWorkspaceSave({
     previous,
     captured,
@@ -874,14 +882,7 @@ async function writePreparedWorkspace(
   prepared: ReviewReadySources,
   currentDocument?: ReviewDocument
 ): Promise<WrittenWorkspace> {
-  let project = previous.project;
-  if (!project) {
-    const media = parseMediaLibraryEntry(
-      await tx.objectStore(MEDIA_LIBRARY_STORE).get(encoded.sourceMediaId ?? encoded.aggregateId)
-    );
-    if (!media) throw new VideoWorkspaceError('missing-media');
-    project = materializeVideoWorkspaceProject(previous, media.filename).project;
-  }
+  const project = await retainedProject(tx, previous);
   const retained: VideoWorkspace = {
     ...encoded,
     revision: await allocateVideoReviewRevision(tx, encoded.aggregateId, encoded.revision),
@@ -1470,10 +1471,11 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
         isRecord(storage.head) &&
         (storage.head['formatVersion'] === 5 ||
           storage.head['formatVersion'] === 6 ||
-          storage.head['formatVersion'] === 7) &&
-        current.workspace.formatVersion === 4 &&
+          storage.head['formatVersion'] === 7 ||
+          storage.head['formatVersion'] === 8) &&
+        (current.workspace.formatVersion === 4 || current.workspace.formatVersion === 5) &&
         current.workspace.baseline !== undefined &&
-        workspace.formatVersion === 4 &&
+        workspace.formatVersion === current.workspace.formatVersion &&
         workspace.baseline !== undefined;
       const next = isWarmFormat5
         ? await writeWarmFormat5Snapshot(

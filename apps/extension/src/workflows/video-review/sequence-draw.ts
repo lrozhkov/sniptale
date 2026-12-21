@@ -36,7 +36,10 @@ import type {
 } from '../../features/video/review/advanced/types';
 import type { ReviewTransitionSettings } from '../../features/video/review/types';
 import type { PreviewSourceBinding } from '../video/preview-source';
-import { createPreviewRenderResources } from './preview-render-resources';
+import {
+  createPreviewRenderResources,
+  PreviewRenderResourceError,
+} from './preview-render-resources';
 import { reviewSplitCameraStyle } from './camera-split-screen';
 import { paintReviewCutDissolve } from './cut-transition-frames';
 import { createReviewPreviewStyleAssetCache } from './preview-source-style-assets';
@@ -118,7 +121,8 @@ function projectedContour(
 function unchanged(size: Size, layer: Layer) {
   const { placement, source, appearance } = layer;
   return (
-    !layer.element &&
+    !layer.element?.border?.width &&
+    !layer.card &&
     !layer.join &&
     !layer.transition &&
     !layer.decoration &&
@@ -323,20 +327,88 @@ export function createSequenceDrawing(args: {
     }
   }
 
+  // The same decoded picture may contribute to several display ticks. Cache
+  // only its scaled pixels, before any animated overlays, framing or transitions.
+  const scaled = new Map<string, { identity: object; lease: RenderCanvasLease }>();
+  function dropScaled(id: string) {
+    scaled.get(id)?.lease.release();
+    scaled.delete(id);
+  }
+  function clearScaled() {
+    for (const id of scaled.keys()) dropScaled(id);
+  }
+  function scaledInput(
+    id: string,
+    source: VideoCompositionFrameSource,
+    identity: object
+  ): Drawable {
+    return {
+      draw(ctx, x, y, w, h) {
+        const width = Math.ceil(w),
+          height = Math.ceil(h);
+        if (
+          !(
+            width > 0 &&
+            height > 0 &&
+            width * height <= 1280 * 720 &&
+            width < source.sourceWidth &&
+            height < source.sourceHeight
+          )
+        )
+          return source.draw(ctx, x, y, w, h);
+        const cached = scaled.get(id);
+        if (
+          cached?.identity === identity &&
+          cached.lease.canvas.width === width &&
+          cached.lease.canvas.height === height
+        ) {
+          ctx.drawImage(cached.lease.canvas, x, y, w, h);
+          return;
+        }
+        dropScaled(id);
+        if (scaled.size >= 3) dropScaled(scaled.keys().next().value!);
+        let lease: RenderCanvasLease;
+        try {
+          lease = surface('sequence-scale', { width, height });
+        } catch (error) {
+          if (!(error instanceof PreviewRenderResourceError)) throw error;
+          clearScaled();
+          return source.draw(ctx, x, y, w, h);
+        }
+        try {
+          source.draw(lease.context, 0, 0, width, height);
+        } catch (error) {
+          lease.release();
+          throw error;
+        }
+        scaled.set(id, { identity, lease });
+        ctx.drawImage(lease.canvas, x, y, w, h);
+      },
+    };
+  }
+
   async function draw(
     frame: SequenceFrame,
     size: Size,
     bindings: ReadonlyMap<string, PreviewSourceBinding>,
     request: AbortSignal,
     layerContext?: SequenceLayerContext,
-    fps = 30
+    fps = 30,
+    playbackCanvas?: Size
   ): Promise<{ source: VideoCompositionFrameSource; release(): void }> {
     const signal = AbortSignal.any([lifetime.signal, request]);
     signal.throwIfAborted();
+    const reuse = !!playbackCanvas && fps > 30;
+    if (!reuse) clearScaled();
     function media(sample: Sample) {
       const bound = bindings.get(sample.clip.id);
       if (!bound) throw new Error('Missing layer sample.');
       return bound.source;
+    }
+    function drawable(sample: Sample): Drawable {
+      const source = media(sample);
+      const token = reuse && bindings.get(sample.clip.id)?.sampleIdentity;
+      return token ? scaledInput(sample.clip.id, source, token) : source;
     }
     const first = frame.layers[0];
     const firstPlan = first && layers.plan(first, frame.time, layerContext);
@@ -346,7 +418,8 @@ export function createSequenceDrawing(args: {
       frame.layers.length === 1 &&
       first &&
       !firstPlan &&
-      unchanged(size, first)
+      first.opacity === 1 &&
+      unchanged(playbackCanvas ?? size, first)
     )
       return { source: media(first), release() {} };
 
@@ -355,7 +428,7 @@ export function createSequenceDrawing(args: {
       appearance: QuickEditSourceAppearance,
       paint: (input: Drawable) => void
     ) {
-      const input = media(sample);
+      const input = drawable(sample);
       if (!appearance.sourceFilters || !hasSourceImageFilters(appearance.sourceFilters))
         return paint(input);
       withSourceImageFilterCanvas(
@@ -384,9 +457,46 @@ export function createSequenceDrawing(args: {
         signal,
         (render) => filter(sample, appearance, render),
         paint,
-        fps
+        fps,
+        undefined,
+        !!playbackCanvas
       );
     }
+
+    // A rounded window still covers two full strips. A lower pane clipped entirely
+    // inside either strip cannot contribute pixels, even if its own shadow can.
+    const cover =
+      playbackCanvas &&
+      frame.layers.findLast((layer, index) => {
+        const box = layer.placement;
+        const shape = layer.decoration?.appearance;
+        return (
+          index > 0 &&
+          layer.element?.fit === 'cover' &&
+          layer.source.recording?.role === 'display' &&
+          !layer.clip.still &&
+          layer.opacity === 1 &&
+          !layer.card &&
+          !layer.join &&
+          !layer.transition &&
+          !layer.appearance.windowHeader &&
+          !layer.appearance.background.enabled &&
+          !layer.appearance.sourceFilters &&
+          (!shape || shape.shape === 'rounded') &&
+          !box.clip &&
+          box.x === 0 &&
+          box.y === 0 &&
+          box.width === 1 &&
+          box.height === 1 &&
+          !layers.plan(layer, frame.time, layerContext)?.regions.length
+        );
+      });
+    const coveredUntil = cover ? frame.layers.indexOf(cover) : 0;
+    const inset = cover
+      ? Math.ceil(
+          (Math.min(size.width, size.height) * (cover.decoration?.appearance.roundness ?? 0)) / 200
+        ) + 1
+      : 0;
 
     async function paintLayer(context: Context, layer: Layer) {
       const { placement, join, transition, decoration } = layer;
@@ -447,6 +557,19 @@ export function createSequenceDrawing(args: {
               panelPlan ??
               (sample === first ? firstPlan : layers.plan(sample, frame.time, layerContext));
             if (plan) {
+              const prepareTarget = (layout?: Parameters<typeof projectedContour>[0]) => {
+                if (deferOutline)
+                  beginOutline(
+                    layout &&
+                      projectedContour(
+                        layout,
+                        background,
+                        decoration?.appearance ?? DEFAULT_CAMERA_APPEARANCE,
+                        panel
+                      )
+                  );
+                return ctx;
+              };
               await layers.draw(
                 sample,
                 frame.time,
@@ -454,17 +577,7 @@ export function createSequenceDrawing(args: {
                 signal,
                 (render) => filter(sample, appearance, render),
                 (raster, layout) => {
-                  if (deferOutline)
-                    beginOutline(
-                      layout &&
-                        projectedContour(
-                          layout,
-                          background,
-                          decoration?.appearance ?? DEFAULT_CAMERA_APPEARANCE,
-                          panel
-                        )
-                    );
-                  raster.draw(ctx, 0, 0, output.width, output.height);
+                  raster.draw(prepareTarget(layout), 0, 0, output.width, output.height);
                 },
                 fps,
                 {
@@ -476,7 +589,22 @@ export function createSequenceDrawing(args: {
                   headerImage,
                   framing,
                   crop: (input) => (framing ? input : cropVideo(input, layer.crop)),
-                }
+                  direct:
+                    !join &&
+                    !transition &&
+                    !layer.card &&
+                    layer.opacity === 1 &&
+                    !appearance.windowHeader &&
+                    !decoration &&
+                    !placement.clip &&
+                    panel.x === 0 &&
+                    panel.y === 0 &&
+                    panel.width === ctx.canvas.width &&
+                    panel.height === ctx.canvas.height
+                      ? prepareTarget
+                      : undefined,
+                },
+                !!playbackCanvas
               );
               return;
             }
@@ -633,6 +761,21 @@ export function createSequenceDrawing(args: {
         if (!deferOutline) beginOutline();
       } else if (!camera || layer.appearance.background.enabled)
         clip(context, 0, 0, panel.width, panel.height);
+      if (
+        coveredUntil &&
+        !layer.card &&
+        outline &&
+        !deferOutline &&
+        frame.layers.indexOf(layer) < coveredUntil
+      ) {
+        const x = panel.x + outline.x;
+        const y = panel.y + outline.y;
+        if (
+          (x >= inset && x + outline.width <= size.width - inset) ||
+          (y >= inset && y + outline.height <= size.height - inset)
+        )
+          return;
+      }
       const consume = async (input: Drawable) =>
         input.draw(context, 0, 0, panel.width, panel.height);
       if (join) {
@@ -643,7 +786,44 @@ export function createSequenceDrawing(args: {
           before: join.blend.beforeSeam,
         };
         const sides = [join.left, join.right] as const;
-        if (settings.scope === 'video') {
+        // Plain dissolve endpoints need only one isolated premultiplied surface.
+        // More complex scenes still composite each side before interpolation.
+        if (
+          playbackCanvas &&
+          settings.type === 'dissolve' &&
+          settings.scope !== 'video' &&
+          !framing &&
+          !decoration &&
+          layer.crop.zoom === 1 &&
+          sides.every(
+            (side) =>
+              !side.appearance.background.enabled &&
+              !side.appearance.windowHeader &&
+              !side.appearance.sourceFilters &&
+              !layers.plan(side, frame.time, layerContext)
+          )
+        ) {
+          const raster = effectSize(panel, settings.type);
+          const mix = surface('sequence-transition', raster);
+          try {
+            const ctx = mix.context;
+            ctx.save();
+            try {
+              const weight = Math.min(1, Math.max(0, phase.progress));
+              for (const [index, side] of sides.entries()) {
+                const rect = fitVideoRect(raster, side.source);
+                ctx.globalAlpha = index ? weight : 1 - weight;
+                ctx.globalCompositeOperation = index ? 'lighter' : 'source-over';
+                drawable(side).draw(ctx, rect.x, rect.y, rect.width, rect.height);
+              }
+            } finally {
+              ctx.restore();
+            }
+            context.drawImage(mix.canvas, 0, 0, panel.width, panel.height);
+          } finally {
+            mix.release();
+          }
+        } else if (settings.scope === 'video') {
           await blend(
             layer.source,
             settings,
@@ -692,7 +872,8 @@ export function createSequenceDrawing(args: {
           context.scale(-1, 1);
         }
         traceCameraShape(context, outline, appearance);
-        context.lineWidth = border.width * 2;
+        context.lineWidth =
+          border.width * 2 * (playbackCanvas ? size.width / playbackCanvas.width : 1);
         context.strokeStyle = border.color;
         context.stroke();
       }
@@ -772,57 +953,94 @@ export function createSequenceDrawing(args: {
     const lease = surface('sequence-composite', size);
     const { canvas, context } = lease;
     try {
-      if (frame.backdrop) await paintBackdrop(context, frame.backdrop);
-      const fade = frame.backdropTransition;
-      if (fade) {
-        // A missing override reveals the shared canvas. Fade the completed paint once,
-        // including image transparency, rather than fading each painter operation.
+      if (frame.screen) {
+        const { x, y, width, height } = frame.screen;
         context.save();
-        try {
-          context.globalAlpha = fade.opacity;
-          const to = fade.to;
-          const fill = !to
-            ? null
-            : !to.enabled
-              ? '#000000'
-              : to.type === 'solid' &&
-                  !to.motion?.keys?.solidColor &&
-                  /^#[0-9a-f]{6}(ff)?$/i.test(to.color)
-                ? to.color
-                : null;
-          if (fill) {
-            context.fillStyle = fill;
-            context.fillRect(0, 0, size.width, size.height);
-          } else if (
-            to?.enabled &&
-            to.type !== 'solid' &&
-            (to.layout.blur ?? 0) > 0 &&
-            !hasSceneBackgroundMotion(to.motion)
-          ) {
-            // The blurred cache already contains the complete opaque paint.
-            await paintBackdrop(context, to);
-          } else if (to) {
-            const target = surface('sequence-backdrop', size);
-            try {
-              await paintBackdrop(target.context, to);
-              context.drawImage(target.canvas, 0, 0);
-            } finally {
-              target.release();
+        context.translate(x * size.width, y * size.height);
+        context.scale(width, height);
+        clip(context, 0, 0, size.width, size.height);
+      }
+      try {
+        if (frame.backdrop) await paintBackdrop(context, frame.backdrop);
+        const fade = frame.backdropTransition;
+        if (fade) {
+          // A missing override reveals the shared canvas. Fade the completed paint once,
+          // including image transparency, rather than fading each painter operation.
+          context.save();
+          try {
+            context.globalAlpha = fade.opacity;
+            const to = fade.to;
+            const fill = !to
+              ? null
+              : !to.enabled
+                ? '#000000'
+                : to.type === 'solid' &&
+                    !to.motion?.keys?.solidColor &&
+                    /^#[0-9a-f]{6}(ff)?$/i.test(to.color)
+                  ? to.color
+                  : null;
+            if (fill) {
+              context.fillStyle = fill;
+              context.fillRect(0, 0, size.width, size.height);
+            } else if (
+              to?.enabled &&
+              to.type !== 'solid' &&
+              (to.layout.blur ?? 0) > 0 &&
+              !hasSceneBackgroundMotion(to.motion)
+            ) {
+              // The blurred cache already contains the complete opaque paint.
+              await paintBackdrop(context, to);
+            } else if (to) {
+              const target = surface('sequence-backdrop', size);
+              try {
+                await paintBackdrop(target.context, to);
+                context.drawImage(target.canvas, 0, 0);
+              } finally {
+                target.release();
+              }
+            } else {
+              context.globalCompositeOperation = 'destination-out';
+              context.fillStyle = '#000000';
+              context.fillRect(0, 0, size.width, size.height);
             }
-          } else {
-            context.globalCompositeOperation = 'destination-out';
-            context.fillStyle = '#000000';
-            context.fillRect(0, 0, size.width, size.height);
+          } finally {
+            context.restore();
           }
-        } finally {
-          context.restore();
         }
+      } finally {
+        if (frame.screen) context.restore();
       }
       for (const layer of frame.layers) {
         context.save();
         try {
+          if (layer.opacity <= 0) continue;
           if (layer.opacity < 1) context.globalAlpha *= layer.opacity;
-          await paintCard(context, layer);
+          // An unmodified full-size base can be painted directly under the camera.
+          // Preserve the material pass whenever it has its own overlays or motion.
+          if (layer === first && !firstPlan && unchanged(size, layer)) {
+            media(layer).draw(context, 0, 0, size.width, size.height);
+            continue;
+          }
+          const clip = layer.laneSample?.clip ?? layer.clip;
+          if (
+            layer.opacity < 1 &&
+            (layer.presenter || clip.fadeIn || clip.fadeOut) &&
+            !unchanged(size, layer)
+          ) {
+            // Fade the finished window once, including its background, chrome and local effects.
+            const window = surface('sequence-clip-fade', size);
+            try {
+              window.context.save();
+              try {
+                await paintCard(window.context, layer);
+              } finally {
+                window.context.restore();
+              }
+              context.drawImage(window.canvas, 0, 0);
+            } finally {
+              window.release();
+            }
+          } else await paintCard(context, layer);
         } finally {
           context.restore();
         }
@@ -846,6 +1064,7 @@ export function createSequenceDrawing(args: {
     dispose() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
+      clearScaled();
       idleGl?.dispose();
       idleGl = undefined;
       layers.dispose();

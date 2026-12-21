@@ -11,6 +11,7 @@ import {
   followerItems,
   type FollowerItem,
 } from '../../features/video/review/montage/clip-followers';
+import { ClipFades } from './sequence-fades';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { createPortal } from 'react-dom';
 import { SequencePoster } from './sequence-posters';
@@ -58,6 +59,9 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { compositionItem, compositionOf } from '../../features/video/review/montage/composition';
+import { webcamLayoutFor } from '../../features/video/review/montage/webcam';
 import { clipEnd, endsAt, spanDuration } from '../../features/video/review/montage/clock';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import {
@@ -390,6 +394,45 @@ export function ReviewVideoTrackSettings({ controls, track }: Pick<Target, 'cont
           onClick={() => controls.apply({ kind: 'visibility', trackId, visible: !track.visible })}
         >
           {track.visible ? <Eye size={14} aria-hidden /> : <EyeOff size={14} aria-hidden />}
+        </ReviewButton>
+      )}
+      {controls.configuring && (
+        <ReviewButton
+          className={reviewCompactTrackButtonClassName}
+          label={translate(
+            track.webcam?.enabled
+              ? 'gallery.videoReview.releaseWebcam'
+              : 'gallery.videoReview.assignWebcam'
+          )}
+          aria-pressed={!!track.webcam?.enabled}
+          disabled={controls.blocked || track.locked}
+          onClick={() => {
+            const base = controls.sequence.sources.find((s) => s.width && s.height);
+            if (!base) return;
+            const source =
+              controls.sequence.sources.find(
+                (s) => s.id === track.clips.find((c) => !c.cut)?.sourceId
+              ) ?? base;
+            const value = track.webcam
+              ? { ...track.webcam, enabled: !track.webcam.enabled }
+              : webcamLayoutFor(createQuickEditWebcam(source.assetId, source, base));
+            if (!track.webcam) {
+              const composition = compositionOf(controls.sequence);
+              const scene =
+                composition.points.findLast((key) => key.time <= controls.time) ??
+                composition.initial;
+              const item = compositionItem(composition, scene, track.id);
+              const pose = item.position ?? track.position;
+              if (pose.layout.kind === 'window') value.position = pose;
+              const decoration = item.decoration === undefined ? track.decoration : item.decoration;
+              if (decoration) value.decoration = decoration;
+            }
+            controls.apply({ kind: 'webcam-layout', trackId, value }, () =>
+              controls.focus.select(trackId)
+            );
+          }}
+        >
+          <Video size={14} aria-hidden />
         </ReviewButton>
       )}
       {controls.configuring && <RippleSyncButton lane={'video:' + track.id} />}
@@ -837,48 +880,70 @@ function DragShortcuts({
 function ClipDragHint({
   anchor,
   plane,
+  edge,
+  offsetY,
   atEnd,
   children,
 }: {
   anchor: RefObject<HTMLDivElement | null>;
   plane: HTMLElement | null;
+  edge: number;
+  offsetY: number;
   atEnd: boolean;
   children: ReactNode;
 }) {
   const hint = useRef<HTMLOutputElement>(null);
+  const position = useRef<(() => void) | null>(null);
+  const target = useRef({ edge, offsetY, atEnd });
+  useLayoutEffect(() => {
+    target.current = { edge, offsetY, atEnd };
+    position.current?.();
+  }, [edge, offsetY, atEnd]);
   useLayoutEffect(() => {
     const node = anchor.current;
+    const lane = node?.parentElement;
     const label = hint.current;
-    if (!node || !plane || !label) return;
+    if (!node || !plane || !label || !lane) return;
     const viewport = plane.closest('[data-ui="gallery.videoReview.timelineViewport"]');
-    const position = () => {
+    // Read layout only when geometry changes. Each drag tick already has the exact edge.
+    const measure = () => {
       const area = plane.getBoundingClientRect();
       const bounds = viewport?.getBoundingClientRect() ?? area;
+      const row = lane.getBoundingClientRect();
       const rect = node.getBoundingClientRect();
-      const maxWidth = Math.min(360, bounds.width - 12) + 'px';
-      if (label.style.maxWidth !== maxWidth) label.style.maxWidth = maxWidth;
+      const baseTop = rect.top - target.current.offsetY;
+      label.style.maxWidth = Math.min(360, bounds.width - 12) + 'px';
       const width = label.offsetWidth;
       const height = label.offsetHeight;
-      const edge = atEnd ? rect.right : rect.left;
-      const left = atEnd ? edge - width : edge;
-      label.style.left =
-        Math.max(bounds.left, Math.min(left, bounds.right - width)) - area.left + 'px';
-      const above = rect.top - height - 6;
-      const below = rect.bottom + 6;
-      const top = above < bounds.top && below + height <= bounds.bottom ? below : above;
-      label.style.top = Math.max(bounds.top, top) - area.top + 'px';
+      position.current = () => {
+        const { edge, offsetY, atEnd } = target.current;
+        const left = row.left + row.width * edge - (atEnd ? width : 0);
+        const x = Math.max(bounds.left, Math.min(left, bounds.right - width)) - area.left;
+        const above = baseTop + offsetY - height - 6;
+        const below = baseTop + offsetY + rect.height + 6;
+        const top = above < bounds.top && below + height <= bounds.bottom ? below : above;
+        label.style.transform = `translate(${x}px, ${Math.max(bounds.top, top) - area.top}px)`;
+      };
+      position.current();
     };
-    position();
-    viewport?.addEventListener('scroll', position);
-    return () => viewport?.removeEventListener('scroll', position);
-  });
+    measure();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    for (const element of [plane, lane, label, viewport]) if (element) observer?.observe(element);
+    viewport?.addEventListener('scroll', measure);
+    return () => {
+      position.current = null;
+      observer?.disconnect();
+      viewport?.removeEventListener('scroll', measure);
+    };
+  }, [anchor, plane]);
   const output = (
     <output
       ref={hint}
       className="pointer-events-none absolute z-50 w-max max-w-96
         whitespace-normal rounded-md border shadow-md tabular-nums
         border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)] px-2.5 py-1.5 text-xs"
-      style={plane ? undefined : { bottom: '100%', left: atEnd ? '100%' : 0 }}
+      style={plane ? { left: 0, top: 0 } : { bottom: '100%', left: atEnd ? '100%' : 0 }}
     >
       {children}
     </output>
@@ -928,6 +993,9 @@ export function ReviewSequenceClip(
     name: ReturnType<typeof useSourceNames>;
 
     waveform?: SequenceWaveform | undefined;
+    fades?: { fadeIn: number; fadeOut: number } | undefined;
+    joinedStart?: number | undefined;
+    joinedEnd?: number | undefined;
   }
 ) {
   const { controls, clip } = target;
@@ -1973,6 +2041,25 @@ export function ReviewSequenceClip(
             level={target.track.audio.volume}
           />
         )}
+        {advanced && (
+          <ClipFades
+            controls={controls}
+            trackId={target.track.id}
+            clip={display}
+            fades={pending?.fades ?? target.fades}
+            joinedStart={target.joinedStart}
+            joinedEnd={target.joinedEnd}
+            seamStart={!!partners.start}
+            seamEnd={!!partners.end}
+            selected={selected}
+            editable={
+              !controls.editing &&
+              !actions.group &&
+              !actions.blocked &&
+              (!pending || !!pending.fades)
+            }
+          />
+        )}
         {clipMenu}
         {box && <GroupBox frame={box} />}
         {advanced &&
@@ -2113,7 +2200,13 @@ export function ReviewSequenceClip(
           />
         )}
         {preview && (
-          <ClipDragHint anchor={anchor} plane={preview.plane} atEnd={hintAtEnd}>
+          <ClipDragHint
+            anchor={anchor}
+            plane={preview.plane}
+            edge={(hintAtEnd ? end : display.start) / controls.duration}
+            offsetY={offsetY ?? 0}
+            atEnd={hintAtEnd}
+          >
             {preview.offer && (
               <span className="mb-1 flex items-center justify-between gap-3 font-medium">
                 <span>

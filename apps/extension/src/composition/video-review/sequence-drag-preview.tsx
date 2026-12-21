@@ -88,19 +88,21 @@ function readRows(plane: HTMLElement) {
     if (!lane) continue;
     const levels: Lane['levels'] = new Map();
     if (lane === 'music' || lane === 'voiceover' || lane === 'text') {
-      const top = node.getBoundingClientRect().top;
+      let top: number | undefined;
       for (const part of node.querySelectorAll<HTMLElement>(
         '[data-audio-id],[data-text-id],[data-review-sound]'
       )) {
         const id = part.dataset['audioId'] ?? part.dataset['textId'] ?? part.dataset['reviewSound'];
         if (!id || levels.has(id)) continue;
+        top ??= node.getBoundingClientRect().top;
         const rect = part.getBoundingClientRect();
         if (rect.height > 0) levels.set(id, { top: rect.top - top, height: rect.height });
       }
     }
     if (lane === 'annotationEffects') {
-      const top = node.getBoundingClientRect().top;
+      let top: number | undefined;
       for (const part of node.querySelectorAll<HTMLElement>('[data-annotation-effect-id]')) {
+        top ??= node.getBoundingClientRect().top;
         const rect = part.getBoundingClientRect();
         levels.set(part.dataset['annotationEffectId']!, {
           top: rect.top - top,

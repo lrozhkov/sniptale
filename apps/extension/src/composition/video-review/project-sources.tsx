@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Images, Replace } from 'lucide-react';
 import { isUnavailableSequenceMedia } from '../../workflows/video-review/sequence-media';
 import { ReviewReplaceSource, type ReplacementResource } from './replace-source';
@@ -10,6 +10,7 @@ import { translate, type AppLocale } from '../../platform/i18n';
 import { ReviewPresentationContext } from './review-resources';
 import { reviewTimeLabel, ReviewButton } from './controls';
 import type { Controls } from './use-sequence-controls';
+import { useSequenceValue } from './use-sequence';
 import { ReviewHostContext } from './review-host';
 
 type Originals = readonly SequenceSource[];
@@ -18,6 +19,13 @@ type Originals = readonly SequenceSource[];
 export function useSourceNames(sources: Originals) {
   const connection = useContext(ReviewPresentationContext);
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  // Timeline edits replace sequence objects without changing the library lookup.
+  const mediaIds = useSequenceValue(
+    useMemo(
+      () => [...new Set(sources.flatMap((source) => (source.mediaId ? [source.mediaId] : [])))],
+      [sources]
+    )
+  );
   useEffect(() => {
     let current = true;
     const load = async () => {
@@ -27,8 +35,7 @@ export function useSourceNames(sources: Originals) {
         for (const row of catalog) byId.set(row.id, row.filename);
       } else {
         await Promise.all(
-          sources.map(async ({ mediaId }) => {
-            if (!mediaId) return;
+          mediaIds.map(async (mediaId) => {
             const item = await getMediaLibraryEntry(mediaId).catch(() => undefined);
             if (item) byId.set(mediaId, item.filename);
           })
@@ -42,11 +49,14 @@ export function useSourceNames(sources: Originals) {
     return () => {
       current = false;
     };
-  }, [sources, connection]);
-  return (source: SequenceSource, index: number, fallback?: string) =>
-    (source.mediaId && names.get(source.mediaId)) ||
-    fallback ||
-    translate('gallery.videoReview.sequenceClip').replace('{number}', String(index + 1));
+  }, [mediaIds, connection]);
+  return useCallback(
+    (source: SequenceSource, index: number, fallback?: string) =>
+      (source.mediaId && names.get(source.mediaId)) ||
+      fallback ||
+      translate('gallery.videoReview.sequenceClip').replace('{number}', String(index + 1)),
+    [names]
+  );
 }
 
 function useUnavailableSources(
@@ -242,6 +252,10 @@ function groupedFragments(sequence: ReviewSequence, locale: AppLocale) {
   return rows;
 }
 
+const rowChevron = (
+  <ChevronRight className="review-list-row-chevron" size={16} aria-hidden="true" />
+);
+
 export function ReviewProjectSources(props: {
   trackId?: string | undefined;
   sequence: ReviewSequence;
@@ -318,11 +332,7 @@ export function ReviewProjectSources(props: {
                     }}
                   >
                     {label}
-                    <ChevronRight
-                      className="review-list-row-chevron"
-                      size={16}
-                      aria-hidden="true"
-                    />
+                    {rowChevron}
                   </button>
                 ) : (
                   <span className="review-track-items-static text-xs tabular-nums">{label}</span>

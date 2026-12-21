@@ -512,61 +512,71 @@ export function ReviewTimelineMagnets({
           ? laneRect.top + laneRect.height / 2
           : event.clientY;
 
-    const targets: ReviewMagnetTarget[] = [];
-    const movingGroup = own?.hasAttribute('data-review-clip-group');
-    for (const node of plane.querySelectorAll<HTMLElement>('[data-review-snap-start]')) {
-      if (own && (node === own || own.contains(node))) continue;
-      if (movingGroup && node.hasAttribute('data-review-clip-group')) continue;
-      const priority = reviewTimelineMagnetPriority(node);
-      if (priority === null) continue;
-      const rect = node.getBoundingClientRect();
-      // Preserve zero-width vertical point markers while skipping hidden 0x0 targets.
-      if (rect.width <= 0 && rect.height <= 0) continue;
-      const y = rect.top + rect.height / 2;
-      const data = node.dataset;
-      const itemId =
-        data['audioId'] ??
-        data['textId'] ??
-        data['reviewSound'] ??
-        data['annotationEffectId'] ??
-        data['reviewRemovalKey']?.replace(/^[^:]+:/, '') ??
-        data['reviewActionKey']?.replace(/^telemetry:[^:]+:/, '');
-      const isDisplayDomain = Boolean(node.closest('[data-review-snap-domain="display"]'));
-      for (const [index, value] of [
-        node.dataset['reviewSnapStart'],
-        node.dataset['reviewSnapEnd'],
-      ].entries()) {
-        if (value === undefined || !value.trim()) continue;
-        const valueTime = Number(value);
-        if (!Number.isFinite(valueTime) || valueTime < 0) continue;
-        const edge: 'start' | 'end' | 'point' =
-          node.dataset['reviewSnapStart'] === node.dataset['reviewSnapEnd']
-            ? 'point'
-            : index === 0
-              ? 'start'
-              : 'end';
-        const time = isDisplayDomain && toSource ? toSource(valueTime) : valueTime;
-        const displayTime = isDisplayDomain
-          ? valueTime
-          : display
-            ? display.sourceToDisplay(valueTime, edge === 'point' ? undefined : edge)
-            : undefined;
-        if (Number.isFinite(time) && time >= 0)
-          targets.push({
-            time,
-            ...(displayTime !== undefined && Number.isFinite(displayTime) ? { displayTime } : {}),
-            y,
-            priority,
-            element: node,
-            itemId,
-            edge,
-          });
+    const readTargets = () => {
+      const targets: ReviewMagnetTarget[] = [];
+      const movingGroup = own?.hasAttribute('data-review-clip-group');
+      for (const node of plane.querySelectorAll<HTMLElement>('[data-review-snap-start]')) {
+        if (own && (node === own || own.contains(node))) continue;
+        if (movingGroup && node.hasAttribute('data-review-clip-group')) continue;
+        const priority = reviewTimelineMagnetPriority(node);
+        if (priority === null) continue;
+        const rect = node.getBoundingClientRect();
+        // Preserve zero-width vertical point markers while skipping hidden 0x0 targets.
+        if (rect.width <= 0 && rect.height <= 0) continue;
+        const y = rect.top + rect.height / 2;
+        const data = node.dataset;
+        const itemId =
+          data['audioId'] ??
+          data['textId'] ??
+          data['reviewSound'] ??
+          data['annotationEffectId'] ??
+          data['reviewRemovalKey']?.replace(/^[^:]+:/, '') ??
+          data['reviewActionKey']?.replace(/^telemetry:[^:]+:/, '');
+        const isDisplayDomain = Boolean(node.closest('[data-review-snap-domain="display"]'));
+        for (const [index, value] of [
+          node.dataset['reviewSnapStart'],
+          node.dataset['reviewSnapEnd'],
+        ].entries()) {
+          if (value === undefined || !value.trim()) continue;
+          const valueTime = Number(value);
+          if (!Number.isFinite(valueTime) || valueTime < 0) continue;
+          const edge: 'start' | 'end' | 'point' =
+            node.dataset['reviewSnapStart'] === node.dataset['reviewSnapEnd']
+              ? 'point'
+              : index === 0
+                ? 'start'
+                : 'end';
+          const time = isDisplayDomain && toSource ? toSource(valueTime) : valueTime;
+          const displayTime = isDisplayDomain
+            ? valueTime
+            : display
+              ? display.sourceToDisplay(valueTime, edge === 'point' ? undefined : edge)
+              : undefined;
+          if (Number.isFinite(time) && time >= 0)
+            targets.push({
+              time,
+              ...(displayTime !== undefined && Number.isFinite(displayTime) ? { displayTime } : {}),
+              y,
+              priority,
+              element: node,
+              itemId,
+              edge,
+            });
+        }
       }
-    }
+      return targets;
+    };
+    // Disabled gestures still track modifiers. Only measure candidates if Alt activates snapping.
+    let targets = isReviewTimelineMagnetActive(owner.current.enabled, event.altKey)
+      ? readTargets()
+      : undefined;
     owner.current.snapshot = {
       guide: plane.querySelector<HTMLElement>('[data-review-magnet-guide]'),
       duration: display?.duration ?? 0,
-      targets,
+      get targets() {
+        targets ??= readTargets();
+        return targets;
+      },
       y: originY,
       pxPerDisplaySec,
       pointerId: event.pointerId,

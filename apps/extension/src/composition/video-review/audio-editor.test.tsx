@@ -52,7 +52,7 @@ const renderEditor = (clip: QuickEditAudioClip) => {
     );
   });
   const field = (key: string) =>
-    host.querySelector<HTMLInputElement>(`[aria-label="gallery.videoReview.${key}"]`)!;
+    host.querySelector<HTMLInputElement>(`input[aria-label="gallery.videoReview.${key}"]`)!;
   return { field };
 };
 
@@ -106,7 +106,7 @@ it('patches volume and fades from numeric fields', () => {
   act(() => field('audioClipVolume').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(onPatch).toHaveBeenCalledWith({ volume: 1.5 });
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-fades"]')!.click()
   );
   setValue(field('audioFadeIn'), '0.5');
   act(() => field('audioFadeIn').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
@@ -244,7 +244,7 @@ it('keeps long fades available through the exact time fields', () => {
   });
   renderEditor(clip);
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-fades"]')!.click()
   );
   expect(host.querySelector('input[type="range"]')).toBeNull();
   expect(
@@ -315,7 +315,7 @@ it('bounds a short audio fade to its duration', () => {
   });
   const { field } = renderEditor(clip);
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-fades"]')!.click()
   );
   setValue(field('audioFadeIn'), '12');
   act(() => field('audioFadeIn').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
@@ -458,7 +458,7 @@ it.each(['voiceover', 'music'] as const)('separates processing from %s level fie
     host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-effects"]')!.click()
   );
   expect(host.querySelector('[data-ui="audio.processing-fields"]')).not.toBeNull();
-  expect(host.querySelector('[aria-label="gallery.videoReview.audioClipVolume"]')).toBeNull();
+  expect(host.querySelector('input[aria-label="gallery.videoReview.audioClipVolume"]')).toBeNull();
   act(() =>
     host.querySelector<HTMLButtonElement>('[aria-label="audioProcessing.denoise"]')!.click()
   );

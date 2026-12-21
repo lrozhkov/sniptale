@@ -368,6 +368,7 @@ it.each(['live-full', 'live-reduced', 'paused', 'motion-blur'] as const)(
       context: context(),
     }));
     const draw = vi.fn();
+    const overlays = vi.fn();
     drawReviewSceneFrame(target, {
       canvas: output,
       layout,
@@ -375,6 +376,8 @@ it.each(['live-full', 'live-reduced', 'paused', 'motion-blur'] as const)(
       image: null,
       sample: { draw: vi.fn() },
       spatialRenderer: { validateSizes: vi.fn(), surface, draw, dispose: vi.fn() },
+      drawOverlays: overlays,
+      projectOverlaysWithPlane: true,
       spatialWorkingOutput: mode === 'paused' ? undefined : working,
       ...(mode === 'motion-blur'
         ? {
@@ -386,6 +389,11 @@ it.each(['live-full', 'live-reduced', 'paused', 'motion-blur'] as const)(
         : {}),
     });
     const direct = mode.startsWith('live');
+    expect(overlays).toHaveBeenCalledOnce();
+    if (direct) {
+      expect(overlays.mock.calls[0]![1]).toBe(surface.mock.results.at(-1)!.value.context);
+      expect(overlays.mock.invocationCallOrder[0]).toBeLessThan(draw.mock.invocationCallOrder[0]!);
+    } else expect(overlays.mock.calls[0]![1]).toBeUndefined();
     expect(surface.mock.calls.some(([kind]) => kind === 'exposure')).toBe(!direct);
     expect(surface).toHaveBeenCalledWith('plane', working.width, working.height);
     expect(draw.mock.calls[0]![0] === target).toBe(direct);

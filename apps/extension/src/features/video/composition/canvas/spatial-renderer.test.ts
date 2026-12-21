@@ -279,6 +279,15 @@ it.each([23, null])(
     // A sharp overlay still gets the low-pass levels needed by minification.
     expect(gl.drawArrays).toHaveBeenCalledTimes(precision === null ? 8 : 4);
     expect(gl.useProgram).toHaveBeenLastCalledWith(gl.createProgram.mock.results[0]!.value);
+    gl.drawArrays.mockClear();
+    renderer.draw(context, { ...request, playback: true });
+    expect(gl.drawArrays).toHaveBeenCalledTimes(1);
+    gl.drawArrays.mockClear();
+    renderer.draw(context, { ...request, playback: true, sharp: false });
+    expect(gl.drawArrays.mock.calls.length).toBeGreaterThan(1);
+    gl.drawArrays.mockClear();
+    renderer.draw(context, request);
+    expect(gl.drawArrays).toHaveBeenCalledTimes(precision === null ? 8 : 2);
     renderer.dispose();
     expect(gl.deleteProgram).toHaveBeenCalledTimes(3);
   }

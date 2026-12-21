@@ -19,9 +19,10 @@ export function useCommittedReviewAudioCommands<
 
 export function runReviewBeforeAction(
   beforeAction: ReviewBeforeAction | undefined,
-  action: () => void
+  action: () => void,
+  refused?: () => void
 ): void {
-  if (beforeAction) beforeAction(action);
+  if (beforeAction) beforeAction(action, refused);
   else action();
 }
 

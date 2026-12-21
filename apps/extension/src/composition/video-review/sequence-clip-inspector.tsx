@@ -15,7 +15,7 @@ import type { ReviewSequence } from '../../features/video/review/montage/model';
 import type { Controls } from './sequence-controls';
 import { useSourceNames } from './project-sources';
 import { ReviewInspectorSections } from './inspector-sections';
-import { SequenceJoinInspector, trackSeams } from './sequence-join';
+import { ClipFadeField, SequenceJoinInspector, trackSeams } from './sequence-join';
 import { ReviewJoinFields } from './selected-properties';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import { NumericRow } from '../../ui/compact-inspector-controls';
@@ -46,9 +46,17 @@ export function sequenceInspectorItem(
   if (focus.positionId !== undefined && mode === 'advanced')
     return {
       family: 'sequence-position',
-      label: translate('gallery.videoReview.sequenceArrangement'),
+      label: translate(
+        track.webcam?.enabled
+          ? 'gallery.videoReview.webcamPosition'
+          : 'gallery.videoReview.sequenceArrangement'
+      ),
       icon: LayoutDashboard,
-      key: JSON.stringify(['composition', focus.positionId]),
+      key: JSON.stringify([
+        'composition',
+        track.webcam?.enabled ? track.id : null,
+        focus.positionId,
+      ]),
     };
   const clip = track.clips.find((item) => item.id === focus.clipId);
   if (!clip) return;
@@ -315,6 +323,17 @@ export function ReviewSequenceClipInspector() {
             label: translate('videoEditor.sidebar.inspectorGroupTiming'),
             icon: Clock3,
             content: timingFields,
+          },
+          {
+            id: 'clip-fades',
+            label: translate('gallery.videoReview.clipFades'),
+            icon: Blend,
+            content: (
+              <div className="sniptale-parameter-stack">
+                <ClipFadeField controls={controls} track={track} clip={clip} edge="start" />
+                <ClipFadeField controls={controls} track={track} clip={clip} edge="end" />
+              </div>
+            ),
           },
           ...(clip.still
             ? []

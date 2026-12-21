@@ -1,7 +1,11 @@
 import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { placementProcessing } from '../../audio/effects/catalog';
 import { duplicateAudioProcessing } from '../../audio/effects/presets';
-import { getAudioFadeFactor, MAX_AUDIO_FADE_SECONDS } from '../../audio/fades';
+import {
+  buildAudioFadeEnvelope,
+  getAudioFadeFactor,
+  MAX_AUDIO_FADE_SECONDS,
+} from '../../audio/fades';
 import {
   composeSourceAudioRanges,
   sourceAudioGainAtTime,
@@ -27,8 +31,18 @@ import type {
   SequenceTrack,
 } from './model';
 
+function applyAudioFades(target: { fadeIn?: number; fadeOut?: number }) {
+  for (const edge of ['fadeIn', 'fadeOut'] as const) {
+    const value = target[edge];
+    if (value === undefined) continue;
+    if (!Number.isFinite(value) || value < 0 || value > MAX_AUDIO_FADE_SECONDS)
+      throw new RangeError('invalid-audio-fade');
+    if (!value) delete target[edge];
+  }
+}
+
 type ClipAudioPatch = Partial<
-  Pick<NonNullable<SequenceClip['audio']>, 'offset' | 'muted' | 'speedMode'>
+  Pick<NonNullable<SequenceClip['audio']>, 'offset' | 'muted' | 'speedMode' | 'fadeIn' | 'fadeOut'>
 > & { volume?: number | null };
 
 export type SequenceAudioSettings = Pick<
@@ -89,6 +103,7 @@ export function setSequenceClipAudio(
     throw new RangeError('invalid-audio-offset');
   const { volume, ...changes } = patch;
   const audio = { ...target.audio, ...changes };
+  applyAudioFades(audio);
   if (volume === null) delete audio.volume;
   else if (volume !== undefined) audio.volume = volume;
   const { audio: _old, ...base } = target;
@@ -252,6 +267,8 @@ export function detachSequenceSound(
     holds: clip.holds.map((hold) => ({ ...hold, id: ids() })),
     offset: clip.audio?.offset ?? 0,
     ...(clip.audio?.speedMode ? { speedMode: clip.audio.speedMode } : {}),
+    ...(clip.audio?.fadeIn ? { fadeIn: clip.audio.fadeIn } : {}),
+    ...(clip.audio?.fadeOut ? { fadeOut: clip.audio.fadeOut } : {}),
     ...clock.window,
     audio,
     gains: gainsForClip(track, clip, clock.resultEnd, ids),
@@ -267,11 +284,17 @@ export function detachSequenceSound(
 }
 
 export type SoundEdit =
+  | { kind: 'fade'; edge: 'fadeIn' | 'fadeOut'; seconds: number }
   | { kind: 'remove' }
   | { kind: 'move' | 'split' | 'trim-start' | 'trim-end'; time: number }
   | { kind: 'settings'; audio: SequenceAudioSettings };
 
 function editSound(sound: SequenceSound, edit: SoundEdit, ids: SequenceIds): SequenceSound[] {
+  if (edit.kind === 'fade') {
+    const updated = { ...sound, [edit.edge]: edit.seconds };
+    applyAudioFades(updated);
+    return [updated];
+  }
   if (edit.kind === 'remove') return [];
   if (edit.kind === 'settings')
     return [{ ...sound, audio: updateSequenceAudio(sound.audio, edit.audio) }];
@@ -312,6 +335,10 @@ function editSound(sound: SequenceSound, edit: SoundEdit, ids: SequenceIds): Seq
     gains: gainsForClip(sound, right, clipEnd(sound), edit.kind === 'split' ? ids : undefined),
     ...(advance ? { audioAdvance: advance } : {}),
   };
+  if (edit.kind === 'split') {
+    delete first.fadeOut;
+    delete last.fadeIn;
+  }
   return edit.kind === 'trim-start' ? [{ ...last, id: sound.id }] : [first, last];
 }
 
@@ -376,6 +403,7 @@ function soundSegments(span: SequenceMediaSpan, window: AudioWindow, resultEnd?:
 }
 
 interface AudioPart extends ReviewTimeSegment {
+  fade: { start: number; duration: number; fadeIn: number; fadeOut: number } | undefined;
   id: string;
   lane: SequenceSound['lane'] | 'original';
   occurrence: string;
@@ -527,6 +555,16 @@ export function createSequenceAudioPlan(sequence: AudioSequence, mix?: SequenceA
       ...(audioProcessing ? { audioProcessing } : {}),
       ranges: composeSourceAudioRanges(settings.ranges ?? [], attenuation),
     };
+    const { fadeIn = 0, fadeOut = 0 } = ('lane' in span ? span : span.audio) ?? {};
+    const fade =
+      fadeIn || fadeOut
+        ? {
+            start: span.start,
+            duration: (resultEnd ?? clipEnd(span)) - span.start,
+            fadeIn,
+            fadeOut,
+          }
+        : undefined;
     return soundSegments(span, window, resultEnd).flatMap((segment): AudioPart[] => {
       const file = fileWindow(segment, offset, input.source.duration);
       if (!file) return [];
@@ -534,6 +572,7 @@ export function createSequenceAudioPlan(sequence: AudioSequence, mix?: SequenceA
         {
           ...file,
           ...input,
+          fade,
           id: span.id,
           lane: 'lane' in span ? span.lane : 'original',
           occurrence: 'occurrenceId' in span ? span.occurrenceId : span.id,
@@ -604,7 +643,8 @@ function levelAt(part: AudioPart, time: number, sourceTime: number) {
     : part.audio.volume *
       sourceAudioGainAtTime(part.audio.ranges, sourceTime) *
       sourceAudioGainAtTime(part.resultRanges, time);
-  return (at: number) => base * gainAt(gain, at);
+  return (at: number) =>
+    base * gainAt(gain, at) * (part.fade ? getAudioFadeFactor(part.fade, at - part.fade.start) : 1);
 }
 
 /** Resolve the pre-DSP mix once per audible stream, independent of visual layer order. */
@@ -636,6 +676,14 @@ function appendLevels(part: AudioPart, origin: number, points: [number, number][
   function add(time: number) {
     if (time > part.resultStart && time < part.resultEnd) knots.add(time);
   }
+  if (part.fade) {
+    for (const [at] of buildAudioFadeEnvelope({
+      ...part.fade,
+      intervalDuration: part.fade.duration,
+      elapsed: 0,
+    }))
+      add(part.fade.start + at);
+  }
   for (const range of part.audio.ranges) {
     add(part.resultStart + (range.start - part.sourceStart) / part.rate);
     add(part.resultStart + (range.end - part.sourceStart) / part.rate);
@@ -660,7 +708,17 @@ function appendLevels(part: AudioPart, origin: number, points: [number, number][
     const level = levelAt(part, middle, reviewSegmentSourceTime(part, middle));
     const from = level(start);
     if (points.at(-1)?.[1] !== from) points.push([start - origin, from]);
-    points.push([end - origin, level(end)]);
+    const to = level(end);
+    if (part.fade && part.gains.length) {
+      // The product of two ramps is quadratic. Bound chord error to 0.001 gain.
+      const error = Math.abs(level(middle) - (from + to) / 2);
+      const steps = Math.ceil(Math.sqrt(error / 0.001));
+      for (let j = 1; j < steps; j++) {
+        const at = start + ((end - start) * j) / steps;
+        points.push([at - origin, level(at)]);
+      }
+    }
+    points.push([end - origin, to]);
   }
 }
 

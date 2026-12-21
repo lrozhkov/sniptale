@@ -179,6 +179,38 @@ it('borrows a single unmodified source, clips transparent panes and releases a g
   close();
 });
 
+it('skips only windows inside the opaque core of a rounded display during playback', async () => {
+  const { drawing, events, bindings, close } = setup();
+  const frame = projection(track, upper).frameAt(0);
+  const [base, top] = frame.layers;
+  const display = {
+    ...top!,
+    source: { ...top!.source, recording: { role: 'display' as const, id: 'B', groupId: 'g' } },
+    placement: { x: 0, y: 0, width: 1, height: 1 },
+    element: { id: upper.id, fit: 'cover' as const },
+    decoration: { mirrored: false, appearance: { ...DEFAULT_CAMERA_APPEARANCE, roundness: 40 } },
+  };
+  async function draw(x: number, opacity: number) {
+    events.length = 0;
+    const layers = [
+      {
+        ...base!,
+        placement: { x, y: 0, width: 0.5, height: 0.5 },
+        element: { id: track.id, fit: 'cover' as const },
+      },
+      { ...display, opacity },
+    ];
+    (
+      await drawing.draw({ ...frame, layers }, size, bindings, signal, undefined, 60, size)
+    ).release();
+    return events.filter((e) => ['a1', 'b1'].includes(e.op)).map((e) => e.op);
+  }
+  expect(await draw(0.25, 1)).toEqual(['b1']);
+  expect(await draw(0, 1)).toEqual(['a1', 'b1']);
+  expect(await draw(0.25, 0.5)).toEqual(['a1', 'b1']);
+  close();
+});
+
 it('leaves cleared windows transparent without requesting local backgrounds or video', async () => {
   const { drawing, events, bindings, close } = setup();
   const project = editSequence(
@@ -315,6 +347,18 @@ it('magnifies only the selected source and keeps the independent upper camera in
     { role: 'sequence-composite', op: 'b1', args: [0, 0, 160, 90] },
   ]);
   events.length = 0;
+  const frame = input.projection.frameAt(2);
+  const play = async (opacity: number) => {
+    const layers = frame.layers.map((item, index) => (index ? item : { ...item, opacity }));
+    (
+      await drawing.draw({ ...frame, layers }, size, bindings, signal, input.layerContext, 60, size)
+    ).release();
+    const role = events.find((event) => event.op === 'a1')?.role;
+    events.length = 0;
+    return role;
+  };
+  expect(await play(1)).toBe('sequence-composite');
+  expect(await play(0.5)).toBe('sequence-layer');
   await draw(7);
   expect(events.filter((event) => event.op === 'a1')).toEqual([
     { role: 'sequence-composite', op: 'a1', args: [0, 0, 320, 180] },
@@ -710,6 +754,25 @@ it('clips and strokes a projected composition window instead of its original rec
       .filter((e) => e.role === 'sequence-composite' && (e.op === 'moveTo' || e.op === 'lineTo'))
       .map((e) => e.args);
     expect(points).toHaveLength(8);
+    expect(events.some((e) => e.role === 'sequence-layer')).toBe(true);
+    events.length = 0;
+    (
+      await drawing.draw(
+        execution.projection.frameAt(3),
+        output,
+        bindings,
+        signal,
+        execution.layerContext,
+        60,
+        output
+      )
+    ).release();
+    expect(events.some((e) => e.role === 'sequence-layer')).toBe(false);
+    expect(
+      events
+        .filter((e) => e.role === 'sequence-composite' && (e.op === 'moveTo' || e.op === 'lineTo'))
+        .map((e) => e.args)
+    ).toEqual(points);
     expect(points.slice(0, 4)).toEqual(points.slice(4));
     for (const [x, y] of points) {
       expect(x).toBeGreaterThanOrEqual(-1e-6);

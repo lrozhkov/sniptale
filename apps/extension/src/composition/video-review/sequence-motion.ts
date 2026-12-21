@@ -5,6 +5,7 @@ import { sameReviewValue } from '../../features/video/review/history-value';
 
 export type ClipFrame = {
   active?: boolean;
+  fades?: { fadeIn: number; fadeOut: number };
   overlay?: ClipOverlay;
   clip: SequenceClip;
   moving?: boolean;

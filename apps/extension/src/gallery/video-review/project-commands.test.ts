@@ -607,10 +607,15 @@ it('refuses stale position updates and locked partners', async () => {
       mute: true,
       ripple: false,
     });
-    expect(tracks()[1]).toMatchObject({
+    const webcam = tracks()[1]!.webcam!;
+    expect(webcam).toMatchObject({
+      enabled: true,
       decoration: { mirrored: false },
       position: { layout: { kind: 'window' } },
     });
+    await edit({ kind: 'webcam-layout', trackId, value: { ...webcam, enabled: false } });
+    await edit({ kind: 'position', trackId, value: webcam.position });
+    await edit({ kind: 'decoration', trackId, value: webcam.decoration });
     const first = events.version();
     await edit({ kind: 'lock', trackId: 'screen', locked: true });
     await expect(edit(position, first)).rejects.toThrow('stale');

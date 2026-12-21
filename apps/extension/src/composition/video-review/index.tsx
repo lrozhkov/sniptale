@@ -1593,12 +1593,13 @@ function ReviewEditorContent({
           reject: handle.reject,
         };
       },
-      onHoverIntent: (starting: boolean) => {
+      onHoverIntent: (starting: boolean, awaitSelectionClick?: boolean) => {
         const { liveSeek: currentLiveSeek, state: currentState } = latestTimelineHandlers.current;
         if (starting) currentLiveSeek.hold();
         else
           currentLiveSeek.finishIntent(
-            () => currentState.transport.getStatusSnapshot().position.resultTime ?? undefined
+            () => currentState.transport.getStatusSnapshot().position.resultTime ?? undefined,
+            awaitSelectionClick
           );
       },
       onInteractionAdded: () => latestTimelineHandlers.current.navigation.setSection('selected'),

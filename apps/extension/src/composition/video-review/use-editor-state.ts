@@ -762,7 +762,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
 /** Owns the review session and local selection state. */
 function useReviewEditorBase(resource: LoadedReview) {
   const { session, source } = resource;
-  const rawSnapshot = useReviewEditorSnapshot(session);
+  const rawSnapshot = useReviewEditorSnapshot(session, true);
   const previousDocument = useRef<{
     session: LoadedReview['session'];
     value: typeof rawSnapshot.document;

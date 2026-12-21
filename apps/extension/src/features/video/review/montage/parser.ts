@@ -204,6 +204,7 @@ const placement = z
   })
   .refine((box) => box.x + box.width <= 1 + 1e-9 && box.y + box.height <= 1 + 1e-9);
 const position = {
+  cameraHidden: z.boolean().exactOptional(),
   layout: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.enum(['window', 'full']) }),
     z.strictObject({ kind: z.literal('pair'), partnerId: id }),
@@ -339,6 +340,8 @@ const clips = z
           .min(1)
           .exactOptional(),
         still: z.literal(true).exactOptional(),
+        fadeIn: time.positive().max(172800).exactOptional(),
+        fadeOut: time.positive().max(172800).exactOptional(),
         cut: cut.exactOptional(),
         appearance: override.exactOptional(),
         bindings,
@@ -347,6 +350,8 @@ const clips = z
           .strictObject({
             offset: offset.exactOptional(),
             volume: volume.exactOptional(),
+            fadeIn: fade.exactOptional(),
+            fadeOut: fade.exactOptional(),
             speedMode,
             muted: z.boolean().exactOptional(),
             detached: z.boolean().exactOptional(),
@@ -365,6 +370,8 @@ const sounds = z
       .strictObject({
         ...span,
         lane: z.enum(['voiceover', 'music']),
+        fadeIn: fade.exactOptional(),
+        fadeOut: fade.exactOptional(),
         speedMode,
         offset,
         audioAdvance: time.exactOptional(),
@@ -385,7 +392,18 @@ const joins = z.array(
     })
     .refine((value) => value.leftId !== value.rightId)
 );
+const webcamLayout = z
+  .strictObject({ enabled: z.boolean(), position: basePosition, positions, decoration })
+  .refine((value) =>
+    [value.position, ...value.positions].every(
+      (p) => p.layout.kind === 'full' || p.layout.kind === 'window'
+    )
+  );
+export function isWebcamLayout(value: unknown) {
+  return webcamLayout.safeParse(value).success;
+}
 const properties = {
+  webcam: webcamLayout.exactOptional(),
   name: id.refine((value) => !/[\r\n]/.test(value)).exactOptional(),
   id,
   locked: z.boolean(),
@@ -409,6 +427,7 @@ const tracks = z
   .refine(distinct);
 const percent = z.number().min(0).max(100);
 const scene = {
+  automatic: z.boolean().exactOptional(),
   carousel: z
     .strictObject({
       mode: z.enum(['strip', 'fan', 'orbit']),

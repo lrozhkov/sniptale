@@ -1668,7 +1668,7 @@ it('releases hover intent once on lost capture, pointerup, or pointercancel only
   dispatchPointer('pointerdown', 11);
   dispatchPointer('pointerup', 11);
   dispatchPointer('lostpointercapture', 11);
-  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false, true]]);
 
   onHoverIntent.mockClear();
   dispatchPointer('pointerdown', 12);

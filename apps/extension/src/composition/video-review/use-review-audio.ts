@@ -542,13 +542,18 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
       setOriginalFeedback(null);
       return true;
     },
-    patchOriginal: (id: string, patch: Partial<{ start: number; end: number; volume: number }>) => {
+    patchOriginal: (
+      id: string,
+      patch: Partial<{ start: number; end: number; volume: number }>,
+      clear?: () => void
+    ) => {
       if (originalViews.some((item) => item.id === id && item.origin !== 'manual')) {
         changeMute(id, patch);
+        clear?.();
         return;
       }
       const old = originalRanges.find((range) => range.id === id);
-      if (!old) return;
+      if (!old) return clear?.();
       const next = { ...old, ...patch };
       if (
         !Number.isFinite(next.volume) ||
@@ -562,8 +567,9 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
           id
         )
       )
-        return;
-      if (args.sequenceAudio) return args.sequenceAudio.gain(next);
+        return clear?.();
+      if (args.sequenceAudio) return args.sequenceAudio.gain(next, undefined, clear);
+      clear?.();
       updateOriginalRanges(
         originalRanges
           .map((range) => (range.id === id ? next : range))

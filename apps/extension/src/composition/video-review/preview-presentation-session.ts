@@ -3386,7 +3386,7 @@ class ManualPresentationSession {
     const demand = this.sourceDemand(time);
     try {
       if (montage && this.drawing) {
-        const { demands } = await planSequenceFrame(montage, time, signal);
+        const { demands } = await planSequenceFrame(montage, time, signal, provider);
         if (demands.length) {
           lease = await provider.acquire(demands, signal, { discontinuity: true });
           if (!lease) throw new Error('Missing sequence frame.');
@@ -3505,7 +3505,10 @@ class ManualPresentationSession {
               args.time,
               signal,
               { discontinuity },
-              this.effectivePreparationFps()
+              this.effectivePreparationFps(),
+              this.playing && this.latest().input.playing
+                ? args.description.dimensions.backing
+                : undefined
             );
           if (usingCompatibilitySource) {
             if (!html) throw new PendingPresentation();

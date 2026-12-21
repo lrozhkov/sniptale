@@ -14,6 +14,7 @@ import type {
   PreviewSourceLease,
   PreviewSourceProvider,
 } from '../video/preview-source';
+import { sequenceFocus } from './sequence-graphics';
 import { isUnavailableSequenceMedia } from './sequence-media';
 import type { createSequenceDrawing } from './sequence-draw';
 
@@ -59,13 +60,17 @@ export function prepareSequenceExecution(
 
 export type ClipResizePreview = {
   partner?: SequenceClip;
+  /** Sample inside a fade, independently of the timeline guide at its opaque end. */
+  fadeSample?: number;
   trackId: string;
   clip: SequenceClip;
   edge: 'start' | 'end';
 };
 
 /** Stay one microsecond inside the exclusive end on the frame provider's clock. */
-export function clipResizeTime({ clip, edge }: ClipResizePreview) {
+export function clipResizeTime({ clip, edge, fadeSample }: ClipResizePreview) {
+  if (fadeSample !== undefined)
+    return Math.max(clip.start, Math.min(clipEnd(clip) - 1e-6, fadeSample));
   return edge === 'start' ? clip.start : Math.max(clip.start, clipEnd(clip) - 1e-6);
 }
 
@@ -118,11 +123,111 @@ export function previewClipResize(base: ReviewSequenceExecution, draft: ClipResi
   return { execution: { ...execution, live: true }, time: clipResizeTime(draft) };
 }
 
+// A side keeps its own decoder before, during and after a join. Ordinary
+// splits still share their continuous occurrence clock.
+type Sources = Pick<PreviewSourceProvider, 'acquire' | 'isOpaque' | 'prefetch'>;
+type Entry = { time: number; clips: Set<string> };
+type DecodePlan = { joined: Set<string>; entries: Entry[] };
+const plans = new WeakMap<ReviewSequence, DecodePlan>();
+function decodePlan(sequence: ReviewSequence) {
+  const cached = plans.get(sequence);
+  if (cached) return cached;
+  const joined = new Set<string>();
+  const starts = new Map<number, Set<string>>();
+  for (const track of sequence.tracks) {
+    const lead = new Map<string, number>();
+    for (const { leftId, rightId, settings } of track.joins) {
+      joined.add(leftId);
+      joined.add(rightId);
+      lead.set(rightId, settings.before);
+    }
+    for (const clip of track.clips) {
+      if (clip.cut) continue;
+      const time = clip.start - (lead.get(clip.id) ?? 0);
+      if (time <= 0) continue;
+      const ids = starts.get(time) ?? new Set<string>();
+      ids.add(clip.id);
+      starts.set(time, ids);
+    }
+  }
+  const entries = Array.from(starts, ([time, clips]) => ({ time, clips })).sort(
+    (a, b) => a.time - b.time
+  );
+  const plan = { joined, entries };
+  plans.set(sequence, plan);
+  return plan;
+}
+
+// Keep speculative reads independent of both the published frame and the decoder's current cursor.
+const warming = new WeakMap<
+  Sources,
+  {
+    plan: DecodePlan;
+    scope: AbortController;
+    index: number;
+    time: number;
+  }
+>();
+const decoderLeadSeconds = 0.5;
+function warmIncoming(
+  execution: ReviewSequenceExecution,
+  provider: Sources,
+  time: number,
+  current: readonly PreviewSourceDemand[],
+  playback: boolean,
+  discontinuity: boolean
+) {
+  if (!provider.prefetch) return;
+  let run = warming.get(provider);
+  const plan = decodePlan(execution.sequence);
+  if (
+    run &&
+    (!playback ||
+      discontinuity ||
+      run.plan !== plan ||
+      time < run.time ||
+      time > run.time + decoderLeadSeconds)
+  ) {
+    run.scope.abort();
+    warming.delete(provider);
+    run = undefined;
+  }
+  if (!playback) return;
+  if (!run) {
+    run = { plan, scope: new AbortController(), index: 0, time };
+    warming.set(provider, run);
+  }
+  run.time = time;
+  const { signal } = run.scope;
+  while (run.index < plan.entries.length) {
+    const entry = plan.entries[run.index]!;
+    if (entry.time > time + decoderLeadSeconds) break;
+    run.index++;
+    if (entry.time <= time) continue;
+    // Resolve the actual projected inputs, including held incoming pictures, outside the
+    // current acquisition. Failure is retried by normal playback at the boundary.
+    void planSequenceFrame(execution, entry.time, signal, provider, true)
+      .then(({ demands }) => {
+        if (signal.aborted || run.time >= entry.time) return;
+        const next = demands.filter(
+          (d) =>
+            entry.clips.has(d.id) &&
+            !current.some((other) => other.url === d.url && other.cursor === d.cursor)
+        );
+        if (next.length) return provider.prefetch?.(next, signal, entry.time);
+      })
+      .catch(() => undefined);
+    break;
+  }
+}
+
 /** File time is local to the insertion. Endpoint requests never choose the successor at a seam. */
 export async function planSequenceFrame(
   execution: ReviewSequenceExecution,
   time: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  provider?: Pick<PreviewSourceProvider, 'isOpaque'>,
+  playback = false
 ) {
   signal.throwIfAborted();
   const { projection, media } = execution;
@@ -137,60 +242,127 @@ export async function planSequenceFrame(
     endpoint && Math.round(endpoint * 1e6) === tick
       ? previousInstant(Math.min(endpoint, instant))
       : instant;
-  const frame = projection.frameAt(
-    at >= projection.duration ? previousInstant(projection.duration) : at
-  );
+  const frameTime = at >= projection.duration ? previousInstant(projection.duration) : at;
+  let frame = projection.frameAt(frameTime);
+  // Only discard lower samples when the source and the finished rectangle are opaque.
+  // Container names alone do not rule out an alpha channel.
+  function covers(layer: (typeof frame.layers)[number], index: number, url?: string) {
+    if (
+      !index ||
+      layer.opacity !== 1 ||
+      layer.join ||
+      layer.transition ||
+      layer.card ||
+      (layer.decoration &&
+        (layer.decoration.appearance.shape !== 'rounded' ||
+          layer.decoration.appearance.roundness !== 0)) ||
+      layer.appearance.background.enabled ||
+      layer.appearance.sourceFilters ||
+      layer.appearance.windowHeader ||
+      layer.crop.zoom !== 1
+    )
+      return false;
+    const { source, placement: box } = layer;
+    if (
+      box.clip ||
+      box.x !== 0 ||
+      box.y !== 0 ||
+      box.width !== 1 ||
+      box.height !== 1 ||
+      (layer.element?.fit !== 'cover' &&
+        source.width * execution.canvas.height !== source.height * execution.canvas.width)
+    )
+      return false;
+    const opaque =
+      (url && provider?.isOpaque?.(url)) ||
+      (!layer.clip.still && source.recording?.role === 'display') ||
+      /codecs\s*=\s*["']?(avc1|avc3|h264)\b/i.test(source.mimeType);
+    if (!opaque) return false;
+    const context = execution.layerContext;
+    return !context || !!context.eventsOnly || !sequenceFocus(layer, frameTime, context).length;
+  }
+  const cover = frame.layers.findLastIndex((layer, index) => covers(layer, index));
   const missing = new Set<string>();
-  const demands = await Promise.all(
-    frame.layers.flatMap((layer) => {
-      const sides = layer.join ? [layer.join.left, layer.join.right] : [layer];
-      return sides.map(async (side): Promise<PreviewSourceDemand | undefined> => {
-        let url: string;
-        try {
-          ({ url } = await media.read(side.source.id, signal));
-        } catch (error) {
-          signal.throwIfAborted();
-          if (!execution.live || !isUnavailableSequenceMedia(error)) throw error;
-          missing.add(side.clip.id);
-          return;
-        }
-        const { segment, clip, address } = side;
-        // An ordinary timeline freeze has zero source length. A fragment holding its
-        // last frame must sample strictly before its own out point, even inside a file.
-        const fragmentEnd =
-          segment.kind === 'freeze' &&
-          segment.sourceEnd > segment.sourceStart &&
-          address.sourceTime === previousInstant(segment.sourceEnd);
-        const held = segment.kind === 'freeze' && !fragmentEnd;
-        const endpoint =
-          side.fragmentWindow?.retained ||
-          fragmentEnd ||
-          (!held && layer.join && !layer.join.blend.beforeSeam && side === layer.join.left);
-        const offset = clip.syncOffset ?? 0;
-        const rangeEnd = held
-          ? side.source.duration
-          : Math.min(
-              side.source.duration,
-              (side.fragmentWindow?.end ?? segment.sourceEnd) - offset
-            );
-        const rangeStart = held ? 0 : Math.max(0, segment.sourceStart - offset);
-        return {
-          id: clip.id,
-          url,
-          cursor: JSON.stringify([layer.trackId, clip.occurrenceId, layer.join ? clip.id : null]),
-          time: endpoint ? rangeEnd : address.sourceTime,
-          rangeStart,
-          rangeEnd,
-          ...(endpoint
-            ? { endpoint: 'retained-end' }
-            : held
-              ? { holdEnd: true }
-              : { sourceTimeGrid: { start: rangeStart, end: rangeEnd } }),
-        };
-      });
-    })
-  );
+  const resolveDemands = (layers: typeof frame.layers) =>
+    Promise.all(
+      layers.flatMap((layer) => {
+        const sides = layer.join ? [layer.join.left, layer.join.right] : [layer];
+        return sides.map(async (side): Promise<PreviewSourceDemand | undefined> => {
+          let url: string;
+          try {
+            ({ url } = await media.read(side.source.id, signal));
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!execution.live || !isUnavailableSequenceMedia(error)) throw error;
+            missing.add(side.clip.id);
+            return;
+          }
+          const { segment, clip, address } = side;
+          // An ordinary timeline freeze has zero source length. A fragment holding its
+          // last frame must sample strictly before its own out point, even inside a file.
+          const fragmentEnd =
+            segment.kind === 'freeze' &&
+            segment.sourceEnd > segment.sourceStart &&
+            address.sourceTime === previousInstant(segment.sourceEnd);
+          const held = segment.kind === 'freeze' && !fragmentEnd;
+          const endpoint =
+            side.fragmentWindow?.retained ||
+            fragmentEnd ||
+            (!held && layer.join && !layer.join.blend.beforeSeam && side === layer.join.left);
+          const offset = clip.syncOffset ?? 0;
+          const rangeEnd = held
+            ? side.source.duration
+            : Math.min(
+                side.source.duration,
+                (side.fragmentWindow?.end ?? segment.sourceEnd) - offset
+              );
+          const rangeStart = held ? 0 : Math.max(0, segment.sourceStart - offset);
+          return {
+            id: clip.id,
+            url,
+            ...(playback && clip.rate > 1 && !held && !endpoint ? { readAhead: true } : {}),
+            cursor: JSON.stringify([
+              layer.trackId,
+              clip.occurrenceId,
+              layer.join || decodePlan(execution.sequence).joined.has(clip.id) ? clip.id : null,
+            ]),
+            time: endpoint ? rangeEnd : address.sourceTime,
+            rangeStart,
+            rangeEnd,
+            ...(endpoint
+              ? { endpoint: 'retained-end' }
+              : held
+                ? { holdEnd: true }
+                : { sourceTimeGrid: { start: rangeStart, end: rangeEnd } }),
+          };
+        });
+      })
+    );
+  const visible = cover > 0 ? frame.layers.slice(cover) : frame.layers;
+  let demands = await resolveDemands(visible);
+  if (cover > 0) {
+    if (missing.has(visible[0]!.clip.id))
+      demands = [...(await resolveDemands(frame.layers.slice(0, cover))), ...demands];
+    else frame = { ...frame, layers: visible };
+  }
   signal.throwIfAborted();
+  if (frame.screen && frame.layers.some((layer) => layer.presenter && missing.has(layer.clip.id)))
+    frame = projection.frameAt(frameTime, missing);
+  // The decoder learns alpha support on open. Reuse its fact on subsequent
+  // frames without opening a second demuxer or retaining a URL beyond its lease.
+  if (!missing.size && provider?.isOpaque && frame.layers.length > 1) {
+    let start = demands.length;
+    for (let i = frame.layers.length - 1; i > 0; i--) {
+      const layer = frame.layers[i]!;
+      start -= layer.join ? 2 : 1;
+      const demand = demands[start];
+      if (demand && covers(layer, i, demand.url)) {
+        frame = { ...frame, layers: frame.layers.slice(i) };
+        demands = demands.slice(start);
+        break;
+      }
+    }
+  }
   if (!missing.size) return { frame, demands: demands as PreviewSourceDemand[] };
   // Keep the layer that owns this tick. A retained end from a disabled blend
   // must never substitute for a missing incoming clip.
@@ -216,27 +388,51 @@ export async function planSequenceFrame(
 export async function acquireSequenceFrame(
   execution: ReviewSequenceExecution,
   drawing: ReturnType<typeof createSequenceDrawing>,
-  provider: Pick<PreviewSourceProvider, 'acquire'>,
+  provider: Sources,
   time: number,
   signal: AbortSignal,
   options?: PreviewSourceAcquireOptions,
-  fps = 30
+  fps = 30,
+  playbackRaster?: ReviewSequenceExecution['canvas']
 ): Promise<PreviewSourceLease> {
-  const { frame, demands } = await planSequenceFrame(execution, time, signal);
+  const { frame, demands } = await planSequenceFrame(
+    execution,
+    time,
+    signal,
+    provider,
+    !!playbackRaster
+  );
+  const canvas = execution.canvas;
+  const scale = playbackRaster
+    ? Math.min(
+        1,
+        Math.max(playbackRaster.width / canvas.width, playbackRaster.height / canvas.height)
+      )
+    : 1;
+  const raster =
+    scale > 0 && scale < 1
+      ? { width: Math.ceil(canvas.width * scale), height: Math.ceil(canvas.height * scale) }
+      : canvas;
   const lease = demands.length
-    ? await provider.acquire(demands, signal, { ...options, outputTime: frame.time })
+    ? await provider.acquire(demands, signal, {
+        ...options,
+        ...(playbackRaster && fps > 30 ? { sampleIdentity: true } : {}),
+        outputTime: frame.time,
+      })
     : null;
   try {
     signal.throwIfAborted();
     if (demands.some((item) => !lease?.bindings.has(item.id)))
       throw new Error('Missing sequence frame.');
+    warmIncoming(execution, provider, time, demands, !!playbackRaster, !!options?.discontinuity);
     const { source, release } = await drawing.draw(
       frame,
-      execution.canvas,
+      raster,
       lease?.bindings ?? new Map(),
       signal,
       execution.layerContext,
-      fps
+      fps,
+      ...(playbackRaster ? ([canvas] as const) : ([] as const))
     );
     if (signal.aborted) {
       release();

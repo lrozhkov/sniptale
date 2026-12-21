@@ -109,7 +109,7 @@ export type ReviewTimelineZoomAnchor =
   | null;
 
 export type ReviewTimelinePreviewCallbacks = {
-  onHoverIntent?: ((starting: boolean) => void) | undefined;
+  onHoverIntent?: ((starting: boolean, awaitSelectionClick?: boolean) => void) | undefined;
   onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
   onResizePreviewTime?:
     | ((time: number | null, resultTime?: number, draft?: ReviewBoundaryDraft) => void)
@@ -220,6 +220,7 @@ const TIMELINE_POINTER_EXCLUDED = [
   '[data-zoom-edge]',
   '[data-motion-edge]',
   '[data-press-edge]',
+  '[data-fade-edge]',
   '[data-text-edge]',
   '[data-annotation-effect-edge]',
   '[data-dragging="true"]',
@@ -436,10 +437,11 @@ function ReviewTimelineSurface(
     hoverIntent.current = { pointerId };
     props.onHoverIntent?.(true);
   };
-  const releaseHoverIntent = (pointerId: number) => {
+  const releaseHoverIntent = (pointerId: number, awaitSelectionClick = false) => {
     if (!hoverIntent.current || hoverIntent.current.pointerId !== pointerId) return false;
     hoverIntent.current = null;
-    props.onHoverIntent?.(false);
+    if (awaitSelectionClick) props.onHoverIntent?.(false, true);
+    else props.onHoverIntent?.(false);
     return true;
   };
   const order = props.trackOrder ?? (sequence ? REVIEW_SEQUENCE_ORDER : REVIEW_TRACK_ORDER);
@@ -743,7 +745,12 @@ function ReviewTimelineSurface(
               onPointerUp={(event) => {
                 pendingResizeRelease.current = null;
                 plane.onPointerUp(event);
-                releaseHoverIntent(event.pointerId);
+                releaseHoverIntent(
+                  event.pointerId,
+                  event.target instanceof Element &&
+                    !event.target.closest(TIMELINE_POINTER_EXCLUDED) &&
+                    !!event.target.closest(TIMELINE_POINTER_TARGETS)
+                );
                 if (resizeReleasePointer.current === event.pointerId) {
                   resizeReleasePointer.current = null;
                   return;

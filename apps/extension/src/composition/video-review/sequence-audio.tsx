@@ -22,7 +22,9 @@ import {
   reviewTimeLabel,
   reviewTimelineItemTone,
 } from './controls';
-import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { SequenceControlsContext, type Controls } from './use-sequence-controls';
+import { AudioFadeHandles } from './sequence-fades';
+import { AudioFadeFields } from '../../ui/audio/take-fields';
 import {
   sequenceAudioTrack,
   type SequenceAudition,
@@ -88,8 +90,13 @@ export function SequenceClipSound({
   const limits =
     controls.resource.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks;
   const disabled = controls.blocked || track.locked || !!limits?.originalAudio;
-  const patch = (change: { volume?: number | null; offset?: number; muted?: boolean }) =>
-    controls.apply({ kind: 'clip-audio', ...target, patch: change });
+  const patch = (change: {
+    fadeIn?: number;
+    fadeOut?: number;
+    volume?: number | null;
+    offset?: number;
+    muted?: boolean;
+  }) => controls.apply({ kind: 'clip-audio', ...target, patch: change });
   const detach = (lane: SequenceSound['lane']) => {
     setFailed(false);
     controls.apply({ kind: 'detach', ...target, lane }, () => {
@@ -114,6 +121,7 @@ export function SequenceClipSound({
       )}
       <ToggleField
         presentation="segments"
+        allowSwitchFallback={false}
         label={translate('gallery.videoReview.audioOriginal')}
         disabled={disabled}
         value={!clip.audio?.muted}
@@ -140,6 +148,12 @@ export function SequenceClipSound({
         step={1}
         precision={0}
         onChange={(volume) => patch({ volume: volume / 100 })}
+      />
+      <AudioFadeFields
+        duration={spanDuration(clip)}
+        fades={clip.audio}
+        disabled={disabled}
+        change={(field, seconds) => patch({ [field]: seconds })}
       />
       <SequenceListen
         disabled={controls.blocked || track.audio.muted || !!clip.audio?.muted}
@@ -272,11 +286,13 @@ function soundName(sound: SequenceSound, controls: Controls) {
 /** Detached recordings use their own file clock in the existing voiceover or music lane. */
 export function SequenceSoundBlock({
   sound,
+  busy,
   compact,
   row,
   muted,
 }: {
   sound: SequenceSound;
+  busy?: boolean;
   compact?: boolean | undefined;
   row: number;
   muted: boolean;
@@ -294,35 +310,68 @@ export function SequenceSoundBlock({
   const label = soundName(sound, controls);
   const active = selected.id === sound.id;
   return (
-    <button
-      type="button"
-      className={reviewTimelineItemTone(active) + ' absolute z-[5] overflow-hidden rounded border'}
-      disabled={controls.blocked}
-      aria-label={label}
-      title={label}
-      aria-pressed={active}
-      data-review-sound={sound.id}
+    <div
+      data-audio-fade-owner
+      className="absolute z-[5]"
       style={{
         left: (100 * left) / width + '%',
         width: (100 * (right - left)) / width + '%',
         top: row * metrics.step + metrics.inset,
         height: metrics.body,
       }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => {
-        event.stopPropagation();
-        selected.open(sound);
-      }}
     >
-      <ReviewAudioWaveform
-        waveform={waveform}
-        timelineStart={sound.start}
+      <button
+        type="button"
+        className={
+          reviewTimelineItemTone(active) +
+          ' absolute inset-0 w-full h-full overflow-hidden rounded border'
+        }
+        disabled={controls.blocked}
+        aria-label={label}
+        title={label}
+        aria-pressed={active}
+        data-review-sound={sound.id}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          selected.open(sound);
+        }}
+      >
+        <ReviewAudioWaveform
+          waveform={waveform}
+          timelineStart={sound.start}
+          duration={duration}
+          muted={muted || sound.audio.muted}
+          volume={1}
+          gainAt={waveform?.levelAt}
+        />
+      </button>
+      <AudioFadeHandles
+        owner={sound}
+        fades={sound}
         duration={duration}
-        muted={muted || sound.audio.muted}
-        volume={1}
-        gainAt={waveform?.levelAt}
+        selected={active}
+        editable={
+          !busy &&
+          !controls.blocked &&
+          !controls.resource.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks?.[
+            sound.lane
+          ]
+        }
+        change={(edge, seconds, refused) =>
+          controls.apply(
+            {
+              kind: 'sound',
+              soundId: sound.id,
+              edit: { kind: 'fade', edge, seconds },
+            },
+            undefined,
+            undefined,
+            refused
+          )
+        }
       />
-    </button>
+    </div>
   );
 }
 
@@ -374,10 +423,17 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
       />
       <ToggleField
         presentation="segments"
+        allowSwitchFallback={false}
         label={translate('gallery.videoReview.audioEnabled')}
         disabled={disabled}
         value={!audio.muted}
         onChange={(on) => settings(audio.volume, !on)}
+      />
+      <AudioFadeFields
+        duration={spanDuration(sound)}
+        fades={sound}
+        disabled={disabled}
+        change={(edge, seconds) => edit({ kind: 'fade', edge, seconds })}
       />
       <SequenceListen
         disabled={controls.blocked || audio.muted}
@@ -467,6 +523,182 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
       {controls.failed && (
         <span role="alert">{translate('gallery.videoReview.sequenceFailed')}</span>
       )}
+    </div>
+  );
+}
+
+export function OriginalClipFades({ track: provided }: { track?: SequenceTrack }) {
+  const controls = useContext(SequenceControlsContext);
+  const track =
+    provided ?? (controls && sequenceAudioTrack(controls.sequence, controls.focus.trackId));
+  if (!controls || !track) return null;
+  const { display, sequence } = controls;
+  const width = display?.duration ?? controls.duration;
+  if (!(width > 0)) return null;
+  const editable =
+    !controls.blocked &&
+    !track.locked &&
+    !controls.resource.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks
+      ?.originalAudio;
+  const audible = new Set(
+    sequence.sources.filter((source) => source.hasAudio).map((source) => source.id)
+  );
+  return (
+    <>
+      {track.clips.map((clip) => {
+        if (clip.cut || clip.audio?.detached || !audible.has(clip.sourceId)) return null;
+        const left = display?.resultToDisplay(clip.start) ?? clip.start;
+        const right = display?.resultToDisplay(clipEnd(clip), 'end') ?? clipEnd(clip);
+        if (right <= left) return null;
+        return (
+          <div
+            key={clip.id}
+            data-original-fade-clip={clip.id}
+            style={{
+              left: (100 * left) / width + '%',
+              width: (100 * (right - left)) / width + '%',
+            }}
+          >
+            <AudioFadeHandles
+              owner={clip}
+              fades={clip.audio}
+              duration={spanDuration(clip)}
+              selected={controls.focus.clipId === clip.id}
+              editable={editable}
+              change={(field, seconds, refused) =>
+                controls.apply(
+                  {
+                    kind: 'clip-audio',
+                    trackId: track.id,
+                    clipId: clip.id,
+                    patch: { [field]: seconds },
+                  },
+                  undefined,
+                  undefined,
+                  refused
+                )
+              }
+            />
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+type FadeItem = {
+  id: string;
+  start: number;
+  duration: number;
+  fades: { fadeIn?: number; fadeOut?: number } | undefined;
+  disabled: boolean;
+  change(field: 'fadeIn' | 'fadeOut', seconds: number): void;
+};
+
+export function laneFadeItems(
+  controls: Controls | null | undefined,
+  lane: string | undefined,
+  audio: import('../../features/video/review/advanced/types').QuickEditAudioState,
+  sounds: readonly SequenceSound[],
+  patch: ReturnType<typeof import('./use-review-audio').useReviewAudio>['patchClip'] | undefined
+): FadeItem[] {
+  if (lane !== 'originalAudio' && lane !== 'music' && lane !== 'voiceover') return [];
+  const locked =
+    !!controls?.resource.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks?.[lane];
+  const disabled = locked || !!controls?.blocked;
+  if (lane === 'originalAudio') {
+    if (!controls) return [];
+    const track = sequenceAudioTrack(controls.sequence, controls.focus.trackId);
+    if (!track) return [];
+    const sources = new Set(
+      controls.sequence.sources.filter((item) => item.hasAudio).map((item) => item.id)
+    );
+    return track.clips
+      .filter((clip) => !clip.cut && !clip.audio?.detached && sources.has(clip.sourceId))
+      .map((clip) => ({
+        id: clip.id,
+        start: clip.start,
+        duration: spanDuration(clip),
+        fades: clip.audio,
+        disabled: disabled || track.locked,
+        change: (field, seconds) =>
+          controls.apply({
+            kind: 'clip-audio',
+            trackId: track.id,
+            clipId: clip.id,
+            patch: { [field]: seconds },
+          }),
+      }));
+  }
+  const items: FadeItem[] = patch
+    ? audio[lane].map((clip) => ({
+        id: 'take:' + clip.id,
+        start: clip.timelineStart,
+        duration: clip.duration,
+        fades: clip,
+        disabled,
+        change: (field, seconds) => patch(lane, clip.id, { [field]: seconds }),
+      }))
+    : [];
+  if (controls)
+    for (const sound of sounds)
+      if (sound.lane === lane)
+        items.push({
+          id: 'sound:' + sound.id,
+          start: sound.start,
+          duration: spanDuration(sound),
+          fades: sound,
+          disabled,
+          change: (edge, seconds) =>
+            controls.apply({
+              kind: 'sound',
+              soundId: sound.id,
+              edit: { kind: 'fade', edge, seconds },
+            }),
+        });
+  return items.sort((a, b) => a.start - b.start);
+}
+
+export function LaneFadeFields({ items, disabled }: { items: FadeItem[]; disabled: boolean }) {
+  const [picked, pick] = useState<string>();
+  const controls = useContext(SequenceControlsContext);
+  const selected = useContext(SequenceSoundSelection);
+  const item =
+    items.find((entry) => entry.id === picked) ??
+    items.find(
+      (entry) => entry.id === 'sound:' + selected?.id || entry.id === controls?.focus.clipId
+    ) ??
+    items.find(
+      (entry) =>
+        controls && entry.start <= controls.time && controls.time < entry.start + entry.duration
+    ) ??
+    items[0];
+  if (!item) return null;
+  return (
+    <div className="sniptale-parameter-stack">
+      {items.length > 1 && (
+        <SelectField
+          label={translate('videoEditor.sidebar.audioClipLabel')}
+          value={item.id}
+          onChange={pick}
+          options={items.map((entry, i) => ({
+            value: entry.id,
+            label:
+              translate('gallery.videoReview.sequenceClip').replace('{number}', String(i + 1)) +
+              ' · ' +
+              reviewTimeLabel(entry.start) +
+              '–' +
+              reviewTimeLabel(entry.start + entry.duration),
+          }))}
+        />
+      )}
+      <AudioFadeFields
+        key={item.id}
+        duration={item.duration}
+        fades={item.fades}
+        disabled={disabled || item.disabled}
+        change={item.change}
+      />
     </div>
   );
 }

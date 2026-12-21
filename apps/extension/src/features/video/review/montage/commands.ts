@@ -1,3 +1,4 @@
+import { webcamLayoutFor, preserveWebcamItems } from './webcam';
 import {
   compositionTracks,
   removeCompositionTrack,
@@ -101,6 +102,7 @@ type TrackCommand =
       patch: Partial<Pick<SequenceHold, 'duration' | 'shiftCamera' | 'shiftAudio' | 'at'>> | null;
     }
   | { kind: 'shift'; seconds: number }
+  | { kind: 'clip-fade'; clipId: string; edge: 'start' | 'end'; seconds: number }
   | { kind: 'sync'; clipId: string; seconds: number }
   | { kind: 'hidden'; before: SequenceRange | null; after: SequenceRange | null }
   | { kind: 'decoration'; value: NonNullable<SequenceTrack['decoration']> | null }
@@ -150,6 +152,7 @@ export type SequenceCommand =
       | { kind: 'order'; index: number }
       | { kind: 'add-track' }
       | { kind: 'rename-track'; name: string }
+      | { kind: 'webcam-layout'; value: NonNullable<SequenceTrack['webcam']> }
       | { kind: 'delete-track' }
       | { kind: 'clip-audio'; clipId: string; patch: Parameters<typeof setSequenceClipAudio>[2] }
       | { kind: 'detach'; clipId: string; lane: SequenceSound['lane'] }
@@ -295,6 +298,18 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
       return updateHold(track, command);
     case 'shift':
       return retimeTrack(track, (time) => time + command.seconds);
+    case 'clip-fade': {
+      const current = requireClip(track, command.clipId);
+      const field = command.edge === 'start' ? 'fadeIn' : 'fadeOut';
+      const seconds = command.seconds;
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > 172800)
+        throw new RangeError('invalid-clip-fade');
+      if ((current[field] ?? 0) === seconds) return track;
+      const clip = { ...current };
+      if (seconds === 0) delete clip[field];
+      else clip[field] = seconds;
+      return replaceClip(track, clip);
+    }
     case 'sync': {
       const clip: SequenceClip = {
         ...requireClip(track, command.clipId),
@@ -415,8 +430,7 @@ function insert(
     const scene =
       sequence.sources.find((source) => source.width && source.height) ?? command.source;
     const camera = createQuickEditWebcam(command.source.assetId, command.source, scene);
-    layer.position = { layout: { kind: 'window' }, placement: camera.placement };
-    layer.decoration = { mirrored: camera.mirrored, appearance: camera.appearance };
+    layer.webcam = webcamLayoutFor(camera);
   }
   return { ...sequence, sources, tracks: [...sequence.tracks, layer] };
 }
@@ -540,7 +554,7 @@ function reduce(
     const tracks = sequence.tracks.map((track) =>
       track.positions.length ? { ...track, positions: [] } : track
     );
-    return { ...sequence, tracks, composition: command.value };
+    return { ...sequence, tracks, composition: preserveWebcamItems(sequence, command.value) };
   }
   if (command.kind === 'target') return retargetVisual(sequence, command, ids);
   if (command.kind === 'sound')
@@ -580,6 +594,10 @@ function reduce(
   if (command.kind === 'add-track')
     return { ...sequence, tracks: [...sequence.tracks, videoTrack(command.trackId)] };
   const track = requireTrack(sequence, command.trackId);
+  if (command.kind === 'webcam-layout') {
+    const next = { ...editable(track), webcam: command.value };
+    return replaceTrack(sequence, next);
+  }
   if (command.kind === 'rename-track') {
     const next = { ...editable(track) };
     const name = command.name.trim();
@@ -680,6 +698,7 @@ function reduce(
     case 'hold':
     case 'update-hold':
     case 'shift':
+    case 'clip-fade':
     case 'sync':
     case 'hidden':
     case 'decoration':

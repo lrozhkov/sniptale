@@ -167,10 +167,12 @@ export function useReviewSequenceControls(input: ControlInputs) {
   function apply(
     command: SequenceCommand | ClipTimingCommand,
     after?: () => void,
-    draft?: Landing | WindowPreview | ClipLanding
+    draft?: Landing | WindowPreview | ClipLanding,
+    refused?: () => void
   ) {
-    if (input.blocked || timingPending || !resource || !sequence) return;
+    if (input.blocked || timingPending || !resource || !sequence) return refused?.();
     const fail = (error?: unknown) => {
+      refused?.();
       if (error instanceof Error && error.message === 'sync-blocked')
         focus.setMoveNotice({ message: translate('gallery.videoReview.syncBlocked') });
       else if (command.kind === 'clip-timing') setTimingFailed(true);
@@ -257,6 +259,11 @@ export function useReviewSequenceControls(input: ControlInputs) {
             : commit();
         void result.then(
           () => {
+            if (
+              refused &&
+              sameReviewValue(resource.session.getSnapshot().document.sequence, sequence)
+            )
+              refused();
             settle(true);
             after?.();
           },
@@ -266,7 +273,7 @@ export function useReviewSequenceControls(input: ControlInputs) {
           }
         );
       },
-      rollback
+      rollback ?? refused
     );
   }
   return {

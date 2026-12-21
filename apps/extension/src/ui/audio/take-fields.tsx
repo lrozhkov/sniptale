@@ -139,6 +139,22 @@ export function AudioTakeProcessingFields(props: TakeFieldProps) {
 /** Fade durations remain in the native sample clock. */
 export function AudioTakeFadeFields(props: TakeFieldProps) {
   return (
+    <AudioFadeFields
+      duration={props.clip.duration}
+      fades={props.clip}
+      disabled={props.disabled}
+      change={(key, value) => props.onPatch({ [key]: value })}
+    />
+  );
+}
+
+export function AudioFadeFields(props: {
+  duration: number;
+  fades: { fadeIn?: number; fadeOut?: number } | undefined;
+  disabled: boolean;
+  change(key: 'fadeIn' | 'fadeOut', seconds: number): void;
+}) {
+  return (
     <>
       {(['fadeIn', 'fadeOut'] as const).map((key) => (
         <DraftNumericRow
@@ -150,12 +166,12 @@ export function AudioTakeFadeFields(props: TakeFieldProps) {
           )}
           unit="s"
           min={audioFadeField.min}
-          max={getAudioFadeLimitSeconds(props.clip.duration)}
+          max={getAudioFadeLimitSeconds(props.duration)}
           step={audioFadeField.step}
-          precision={2}
-          value={props.clip[key]}
+          precision={3}
+          value={Math.min(props.duration, props.fades?.[key] ?? 0)}
           disabled={props.disabled}
-          onChange={(value) => props.onPatch({ [key]: value })}
+          onChange={(value) => props.change(key, value)}
         />
       ))}
     </>

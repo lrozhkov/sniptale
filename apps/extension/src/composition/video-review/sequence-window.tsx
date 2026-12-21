@@ -1,3 +1,8 @@
+import {
+  screenSequence,
+  webcamTrack,
+  moveWebcamWindow,
+} from '../../features/video/review/montage/webcam';
 import { trackName } from './sequence-position';
 import { cardSpatial } from '../../features/video/review/montage/carousel';
 import {
@@ -102,9 +107,10 @@ export function SequenceWindowHandles({
   const scene = composition.points.findLast((point) => point.time <= time) ?? composition.initial;
   const item = compositionItem(composition, scene, track.id);
   const original = sequence.tracks.find((entry) => entry.id === track.id);
+  const webcam = original?.webcam?.enabled ? original.webcam : undefined;
   if (
     !original ||
-    item.hidden ||
+    (!webcam && item.hidden) ||
     !plane ||
     !paint ||
     track.locked ||
@@ -113,25 +119,36 @@ export function SequenceWindowHandles({
     value !== (key ?? track.position) ||
     value.layout.kind !== 'window' ||
     track.hidden.some((section) => section.start <= time && time < section.end) ||
-    !(item.fragment
+    !(webcam || item.fragment
       ? execution?.projection.frameAt(time).layers.some((layer) => layer.trackId === track.id)
       : prepareTrackClock(track.clips).sample(time))
   )
     return null;
   // Pointer capture ends before the history command settles. Keep the handle on the
   // same draft as the displayed image, including a failed command's rollback.
-  const rendered = execution && compositionTrack(compositionOf(execution.sequence), original);
-  const bounds = compositionBounds(
-    { x: 0, y: 0, width: 1, height: 1 },
-    plane,
-    scene.edges ?? scene.padding ?? composition.initial.edges ?? composition.initial.padding ?? 0,
-    0
-  );
+  const rendered =
+    execution &&
+    (webcam
+      ? webcamTrack(execution.sequence.tracks.find((entry) => entry.id === track.id) ?? original)
+      : compositionTrack(compositionOf(screenSequence(execution.sequence)), original));
+  const panel = webcam ? undefined : execution?.projection.frameAt(time).screen;
+  const bounds = webcam
+    ? { x: 0, y: 0, width: 1, height: 1 }
+    : compositionBounds(
+        { x: 0, y: 0, width: 1, height: 1 },
+        plane,
+        scene.edges ??
+          scene.padding ??
+          composition.initial.edges ??
+          composition.initial.padding ??
+          0,
+        0
+      );
   const video = {
-    x: bounds.x * plane.width,
-    y: bounds.y * plane.height,
-    width: bounds.width * plane.width,
-    height: bounds.height * plane.height,
+    x: ((panel?.x ?? 0) + bounds.x * (panel?.width ?? 1)) * plane.width,
+    y: ((panel?.y ?? 0) + bounds.y * (panel?.height ?? 1)) * plane.height,
+    width: bounds.width * plane.width * (panel?.width ?? 1),
+    height: bounds.height * plane.height * (panel?.height ?? 1),
   };
   const displayed = key
     ? rendered?.positions.find((item) => item.id === key.id)
@@ -167,10 +184,19 @@ export function SequenceWindowHandles({
       }}
       onChange={(placement) =>
         controls.apply(
-          {
-            kind: 'composition',
-            value: updateCompositionPosition(sequence, track.id, { ...(key ?? value), placement }),
-          },
+          webcam
+            ? {
+                kind: 'webcam-layout',
+                trackId: track.id,
+                value: moveWebcamWindow(webcam, key?.id, placement),
+              }
+            : {
+                kind: 'composition',
+                value: updateCompositionPosition(sequence, track.id, {
+                  ...(key ?? value),
+                  placement,
+                }),
+              },
           undefined,
           preview(placement)
         )
@@ -256,7 +282,7 @@ export function CompositionTargets({ controls }: { controls: Controls }) {
         };
         if (!rect.width || !rect.height) return null;
         const index = controls.sequence.tracks.findIndex((entry) => entry.id === layer.trackId);
-        if (index < 0) return null;
+        if (index < 0 || !layer.opacity) return null;
         const selected = layer.trackId === controls.track?.id;
         const appearance = layer.decoration?.appearance ?? DEFAULT_CAMERA_APPEARANCE;
         const width = rect.width * execution.canvas.width;

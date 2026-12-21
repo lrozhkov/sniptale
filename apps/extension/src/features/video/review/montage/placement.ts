@@ -161,6 +161,14 @@ export function validateSequencePositions(sequence: ReviewSequence, before?: Rev
   const claims = new Map<string, { owner: string; start: number; end: number }[]>();
   for (const track of sequence.tracks) {
     const keyIds = new Set<string>();
+    if (track.webcam) {
+      validateKeys(track.webcam.positions, keyIds);
+      for (const pose of [track.webcam.position, ...track.webcam.positions]) {
+        if (pose.layout.kind !== 'window' && pose.layout.kind !== 'full')
+          throw new RangeError('placement-target');
+        validatePosition(pose, track.id, ids);
+      }
+    }
     validateKeys(track.positions, keyIds);
     // A cut stores keys at offsets within the cut. They cannot own a panel until restored.
     for (const clip of track.clips) {
