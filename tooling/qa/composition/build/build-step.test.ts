@@ -1,12 +1,85 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { expect, it } from 'vitest';
 
-import extensionViteConfig from '../../../../apps/extension/vite.config';
 import { repoRoot } from '../../analysis/repository/shared-paths.mjs';
 import { createTempRoot, writeFile } from '../../test-support/test-helpers';
 import { runBuild, runExtensionBuildEquivalence } from './build-step.mjs';
+
+const EXTENSION_BUILD_MODES = ['release', 'test-e2e', 'security-e2e'] as const;
+
+let cachedExtensionBuildCwds: Map<string, { buildCwd: unknown; workerCwd: unknown }> | null = null;
+
+function readExtensionBuildCwds() {
+  if (cachedExtensionBuildCwds) {
+    return cachedExtensionBuildCwds;
+  }
+
+  const env = { ...process.env };
+  delete env.VITEST;
+  delete env.VITEST_POOL_ID;
+  delete env.VITEST_WORKER_ID;
+
+  const configPath = path.join(repoRoot, 'apps/extension/vite.config.ts');
+  const script = `
+import { pathToFileURL } from 'node:url';
+
+const [configPath, ...modes] = process.argv.slice(1);
+const { default: extensionViteConfig } = await import(pathToFileURL(configPath).href);
+const entries = {};
+for (const mode of modes) {
+  const config =
+    typeof extensionViteConfig === 'function'
+      ? await extensionViteConfig({ command: 'build', mode })
+      : extensionViteConfig;
+  entries[mode] = {
+    buildCwd: config?.build?.rollupOptions?.cwd ?? null,
+    workerCwd: config?.worker?.rollupOptions?.cwd ?? null,
+  };
+}
+process.stdout.write(JSON.stringify(entries));
+`;
+
+  const result = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', script, configPath, ...EXTENSION_BUILD_MODES],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env,
+    }
+  );
+
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `Failed to load apps/extension/vite.config.ts in Node subprocess (exit ${String(result.status)}):\n${result.stderr}`
+    );
+  }
+
+  const parsed: unknown = JSON.parse(result.stdout);
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new Error('Unexpected subprocess output while loading apps/extension/vite.config.ts.');
+  }
+
+  const cwds = new Map<string, { buildCwd: unknown; workerCwd: unknown }>();
+  for (const [mode, value] of Object.entries(parsed)) {
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      'buildCwd' in value &&
+      'workerCwd' in value
+    ) {
+      cwds.set(mode, { buildCwd: value.buildCwd, workerCwd: value.workerCwd });
+    }
+  }
+  cachedExtensionBuildCwds = cwds;
+  return cwds;
+}
 
 function seedBuildArtifacts(root: string) {
   const popupPath = 'apps/extension/src/popup/index.html';
@@ -116,15 +189,12 @@ it('rejects artifact drift, missing release files, stale app output and manifest
   expect(result.stderr).toContain('built sandbox paths differ');
 });
 
-it.each(['release', 'test-e2e', 'security-e2e'])(
+it.each(EXTENSION_BUILD_MODES)(
   'pins Rolldown cwd to the canonical repository root for %s builds',
   (mode) => {
-    const config =
-      typeof extensionViteConfig === 'function'
-        ? extensionViteConfig({ command: 'build', mode })
-        : extensionViteConfig;
+    const cwds = readExtensionBuildCwds().get(mode);
 
-    expect(config.build?.rollupOptions?.cwd).toBe(repoRoot);
-    expect(config.worker?.rollupOptions?.cwd).toBe(repoRoot);
+    expect(cwds?.buildCwd).toBe(repoRoot);
+    expect(cwds?.workerCwd).toBe(repoRoot);
   }
 );
