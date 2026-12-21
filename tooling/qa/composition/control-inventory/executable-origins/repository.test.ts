@@ -1,10 +1,13 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import { repoRoot } from '../../../analysis/repository/shared-paths.mjs';
 import { getSourceSnapshotStats } from '../../../analysis/source/source-snapshot.mjs';
-import { collectRepositoryExecutableOrigins } from './repository.mjs';
+import { collectRepositoryExecutableOrigins, REGISTRATION_AUTHORITY_PATHS } from './repository.mjs';
 
 const EXPECTED_AUTHORITY_TARGET_PAIRS = [
   ['tooling/ci/local.mjs', 'tooling/ci/local-project-bootstrap.mjs'],
@@ -105,4 +108,81 @@ describe('repository executable origin projection', () => {
     ).toBe(true);
     expect(projection.inputs).not.toEqual(expect.arrayContaining(projection.targets));
   }, 90_000);
+
+  it('includes tracked and non-ignored untracked candidates while skipping ignored E2E artifacts', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sniptale-exec-origins-'));
+    try {
+      const writeFixture = (relativePath: string, content: string) => {
+        const absolutePath = path.join(tempRoot, relativePath);
+        fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+        fs.writeFileSync(absolutePath, content, 'utf8');
+      };
+
+      execFileSync('git', ['init'], { cwd: tempRoot, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.name', 'Sniptale Test'], {
+        cwd: tempRoot,
+        stdio: 'ignore',
+      });
+      execFileSync('git', ['config', 'user.email', 'test@sniptale.invalid'], {
+        cwd: tempRoot,
+        stdio: 'ignore',
+      });
+
+      writeFixture('.gitignore', '.tmp/\n');
+      for (const authorityPath of REGISTRATION_AUTHORITY_PATHS) {
+        writeFixture(authorityPath, authorityPath.endsWith('.json') ? '{}\n' : '');
+      }
+      writeFixture(
+        'tooling/tracked/index.html',
+        '<script type="module" src="./entry.mjs"></script>\n'
+      );
+      writeFixture('tooling/tracked/entry.mjs', 'export const tracked = true;\n');
+      execFileSync('git', ['add', '.'], { cwd: tempRoot, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: tempRoot, stdio: 'ignore' });
+
+      writeFixture(
+        'tooling/candidate/index.html',
+        '<script type="module" src="./entry.mjs"></script>\n'
+      );
+      writeFixture('tooling/candidate/entry.mjs', 'export const candidate = true;\n');
+
+      const ignoredHtml = 'tooling/test/e2e/.tmp/preview-performance/runs/run-1/report/index.html';
+      const ignoredModule =
+        'tooling/test/e2e/.tmp/preview-performance/runs/run-1/report/generated.mjs';
+      writeFixture(ignoredHtml, '<script type="module" src="./generated.mjs"></script>\n');
+      writeFixture(ignoredModule, 'export const generated = true;\n');
+
+      const projection = collectRepositoryExecutableOrigins({ repoRoot: tempRoot });
+
+      expect(projection.registrationAuthorityPaths).toContain('tooling/tracked/index.html');
+      expect(projection.registrationAuthorityPaths).toContain('tooling/candidate/index.html');
+      expect(projection.registrationAuthorityPaths).not.toContain(ignoredHtml);
+      expect(projection.targets).toContain('tooling/tracked/entry.mjs');
+      expect(projection.targets).toContain('tooling/candidate/entry.mjs');
+      expect(projection.targets).not.toContain(ignoredModule);
+      expect(
+        projection.origins.some(
+          ({ authority, target }) => authority === ignoredHtml || target === ignoredModule
+        )
+      ).toBe(false);
+    } finally {
+      fs.rmSync(tempRoot, { force: true, recursive: true });
+    }
+  });
+
+  it('propagates git inventory failures instead of hiding them', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sniptale-exec-origins-nongit-'));
+    try {
+      for (const authorityPath of REGISTRATION_AUTHORITY_PATHS) {
+        const absolutePath = path.join(tempRoot, authorityPath);
+        fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+        fs.writeFileSync(absolutePath, authorityPath.endsWith('.json') ? '{}\n' : '', 'utf8');
+      }
+      expect(() => collectRepositoryExecutableOrigins({ repoRoot: tempRoot })).toThrow(
+        /git ls-files/u
+      );
+    } finally {
+      fs.rmSync(tempRoot, { force: true, recursive: true });
+    }
+  });
 });
