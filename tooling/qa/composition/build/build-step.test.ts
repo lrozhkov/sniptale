@@ -56,8 +56,12 @@ process.stdout.write(JSON.stringify(entries));
     throw result.error;
   }
   if (result.status !== 0) {
+    const exitCode = String(result.status);
     throw new Error(
-      `Failed to load apps/extension/vite.config.ts in Node subprocess (exit ${String(result.status)}):\n${result.stderr}`
+      [
+        `Failed to load apps/extension/vite.config.ts in Node subprocess (exit ${exitCode}):`,
+        result.stderr,
+      ].join('\n')
     );
   }
 
