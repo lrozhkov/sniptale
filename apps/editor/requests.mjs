@@ -592,14 +592,14 @@ function actionsOf(tools) {
   });
 }
 
-// The package builder extracts the canonical ReviewSpeedRate union for edits.rate.
-export function describeRates(tools, types) {
-  const nodes = describeFields(types, 'edits.rate');
-  const values = nodes.length === 1 ? nodes[0]?.values : undefined;
+// The package builder publishes canonical ReviewSpeedRate presets as separate command metadata.
+export function describeRates(tools, model) {
+  const values = model?.commands?.speed?.rates;
   if (
     !Array.isArray(values) ||
     !values.length ||
-    !values.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
+    !values.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0) ||
+    new Set(values).size !== values.length
   ) {
     throw new Error('missing-speed-rates');
   }
@@ -897,7 +897,9 @@ function fieldPath(path) {
 }
 
 // Resolve one branch without sending the entire model to an agent.
-export function describeFields(types, path = '', compact = false) {
+export function describeFields(model, path = '', compact = false) {
+  const types = Array.isArray(model) ? model : model?.types;
+  if (!Array.isArray(types) || !types.length) throw new Error('invalid-track-types');
   function variants(ref) {
     const node = types[ref];
     if (node.items !== undefined) return variants(node.items);

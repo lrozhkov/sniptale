@@ -2560,24 +2560,6 @@
       }
     },
     {
-      "id": "c07a4b66eee08f275fda2c03203645a6963422cc84e2b594f96f0d4d9ecff5f4",
-      "classification": "tool-noise",
-      "owner": "composition/video-review",
-      "reason": "Independent toolbar controls sharing three neutral !important hover tokens with rule-boundary bleed: [data-toolbar-utilities] button.review-command[aria-pressed=true]:enabled:hover styles pressed destination toggles (Notes/Export), while button.review-play-toggle:enabled:hover styles base hover of the circular Variant A Play/Pause transport button. Merging them would couple unrelated toolbar controls.",
-      "removalCondition": "Remove if Play/Pause transport hover and pressed destination toggle hover adopt one shared semantic control token or when this exact detector pair disappears.",
-      "reviewBy": "2027-09-21",
-      "firstFile": {
-        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
-        "start": 225,
-        "end": 230
-      },
-      "secondFile": {
-        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
-        "start": 365,
-        "end": 370
-      }
-    },
-    {
       "id": "c223b2e8f1dfb36e8cecae69673f390b328baa3c8d9b99a10a0163ab19660682",
       "classification": "tool-noise",
       "owner": "scenario-editor page-shell workspace chrome",
@@ -3190,24 +3172,6 @@
       }
     },
     {
-      "id": "ee957d375aa4263a81c9918ec54e1bf9273567540b2adac93e02ad524ef50414",
-      "classification": "tool-noise",
-      "owner": "composition/video-review",
-      "reason": "Independent speech operation state machines: use-recognition.ts owns ASR proposals, applying state, registerSpeechFlush, void command execution, and recognition error codes, whereas use-text-voice.ts owns TTS preview arrays, unmount blob cleanup, count/propagate Promise commands, and voice error codes. The match covers only the state-reset tail and 250ms setInterval elapsed-second ticker.",
-      "removalCondition": "Remove when both speech operations share one accepted command-lifecycle owner or when this exact detector pair disappears.",
-      "reviewBy": "2027-09-21",
-      "firstFile": {
-        "path": "apps/extension/src/composition/video-review/use-recognition.ts",
-        "start": 117,
-        "end": 127
-      },
-      "secondFile": {
-        "path": "apps/extension/src/composition/video-review/use-text-voice.ts",
-        "start": 138,
-        "end": 148
-      }
-    },
-    {
       "id": "f22196b4e380bd5f0d185da4469a5e68bb77bacdc560a349b773e3e5ed414dbd",
       "classification": "tool-noise",
       "owner": "content/public/preparation-surface scrollbar effects",
@@ -3313,24 +3277,6 @@
         "path": "apps/extension/src/ui/surface-style-selector/layer-lifecycle.ts",
         "start": 73,
         "end": 84
-      }
-    },
-    {
-      "id": "fc028095aea659d5f59b9ec751d5237856808e9faaba8e7f78ee6dec3d5cb0d3",
-      "classification": "tool-noise",
-      "owner": "composition/video-review",
-      "reason": "Independent toolbar controls sharing three neutral !important active-surface tokens with rule-boundary bleed: [data-toolbar-viewport] button.review-command[aria-pressed=true] styles pressed viewport toggles (Magnet/Live seek), while button.review-play-toggle[data-playing=true] styles active playback of the circular Variant A Play/Pause transport button. Merging them would couple unrelated toolbar controls.",
-      "removalCondition": "Remove if Play/Pause transport active state and pressed viewport toggles adopt one shared semantic control token or when this exact detector pair disappears.",
-      "reviewBy": "2027-09-21",
-      "firstFile": {
-        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
-        "start": 196,
-        "end": 201
-      },
-      "secondFile": {
-        "path": "apps/extension/src/composition/video-review/timeline-toolbar.css",
-        "start": 370,
-        "end": 375
       }
     },
     {

@@ -8,6 +8,7 @@ import { runSpeechQueue } from '../../workflows/audio-jobs/speech-queue';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { ReviewSpeechFlushRegistration } from './speech-edit-guard';
+import { useSpeechElapsed } from './use-speech-elapsed';
 import {
   applyReviewLocalTextVoice,
   prepareReviewLocalTextVoice,
@@ -66,7 +67,6 @@ type VoiceState = {
   previews: Preview[];
   accepted: string[];
   running: boolean;
-  elapsed: number;
   completed: number;
   total: number;
   providerFailureReason: AIConnectionReason | null;
@@ -75,11 +75,11 @@ type VoiceState = {
 
 /** Owns single-flight cancellation, progress and all disposable previews for one mounted form. */
 function useTextVoiceAttempt(props: Options) {
+  const { elapsed, start: startElapsed, stop: stopElapsedTicker } = useSpeechElapsed();
   const [state, setState] = useState<VoiceState>({
     previews: [],
     accepted: [],
     running: false,
-    elapsed: 0,
     completed: 0,
     total: 0,
     error: null,
@@ -97,11 +97,12 @@ function useTextVoiceAttempt(props: Options) {
     owner.mounted = true;
     return () => {
       owner.mounted = false;
+      stopElapsedTicker();
       owner.active?.abort();
       for (const preview of owner.previews)
         void cleanupPreview(props.access.session, preview).catch(() => undefined);
     };
-  }, [props.access.session]);
+  }, [props.access.session, stopElapsedTicker]);
   const report = (cause: unknown) => {
     const error: VoiceState['error'] =
       cause instanceof Error && cause.message === 'duration'
@@ -129,30 +130,22 @@ function useTextVoiceAttempt(props: Options) {
     if (owner.active || !owner.mounted) return;
     const controller = new AbortController();
     owner.active = controller;
-    const started = performance.now();
+    const stopElapsed = startElapsed();
     setState((current) => ({
       ...current,
       running: true,
-      elapsed: 0,
       completed: 0,
       total: count,
       error: null,
       providerFailureReason: null,
     }));
-    const timer = setInterval(() => {
-      if (owner.mounted)
-        setState((current) => ({
-          ...current,
-          elapsed: Math.floor((performance.now() - started) / 1000),
-        }));
-    }, 250);
     return work(controller.signal)
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) report(cause);
         if (propagate) throw cause;
       })
       .finally(() => {
-        clearInterval(timer);
+        stopElapsed();
         if (owner.active === controller) owner.active = null;
         if (owner.mounted) setState((current) => ({ ...current, running: false }));
       });
@@ -174,6 +167,7 @@ function useTextVoiceAttempt(props: Options) {
   };
   return {
     state,
+    elapsed,
     command,
     remember,
     accept,
@@ -336,6 +330,7 @@ export function useReviewTextVoiceOperation(props: Options) {
   const remainingIds = props.ids.filter((id) => !readyIds.has(id));
   return {
     ...state,
+    elapsed: attempt.elapsed,
     pendingApplyIds: applying.pendingApplyIds,
     apply: remote
       ? (selected: readonly Preview[]) =>

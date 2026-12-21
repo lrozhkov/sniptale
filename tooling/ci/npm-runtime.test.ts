@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -10,6 +11,49 @@ import {
   validateNpmRuntime,
   validateNpmRuntimeEnvironment,
 } from './npm-runtime.mjs';
+
+const GLOB_NPM_CONSUMERS = [
+  '@npmcli/map-workspaces',
+  '@npmcli/package-json',
+  'cacache',
+  'npm-packlist',
+] as const;
+
+const MINIMATCH_NPM_CONSUMERS = [
+  '@npmcli/arborist',
+  '@npmcli/map-workspaces',
+  '@tufjs/models',
+  'libnpmdiff',
+] as const;
+
+const SEMVER_NPM_CONSUMERS = [
+  '@npmcli/arborist',
+  '@npmcli/config',
+  '@npmcli/fs',
+  '@npmcli/git',
+  '@npmcli/metavuln-calculator',
+  '@npmcli/package-json',
+  'init-package-json',
+  'libnpmexec',
+  'libnpmpublish',
+  'libnpmversion',
+  'node-gyp',
+  'npm-install-checks',
+  'npm-package-arg',
+  'npm-pick-manifest',
+] as const;
+
+const ALL_NPM_SUBPACKAGES = [
+  ...new Set([
+    ...GLOB_NPM_CONSUMERS,
+    ...MINIMATCH_NPM_CONSUMERS,
+    ...SEMVER_NPM_CONSUMERS,
+    'make-fetch-happen',
+    'socks',
+    '@npmcli/query',
+    'unrelated',
+  ]),
+];
 
 const roots: string[] = [];
 function writePackage(directory: string, name: string, version: string) {
@@ -40,16 +84,7 @@ function runtimeFixture() {
     packages[`node_modules/${name}`] = { version };
   }
   const npmRoot = path.join(root, 'node_modules/npm');
-  for (const name of [
-    '@npmcli/arborist',
-    '@npmcli/map-workspaces',
-    'npm-packlist',
-    'node-gyp',
-    'make-fetch-happen',
-    'socks',
-    '@npmcli/query',
-    'unrelated',
-  ])
+  for (const name of ALL_NPM_SUBPACKAGES)
     writePackage(path.join(npmRoot, 'node_modules', name), name, '1.0.0');
   writePackage(
     path.join(npmRoot, 'node_modules/npm-packlist/node_modules/ignore-walk'),
@@ -100,13 +135,20 @@ it('normalizes only reviewed bundles and validates actual consumer resolution id
   for (const [consumer, name] of [
     ['socks', 'ip-address'],
     ['@npmcli/query', 'postcss-selector-parser'],
-    ['@npmcli/arborist', 'semver'],
-    ['npm-packlist', 'glob'],
-    ['@npmcli/map-workspaces', 'glob'],
-    ['@npmcli/map-workspaces', 'minimatch'],
-  ] as const) {
+    ['node-gyp', 'undici'],
+    ['make-fetch-happen', 'http-cache-semantics'],
+    ...GLOB_NPM_CONSUMERS.map((c) => [c, 'glob'] as const),
+    ...MINIMATCH_NPM_CONSUMERS.map((c) => [c, 'minimatch'] as const),
+    ...SEMVER_NPM_CONSUMERS.map((c) => [c, 'semver'] as const),
+  ]) {
     const resolver = createRequire(path.join(npmRoot, 'node_modules', consumer, 'index.js'));
     expect(resolver.resolve(`${name}/package.json`)).toBe(
+      path.join(root, 'node_modules', name, 'package.json')
+    );
+  }
+  const npmResolver = createRequire(path.join(npmRoot, 'package.json'));
+  for (const name of ['glob', 'minimatch', 'semver'] as const) {
+    expect(npmResolver.resolve(`${name}/package.json`)).toBe(
       path.join(root, 'node_modules', name, 'package.json')
     );
   }
@@ -129,6 +171,163 @@ it('rejects a nested vulnerable minimatch bundled under the glob replacement', (
   expect(() => normalizeNpmRuntime(root, lock)).toThrow(
     'still resolves a bundled dependency: minimatch'
   );
+});
+
+it('rejects nested vulnerable copies under every previously unverified glob, minimatch, and semver consumer', () => {
+  const cases: Array<{ name: string; version: string; nestedPath: string }> = [
+    { name: 'glob', version: '13.0.6', nestedPath: 'cacache/node_modules/glob' },
+    { name: 'glob', version: '13.0.6', nestedPath: '@npmcli/package-json/node_modules/glob' },
+    { name: 'minimatch', version: '10.2.5', nestedPath: '@npmcli/arborist/node_modules/minimatch' },
+    { name: 'minimatch', version: '10.2.5', nestedPath: '@tufjs/models/node_modules/minimatch' },
+    { name: 'minimatch', version: '10.2.5', nestedPath: 'libnpmdiff/node_modules/minimatch' },
+    {
+      name: 'minimatch',
+      version: '10.2.5',
+      nestedPath: 'npm-packlist/node_modules/ignore-walk/node_modules/minimatch',
+    },
+    { name: 'glob', version: '13.0.6', nestedPath: 'unrelated/node_modules/glob' },
+    ...SEMVER_NPM_CONSUMERS.filter((consumer) => consumer !== '@npmcli/arborist').map(
+      (consumer) => ({
+        name: 'semver',
+        version: '7.8.5',
+        nestedPath: `${consumer}/node_modules/semver`,
+      })
+    ),
+  ];
+  for (const { name, version, nestedPath } of cases) {
+    const { root, npmRoot, lock } = runtimeFixture();
+    writePackage(path.join(npmRoot, 'node_modules', nestedPath), name, version);
+    expect(() => normalizeNpmRuntime(root, lock), nestedPath).toThrow(
+      `still resolves a bundled dependency: ${name}`
+    );
+  }
+});
+
+it('rejects a locked dependency graph that still bundles a nested patched dependency', () => {
+  const { root, lock } = runtimeFixture();
+  const packageLock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  packageLock.packages['node_modules/npm/node_modules/cacache/node_modules/glob'] = {
+    version: '13.0.6',
+  };
+  const bytes = JSON.stringify(packageLock);
+  fs.writeFileSync(path.join(root, 'package-lock.json'), bytes);
+  const updatedLock = {
+    node: {
+      ...lock.node,
+      npmLockSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+    },
+  };
+  expect(() => validateNpmInputs(root, updatedLock)).toThrow(
+    'still bundles a nested dependency: glob'
+  );
+});
+
+it('validates the actual canonical npm tree and runs real npm flows across glob, minimatch, and semver consumers', () => {
+  const canonicalRoot = [path.resolve('tooling/configs/ci/npm'), '/opt/sniptale-npm'].find(
+    (candidate) => fs.existsSync(path.join(candidate, 'node_modules/npm/package.json'))
+  );
+  expect(canonicalRoot).toBeDefined();
+  const toolchainLock = JSON.parse(
+    fs.readFileSync('tooling/configs/ci/toolchain.lock.json', 'utf8')
+  );
+  const npmRoot = validateNpmRuntime(canonicalRoot!, toolchainLock);
+  const npmRequire = createRequire(path.join(npmRoot, 'package.json'));
+  const expectResolvedVersion = (
+    resolver: NodeRequire,
+    dependency: string,
+    expectedVersion: string
+  ) => {
+    const resolvedPackageJson = resolver.resolve(`${dependency}/package.json`);
+    expect(resolvedPackageJson).toBe(
+      path.join(canonicalRoot!, 'node_modules', dependency, 'package.json')
+    );
+    expect(JSON.parse(fs.readFileSync(resolvedPackageJson, 'utf8')).version).toBe(expectedVersion);
+  };
+
+  // All 5 glob consumers -> glob@14.0.9
+  expectResolvedVersion(npmRequire, 'glob', '14.0.9');
+  for (const consumer of GLOB_NPM_CONSUMERS) {
+    expectResolvedVersion(createRequire(npmRequire.resolve(consumer)), 'glob', '14.0.9');
+  }
+
+  // All 7 minimatch consumers (including glob and nested npm-packlist/ignore-walk) -> minimatch@11.0.13
+  expectResolvedVersion(npmRequire, 'minimatch', '11.0.13');
+  expectResolvedVersion(createRequire(npmRequire.resolve('glob')), 'minimatch', '11.0.13');
+  for (const consumer of MINIMATCH_NPM_CONSUMERS) {
+    expectResolvedVersion(createRequire(npmRequire.resolve(consumer)), 'minimatch', '11.0.13');
+  }
+  const ignoreWalkRequire = createRequire(
+    createRequire(npmRequire.resolve('npm-packlist')).resolve('ignore-walk')
+  );
+  expectResolvedVersion(ignoreWalkRequire, 'minimatch', '11.0.13');
+
+  // All 15 semver consumers -> semver@7.8.6
+  expectResolvedVersion(npmRequire, 'semver', '7.8.6');
+  for (const consumer of SEMVER_NPM_CONSUMERS) {
+    expectResolvedVersion(createRequire(npmRequire.resolve(consumer)), 'semver', '7.8.6');
+  }
+
+  // Exercise real offline npm CLI flows across packlist/ignore-walk, workspaces, arborist, pkg, and version.
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sniptale-npm-real-flows-'));
+  roots.push(workspace);
+  const cache = path.join(workspace, '.npm-cache');
+  fs.mkdirSync(path.join(workspace, 'packages/a'), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, 'package.json'),
+    JSON.stringify({
+      name: 'sniptale-flow-root',
+      version: '1.0.0',
+      workspaces: ['packages/*'],
+      files: ['index.js'],
+    })
+  );
+  fs.writeFileSync(path.join(workspace, 'index.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(workspace, 'ignored.txt'), 'excluded\n');
+  fs.writeFileSync(path.join(workspace, '.npmignore'), 'ignored.txt\n');
+  fs.writeFileSync(
+    path.join(workspace, 'packages/a/package.json'),
+    JSON.stringify({ name: '@probe/a', version: '1.2.3', files: ['index.js'] })
+  );
+  fs.writeFileSync(path.join(workspace, 'packages/a/index.js'), 'module.exports = 2;\n');
+
+  const npmCli = path.join(npmRoot, 'bin/npm-cli.js');
+  const runNpm = (args: string[]) => {
+    const result = spawnSync(process.execPath, [npmCli, ...args, '--cache', cache], {
+      cwd: workspace,
+      encoding: 'utf8',
+      env: { ...process.env, npm_config_cache: cache, npm_config_loglevel: 'silent' },
+    });
+    expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0);
+    return result.stdout.trim();
+  };
+
+  const rootPack = JSON.parse(runNpm(['pack', '--dry-run', '--json']));
+  const packedPaths = rootPack['sniptale-flow-root'].files.map(
+    (file: { path: string }) => file.path
+  );
+  expect(packedPaths).toContain('index.js');
+  expect(packedPaths).not.toContain('ignored.txt');
+
+  const workspacePack = JSON.parse(
+    runNpm(['pack', '--workspace', '@probe/a', '--dry-run', '--json'])
+  );
+  expect(workspacePack['@probe/a'].version).toBe('1.2.3');
+
+  const pkgOutput = runNpm(['pkg', 'get', 'name', 'version', '--workspaces']);
+  expect(pkgOutput).toContain('@probe/a');
+  expect(pkgOutput).toContain('1.2.3');
+
+  const versionOutput = runNpm([
+    'version',
+    'patch',
+    '--no-git-tag-version',
+    '--workspace',
+    '@probe/a',
+  ]);
+  expect(versionOutput).toContain('v1.2.4');
+
+  const lsOutput = JSON.parse(runNpm(['ls', '--workspaces', '--json']));
+  expect(lsOutput.name).toBe('sniptale-flow-root');
 });
 
 it('rejects lock drift before touching any bundled copy', () => {

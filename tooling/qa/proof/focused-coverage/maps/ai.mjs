@@ -305,6 +305,20 @@ export const AI_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'gallery-speech-elapsed',
+    productionFile: 'apps/extension/src/composition/video-review/use-speech-elapsed.ts',
+    exclusive: true,
+    reason:
+      'Mounted recognition and text voice consumers cover elapsed time, reset and cancellation.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/use-recognition.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-gallery.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-recording.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-panel.test.tsx',
+      'apps/extension/src/composition/video-review/text-voice-batch-history.integration.test.tsx',
+    ],
+  },
+  {
     owner: 'gallery-contextual-recognition',
     productionFile: 'apps/extension/src/composition/video-review/use-recognition.ts',
     exclusive: true,

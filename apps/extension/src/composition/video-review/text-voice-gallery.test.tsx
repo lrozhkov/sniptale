@@ -178,7 +178,15 @@ async function render(options?: { scope?: string; withDetailDrawer?: boolean }) 
         >
           Change profile
         </button>
+        <button aria-label="apply-local" onClick={() => void operation.apply(operation.previews)}>
+          Apply
+        </button>
+        <button aria-label="cancel-local" onClick={() => operation.cancel()}>
+          Cancel
+        </button>
         <span data-ui="test.previewCount">{operation.previews.length}</span>
+        <span data-ui="test.acceptedCount">{operation.accepted.length}</span>
+        <span data-ui="test.error">{operation.error ?? ''}</span>
       </>
     );
     if (!options?.withDetailDrawer) {
@@ -523,4 +531,39 @@ it('restores focus to Replace audio file after pending Add and upload without di
   expect(onParentRelease).not.toHaveBeenCalled();
   expect(parentDrawer.hasAttribute('inert')).toBe(false);
   expect(document.activeElement).toBe(replaceButton);
+});
+
+it('applies a prepared local audio preview, reports apply failure, and retries to acceptance', async () => {
+  const { session } = await render({ withDetailDrawer: true });
+  await selectAndAdd('audio');
+  io.apply.mockRejectedValueOnce(new Error('storage'));
+  await click('apply-local');
+  expect(io.apply).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[data-ui="test.error"]')?.textContent).toBe('failed');
+  expect(host.querySelector('[data-ui="test.acceptedCount"]')?.textContent).toBe('0');
+  await click('apply-local');
+  expect(io.apply).toHaveBeenCalledTimes(2);
+  expect(io.apply.mock.calls[1]?.[0]).toBe(session);
+  expect(io.apply.mock.calls[1]?.[1]).toBe(preview);
+  expect(host.querySelector('[data-ui="test.error"]')?.textContent).toBe('');
+  expect(host.querySelector('[data-ui="test.acceptedCount"]')?.textContent).toBe('1');
+});
+
+it('cancels an in-flight local audio apply without reporting an error or accepting', async () => {
+  await render({ withDetailDrawer: true });
+  await selectAndAdd('audio');
+  let rejectApply!: (reason: unknown) => void;
+  io.apply.mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectApply = reject;
+      })
+  );
+  await click('apply-local');
+  const signal: AbortSignal = io.apply.mock.calls[0]![2];
+  await click('cancel-local');
+  expect(signal.aborted).toBe(true);
+  await act(async () => rejectApply(new DOMException('Aborted', 'AbortError')));
+  expect(host.querySelector('[data-ui="test.error"]')?.textContent).toBe('');
+  expect(host.querySelector('[data-ui="test.acceptedCount"]')?.textContent).toBe('0');
 });

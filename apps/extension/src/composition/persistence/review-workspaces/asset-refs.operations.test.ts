@@ -107,6 +107,130 @@ function sequenceSnapshot() {
   return snapshot;
 }
 
+function legacySavedCutSnapshot(): VideoWorkspaceSnapshot {
+  const advanced = createQuickEditAdvancedState();
+  const base = sequenceFixture();
+  const source = base.sources[0]!;
+  const track = base.tracks[0]!;
+  const sequence: ReviewSequence = {
+    ...base,
+    tracks: [
+      {
+        ...track,
+        clips: [
+          {
+            id: 'a1',
+            occurrenceId: 'first',
+            sourceId: source.id,
+            start: 0,
+            sourceStart: 0,
+            sourceEnd: 2,
+            rate: 1,
+            holds: [],
+          },
+          {
+            id: 'legacy-cut-piece',
+            occurrenceId: 'first',
+            sourceId: source.id,
+            start: 2,
+            sourceStart: 2,
+            sourceEnd: 5,
+            rate: 1,
+            holds: [],
+            cut: {
+              id: 'legacy-cut',
+              mode: 'ripple',
+              saved: {
+                positions: [],
+                gains: [],
+                hidden: [],
+                styles: [
+                  {
+                    id: 'legacy-poster-style',
+                    start: 1,
+                    end: 2,
+                    appearance: {
+                      background: {
+                        enabled: true,
+                        type: 'image',
+                        assetId: 'project-asset:legacy-poster',
+                        imageFit: 'cover',
+                        layout: { padding: 8, cornerRadius: 2 },
+                        rememberedImage: {
+                          assetId: 'project-asset:legacy-remembered',
+                          imageFit: 'cover',
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: 'a2',
+            occurrenceId: 'first',
+            sourceId: source.id,
+            start: 2,
+            sourceStart: 5,
+            sourceEnd: 12,
+            rate: 1,
+            holds: [],
+          },
+        ],
+      },
+    ],
+  };
+  const shifted = planSequenceEdit(
+    sequence,
+    { kind: 'shift', trackId: track.id, seconds: 1 },
+    () => 'shifted'
+  )!;
+  const deleted = planSequenceEdit(
+    shifted.after,
+    { kind: 'delete-track', trackId: track.id },
+    () => 'deleted'
+  )!;
+  return {
+    draft: null,
+    workspace: {
+      formatVersion: 5,
+      aggregateId: 'sequence:legacy-saved-cut',
+      sourceAssetId: source.assetId,
+      sourceMediaId: source.mediaId!,
+      source,
+      advanced,
+      createdAt: 1,
+      updatedAt: 2,
+      revision: 1,
+      cursor: 0,
+      baseline: {
+        sequence,
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+      },
+      history: [
+        {
+          at: 2,
+          id: 'step-shift',
+          target: 'sequence',
+          action: 'shift',
+          change: shifted.change,
+        },
+        {
+          at: 3,
+          id: 'step-delete-track',
+          target: 'sequence',
+          action: 'delete-track',
+          change: deleted.change,
+        },
+      ],
+    },
+  };
+}
+
 it('keeps content on sequence redo through transfer and drops only the pair when stripping its only asset', () => {
   const snapshot = { workspace: sequenceBackupWorkspace(1), draft: null };
   const { workspace } = snapshot;
@@ -192,6 +316,60 @@ it('transfers retained sequence images without remapping a video through the pro
     current = applySequenceChange(current, op.change, 'undo');
   }
   expect(current).toEqual(decoded.baseline!.sequence);
+  expect(snapshot).toEqual(original);
+});
+
+it('transfers, remaps, and backs up legacy cut.saved.styles images from a previously saved project', () => {
+  const snapshot = legacySavedCutSnapshot();
+  const original = structuredClone(snapshot);
+  expect(collectReviewAssetReferences(snapshot.workspace)).toEqual(
+    new Set(['project-asset:legacy-poster', 'project-asset:legacy-remembered'])
+  );
+  expect(() => remapReviewAssetReferences(snapshot, new Map([['legacy-poster', 'frame']]))).toThrow(
+    'unresolved'
+  );
+  const restored = remapReviewAssetReferences(
+    snapshot,
+    new Map([
+      ['legacy-poster', 'frame'],
+      ['legacy-remembered', 'memory'],
+    ])
+  );
+  const encoded = encodePortableReviewAssetRefs(restored);
+  expect(() => assertPortableReviewAssetRefs(encoded.workspace)).not.toThrow();
+  for (const field of ['baseline', 'history'] as const) {
+    expect(() =>
+      assertPortableReviewAssetRefs({
+        ...encoded.workspace,
+        [field]: restored.workspace[field],
+      })
+    ).toThrow('local asset id');
+  }
+  const decoded = decodePortableReviewAssetRefs(encoded.workspace);
+  expect(decoded).toEqual(restored.workspace);
+  expect(collectReviewAssetReferences(decoded)).toEqual(
+    new Set(['project-asset:frame', 'project-asset:memory'])
+  );
+  let current = decoded.baseline!.sequence!;
+  for (const op of decoded.history) {
+    if (op.target !== 'sequence') throw new Error('Expected sequence');
+    current = applySequenceChange(current, op.change, 'redo');
+    if (op.action === 'shift') {
+      const saved = current.tracks[0]!.clips.find((item) => item.cut)?.cut?.saved;
+      expect(saved?.styles[0]?.appearance.background).toMatchObject({
+        assetId: 'project-asset:frame',
+        rememberedImage: { assetId: 'project-asset:memory', imageFit: 'cover' },
+      });
+    }
+  }
+  for (const op of [...decoded.history].reverse()) {
+    if (op.target !== 'sequence') throw new Error('Expected sequence');
+    current = applySequenceChange(current, op.change, 'undo');
+  }
+  expect(current).toEqual(decoded.baseline!.sequence);
+  for (const id of ['project-asset:legacy-poster', 'project-asset:legacy-remembered']) {
+    expect(() => stripReviewAssetReference(snapshot.workspace, id, 5)).toThrow('sequence source');
+  }
   expect(snapshot).toEqual(original);
 });
 

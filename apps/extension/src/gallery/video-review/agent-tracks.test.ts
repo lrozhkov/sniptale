@@ -159,3 +159,103 @@ it('exposes only captured feedback references in the requested source window', a
     await session.dispose();
   }
 });
+
+it('reads fractional stretch speed 12/7 from edits, clips, and object addresses', async () => {
+  const { createQuickEditAdvancedState } =
+    await import('../../features/video/review/advanced/defaults');
+  const { reviewAdvancedContentBaseline } = await import('../../features/video/review/document');
+  const { createSequence } = await import('../../features/video/review/montage/clips');
+  const { planSequenceEdit } = await import('../../features/video/review/montage/history');
+  const { isReviewSpeedRate } = await import('../../features/video/review/speed');
+  const { createVideoReviewSession } = await import('../../workflows/video-review/session');
+
+  const rate = 12 / 7;
+  expect(isReviewSpeedRate(rate)).toBe(false);
+
+  const source = {
+    duration: 12,
+    width: 640,
+    height: 360,
+    size: 12,
+    mimeType: 'video/webm',
+    mediaId: 'recording:stretch-tracks',
+    assetId: 'original-local',
+    id: 'A',
+    hasAudio: true,
+  };
+  const sequence = createSequence(source, {
+    trackId: 'screen',
+    clipId: 'clip-1',
+    occurrenceId: 'occ-1',
+  });
+  const stretch = planSequenceEdit(
+    sequence,
+    {
+      kind: 'speed',
+      trackIds: ['screen'],
+      range: { start: 0, end: 12 },
+      rate,
+    },
+    () => 'stretch-id'
+  )!;
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:stretch-tracks',
+      sourceAssetId: source.assetId,
+      sourceMediaId: source.mediaId,
+      formatVersion: 5,
+      source: {
+        duration: source.duration,
+        width: source.width,
+        height: source.height,
+        size: source.size,
+        mimeType: source.mimeType,
+      },
+      revision: 1,
+      cursor: 1,
+      baseline: {
+        sequence,
+        edits: [],
+        annotations: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      history: [{ target: 'sequence', action: 'speed', change: stretch.change, id: 'op-1', at: 2 }],
+      advanced,
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    draft: null,
+  });
+  try {
+    const state = session.getSnapshot();
+    const edits = await inspectTracks(state, { type: 'tracks.read', path: ['edits'] });
+    expect(edits.value).toEqual([
+      expect.objectContaining({
+        id: 'clip-1',
+        kind: 'speed',
+        start: 0,
+        end: 12,
+        rate,
+        audio: 'speed',
+      }),
+    ]);
+    const editRate = await inspectTracks(state, {
+      type: 'tracks.read',
+      path: ['edits', 0, 'rate'],
+    });
+    expect(editRate.value).toBe(rate);
+    const clips = await inspectTracks(state, { type: 'tracks.read', path: ['clips'] });
+    expect(clips.value).toEqual([
+      expect.objectContaining({
+        id: 'clip-1',
+        rate,
+        edits: [expect.objectContaining({ id: 'clip-1', kind: 'speed', rate })],
+      }),
+    ]);
+  } finally {
+    await session.dispose();
+  }
+});

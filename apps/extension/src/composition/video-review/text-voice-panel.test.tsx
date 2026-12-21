@@ -15,6 +15,8 @@ import {
 } from '../../features/video/review/text-document';
 import type { ReviewTextVoicePreview } from '../../workflows/video-review/text-voice';
 import type { SpeechSynthesisProfileFields } from '../../ui/video-text/speech/profile';
+import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
+import type { RemoteTake } from './use-session';
 
 const mocks = vi.hoisted(() => ({
   generate: vi.fn(),
@@ -136,7 +138,8 @@ function preview(id: string): ReviewTextVoicePreview {
 async function render(
   ids = ['first'],
   deps?: Parameters<typeof createVideoReviewSession>[1],
-  sourceAudioAvailable?: () => boolean
+  sourceAudioAvailable?: () => boolean,
+  voice?: NonNullable<ComponentProps<typeof ReviewTextVoiceForm>['access']['session']['voice']>
 ) {
   const advanced = createQuickEditAdvancedState();
   let text = createReviewTextDocument();
@@ -171,9 +174,14 @@ async function render(
     deps
   );
   session.setAutosaveEnabled(false);
+  const accessSession = voice ? Object.assign(session, { voice }) : session;
   const beforeRequest = vi.fn(async (): Promise<void> => undefined);
   const props = {
-    access: { session, beforeRequest, ...(sourceAudioAvailable ? { sourceAudioAvailable } : {}) },
+    access: {
+      session: accessSession,
+      beforeRequest,
+      ...(sourceAudioAvailable ? { sourceAudioAvailable } : {}),
+    },
     ids,
     onClose: vi.fn(),
   };
@@ -849,4 +857,115 @@ it('retains one approved snapshot across a deferred editor flush and queued phra
   await act(async () => release());
   expect(mocks.generate).toHaveBeenCalledTimes(2);
   for (const call of mocks.generate.mock.calls) expect(call[4]).toEqual(approvedSelection);
+});
+
+it('resets elapsed time on retry after a provider error and stops ticking on completion', async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  let failAttempt!: (reason: unknown) => void;
+  let succeedAttempt!: (value: ReviewTextVoicePreview) => void;
+  mocks.generate
+    .mockImplementationOnce(
+      () =>
+        new Promise<ReviewTextVoicePreview>((_resolve, reject) => {
+          failAttempt = reject;
+        })
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<ReviewTextVoicePreview>((resolve) => {
+          succeedAttempt = resolve;
+        })
+    );
+  await render();
+  await start();
+  now = 3100;
+  await act(async () => vi.advanceTimersByTime(250));
+  expect(host.textContent).toContain('elapsed 3');
+  await act(async () =>
+    failAttempt(new AudioJobProviderError('rate-limited', 'provider-rate-limit'))
+  );
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).not.toContain('elapsed');
+  now = 9000;
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(host.textContent).not.toContain('elapsed');
+  now = 10000;
+  await start();
+  expect(host.textContent).toContain('elapsed 0');
+  now = 12100;
+  await act(async () => vi.advanceTimersByTime(250));
+  expect(host.textContent).toContain('elapsed 2');
+  await act(async () => succeedAttempt(preview('first')));
+  expect(host.querySelector('audio')?.getAttribute('src')).toBe('blob:first');
+  expect(host.textContent).not.toContain('elapsed');
+});
+
+it('coordinates remote resume, generate, apply, and profile discard through session.voice', async () => {
+  const remoteTake = (id: string, accepted: boolean): RemoteTake => {
+    const base = preview(id);
+    return {
+      clipId: base.clipId,
+      textSnapshot: base.textSnapshot,
+      duration: base.duration,
+      url: base.url,
+      remote: true,
+      accepted,
+    };
+  };
+  const voice = {
+    recognition: vi.fn(),
+    cancel: vi.fn(),
+    discard: vi.fn(async () => undefined),
+    run: vi.fn(
+      async (
+        input: Record<string, unknown> | null,
+        _signal: AbortSignal,
+        _ids: readonly string[],
+        remember: (take: RemoteTake) => void,
+        progress: (value: number) => void
+      ) => {
+        if (input === null) {
+          remember(remoteTake('first', true));
+          remember(remoteTake('second', false));
+          progress(2);
+          return;
+        }
+        if (input['action'] === 'generate') {
+          remember(remoteTake('second', false));
+          progress(1);
+          return;
+        }
+        if (input['action'] === 'apply') {
+          remember(remoteTake('second', true));
+          progress(1);
+        }
+      }
+    ),
+  };
+  await render(['first', 'second'], undefined, undefined, voice);
+  expect(voice.run).toHaveBeenCalledTimes(1);
+  expect(voice.run.mock.calls[0]?.[0]).toBeNull();
+  expect(host.querySelectorAll('audio')).toHaveLength(2);
+  await act(async () => {
+    window.dispatchEvent(new Event('sniptale-project-resumed'));
+  });
+  expect(voice.run).toHaveBeenCalledTimes(2);
+  await click('pcm');
+  expect(voice.discard).toHaveBeenCalledWith(['clip-second']);
+  expect(host.querySelectorAll('audio')).toHaveLength(1);
+  await start();
+  expect(voice.run).toHaveBeenCalledTimes(3);
+  expect(voice.run.mock.calls[2]?.[0]).toMatchObject({ action: 'generate', ids: ['second'] });
+  await click('gallery.videoReview.speechApply');
+  expect(voice.run).toHaveBeenCalledTimes(4);
+  expect(voice.run.mock.calls[3]?.[0]).toMatchObject({
+    action: 'apply',
+    ids: ['clip-second'],
+    muteSource: false,
+  });
+  expect(host.textContent?.match(/gallery.videoReview.textVoiceAccepted/g)).toHaveLength(2);
+  await act(async () => root.render(null));
+  expect(mocks.cleanup).not.toHaveBeenCalled();
 });

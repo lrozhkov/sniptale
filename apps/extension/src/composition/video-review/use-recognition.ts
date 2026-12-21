@@ -1,6 +1,7 @@
 import { sequenceDuration } from '../../features/video/review/montage/clock';
 import type { RecognitionView } from './use-session';
 import { useStandaloneNavigationBlock } from './standalone-navigation';
+import { useSpeechElapsed } from './use-speech-elapsed';
 import type { AIConnectionReason } from '../../contracts/settings/ai-catalog';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -39,7 +40,6 @@ type RecognitionState = {
   running: boolean;
   applying: boolean;
   accepted: boolean;
-  elapsed: number;
   completed: number;
   total: number;
   providerFailureReason: AIConnectionReason | null;
@@ -66,12 +66,12 @@ function validSelectedScope(access: ReviewRecognitionAccess): boolean {
 /** Owns cancellation, elapsed time and the sole disposable job/proposal lifetime. */
 function useRecognitionAttempt(args: ReviewRecognitionAccess) {
   const { session, registerSpeechFlush } = args;
+  const { elapsed, start: startElapsed, stop: stopElapsedTicker } = useSpeechElapsed();
   const [state, setState] = useState<RecognitionState>({
     proposal: null,
     running: false,
     applying: false,
     accepted: false,
-    elapsed: 0,
     completed: 0,
     total: 0,
     error: null,
@@ -91,9 +91,10 @@ function useRecognitionAttempt(args: ReviewRecognitionAccess) {
     owner.mounted = true;
     return () => {
       owner.mounted = false;
+      stopElapsedTicker();
       owner.active?.abort();
     };
-  }, [session]);
+  }, [session, stopElapsedTicker]);
   useEffect(
     () =>
       registerSpeechFlush({
@@ -109,22 +110,14 @@ function useRecognitionAttempt(args: ReviewRecognitionAccess) {
     if (!owner.mounted || owner.active) return;
     const controller = new AbortController();
     owner.active = controller;
-    const started = performance.now();
+    const stopElapsed = startElapsed();
     setState((current) => ({
       ...current,
       running: true,
       applying,
-      elapsed: 0,
       error: null,
       providerFailureReason: null,
     }));
-    const timer = setInterval(() => {
-      if (owner.mounted)
-        setState((current) => ({
-          ...current,
-          elapsed: Math.floor((performance.now() - started) / 1000),
-        }));
-    }, 250);
     void work(controller.signal)
       .catch((cause: unknown) => {
         if (owner.mounted && !controller.signal.aborted)
@@ -143,7 +136,7 @@ function useRecognitionAttempt(args: ReviewRecognitionAccess) {
           }));
       })
       .finally(() => {
-        clearInterval(timer);
+        stopElapsed();
         if (owner.active === controller) owner.active = null;
         if (owner.mounted) setState((current) => ({ ...current, running: false, applying: false }));
       });
@@ -153,6 +146,7 @@ function useRecognitionAttempt(args: ReviewRecognitionAccess) {
   };
   return {
     state,
+    elapsed,
     setState,
     lifetime,
     command,
@@ -451,6 +445,7 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
   };
   return {
     ...state,
+    elapsed: attempt.elapsed,
     ...parameters,
     modelId,
     setModelId(id: string) {

@@ -13,12 +13,19 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
 
-it('extracts canonical ReviewSpeedRate values for edits.rate without narrowing sequence clip rates', () => {
-  const types = describeEditorTracks();
-  const [editRate] = describeFields(types, 'edits.rate');
-  expect(editRate.values).toEqual([...REVIEW_SPEED_RATES]);
+it('keeps edits.rate as an arbitrary number and publishes canonical ReviewSpeedRate command metadata', () => {
+  const model = describeEditorTracks();
+  expect(model.commands.speed.rates).toEqual([...REVIEW_SPEED_RATES]);
 
-  const [clipRate] = describeFields(types, 'sequence.tracks.clips.rate');
+  const [editRate] = describeFields(model, 'edits.rate');
+  expect(editRate).toEqual({
+    type: 'number',
+    values: undefined,
+    additional: undefined,
+    fields: undefined,
+  });
+
+  const [clipRate] = describeFields(model, 'sequence.tracks.clips.rate');
   expect(clipRate).toEqual({
     type: 'number',
     values: undefined,
@@ -26,7 +33,7 @@ it('extracts canonical ReviewSpeedRate values for edits.rate without narrowing s
     fields: undefined,
   });
 
-  const [soundRate] = describeFields(types, 'sequence.sounds.rate');
+  const [soundRate] = describeFields(model, 'sequence.sounds.rate');
   expect(soundRate).toEqual({
     type: 'number',
     values: undefined,
@@ -34,7 +41,7 @@ it('extracts canonical ReviewSpeedRate values for edits.rate without narrowing s
     fields: undefined,
   });
 
-  const [editStart] = describeFields(types, 'edits.start');
+  const [editStart] = describeFields(model, 'edits.start');
   expect(editStart).toEqual({
     type: 'number',
     values: undefined,
@@ -42,7 +49,7 @@ it('extracts canonical ReviewSpeedRate values for edits.rate without narrowing s
     fields: undefined,
   });
 
-  const tools = describeRates(editingToolSchemas(), types);
+  const tools = describeRates(editingToolSchemas(), model);
   const timelineSpeed = tools
     .find((tool) => tool.name === 'timeline.edit')
     .inputSchema.properties.edit.oneOf.find((item) => item.properties.kind?.const === 'speed');
@@ -53,6 +60,17 @@ it('extracts canonical ReviewSpeedRate values for edits.rate without narrowing s
     );
   expect(timelineSpeed.properties.rate.enum).toEqual([...REVIEW_SPEED_RATES]);
   expect(batchSpeed.properties.rate.enum).toEqual([...REVIEW_SPEED_RATES]);
+});
+
+it('reads the exact @modelcontextprotocol/sdk version from root package.json without duplicating the literal', async () => {
+  const rootPkg = JSON.parse(await fs.readFile('package.json', 'utf8'));
+  const expectedVersion =
+    rootPkg.dependencies?.['@modelcontextprotocol/sdk'] ??
+    rootPkg.devDependencies?.['@modelcontextprotocol/sdk'];
+  expect(expectedVersion).toMatch(/^\d+\.\d+\.\d+$/);
+  const generatorSource = await fs.readFile('tooling/release/package/editor.mjs', 'utf8');
+  expect(generatorSource).not.toContain(`'${expectedVersion}'`);
+  expect(generatorSource).not.toContain(`"${expectedVersion}"`);
 });
 
 it('fails fast when ReviewSpeedRate is missing or contains invalid values', async () => {

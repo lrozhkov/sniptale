@@ -34,6 +34,15 @@ try {
     '8',
     video,
   ]);
+  const rootPackage = JSON.parse(await readFile(resolve('package.json'), 'utf8'));
+  const editorPackage = JSON.parse(
+    await readFile(resolve('.tmp/editor-package/package.json'), 'utf8')
+  );
+  assert.equal(
+    editorPackage.dependencies['@modelcontextprotocol/sdk'],
+    rootPackage.dependencies?.['@modelcontextprotocol/sdk'] ??
+      rootPackage.devDependencies?.['@modelcontextprotocol/sdk']
+  );
   const name = run('npm', ['pack', resolve('.tmp/editor-package'), '--silent']).trim();
   run('npm', ['install', '--no-audit', '--no-fund', join(cwd, name)]);
   const require = createRequire(join(cwd, 'package.json'));
@@ -217,13 +226,19 @@ try {
   );
   const speeds = cli('tools', 'speed');
   assert.equal(speeds.length, 2);
-  const editRates = cli('fields', 'edits.rate')[0].values;
-  assert.ok(
-    Array.isArray(editRates) &&
-      editRates.length > 0 &&
-      editRates.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
+  const tracksModel = JSON.parse(
+    await readFile(join(cwd, 'node_modules/@sniptale/editor/tracks.json'), 'utf8')
   );
-  for (const item of speeds) assert.deepEqual(item.schema.properties.rate.enum, editRates);
+  const speedRates = tracksModel.commands?.speed?.rates;
+  assert.ok(
+    Array.isArray(speedRates) &&
+      speedRates.length > 0 &&
+      speedRates.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
+  );
+  for (const item of speeds) assert.deepEqual(item.schema.properties.rate.enum, speedRates);
+  const editRate = cli('fields', 'edits.rate')[0];
+  assert.equal(editRate.type, 'number');
+  assert.equal(editRate.values, undefined);
   const clipRate = cli('fields', 'sequence.tracks.clips.rate')[0];
   assert.equal(clipRate.type, 'number');
   assert.equal(clipRate.values, undefined);

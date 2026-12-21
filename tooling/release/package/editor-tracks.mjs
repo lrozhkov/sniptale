@@ -25,10 +25,7 @@ function extractReviewSpeedRates(program, checker, speedPath) {
   });
   if (new Set(values).size !== values.length) throw new Error('duplicate-review-speed-rates');
   values.sort((a, b) => a - b);
-  return {
-    type: values.join(' | '),
-    values,
-  };
+  return values;
 }
 
 export function describeEditorTracks({ typesPath, speedPath } = {}) {
@@ -96,18 +93,13 @@ export function describeEditorTracks({ typesPath, speedPath } = {}) {
   const { advancedContent, ...timeline } = root.fields;
   root.fields = { ...types[advancedContent.ref].fields, ...timeline };
   delete root.fields.schemaVersion;
-  const speedRateEntry = extractReviewSpeedRates(program, checker, speedFile);
-  const editsItemsRef = types[root.fields.edits?.ref]?.items;
-  const editVariants = types[editsItemsRef]?.variants?.map((ref) => types[ref]) ?? [];
-  const speedVariants = editVariants.filter(
-    (variant) => types[variant.fields?.kind?.ref]?.type === '"speed"' && variant.fields?.rate
-  );
-  if (speedVariants.length !== 1) throw new Error('missing-speed-edit-rate');
-  const speedRateIndex = types.length;
-  types.push(speedRateEntry);
-  speedVariants[0].fields.rate = {
-    ...speedVariants[0].fields.rate,
-    ref: speedRateIndex,
+  const speedRates = extractReviewSpeedRates(program, checker, speedFile);
+  return {
+    types,
+    commands: {
+      speed: {
+        rates: speedRates,
+      },
+    },
   };
-  return types;
 }

@@ -28,6 +28,7 @@ import { createProofSemanticDigest } from './artifacts.mjs';
 import { verifyMainProof } from './verify-main-proof.mjs';
 import { createCandidateControlDigest } from './control-digest.mjs';
 import { CANONICAL_IMAGE_ENVIRONMENT, createTrustedPhaseCommands } from './container-command.mjs';
+import { PATCHED_DEPENDENCIES } from './npm-runtime.mjs';
 import { parseTrustedPhaseReceipt } from './trusted-phase-receipt.mjs';
 
 const IMPORT_SPECIFIER_PATTERNS = Object.freeze([
@@ -201,16 +202,59 @@ it('binds the Dockerfile base and tool versions to the machine lock', () => {
   expect(npmPackage.dependencies['http-cache-semantics']).toBe('4.3.0');
   expect(npmPackage.overrides).toEqual({ glob: '$glob', minimatch: '$minimatch' });
   const canonicalNpmLock = JSON.parse(npmLock.toString());
-  expect(canonicalNpmLock.packages).not.toHaveProperty(
-    'node_modules/npm/node_modules/brace-expansion'
-  );
-  expect(canonicalNpmLock.packages).not.toHaveProperty('node_modules/npm/node_modules/undici');
-  for (const name of ['ip-address', 'postcss-selector-parser', 'semver', 'glob', 'minimatch'])
-    expect(canonicalNpmLock.packages).not.toHaveProperty(`node_modules/npm/node_modules/${name}`);
-  expect(canonicalNpmLock.packages).not.toHaveProperty('node_modules/glob/node_modules/minimatch');
-  expect(canonicalNpmLock.packages).not.toHaveProperty(
-    'node_modules/npm/node_modules/http-cache-semantics'
-  );
+  const canonicalLockPackages = canonicalNpmLock.packages as Record<
+    string,
+    {
+      version?: string;
+      dependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+    }
+  >;
+  const patchedNames = new Set(PATCHED_DEPENDENCIES.map((dependency) => dependency.name));
+  for (const packagePath of Object.keys(canonicalLockPackages)) {
+    const marker = packagePath.lastIndexOf('node_modules/');
+    if (marker <= 0) continue;
+    const nestedName = packagePath.slice(marker + 'node_modules/'.length);
+    expect(patchedNames.has(nestedName), packagePath).toBe(false);
+  }
+  const expectedConsumerKey = (consumer: string | readonly string[]) =>
+    Array.isArray(consumer) ? consumer.join('>') : consumer;
+  const lockConsumerKey = (packagePath: string) => {
+    if (packagePath === 'node_modules/npm') return 'npm';
+    if (packagePath.startsWith('node_modules/npm/node_modules/')) {
+      return packagePath
+        .slice('node_modules/npm/node_modules/'.length)
+        .split('/node_modules/')
+        .join('>');
+    }
+    return packagePath.slice('node_modules/'.length);
+  };
+  const lockConsumersByDep = new Map<string, string[]>();
+  for (const dependency of PATCHED_DEPENDENCIES) {
+    expect(canonicalLockPackages[`node_modules/${dependency.name}`]?.version).toBe(
+      dependency.version
+    );
+    const actualConsumers = Object.entries(canonicalLockPackages)
+      .filter(
+        ([packagePath, meta]) =>
+          packagePath !== '' &&
+          Boolean(
+            meta.dependencies?.[dependency.name] || meta.optionalDependencies?.[dependency.name]
+          )
+      )
+      .map(([packagePath]) => lockConsumerKey(packagePath))
+      .sort();
+    lockConsumersByDep.set(dependency.name, actualConsumers);
+    const verifiedConsumers = [
+      ...(actualConsumers.includes('npm') ? ['npm'] : []),
+      ...dependency.consumers.map((consumer) => expectedConsumerKey(consumer)),
+    ].sort();
+    expect(verifiedConsumers, dependency.name).toEqual(actualConsumers);
+  }
+  expect(lockConsumersByDep.get('glob')).toHaveLength(5);
+  expect(lockConsumersByDep.get('minimatch')).toHaveLength(7);
+  expect(lockConsumersByDep.get('minimatch')).toContain('npm-packlist>ignore-walk');
+  expect(lockConsumersByDep.get('semver')).toHaveLength(15);
   expect(dockerfile.indexOf('node /opt/sniptale-ci/npm-runtime.mjs')).toBeGreaterThan(
     dockerfile.indexOf('npm ci --ignore-scripts --prefix /opt/sniptale-npm')
   );

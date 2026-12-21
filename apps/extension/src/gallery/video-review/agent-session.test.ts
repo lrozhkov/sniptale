@@ -1923,3 +1923,103 @@ it('preserves version across unchanged save and rejects real change', async () =
     await session.dispose();
   }
 });
+
+it('reports exact fractional stretch speed 12/7 in project.inspect and tracks.read', async () => {
+  const { createSequence } = await import('../../features/video/review/montage/clips');
+  const { planSequenceEdit } = await import('../../features/video/review/montage/history');
+  const { reviewAdvancedContentBaseline } = await import('../../features/video/review/document');
+  const { editingTools } = await import('@sniptale/runtime-contracts/video/editing');
+  const { isReviewSpeedRate } = await import('../../features/video/review/speed');
+
+  const rate = 12 / 7;
+  expect(isReviewSpeedRate(rate)).toBe(false);
+
+  const source = {
+    duration: 12,
+    width: 640,
+    height: 360,
+    size: 12,
+    mimeType: 'video/webm',
+    mediaId: 'recording:stretch',
+    assetId: 'original-local',
+    id: 'A',
+    hasAudio: true,
+  };
+  const sequence = createSequence(source, {
+    trackId: 'screen',
+    clipId: 'clip-1',
+    occurrenceId: 'occ-1',
+  });
+  const stretch = planSequenceEdit(
+    sequence,
+    {
+      kind: 'speed',
+      trackIds: ['screen'],
+      range: { start: 0, end: 12 },
+      rate,
+    },
+    () => 'stretch-id'
+  )!;
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:stretch',
+      sourceAssetId: source.assetId,
+      sourceMediaId: source.mediaId,
+      formatVersion: 5,
+      source: {
+        duration: source.duration,
+        width: source.width,
+        height: source.height,
+        size: source.size,
+        mimeType: source.mimeType,
+      },
+      revision: 1,
+      cursor: 1,
+      baseline: {
+        sequence,
+        edits: [],
+        annotations: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      history: [{ target: 'sequence', action: 'speed', change: stretch.change, id: 'op-1', at: 2 }],
+      advanced,
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    draft: null,
+  });
+  session.setAutosaveEnabled(false);
+  const agent = createGalleryAgentSession(session, () => true);
+  try {
+    const inspectTool = editingTools.find((tool) => tool.name === 'project.inspect')!;
+    const inspected = inspectTool.output.parse(await agent.execute({ type: 'project.inspect' }));
+    if (!('edits' in inspected)) throw new Error('missing-project');
+    expect(inspected.edits).toEqual([
+      expect.objectContaining({
+        id: 'clip-1',
+        kind: 'speed',
+        start: 0,
+        end: 12,
+        rate,
+        audio: 'speed',
+      }),
+    ]);
+
+    const editsTrack = await agent.execute({ type: 'tracks.read', path: ['edits'] });
+    expect(editsTrack).toMatchObject({
+      value: [
+        expect.objectContaining({
+          id: 'clip-1',
+          kind: 'speed',
+          rate,
+        }),
+      ],
+    });
+  } finally {
+    agent.close();
+    await session.dispose();
+  }
+});

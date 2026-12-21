@@ -358,6 +358,19 @@ it('shows elapsed waiting time and stops its clock after cancellation', async ()
   expect(current.proposal).toBeNull();
   await act(async () => vi.advanceTimersByTime(5000));
   expect(current.elapsed).toBe(1);
+  mocks.run.mockImplementationOnce(
+    () =>
+      new Promise<ReviewRecognitionProposal>(() => {
+        // stays pending until unmount
+      })
+  );
+  await act(async () => current.recognize('provider'));
+  expect(current.elapsed).toBe(0);
+  await act(async () => vi.advanceTimersByTime(2250));
+  expect(current.elapsed).toBe(2);
+  await act(async () => root?.unmount());
+  root = undefined;
+  expect(vi.getTimerCount()).toBe(0);
 });
 it('retains completed work for explicit retry without applying it on provider failure', async () => {
   const { access, job } = fixture();

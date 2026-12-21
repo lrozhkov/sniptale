@@ -1370,38 +1370,44 @@ test('checks layout inputs before a sequence and preserves replay identity after
   assert.equal(calls, 1);
 });
 
-test('describeRates fails closed on invalid speed values and preserves CLI and schema validators', async () => {
-  const { describeRates } = await import('./requests.mjs');
+test('describeRates reads separate speed preset metadata, leaves edits.rate open, and fails closed', async () => {
+  const { describeFields, describeRates } = await import('./requests.mjs');
   const { editingToolSchemas, parseEditingRequest } =
     await import('@sniptale/runtime-contracts/video/editing');
   const { describeEditorTracks } = await import('../../tooling/release/package/editor-tracks.mjs');
   const { default: Ajv } = await import('ajv/dist/2020.js');
 
-  const syntheticTypes = (rateNode) => [
+  const legacyTypesOnly = [
     { type: 'ReviewDocument', fields: { edits: { ref: 1, optional: false, description: '' } } },
     { type: 'ReviewEdit[]', items: 2 },
     { type: 'ReviewEdit', fields: { rate: { ref: 3, optional: false, description: '' } } },
-    rateNode,
+    { type: '0.5 | 2', values: [0.5, 2] },
   ];
 
-  for (const badNode of [
-    { type: 'number' },
-    { type: 'never', values: [] },
-    { type: 'string | number', values: ['2', 4] },
-    { type: 'number', values: [Number.NaN, 2] },
-    { type: 'number', values: [Number.POSITIVE_INFINITY, 2] },
-    { type: 'number', values: [0, 2] },
-    { type: 'number', values: [-0.5, 2] },
-    { type: 'number', values: 'not-an-array' },
+  for (const badModel of [
+    null,
+    undefined,
+    legacyTypesOnly,
+    { types: legacyTypesOnly },
+    { types: legacyTypesOnly, commands: {} },
+    { types: legacyTypesOnly, commands: { speed: {} } },
+    { types: legacyTypesOnly, commands: { speed: { rates: [] } } },
+    { types: legacyTypesOnly, commands: { speed: { rates: ['2', 4] } } },
+    { types: legacyTypesOnly, commands: { speed: { rates: [Number.NaN, 2] } } },
+    { types: legacyTypesOnly, commands: { speed: { rates: [Number.POSITIVE_INFINITY, 2] } } },
+    { types: legacyTypesOnly, commands: { speed: { rates: [0, 2] } } },
+    { types: legacyTypesOnly, commands: { speed: { rates: [-0.5, 2] } } },
+    { types: legacyTypesOnly, commands: { speed: { rates: [2, 2] } } },
+    { types: legacyTypesOnly, commands: { speed: { rates: 'not-an-array' } } },
   ]) {
-    assert.throws(
-      () => describeRates(editingToolSchemas(), syntheticTypes(badNode)),
-      /missing-speed-rates/
-    );
+    assert.throws(() => describeRates(editingToolSchemas(), badModel), /missing-speed-rates/);
   }
 
-  const types = describeEditorTracks();
-  const tools = describeRates(editingToolSchemas(), types);
+  const model = describeEditorTracks();
+  assert.deepEqual(describeFields(model, 'edits.rate'), [
+    { type: 'number', values: undefined, additional: undefined, fields: undefined },
+  ]);
+  const tools = describeRates(editingToolSchemas(), model);
   const version = crypto.randomUUID();
   const timelineSchema = tools.find((t) => t.name === 'timeline.edit').inputSchema;
   const batchSchema = tools.find((t) => t.name === 'edit.batch').inputSchema;

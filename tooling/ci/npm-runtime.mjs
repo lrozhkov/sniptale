@@ -5,20 +5,52 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createRuntimeParityReceipt } from './runtime-parity.mjs';
 
-const PATCHED_DEPENDENCIES = [
+export const PATCHED_DEPENDENCIES = Object.freeze([
   { name: 'brace-expansion', version: '5.0.12', consumers: ['minimatch'] },
   { name: 'undici', version: '6.29.1', consumers: ['node-gyp'] },
   { name: 'ip-address', version: '10.7.4', consumers: ['socks'] },
   { name: 'postcss-selector-parser', version: '7.1.6', consumers: ['@npmcli/query'] },
   { name: 'http-cache-semantics', version: '4.3.0', consumers: ['make-fetch-happen'] },
-  { name: 'semver', version: '7.8.6', consumers: ['@npmcli/arborist'] },
-  { name: 'glob', version: '14.0.9', consumers: ['npm-packlist', '@npmcli/map-workspaces'] },
+  {
+    name: 'semver',
+    version: '7.8.6',
+    consumers: [
+      '@npmcli/arborist',
+      '@npmcli/config',
+      '@npmcli/fs',
+      '@npmcli/git',
+      '@npmcli/metavuln-calculator',
+      '@npmcli/package-json',
+      'init-package-json',
+      'libnpmexec',
+      'libnpmpublish',
+      'libnpmversion',
+      'node-gyp',
+      'npm-install-checks',
+      'npm-package-arg',
+      'npm-pick-manifest',
+    ],
+  },
+  {
+    name: 'glob',
+    version: '14.0.9',
+    consumers: ['@npmcli/map-workspaces', '@npmcli/package-json', 'cacache', 'npm-packlist'],
+  },
   {
     name: 'minimatch',
     version: '11.0.13',
-    consumers: ['glob', '@npmcli/map-workspaces', ['npm-packlist', 'ignore-walk']],
+    consumers: [
+      'glob',
+      '@npmcli/arborist',
+      '@npmcli/map-workspaces',
+      '@tufjs/models',
+      'libnpmdiff',
+      ['npm-packlist', 'ignore-walk'],
+    ],
   },
-];
+]);
+
+const PATCHED_DEPENDENCY_NAMES = new Set(PATCHED_DEPENDENCIES.map((dependency) => dependency.name));
 
 // Published 4.3.0 is still vulnerable; canonical npm applies this reviewed local correction.
 const CACHE_SOURCE_SHA256 = 'ede1cc404a492fa348eb9d97a3007a0d72aa717bd22cd86a56bd0824c19729ca';
@@ -100,6 +132,13 @@ export function validateNpmInputs(root, lock) {
     )
       throw new Error(`Canonical npm input version drift: ${name}`);
   }
+  for (const packagePath of Object.keys(packageLock.packages ?? {})) {
+    const marker = packagePath.lastIndexOf('node_modules/');
+    if (marker <= 0) continue;
+    const nestedName = packagePath.slice(marker + 'node_modules/'.length);
+    if (PATCHED_DEPENDENCY_NAMES.has(nestedName))
+      throw new Error(`Canonical npm lock still bundles a nested dependency: ${nestedName}`);
+  }
   return directory;
 }
 
@@ -129,12 +168,31 @@ function resolveConsumerRequire(npmRequire, consumer) {
   return resolver;
 }
 
+function rejectNestedBundledDependencies(nodeModulesDir, allowTopLevel = false) {
+  if (!fs.existsSync(nodeModulesDir)) return;
+  for (const entry of fs.readdirSync(nodeModulesDir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const entryPath = path.join(nodeModulesDir, entry.name);
+    if (entry.name.startsWith('@')) {
+      if (!entry.isDirectory()) continue;
+      for (const scoped of fs.readdirSync(entryPath, { withFileTypes: true })) {
+        const packageName = `${entry.name}/${scoped.name}`;
+        if (!allowTopLevel && PATCHED_DEPENDENCY_NAMES.has(packageName))
+          throw new Error(`Canonical npm still resolves a bundled dependency: ${packageName}`);
+        if (scoped.isDirectory())
+          rejectNestedBundledDependencies(path.join(entryPath, scoped.name, 'node_modules'));
+      }
+      continue;
+    }
+    if (!allowTopLevel && PATCHED_DEPENDENCY_NAMES.has(entry.name))
+      throw new Error(`Canonical npm still resolves a bundled dependency: ${entry.name}`);
+    if (entry.isDirectory()) rejectNestedBundledDependencies(path.join(entryPath, 'node_modules'));
+  }
+}
+
 export function validateNpmRuntime(root, lock) {
   const { directory, npmRoot, replacements } = preparedRuntime(root, lock);
-  for (const dependency of replacements) {
-    if (fs.existsSync(path.join(npmRoot, 'node_modules', dependency.name)))
-      throw new Error(`Canonical npm still resolves a bundled dependency: ${dependency.name}`);
-  }
+  rejectNestedBundledDependencies(path.join(directory, 'node_modules'), true);
   withCacheSource(directory, false, (cache) => {
     if (!cache.patched) throw new Error('Canonical npm cache source is not patched.');
   });

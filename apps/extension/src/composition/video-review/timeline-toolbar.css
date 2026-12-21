@@ -192,8 +192,9 @@
     background: transparent !important;
     color: var(--sniptale-color-text-primary-strong) !important;
   }
-  /* Ordinary view toggles (Magnet, Live seek): neutral pressed surface + border. */
-  .review-timeline-toolbar [data-toolbar-viewport] button.review-command[aria-pressed='true'] {
+  /* Ordinary view toggles (Magnet, Live seek) and active Play/Pause: neutral pressed surface + border. */
+  .review-timeline-toolbar [data-toolbar-viewport] button.review-command[aria-pressed='true'],
+  .review-timeline-toolbar button.review-play-toggle[data-playing='true'] {
     background: var(--review-toolbar-surface-active) !important;
     border-color: var(--sniptale-color-border-strong) !important;
     color: var(--sniptale-color-text-primary-strong) !important;
@@ -222,7 +223,8 @@
   }
   .review-timeline-toolbar
     [data-toolbar-utilities]
-    button.review-command[aria-pressed='true']:enabled:hover {
+    button.review-command[aria-pressed='true']:enabled:hover,
+  .review-timeline-toolbar button.review-play-toggle:enabled:hover {
     background: var(--sniptale-color-field-hover) !important;
     border-color: var(--sniptale-color-border-strong) !important;
     color: var(--sniptale-color-text-primary-strong) !important;
@@ -361,16 +363,6 @@
     background: var(--sniptale-color-field) !important;
     border: 1px solid var(--sniptale-color-border-soft) !important;
     color: var(--sniptale-color-text-primary) !important;
-  }
-  .review-timeline-toolbar button.review-play-toggle:enabled:hover {
-    background: var(--sniptale-color-field-hover) !important;
-    border-color: var(--sniptale-color-border-strong) !important;
-    color: var(--sniptale-color-text-primary-strong) !important;
-  }
-  .review-timeline-toolbar button.review-play-toggle[data-playing='true'] {
-    background: var(--review-toolbar-surface-active) !important;
-    border-color: var(--sniptale-color-border-strong) !important;
-    color: var(--sniptale-color-text-primary-strong) !important;
   }
   .review-timeline-toolbar button.review-play-toggle[data-playing='false'] svg {
     transform: translateX(0.75px);
