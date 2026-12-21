@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { visibleCursorPoint, type CursorVisibility } from './cursor-visibility';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
 import {
   invertQuickEditProjection,
@@ -24,6 +25,7 @@ type MagnetLocks = Partial<Record<Axis, number>>;
 type MagnetGuide = { start: Point; end: Point };
 
 export interface ReviewClickEditing {
+  layerClicks?: readonly (ReviewClickCue & { trackId: string })[] | undefined;
   selectedId: string | null;
   disabled?: boolean | undefined;
   magnetEnabled?: boolean | undefined;
@@ -33,6 +35,7 @@ export interface ReviewClickEditing {
 }
 
 export interface ReviewClickStageGeometry {
+  visibility?: CursorVisibility | undefined;
   output: Size;
   video: Rect;
   sourceCrop?: Rect | undefined;
@@ -147,6 +150,14 @@ function isReviewClickPointVisible(point: Point, geometry: ReviewClickStageGeome
   if (!bounds || !isPointInVisibleSourceBounds(point, bounds)) return false;
   const stagePoint = projectReviewClickStagePoint(point, geometry);
   if (!stagePoint) return false;
+  if (geometry.visibility) {
+    const local = unprojectReviewAnnotationSplitPoint(
+      geometry.output,
+      geometry.splitScreen,
+      stagePoint
+    );
+    if (!local || !visibleCursorPoint(geometry.visibility, local)) return false;
+  }
   const clip = clickStageClipRect(geometry);
   return (
     clip.width > 0 &&
@@ -405,6 +416,7 @@ export function ReviewClickPositionOverlay(props: ReviewClickPositionOverlayProp
   latest.current = { editing, onPreviewPosition };
   const evaluateLatest = useRef<(active: DragGesture) => void>(() => {});
   const geometry: ReviewClickStageGeometry = {
+    visibility: props.visibility,
     output,
     video,
     sourceCrop,

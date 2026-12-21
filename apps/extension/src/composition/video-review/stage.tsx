@@ -5,6 +5,7 @@ import {
   ReviewSequenceOverlay,
   selectedSequenceGeometry,
   sequenceCursorPlane,
+  sequenceClickPlanes,
   canvasCursorPlane,
 } from './sequence-overlay';
 import { PreviewMonitorContext } from './preview-monitor';
@@ -932,6 +933,7 @@ function ReviewStageGeometryLayers({
     }
   }
   const cursorControls = stageCursorControls(props, sceneLayout, size, projection, cursorPlane);
+  const clickEditing = props.clickEditing;
   const layers = (
     <div className="contents" inert={!!cursorControls}>
       {manual || !props.drawing ? (
@@ -1007,6 +1009,34 @@ function ReviewStageGeometryLayers({
         />
       )}
       {afterAnnotation}
+      {clickEditing?.layerClicks?.length &&
+      execution &&
+      annotationGeometry &&
+      !props.drawing &&
+      !props.preview?.playing ? (
+        <div className="pointer-events-none absolute inset-0 z-30">
+          {sequenceClickPlanes(
+            execution,
+            annotationGeometry,
+            size,
+            splitResultTime,
+            clickEditing.layerClicks
+          ).map(({ owner, cues, video, projection, visibility, locked }) => (
+            <ReviewClickPositionOverlay
+              key={owner}
+              cues={cues}
+              time={splitResultTime}
+              output={size}
+              video={video}
+              projection={projection}
+              visibility={visibility}
+              splitScreen={splitScreen}
+              editing={locked ? { ...clickEditing, disabled: true } : clickEditing}
+              onPreviewPosition={onClickPreview}
+            />
+          ))}
+        </div>
+      ) : null}
       {showSequencePlane && (
         <div
           className="pointer-events-none absolute inset-0 z-20"

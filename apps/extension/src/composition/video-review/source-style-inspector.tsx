@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { useId, useState, type ReactNode } from 'react';
 import { Blend, PanelTop, SlidersHorizontal, Wallpaper } from 'lucide-react';
 import type {
@@ -75,7 +76,9 @@ type ReviewSourceStyleInspectorProps = {
   actions?: ReactNode | undefined;
   onBackgroundChange?(patch: QuickEditBackgroundPatch): void;
   onBackgroundPreview?: ((patch: QuickEditBackgroundPatch | null) => void) | undefined;
-  onImportBackgroundImage?: ((file: File, originMediaId?: string) => void) | undefined;
+  onImportBackgroundImage?:
+    | ((file: BackgroundImageSource, originMediaId?: string) => void)
+    | undefined;
   onWindowHeaderChange?: ((header: QuickEditWindowHeader | undefined) => void) | undefined;
   onSourceFiltersChange?: ((value: QuickEditAdvancedState['sourceFilters']) => void) | undefined;
   disabled?: boolean | undefined;

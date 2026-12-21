@@ -233,7 +233,12 @@ export function createSequenceLayers(
                 globalResultTime: time,
                 cameraScale: camera.scale,
                 sourceWidth: source.width,
-                clicks: cursor?.clicks,
+                clicks: context.clickPreview
+                  ? cursor?.clicks.map((cue) => {
+                      const point = cue.id && !cue.gesture && context.clickPreview?.[cue.id];
+                      return point ? { ...cue, point } : cue;
+                    })
+                  : cursor?.clicks,
                 ...(batch ? { annotationFrames: batch.entries } : {}),
                 annotationText: {
                   clips,

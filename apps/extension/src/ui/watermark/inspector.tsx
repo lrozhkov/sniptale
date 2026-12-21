@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../../composition/background-resources/picker';
 import {
   RotateCcw,
   ArrowUpLeft,
@@ -36,7 +37,7 @@ export interface WatermarkInspectorProps {
   output: { width: number; height: number };
   onChange(settings: QuickEditWatermarkSettings): Promise<boolean>;
   onPreview(settings: QuickEditWatermarkSettings | null): void;
-  onImage(file: File, originMediaId?: string, signal?: AbortSignal): Promise<void>;
+  onImage(file: BackgroundImageSource, originMediaId?: string, signal?: AbortSignal): Promise<void>;
   pending: boolean;
   error: string | null;
   onError(message: string | null): void;
@@ -163,6 +164,10 @@ function WatermarkImageFields(props: WatermarkInspectorProps & Binding) {
         showPresets={false}
         prepareImage={prepareStaticLogo}
         pending={props.pending}
+        onRemoteSelect={(libraryId, signal) => {
+          props.onError(null);
+          return props.onImage({ libraryId }, undefined, signal);
+        }}
         onSelect={({ file, originMediaId }, signal) => {
           props.onError(null);
           return props.onImage(file, originMediaId, signal);

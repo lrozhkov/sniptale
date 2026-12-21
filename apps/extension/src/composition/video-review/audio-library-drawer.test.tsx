@@ -19,6 +19,7 @@ vi.mock('../persistence/gallery-saved-views', () => ({
   listGallerySavedViews: io.views,
 }));
 vi.mock('../../platform/i18n', () => ({
+  formatDateTime: (value: number) => String(value),
   translate: (key: string) => key,
   useAppLocale: () => 'en',
 }));
@@ -40,8 +41,8 @@ function makeAudio(index: number, overrides: Partial<MediaLibraryItem> = {}): Me
     kind: 'audio',
     filename: label,
     originalFilename: label,
-    createdAt: index + 1,
-    updatedAt: index + 1,
+    createdAt: 100 - index,
+    updatedAt: 100 - index,
     mimeType: 'audio/wav',
     size: 1024,
     width: null,
@@ -177,18 +178,22 @@ describe('ReviewAudioLibraryDrawer', () => {
     expect(drawer.querySelectorAll('.review-preset-card')).toHaveLength(2);
 
     const filterToggle = select<HTMLButtonElement>(
-      'button[aria-label="gallery.videoReview.musicFilter"]'
+      'button[aria-label="gallery.videoReview.mediaFilters"]'
     );
     await act(async () => filterToggle.click());
-    const viewButtons = [...drawer.querySelectorAll('.review-preset-categories button')].map(
+    const views = select<HTMLButtonElement>(
+      'button[aria-label="settings.editor.backgrounds.filter"]'
+    );
+    await act(async () => views.click());
+    const viewButtons = [...document.querySelectorAll('[role="option"]')].map(
       (node) => node.textContent
     );
     expect(viewButtons).toEqual(['gallery.videoReview.musicAll', 'Music tagged', 'All media']);
     expect(viewButtons).not.toContain('Screenshots only');
 
-    const musicTagged = [
-      ...drawer.querySelectorAll<HTMLButtonElement>('.review-preset-categories button'),
-    ].find((node) => node.textContent === 'Music tagged')!;
+    const musicTagged = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (node) => node.textContent === 'Music tagged'
+    )!;
     await act(async () => musicTagged.click());
     expect(drawer.querySelectorAll('.review-preset-card')).toHaveLength(1);
     expect(drawer.textContent).toContain('Track 00.wav');
@@ -1040,7 +1045,7 @@ describe('ReviewAudioLibraryDrawer', () => {
     expect(document.activeElement).toBe(outside);
   });
 
-  it('uses a header arrow with the existing audio selection and busy guard', async () => {
+  it('keeps Back separate from audio selection and guards Add while busy', async () => {
     let resolveSelect!: () => void;
     const onSelect = vi.fn<(id: string) => Promise<void>>(
       () =>
@@ -1072,30 +1077,32 @@ describe('ReviewAudioLibraryDrawer', () => {
     );
 
     const headerAction = select<HTMLButtonElement>('.review-preset-header .review-preset-apply');
-    expect(headerAction.getAttribute('aria-label')).toBe('gallery.videoReview.musicAdd');
-    expect(headerAction.getAttribute('title')).toBe('gallery.videoReview.musicAdd');
+    expect(headerAction.getAttribute('aria-label')).toBe('gallery.videoReview.startBack');
+    expect(headerAction.getAttribute('title')).toBe('gallery.videoReview.startBack');
     expect(headerAction.querySelector('svg.lucide-arrow-left')).not.toBeNull();
     expect(headerAction.querySelector('svg.lucide-check')).toBeNull();
-    expect(headerAction.disabled).toBe(true);
+    expect(headerAction.disabled).toBe(false);
+    const add = select<HTMLButtonElement>('.review-preset-footer-apply');
+    expect(add.disabled).toBe(true);
 
     const card = select<HTMLButtonElement>('[data-preset-value="audio-0"]');
     await act(async () => card.click());
     expect(card.getAttribute('aria-pressed')).toBe('true');
     expect(card.querySelector('.review-preset-check svg.lucide-check')).not.toBeNull();
-    expect(headerAction.disabled).toBe(false);
+    expect(add.disabled).toBe(false);
 
-    await act(async () => headerAction.click());
+    await act(async () => add.click());
     expect(onStopPreview).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith('audio-0');
-    expect(headerAction.getAttribute('aria-disabled')).toBe('true');
-    expect(headerAction.getAttribute('aria-busy')).toBe('true');
+    expect(add.getAttribute('aria-disabled')).toBe('true');
+    expect(add.getAttribute('aria-busy')).toBe('true');
 
-    await act(async () => headerAction.click());
+    await act(async () => add.click());
     expect(onSelect).toHaveBeenCalledTimes(1);
 
     await act(async () => resolveSelect());
-    expect(headerAction.getAttribute('aria-disabled')).toBeNull();
-    expect(headerAction.getAttribute('aria-busy')).toBe('false');
+    expect(add.getAttribute('aria-disabled')).toBeNull();
+    expect(add.getAttribute('aria-busy')).toBe('false');
   });
 });

@@ -120,7 +120,7 @@ export function transferGraphic(
     );
     if (!moved) return;
     delete moved.visualAnchor;
-    Object.assign(moved, clock(effect), { timeDomain: 'result', graphicTrack: track });
+    Object.assign(moved, clock(effect), { timeDomain: 'result', binding, graphicTrack: track });
     result.instances = lane.instances.map((item) => (item === effect ? moved : item));
   }
   return parseReviewAnnotationEffects(result) ? result : undefined;

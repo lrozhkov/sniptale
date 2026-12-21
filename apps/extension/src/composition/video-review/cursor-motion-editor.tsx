@@ -1,3 +1,4 @@
+import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { useVideoItems, videoItemOwner } from './sequence-rows';
 import {
@@ -310,6 +311,23 @@ export function useReviewCursorMotions(args: {
   }, [selection, selected, selectedPathInherited]);
   const update = (id: string, patch: Partial<QuickEditCursorMotion>) =>
     args.onChange(motions.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  const setBinding = (binding: 'timeline' | 'recording') => {
+    if (!selected || !segments || !sequence || !args.canStart()) return;
+    const slices = projectReviewCursorMotions([selected], segments);
+    const first = slices?.[0];
+    const last = slices?.at(-1);
+    if (!first || !last) return;
+    const { visualAnchor: _anchor, phaseClock: _phase, ...fields } = selected;
+    const next = {
+      ...fields,
+      start: first.start,
+      end: last.end,
+      binding,
+      timeDomain: 'result' as const,
+    };
+    const placement = binding === 'recording' ? anchorReviewVisual(next, segments) : placed(next);
+    args.onChange(motions.map((item) => (item.id === selected.id ? placement : item)));
+  };
   const setAppearanceInherited = (id: string, inherit: boolean) => {
     if (!args.canStart()) return;
     const target = motions.find((item) => item.id === id);
@@ -683,6 +701,7 @@ export function useReviewCursorMotions(args: {
     choose,
     selectPoint,
     update,
+    setBinding: sequence && segments ? setBinding : undefined,
     setAppearanceInherited,
     setPathInherited,
     move,
@@ -1240,29 +1259,31 @@ function CursorMotionPill({
   const isKeyed = !pathInherited && hasCursorMotionInteriorPoints(m);
   let draftPointDisplayTime: number | null = null;
   const pointMarkers = isKeyed
-    ? m.points.map((p, i) => {
-        const { boundary, label } = resolveCursorMotionPointName(i, m.points.length);
-        const draft = pointDraft && pointDraft.id === p.id ? pointDraft : null;
-        const at = draft ? draft.at : p.at;
-        const presented = resolveCursorMotionPointPresentedTime(m, at, segments);
-        const unreachable = presented === null;
-        const displayAt = pointDisplayTime(at);
-        if (draft && !unreachable) draftPointDisplayTime = displayAt;
-        const title = unreachable
-          ? `${label} · ${translate('gallery.videoReview.focusKeyHidden')}`
-          : `${label} · ${reviewTimeLabel(presented)}`;
-        return {
-          id: p.id,
-          positionPercent:
-            ((displayAt - displayStart) / Math.max(0.001, displayEnd - displayStart)) * 100,
-          label,
-          title,
-          selected: selected && editor.pointId === p.id,
-          unreachable,
-          draggable: !unreachable && boundary === null,
-          boundary: boundary ?? undefined,
-        };
-      })
+    ? m.points
+        .map((p, i) => {
+          const { boundary, label } = resolveCursorMotionPointName(i, m.points.length);
+          const draft = pointDraft && pointDraft.id === p.id ? pointDraft : null;
+          const at = draft ? draft.at : p.at;
+          const presented = resolveCursorMotionPointPresentedTime(m, at, segments);
+          const unreachable = presented === null;
+          const displayAt = pointDisplayTime(at);
+          if (draft && !unreachable) draftPointDisplayTime = displayAt;
+          const title = unreachable
+            ? `${label} · ${translate('gallery.videoReview.focusKeyHidden')}`
+            : `${label} · ${reviewTimeLabel(presented)}`;
+          return {
+            id: p.id,
+            positionPercent:
+              ((displayAt - displayStart) / Math.max(0.001, displayEnd - displayStart)) * 100,
+            label,
+            title,
+            selected: selected && editor.pointId === p.id,
+            unreachable,
+            draggable: !unreachable && boundary === null,
+            boundary: boundary ?? undefined,
+          };
+        })
+        .filter((marker) => !m.binding || !marker.unreachable)
     : [];
   const pointGesture =
     drag.current?.point && pointDraft?.id === drag.current.point ? drag.current : null;
@@ -1521,6 +1542,13 @@ export function ReviewCursorMotionInspector({
       data-cursor-appearance-mode={appearanceInherited ? 'inherit' : 'custom'}
       data-cursor-path-mode={pathInherited ? 'recorded' : 'manual'}
     >
+      {editor.setBinding && (
+        <InspectorTimingBindingField
+          value={m.binding ?? (m.timeDomain === 'result' ? 'timeline' : 'recording')}
+          disabled={busy}
+          onChange={editor.setBinding}
+        />
+      )}
       <ReviewInspectorSections
         sections={[
           {

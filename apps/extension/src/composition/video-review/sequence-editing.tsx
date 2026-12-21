@@ -62,7 +62,7 @@ export function ReviewSequenceEditMarkers({
         </button>
       ))}
       {track.clips.flatMap((clip) =>
-        !clip.cut && clip.holds.length
+        !clip.still && !clip.cut && clip.holds.length
           ? spanSegments(clip).map((part) => {
               if (part.kind !== 'freeze') return null;
               const label =
@@ -189,7 +189,7 @@ export function ReviewSequenceClipTiming({
 }) {
   if (!editing?.track) return null;
   const displayed = editing.track.clips.find((item) => item.id === clip.id);
-  if (!displayed) return null;
+  if (!displayed || (displayed.still && !displayed.cut)) return null;
   if (displayed.cut)
     return (
       <CutProperties

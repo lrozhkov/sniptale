@@ -48,6 +48,13 @@ export function validateBindingOwners(sequence: ReviewSequence) {
           (!binding.positionTrackId.trim() ||
             binding.position !== 'layer' ||
             binding.time !== 'material')) ||
+        (binding.time === 'project' &&
+          binding.anchor &&
+          (occurrenceId !== undefined ||
+            binding.anchor.length > MAX_REVIEW_VISUAL_ANCHOR_SPANS ||
+            !binding.anchor.length ||
+            !isCanonicalReviewVisualAnchor(binding.anchor) ||
+            binding.anchor.some((span) => span.freezeId !== undefined || span.rate !== 1))) ||
         !binding.id.trim() ||
         !binding.itemId.trim() ||
         targets.has(target) ||
@@ -161,6 +168,7 @@ function localAnchor(anchor: Anchor, clip: SequenceClip) {
 }
 
 interface Owner extends ReviewVisualPlacement {
+  binding?: 'timeline' | 'recording';
   id: string;
   timeDomain?: 'source' | 'result';
   enabled?: boolean;
@@ -200,7 +208,8 @@ export function sequenceBindingsFit(sequence: ReviewSequence, content: QuickEdit
     if (binding.anchor)
       return (
         !!item &&
-        binding.time === 'material' &&
+        (binding.time === 'material' ||
+          (binding.position === 'layer' && item.binding !== 'timeline')) &&
         reviewVisualAnchorDuration(binding.anchor) <= item.end - item.start + 1e-7
       );
     return !!item && (binding.time === 'project' || hasMaterialClock(item));
@@ -270,7 +279,8 @@ export function projectBinding(
   if (!owner) throw new RangeError('missing-binding-target');
   if (binding.time === 'project') {
     const { start, end } = owner;
-    return { binding, owner, duration: end - start, slices: [{ start, end, offset: 0, rate: 1 }] };
+    const slices = binding.anchor ?? [{ start, end, offset: 0, rate: 1 }];
+    return { binding, owner, duration: end - start, slices };
   }
   if (!clip || !segments || (!binding.anchor && !hasMaterialClock(owner)))
     throw new RangeError('invalid-anchor');

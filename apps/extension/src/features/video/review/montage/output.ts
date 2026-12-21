@@ -117,7 +117,7 @@ export function sequenceBoundaries(
 
 function hiddenHolds(track: SequenceTrack) {
   return track.clips.flatMap((clip) =>
-    clip.cut?.mode === 'ripple' || !clip.holds.length
+    clip.still || clip.cut?.mode === 'ripple' || !clip.holds.length
       ? []
       : spanSegments(clip).filter((part) => part.kind === 'freeze')
   );
@@ -167,6 +167,10 @@ export function effectiveSequence(
     });
     const clips = shifted.clips.flatMap((clip) => {
       if (clip.cut?.mode === 'ripple') return [clip];
+      if (clip.still) {
+        const { appearance: _appearance, ...still } = clip;
+        return [still];
+      }
       if (clip.sourceStart === clip.sourceEnd) return [];
       const { appearance: _appearance, ...rest } = clip;
       return [{ ...rest, holds: [] }];

@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { useMemo, useState, type SetStateAction } from 'react';
 import { parseSourceImageFilterStack } from '../../features/image-filters/contract';
 import {
@@ -949,7 +950,11 @@ export function useReviewSourceStyles(args: {
     );
   };
 
-  const importBackgroundImage = (id: string, file: File, originMediaId?: string) => {
+  const importBackgroundImage = (
+    id: string,
+    file: BackgroundImageSource,
+    originMediaId?: string
+  ) => {
     if (!args.canEdit()) return Promise.resolve();
     const target = (args.advancedState.readCurrentContent().sourceStyles ?? []).find(
       (style) => style.id === id

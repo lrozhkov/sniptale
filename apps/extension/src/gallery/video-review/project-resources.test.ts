@@ -215,7 +215,10 @@ it('offers only live presentation entries and refuses hidden or changed thumbnai
     { kind: 'audio' },
   ]);
   expect(await resources.read({ kind: 'presentation-library' })).toMatchObject({
-    value: [[expect.objectContaining({ id: 'v', sourceUrl: 'https://demo.test' })], []],
+    value: [
+      [expect.objectContaining({ id: 'v', sourceUrl: 'https://demo.test' })],
+      [{ folderFilter: 'audio' }],
+    ],
   });
   const read = () => resources.read({ kind: 'presentation-thumbnail', id: 'v' });
   library.metadata.mockResolvedValueOnce(hidden);
@@ -251,9 +254,14 @@ it('lists live sequence originals and identifies grouped microphone recordings w
       recordingGroup: { role: 'microphone', groupId: 'private' },
     },
   ]);
-  expect(await resources.read({ kind: 'presentation-library' })).toEqual({ value: [[], []] });
+  expect(await resources.read({ kind: 'presentation-library' })).toEqual({
+    value: [[], [{ folderFilter: 'audio' }]],
+  });
   expect(await resources.read({ kind: 'presentation-library', sequence: true })).toMatchObject({
-    value: [[{ id: 'r' }, { id: 'x' }, { id: 'microphone', microphone: true }], []],
+    value: [
+      [{ id: 'r' }, { id: 'x' }, { id: 'microphone', microphone: true }],
+      [{ folderFilter: 'audio' }],
+    ],
   });
   library.metadata
     .mockResolvedValueOnce(live)

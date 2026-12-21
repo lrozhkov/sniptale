@@ -312,6 +312,7 @@ export function useReviewAdvanced(
       contentState.content.annotationEffects !== snapshot.document.advancedContent.annotationEffects
         ? contentState.content.annotationEffects
         : undefined,
+    pendingActions: contentState.pendingActions,
     pendingFocusOwners: contentState.pendingFocusOwners,
     pendingZoom:
       contentState.pending && contentState.content.zoom !== snapshot.document.advancedContent.zoom

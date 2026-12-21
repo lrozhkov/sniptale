@@ -8,6 +8,7 @@ export function NativeDrawer(props: {
   dataUi: string;
   onClose(): void;
   containKeys?: boolean;
+  compactRight?: boolean;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -41,12 +42,13 @@ export function NativeDrawer(props: {
     >
       <ProductModal
         onClose={props.onClose}
-        width="max(960px, 80vw)"
+        width={props.compactRight ? 'clamp(360px, 34vw, 640px)' : 'max(960px, 80vw)'}
         maxWidth="calc(100vw - 24px)"
         maxHeight="100vh"
         role="presentation"
         dialogClassName={[
-          '!bottom-0 !left-0 !top-0 !h-screen !transform-none !rounded-none !border-l-0',
+          '!bottom-0 !top-0 !h-screen !transform-none !rounded-none',
+          props.compactRight ? '!right-0 !left-auto !border-r-0' : '!left-0 !border-l-0',
           '!bg-[color:rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]',
         ].join(' ')}
       >

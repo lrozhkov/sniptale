@@ -4,7 +4,7 @@ import {
   sequenceMicrophoneEntry,
   type PresentationCard,
 } from './review-resources';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { listMediaLibrary, getMediaThumbnail } from '../persistence/media-library';
 import { listGallerySavedViews, type GallerySavedView } from '../persistence/gallery-saved-views';
 import { dataUrlToBlob } from '../../platform/media-utils/data-url';
@@ -18,42 +18,26 @@ export function usePresentationLibrary(
   microphone = false
 ) {
   const connection = useContext(ReviewPresentationContext);
-  const [items, setItems] = useState<PresentationCard[]>([]);
+  const [rows, setRows] = useState<PresentationCard[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
-  const [views, setViews] = useState<GallerySavedView[]>([]);
+  const [savedViews, setSavedViews] = useState<GallerySavedView[]>([]);
+  const remoteSequence = !!connection && kind === 'sequence';
   useEffect(() => {
     let active = true;
     setStatus('loading');
+    setRows([]);
+    setSavedViews([]);
     const listing = connection
-      ? kind === 'sequence'
+      ? remoteSequence
         ? connection.list(true)
         : connection.list()
       : Promise.all([listMediaLibrary(), listGallerySavedViews()]);
     void listing
       .then(([rows, savedViews]) => {
         if (!active) return;
-        setItems(
-          kind === 'sequence'
-            ? rows.filter(microphone ? sequenceMicrophoneEntry : sequenceLibraryEntry)
-            : rows.filter(
-                (item) =>
-                  (kind === 'media'
-                    ? ['image', 'screenshot', 'video'].includes(item.kind)
-                    : kind === 'video'
-                      ? item.kind === 'video'
-                      : ['image', 'screenshot'].includes(item.kind)) &&
-                  item.lifecycle?.trashedAt === undefined
-              )
-        );
-        setViews(
-          savedViews.filter(
-            (view) =>
-              view.folderFilter === 'all' ||
-              (view.folderFilter === 'screenshot' && kind !== 'video' && kind !== 'sequence') ||
-              (view.folderFilter === 'recording' && kind !== 'image')
-          )
-        );
+        setRows(rows);
+        setSavedViews(savedViews);
         setStatus('ready');
       })
       .catch(() => {
@@ -62,7 +46,35 @@ export function usePresentationLibrary(
     return () => {
       active = false;
     };
-  }, [attempt, kind, connection, microphone]);
+  }, [attempt, remoteSequence, connection]);
+  const items = useMemo(
+    () =>
+      kind === 'sequence'
+        ? rows.filter(microphone ? sequenceMicrophoneEntry : sequenceLibraryEntry)
+        : rows.filter(
+            (item) =>
+              (kind === 'media'
+                ? ['image', 'screenshot', 'video'].includes(item.kind)
+                : kind === 'video'
+                  ? item.kind === 'video'
+                  : ['image', 'screenshot'].includes(item.kind)) &&
+              item.savedIndependently !== false &&
+              item.lifecycle?.trashedAt === undefined
+          ),
+    [rows, kind, microphone]
+  );
+  const views = useMemo(
+    () =>
+      savedViews.filter(
+        (view) =>
+          view.folderFilter === 'all' ||
+          (microphone && view.folderFilter === 'audio') ||
+          (view.folderFilter === 'screenshot' && kind !== 'video' && kind !== 'sequence') ||
+          (view.folderFilter === 'recording' && kind !== 'image' && !microphone)
+      ),
+    [savedViews, kind, microphone]
+  );
+
   const selected = viewId.startsWith('view:')
     ? views.find((view) => view.id === viewId.slice(5))
     : undefined;

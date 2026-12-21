@@ -1,3 +1,12 @@
+import {
+  importSequenceImage,
+  type StillInput,
+} from '../../composition/video-review/sequence-image';
+import { readLibraryBackground } from '../../composition/background-resources/acquisition';
+import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
+import { getMediaLibraryEntry } from '../../composition/persistence/media-library';
+import { presentationLibraryEntry } from '../../composition/video-review/presentation-selection';
+import { importSequenceVideo } from '../../composition/video-review/sequence-import';
 import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { attachProjectAudio, audioCommand, type AudioAction } from './project-audio';
 import { reviewCommand, type projectReview } from './project-review';
@@ -107,6 +116,8 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('split'), ...selection, time: instant }),
   z.strictObject({
     kind: z.literal('insert'),
+    still: z.literal(true).exactOptional(),
+    insertRange: range.exactOptional(),
     trackId: id,
     mediaId: id,
     mute: z.boolean(),
@@ -294,6 +305,13 @@ const schema = z.discriminatedUnion('kind', [
   }),
   audioCommand,
   z.strictObject({
+    kind: z.literal('sequence-video'),
+    upload: z.uuid().optional(),
+    libraryId: id.optional(),
+    still: z.literal(true).optional(),
+    copy: z.boolean(),
+  }),
+  z.strictObject({
     kind: z.literal('presentation'),
     slot: z.enum(['intro', 'outro']),
     muted: z.boolean(),
@@ -303,7 +321,8 @@ const schema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('image'),
     target: z.enum(editingImageTargets),
-    upload: z.uuid(),
+    upload: z.uuid().optional(),
+    libraryId: id.optional(),
     styleId: id.optional(),
     layer: z.strictObject({ compositionId: id }).exactOptional(),
     originMediaId: id.optional(),
@@ -340,6 +359,8 @@ type Command = z.infer<typeof schema>;
 export type EditorAction =
   | z.infer<typeof reviewCommand>
   | AudioAction
+  | ({ kind: 'sequence-video'; still: true; copy: false; signal: AbortSignal } & StillInput)
+  | { kind: 'sequence-video'; file: File; signal: AbortSignal; copy: boolean }
   | ImageAction
   | PresentationAction
   | Extract<Command, { kind: 'annotation' | 'sequence' | 'reset' | 'sequence-preview' }>
@@ -356,6 +377,7 @@ export type EditorReceipt = {
   checkpoint: string | null;
   rebased?: boolean;
   audioDuration?: number;
+  importedVideo?: string;
   preview?: ReviewSequencePreview;
 };
 
@@ -446,6 +468,27 @@ export function projectCommands(
     const { workspace } = before.snapshot;
     let accepted;
     switch (change.kind) {
+      case 'sequence-video': {
+        if (
+          !before.document.sequence ||
+          Boolean(change.upload) === Boolean(change.libraryId) ||
+          Boolean(file) !== Boolean(change.upload)
+        )
+          throw Error('invalid');
+        if (change.still) {
+          const input = file ? { file } : change.libraryId ? { libraryId: change.libraryId } : null;
+          if (!input || change.copy) throw Error('invalid');
+          const importedVideo = await importSequenceImage(input, new AbortController().signal);
+          return { ...events.capture(), checkpoint: null, importedVideo };
+        }
+        if (!file) throw Error('invalid');
+        const importedVideo = await importSequenceVideo(
+          file,
+          change.copy,
+          new AbortController().signal
+        );
+        return { ...events.capture(), checkpoint: null, importedVideo };
+      }
       case 'sequence-preview':
       case 'sequence': {
         if (file || !before.document.sequence) throw new Error('invalid');
@@ -542,12 +585,32 @@ export function projectCommands(
       }
       case 'image': {
         if (
-          !file ||
+          Boolean(change.upload) === Boolean(change.libraryId) ||
+          Boolean(file) !== Boolean(change.upload) ||
           (change.styleId && change.layer) ||
           ((change.styleId || change.layer) && change.target !== 'background')
         )
           throw Error('invalid');
-        await attachProjectImage(session, change, file, new AbortController().signal, () => {
+        const signal = new AbortController().signal;
+        if (change.libraryId) {
+          if (
+            change.originMediaId ||
+            (change.target !== 'background' && change.target !== 'watermark')
+          )
+            throw Error('invalid');
+          const entry = await getMediaLibraryEntry(change.libraryId);
+          if (!entry || !presentationLibraryEntry(entry) || entry.kind === 'video')
+            throw Error('invalid');
+          const image = await readLibraryBackground(
+            change.libraryId,
+            signal,
+            change.target === 'watermark' ? prepareStaticLogo : undefined
+          );
+          file = image.file;
+          change.originMediaId = change.libraryId;
+        }
+        if (!file) throw Error('invalid');
+        await attachProjectImage(session, change, file, signal, () => {
           if (!available()) throw Error('stale');
         });
         break;

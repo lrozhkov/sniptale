@@ -1,4 +1,6 @@
 import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { projectReviewAnnotationEffect } from '../../features/video/review/annotation-effects/timing';
+import { anchorReviewVisual } from '../../features/video/review/visual-anchor';
 import { durationOf } from '../../features/video/review/document';
 import { useReviewRemoval } from './review-removal';
 import type { SpeedInterval } from '../../ui/key-speed';
@@ -169,6 +171,7 @@ function sameInstance(first: ReviewAnnotationEffect, second: ReviewAnnotationEff
   return (
     first.id === second.id &&
     first.graphicTrack === second.graphicTrack &&
+    first.binding === second.binding &&
     first.snapshotId === second.snapshotId &&
     first.enabled === second.enabled &&
     (first.timeDomain === 'result') === (second.timeDomain === 'result') &&
@@ -374,7 +377,8 @@ export function useReviewAnnotationEffects(
     if (args.selectedGraphic) selectCanvas(selectedTrack === null);
   }, [args.selectedGraphic, selectedTrack]);
   const canvas = args.lane?.canvasGraphics;
-  const canvasActive = canvasSelected && !!canvas?.enabled;
+  const canvasActive =
+    !!canvas?.enabled && (args.selectedGraphic ? selectedTrack === null : canvasSelected);
   const mounted = useRef(true);
   const operation = useRef<AbortController | null>(null);
   const draft = useRef<Gesture | null>(null);
@@ -789,6 +793,22 @@ export function useReviewAnnotationEffects(
           }
         : {}),
     };
+    if (patch.binding && patch.binding !== item.binding) {
+      const { document, snapshot } = args.session.getSnapshot();
+      const segments = buildReviewTimeMap(
+        durationOf(document, snapshot.workspace.source),
+        document.edits
+      );
+      const slices = projectReviewAnnotationEffect(item, segments).slices;
+      const first = slices[0];
+      const last = slices.at(-1);
+      if (!first || !last) return item;
+      delete next.visualAnchor;
+      next.start = first.start;
+      next.end = last.end;
+      next.timeDomain = 'result';
+      if (patch.binding === 'recording') return anchorReviewVisual(next, segments);
+    }
     if ('phaseTempo' in patch) {
       if (patch.phaseTempo === undefined) delete next.phaseTempo;
       else if (

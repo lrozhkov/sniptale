@@ -161,6 +161,13 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
     !Number.isSafeInteger(raw['order'])
   )
     return null;
+  const binding = raw['binding'];
+  if (binding !== undefined && binding !== 'recording' && binding !== 'timeline') return null;
+  if (
+    binding === 'timeline' &&
+    (raw['visualAnchor'] !== undefined || raw['timeDomain'] !== 'result')
+  )
+    return null;
   const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start']);
   if (visualAnchor === null) return null;
   const transform = parseTransform(raw['transform']);
@@ -172,6 +179,7 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
     id: raw['id'],
     ...(raw['graphicTrack'] !== undefined ? { graphicTrack: raw['graphicTrack'] } : {}),
     snapshotId: raw['snapshotId'],
+    ...(binding ? { binding } : {}),
     enabled: raw['enabled'],
     ...(raw['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
     start: raw['start'],

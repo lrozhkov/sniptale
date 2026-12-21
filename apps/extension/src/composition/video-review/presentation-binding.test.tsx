@@ -21,8 +21,17 @@ vi.mock('../../workflows/video-review/asset-bytes', () => ({
 }));
 
 vi.mock('./presentation-library', () => ({
-  ReviewPresentationLibrary: (props: { onSelect(id: string): void; onClose(): void }) => (
+  ReviewPresentationLibrary: (props: {
+    onSelect(id: string): void;
+    onClose(): void;
+    notice?: import('react').ReactNode;
+    onUpload(file: File): void;
+  }) => (
     <div>
+      <aside>
+        {props.notice}
+        <button onClick={() => props.onUpload(new File(['media'], 'movie.webm'))}>Upload</button>
+      </aside>
       <button onClick={() => props.onSelect('library-video')}>Choose Library media</button>
       <button onClick={props.onClose}>Close Library</button>
     </div>
@@ -216,4 +225,22 @@ it('keeps Beginning as the default and routes Ending commands only after its tab
   expect(changed.outroControl?.mode).toBe('none');
   expect(changed.introControl).toEqual(before.introControl);
   expect(changed.intro).toEqual(before.intro);
+});
+
+it('keeps upload and retry actions available in the active library', async () => {
+  const request = { slot: 'intro', kind: 'video', source: 'library' } as const;
+  editor = {
+    ...editor,
+    picker: request,
+    error: 'Unavailable',
+    canRetry: true,
+    audioUnsupported: true,
+  };
+  await render();
+  const panel = host.querySelector('aside')!;
+  expect(panel.textContent).toContain('Unavailable');
+  await act(async () => panel.querySelectorAll('button').forEach((button) => button.click()));
+  expect(editor.retry).toHaveBeenCalledOnce();
+  expect(editor.retryMuted).toHaveBeenCalledOnce();
+  expect(editor.selectComputer).toHaveBeenCalledWith(request, expect.any(File));
 });

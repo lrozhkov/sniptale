@@ -393,11 +393,12 @@ function visibleMotionPlane(
   geometry: ReviewAnnotationGeometry,
   matrix: QuickEditHomography,
   visibility: CursorVisibility,
-  point: { x: number; y: number },
+  point: { x: number; y: number } | undefined,
   owner: string
 ) {
   const video = { x: 0, y: 0, ...geometry.content };
   const projection = multiply(matrix, geometry.contentToViewport);
+  if (!point) return { video, projection, visibility, owner };
   const hotspot = projectQuickEditPoint(projection, {
     x: point.x * video.width,
     y: point.y * video.height,
@@ -456,7 +457,51 @@ export function sequenceCursorPlane(
   const motions = sequenceCursorMotions(layer, frame.time, context);
   const active = evaluateCursorMotion(motions, frame.time);
   if (!active || active.motion.id !== itemId) return null;
-  if (context.eventsOnly) return canvasCursorPlane(outer, stage, active, layer.clip.id);
+  return layerPointPlane(execution, frame, layer, outer, stage, active);
+}
+
+export function sequenceClickPlanes(
+  execution: ReviewSequenceExecution,
+  outer: ReviewAnnotationGeometry,
+  stage: Size,
+  time: number,
+  cues: NonNullable<import('./click-position-overlay').ReviewClickEditing['layerClicks']>
+) {
+  if (!execution.layerContext || time < 0 || time >= execution.projection.duration) return [];
+  const active = cues.filter((cue) => cue.start <= time && time < cue.end);
+  if (!active.length) return [];
+  const frame = layersAt(execution, time);
+  return frame.layers.flatMap((layer) => {
+    if (layer.opacity <= 0 || layer.hiddenLanes?.includes('mouse')) return [];
+    const local = active.filter((cue) => cue.trackId === layer.eventTrackId);
+    if (!local.length) return [];
+    const plane = layerPointPlane(execution, frame, layer, outer, stage);
+    if (!plane) return [];
+    const locked = execution.sequence.tracks.find(
+      (track) => track.id === layer.eventTrackId
+    )?.locked;
+    return [{ ...plane, cues: local, locked }];
+  });
+}
+
+function layerPointPlane(
+  execution: ReviewSequenceExecution,
+  frame: SequenceFrame,
+  layer: Layer,
+  outer: ReviewAnnotationGeometry,
+  stage: Size,
+  active?: { x: number; y: number }
+) {
+  if (execution.layerContext?.eventsOnly) {
+    const matrix = fit(stage, outer.viewport);
+    return visibleMotionPlane(
+      outer,
+      matrix,
+      { window: cursorWindow(outer, matrix), covers: [] },
+      active,
+      layer.clip.id
+    );
+  }
   const local = sequenceOverlayPlane(execution, frame, layer, outer, stage);
   if (!local?.geometry.layer) return null;
   const window = clipCursorWindow(

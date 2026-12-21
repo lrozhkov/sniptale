@@ -305,5 +305,24 @@ export function connectedEdits(
   const upload: NonNullable<LoadedReview['upload']> = async (action) => {
     await command(action);
   };
-  return { ...commands, pointer, interaction, acquireAnnotation, upload };
+  function importVideo(
+    file: File | import('../../composition/video-review/sequence-image').StillInput,
+    copy: boolean,
+    signal: AbortSignal
+  ) {
+    const version = cursor().version;
+    return ordered(async () => {
+      signal.throwIfAborted();
+      if (cursor().version !== version) throw Error('stale');
+      const { importedVideo } = await send(
+        version,
+        file instanceof File
+          ? { kind: 'sequence-video', file, signal, copy }
+          : { kind: 'sequence-video', still: true, ...file, signal, copy: false }
+      );
+      if (typeof importedVideo !== 'string' || !importedVideo) throw Error('unknown-result');
+      return importedVideo;
+    });
+  }
+  return { ...commands, pointer, interaction, acquireAnnotation, upload, importVideo };
 }

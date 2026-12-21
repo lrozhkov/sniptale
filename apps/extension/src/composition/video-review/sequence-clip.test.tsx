@@ -28,8 +28,25 @@ vi.mock('../../platform/i18n', async (original) => ({
     .translateCatalogFixture,
 }));
 
-async function mount() {
+async function mount(still = false) {
   const sequence = sequenceFixture();
+  if (still) {
+    sequence.sources[0]!.hasAudio = false;
+    const clip = sequence.tracks[0]!.clips[0]!;
+    clip.still = true;
+    clip.sourceEnd = 0;
+    clip.holds = [
+      {
+        id: 'hold',
+        at: 0,
+        frameTime: 0,
+        frameDuration: 1 / 30,
+        duration: 12,
+        shiftCamera: false,
+        shiftAudio: false,
+      },
+    ];
+  }
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   const session = createVideoReviewSession({
@@ -338,6 +355,78 @@ it('routes Delete to the selected position without removing any clip', async () 
     await test.dispose();
   }
 });
+
+it.each(['remove', 'move', 'shift'] as const)(
+  'fits a clip in the gap under the pointer after %s on its own row',
+  async (kind) => {
+    const test = await mount();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const trackId = 'screen';
+      for (const time of [9, 6, 3]) {
+        await act(async () => {
+          await test.session.commitSequence({ kind: 'split', trackId, clipId: 'a1', time });
+        });
+      }
+      const clipId = test.clips()[1]!.id;
+      const last = test.clips()[3]!;
+      await act(async () => {
+        await test.session.commitSequence(
+          kind === 'remove'
+            ? { kind, trackId, clipId, ripple: false }
+            : {
+                kind: 'move',
+                trackId,
+                clipId,
+                toTrackId: trackId,
+                time: kind === 'shift' ? 9 : 12,
+                ripple: kind === 'shift',
+              }
+        );
+      });
+      const lane = test.host.querySelector<HTMLElement>('[data-lane]')!;
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(30, 0, kind === 'remove' ? 1200 : 1500, 48)
+      );
+      const node = test.button('[data-review-video-clip="' + last.id + '"]');
+      node.setPointerCapture = vi.fn();
+      const point = (type: string, time: number, altKey = false, shiftKey = false) =>
+        act(async () => {
+          const event = new MouseEvent(type, {
+            bubbles: true,
+            clientX: 30 + time * 100,
+            altKey,
+            shiftKey,
+            button: 0,
+          });
+          Object.defineProperty(event, 'pointerId', { value: 1 });
+          node.dispatchEvent(event);
+        });
+      await point('pointerdown', kind === 'shift' ? 13.5 : 10.5);
+      clock.mockReturnValue(200);
+      const conflict = () => node.parentElement!.hasAttribute('data-review-drop-conflict');
+      await point('pointermove', 2);
+      expect(conflict()).toBe(true);
+      await point('pointermove', 4, true);
+      expect(conflict()).toBe(true);
+      for (const time of [4, 5]) {
+        await point('pointermove', time);
+        expect(conflict()).toBe(false);
+        expect(node.parentElement!.style.left).toBe(kind === 'remove' ? '25%' : '20%');
+      }
+      await point('pointermove', 5, false, true);
+      expect(node.parentElement!.hasAttribute('data-review-inserting')).toBe(false);
+      await point('pointerup', 5, false, true);
+      expect(test.clips()[1]).toEqual({ ...last, start: 3 });
+      expect(test.clips().map((item) => item.start)).toEqual(
+        kind === 'remove' ? [0, 3, 6] : [0, 3, 6, kind === 'shift' ? 9 : 12]
+      );
+    } finally {
+      clock.mockRestore();
+      await test.dispose();
+    }
+  }
+);
 
 it.each(['accept', 'reject'])(
   'holds the pointer geometry through a delayed move until %s',
@@ -701,4 +790,28 @@ it('follows the interval, base position and restored cuts without keeping stale 
     );
   }
   expect(sequenceInspectorItem(seq, { ...layer, clipId: 'deleted' }, 'advanced')).toBeUndefined();
+});
+
+it('offers a duration control for a still without speed or sound tabs', async () => {
+  const view = await mount(true);
+  try {
+    await view.click('[data-review-video-clip]');
+    const panel = view.host.querySelector('[data-ui="gallery.videoReview.sequenceProperties"]')!;
+    expect(panel.querySelector('[data-ui="gallery.videoReview.sequenceClipSound"]')).toBeNull();
+    const inputs = panel.querySelectorAll<HTMLInputElement>('input');
+    expect(inputs.length).toBeGreaterThan(1);
+    const duration = inputs[1]!;
+    await act(async () => {
+      duration.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        duration,
+        '8'
+      );
+      duration.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => duration.blur());
+    expect(view.clips()[0]?.holds[0]?.duration).toBe(8);
+  } finally {
+    await view.dispose();
+  }
 });

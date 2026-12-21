@@ -113,6 +113,7 @@ import {
   sampleQuickEditWindow,
 } from '../../features/video/review/advanced/scene';
 import { SequenceStyleActions } from './sequence-style-actions';
+import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import { ReviewSourceStyleInspector } from './source-style-inspector';
 import type { ReviewSourceStyleEditor } from './use-source-styles';
 import {
@@ -788,6 +789,7 @@ function SelectedSourceStyle(props: {
   const styleId = style.id;
   const controls = useContext(SequenceControlsContext);
   const track = controls?.track;
+  const stored = track?.styles.find((item) => item.id === styleId);
   const time = controls?.time ?? style.start;
   const base = track
     ? inheritedAppearance(track, time >= style.start && time < style.end ? time : style.start)
@@ -802,6 +804,20 @@ function SelectedSourceStyle(props: {
   return (
     <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
       <ReviewInterval start={style.start} end={style.end} />
+      {track && stored && controls && (
+        <InspectorTimingBindingField
+          value={stored.binding}
+          disabled={disabled || controls.blocked || controls.styleLocked}
+          onChange={(binding) =>
+            controls.apply({
+              kind: 'style',
+              trackId: track.id,
+              style: { ...stored, binding },
+              replace: false,
+            })
+          }
+        />
+      )}
       <ReviewSourceStyleInspector
         videoOnly
         time={props.time}

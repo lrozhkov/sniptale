@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sameReviewValue } from '../../features/video/review/history-value';
-import { restoreMaterial } from '../../features/video/review/montage/clips';
+import { discardRanges, restoreMaterial } from '../../features/video/review/montage/clips';
 import {
   clipEnd,
   prepareTrackClock,
@@ -185,8 +185,9 @@ export function useSequenceEditing(
     displayed = track,
     original = raw
   ) {
-    if (!displayed || !original || !media) throw new RangeError('missing-track');
+    if (!displayed || !original) throw new RangeError('missing-track');
     if (mode === 'advanced') return requested;
+    if (!media) throw new RangeError('missing-track');
     return sequenceBasicRange(displayed, original, requested, async (id) => {
       const material = await media.read(id, signal);
       return (await material.index(signal)).boundaries;
@@ -216,7 +217,7 @@ export function useSequenceEditing(
 
   function freezeTarget(time: number) {
     const sample = clock?.sample(time);
-    if (!sample) return;
+    if (!sample || sample.clip.still) return;
     const offset = sample.clip.syncOffset ?? 0;
     const physical = sample.address.sourceTime - offset;
     const source = sequence?.sources.find((item) => item.id === sample.clip.sourceId);
@@ -300,11 +301,15 @@ export function useSequenceEditing(
           const display = effectiveSequence(project, mode);
           const owner = display.tracks.find((item) => item.id === raw.id)!;
           const original = project.tracks.find((item) => item.id === raw.id)!;
+          // Editing one restorable cut still requires one continuous span.
+          const spans = discardRanges(owner, requested);
           if (
-            !sequenceEditRange('cut', owner, sequenceDuration(display), {
-              kind: 'range',
-              ...requested,
-            })
+            owner.locked ||
+            spans.length !== 1 ||
+            spans[0]!.start !== requested.start ||
+            spans[0]!.end !== requested.end ||
+            requested.end > sequenceDuration(display) ||
+            requested.end - requested.start + 1e-9 < 0.05
           )
             throw new RangeError('invalid-range');
           const range = await snap(requested, signal, owner, original);

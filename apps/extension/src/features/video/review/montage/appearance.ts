@@ -112,7 +112,10 @@ export function setStyle(
     !Number.isFinite(phaseOut) ||
     phaseIn < 0 ||
     phaseOut < 0 ||
-    !track.clips.some((clip) => !clip.cut && clip.start < end && clipEnd(clip) > start)
+    (!track.styles.some(
+      (prior) => prior.id === style.id && prior.start === start && prior.end === end
+    ) &&
+      !track.clips.some((clip) => !clip.cut && clip.start < end && clipEnd(clip) > start))
   )
     throw new RangeError('style-range');
   if (

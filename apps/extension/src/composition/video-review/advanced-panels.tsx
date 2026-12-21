@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
@@ -218,7 +219,7 @@ export function ReviewSceneProperties(props: {
   busy: boolean;
   pending: boolean;
   failed: boolean;
-  onImportImage(file: File, originMediaId?: string): void;
+  onImportImage(file: BackgroundImageSource, originMediaId?: string): void;
   setBackground(
     update: (current: QuickEditAdvancedState['background']) => QuickEditAdvancedState['background']
   ): void;

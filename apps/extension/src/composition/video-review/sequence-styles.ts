@@ -41,6 +41,7 @@ function timelineStyle(item: QuickEditSourceStyle, previous?: SequenceStyle): Se
     id,
     start,
     end,
+    ...(previous?.binding ? { binding: previous.binding } : {}),
     appearance: {
       ...(previous?.appearance.background ? { background: previous.appearance.background } : {}),
       ...(!inherit?.windowHeader ? { windowHeader: windowHeader ?? null } : {}),

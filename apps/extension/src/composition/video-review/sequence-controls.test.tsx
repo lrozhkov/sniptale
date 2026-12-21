@@ -265,7 +265,7 @@ function fixture(
     ),
   ];
   const select = () =>
-    act(async () => document.querySelector<HTMLButtonElement>('button[title="B.webm"]')!.click());
+    act(async () => document.querySelector<HTMLButtonElement>('button[title="B"]')!.click());
   const confirm = () =>
     act(async () =>
       document
@@ -422,7 +422,7 @@ it('retains the inspector query on Back and returns keyboard focus without modif
       search.dispatchEvent(new Event('input', { bubbles: true }));
       search.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
     });
-    expect(document.activeElement?.getAttribute('title')).toBe('B.webm');
+    expect(document.activeElement?.getAttribute('title')).toBe('B');
     await test.select();
     const escape = () =>
       act(async () => {
@@ -442,6 +442,67 @@ it('retains the inspector query on Back and returns keyboard focus without modif
   }
 });
 
+it.each([
+  [1 / 30, 0],
+  [12 - 1 / 30, 12],
+])('avoids a one-frame remnant when inserting at %s', async (time, boundary) => {
+  const test = fixture();
+  try {
+    await test.render(time);
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    await test.confirm();
+    const clips = test.current().tracks[0]!.clips;
+    expect(clips).toHaveLength(2);
+    expect(clips.find((clip) => clip.sourceId === 'B')?.start).toBe(boundary);
+    expect(clips.find((clip) => clip.sourceId === 'A')).toMatchObject({
+      sourceStart: 0,
+      sourceEnd: 12,
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
+it.each([
+  { edge: 'start', proposed: 0.97, expected: 1, altKey: false },
+  { edge: 'end', proposed: 3.03, expected: 3, altKey: false },
+  { edge: 'end', proposed: 3.03, expected: 3.03, altKey: true },
+  { edge: 'end', proposed: 3.12, expected: 3.12, altKey: false },
+])(
+  'trims $edge at $proposed to $expected against a project seam',
+  async ({ edge, proposed, expected, altKey }) => {
+    const test = fixture();
+    try {
+      await test.render(9);
+      await act(async () => test.button('sequenceInsert').click());
+      await test.select();
+      const grip = document.querySelector<HTMLInputElement>(
+        '.review-source-range [data-edge="' + edge + '"]'
+      )!;
+      vi.spyOn(grip.parentElement!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 400, 32)
+      );
+      await act(async () => {
+        grip.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, altKey }));
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          grip,
+          String(proposed)
+        );
+        grip.dispatchEvent(new Event('input', { bubbles: true }));
+        grip.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, altKey }));
+      });
+      expect(grip.valueAsNumber).toBeCloseTo(expected, 6);
+      await test.confirm();
+      const inserted = test.current().tracks[0]!.clips.find((clip) => clip.sourceId === 'B')!;
+      expect(inserted.start).toBe(9);
+      expect(edge === 'start' ? inserted.sourceStart : inserted.sourceEnd).toBeCloseTo(expected, 6);
+    } finally {
+      await test.dispose();
+    }
+  }
+);
+
 it('inserts B into A through the video drawer and addresses the selected track independently', async () => {
   const test = fixture();
   try {
@@ -449,7 +510,7 @@ it('inserts B into A through the video drawer and addresses the selected track i
     await act(async () => test.clips()[0]!.click());
     expect(test.clips()[0]?.getAttribute('aria-pressed')).toBe('true');
     await act(async () => test.button('sequenceInsert').click());
-    expect(test.host.querySelector('aside button[title="B.webm"]')).not.toBeNull();
+    expect(test.host.querySelector('aside button[title="B"]')).not.toBeNull();
     expect(document.querySelector('dialog')).toBeNull();
     await test.select();
     expect(test.host.querySelector('aside .sniptale-modal')).toBeNull();
@@ -1231,6 +1292,9 @@ it('selects an empty style lane separately and toggles only its appearance with 
     });
     expect(test.current().tracks[0]).toEqual(before);
     await test.configure();
+    await act(async () => test.button('sequenceStyleVisibility').click());
+    expect(test.current().tracks[0]).toEqual({ ...before, styleHidden: true });
+    await act(async () => test.button('sequenceStyleVisibility').click());
     const toggle = () =>
       test.host.querySelector<HTMLButtonElement>(
         '[data-review-header-detail="style"] [role="switch"]'

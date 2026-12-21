@@ -5,6 +5,7 @@ import {
   Blend,
   Clock3,
   Film,
+  Image,
   Layers2,
   LayoutDashboard,
   Scissors,
@@ -87,9 +88,11 @@ export function sequenceInspectorItem(
   const number = track.clips.indexOf(clip) + 1;
   return {
     family: 'sequence-clip',
-    icon: Film,
+    icon: clip.still ? Image : Film,
     key: JSON.stringify(['clip', track.id, clip.id]),
-    label: translate('gallery.videoReview.sequenceClip').replace('{number}', String(number)),
+    label: translate(
+      clip.still ? 'gallery.videoReview.sequenceStill' : 'gallery.videoReview.sequenceClip'
+    ).replace('{number}', String(number)),
   };
 }
 
@@ -105,7 +108,7 @@ function ClipSummary({
   const index = sources.findIndex((source) => source.id === clip.sourceId);
   const file = sources[index];
   if (!file) return null;
-  const title = name(file, index);
+  const title = clip.still ? name(file, index).replace(/\.webm$/i, '') : name(file, index);
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
       <span className="min-w-0 flex-1 truncate font-medium" title={title}>
@@ -236,8 +239,33 @@ export function ReviewSequenceClipInspector() {
   const timingFields = (
     <div className="sniptale-parameter-stack">
       {row(fields[0]!)}
+      {clip.still && (
+        <NumericRow
+          appearance="plain"
+          label={translate('gallery.videoReview.presentationDuration')}
+          unit="s"
+          disabled={actions.blocked}
+          min={0.01}
+          max={172800}
+          step={0.1}
+          precision={3}
+          value={
+            draft?.id === clip.id && draft.key === 'duration'
+              ? draft.value
+              : clipEnd(clip) - clip.start
+          }
+          onPreviewValue={(value) => setDraft({ id: clip.id, key: 'duration', value })}
+          onCancelValue={() => setDraft(null)}
+          onCommitValue={(value) => {
+            setDraft(null);
+            actions.trim('end', clip.start + value);
+          }}
+        />
+      )}
       {timing}
-      {!editableSound && <SequenceClipSound controls={controls} clip={clip} track={track} />}
+      {!clip.still && !editableSound && (
+        <SequenceClipSound controls={controls} clip={clip} track={track} />
+      )}
     </div>
   );
   return (
@@ -258,18 +286,22 @@ export function ReviewSequenceClipInspector() {
             icon: Clock3,
             content: timingFields,
           },
-          {
-            id: 'source',
-            label: translate('videoEditor.sidebar.inspectorSourceBounds'),
-            icon: ScanLine,
-            content: (
-              <div className="sniptale-parameter-stack">
-                {row(fields[1]!)}
-                {row(fields[2]!)}
-                {row(fields[3]!)}
-              </div>
-            ),
-          },
+          ...(clip.still
+            ? []
+            : [
+                {
+                  id: 'source',
+                  label: translate('videoEditor.sidebar.inspectorSourceBounds'),
+                  icon: ScanLine,
+                  content: (
+                    <div className="sniptale-parameter-stack">
+                      {row(fields[1]!)}
+                      {row(fields[2]!)}
+                      {row(fields[3]!)}
+                    </div>
+                  ),
+                },
+              ]),
           ...(editableSound
             ? [
                 {

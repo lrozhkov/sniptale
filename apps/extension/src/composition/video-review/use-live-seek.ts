@@ -385,6 +385,7 @@ function matchesResizeAnchor(saved: LiveSeekAnchor, current: LiveSeekAnchor): bo
 }
 
 type LiveSeekState = {
+  actionPreview?: EditorState['actionPreview'] | undefined;
   advanced: EditorState['advanced'];
   source: EditorState['source'];
   resultTime: number | null;
@@ -413,7 +414,8 @@ export function useReviewLiveSeek(
   preference?: { enabled: boolean; onChange(enabled: boolean): void },
   resizeBusy = false
 ) {
-  const montage = useSequenceExecution();
+  const saved = useSequenceExecution();
+  const montage = state.actionPreview ?? saved;
   const [localEnabled, setLocalEnabled] = useState(true);
   const enabled = preference?.enabled ?? localEnabled;
   const setEnabled = preference?.onChange ?? setLocalEnabled;

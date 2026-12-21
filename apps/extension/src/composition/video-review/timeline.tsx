@@ -1,3 +1,6 @@
+import { InsertMonitorContext } from './sequence-insert-preview';
+import { sequenceGapAt } from './sequence-ranges';
+import { rippleRanges } from '../../features/video/review/montage/clips';
 import { ReviewCompositionRow, SequenceControlsContext } from './sequence-controls';
 import {
   videoDetail,
@@ -124,6 +127,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     sourceId?: string | undefined;
     interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
     keyboardEnabled?: boolean | undefined;
+    retainedActionTracks?: ReadonlyMap<string, string> | undefined;
     mouseEnabled?: boolean | undefined;
     onToggleFamily?(family: 'keyboard' | 'mouse'): void;
     actionsEnabled?: boolean | undefined;
@@ -264,6 +268,7 @@ function captureTimelinePointer(
 function ReviewTimelineSurface(
   props: Omit<TimelineProps, 'zoomAnchor'> & { zoomAnchor?: number | null | undefined }
 ) {
+  const insertMonitor = useContext(InsertMonitorContext);
   const sequence = useContext(SequenceControlsContext);
   const extended = !!sequence && sequence.cuts?.mode !== 'basic';
   const reserve = extended ? 12 : 0;
@@ -438,11 +443,26 @@ function ReviewTimelineSurface(
     return true;
   };
   const order = props.trackOrder ?? (sequence ? REVIEW_SEQUENCE_ORDER : REVIEW_TRACK_ORDER);
+  const showInterval =
+    sequence?.active &&
+    !sequence.selectedObject &&
+    !sequence.editing &&
+    !sequence.clip &&
+    !sequence.focus.styleLane &&
+    sequence.focus.positionId === undefined;
+  const intervalHighlight = useMemo(
+    () =>
+      showInterval ? (
+        <SequenceIntervalHighlight previewSource={plane.previewSource} range={ruler.range} />
+      ) : null,
+    [showInterval, plane.previewSource, ruler.range]
+  );
   const rows: Partial<Record<QuickEditTrack, ReactNode>> = {
     keyboard: <ReviewTimelineEvents {...props} family="keyboard" width={width} zoom={zoom} />,
     mouse: <ReviewTimelineEvents {...props} family="mouse" width={width} zoom={zoom} />,
     source: (
       <ReviewPlaneSourceLane
+        intervalHighlight={intervalHighlight}
         previewSource={plane.previewSource}
         selection={props.selection}
         annotations={props.annotations}
@@ -518,7 +538,11 @@ function ReviewTimelineSurface(
         overflow-hidden border-t border-[var(--sniptale-color-border-soft)]`}
     >
       <ReviewTimelineHints />
-      <div className="shrink-0" data-ui="gallery.videoReview.timelineChrome">
+      <div
+        inert={insertMonitor?.active}
+        className="shrink-0"
+        data-ui="gallery.videoReview.timelineChrome"
+      >
         <ReviewToolbar
           {...props}
           playbackRange={props.playbackRange}
@@ -611,6 +635,49 @@ function ReviewTimelineSurface(
                   }
                   hover.clear();
                 }
+              }}
+              onDoubleClick={(event) => {
+                if (
+                  !sequence?.selectInterval ||
+                  sequence.blocked ||
+                  sequence.configuring ||
+                  sequence.editing ||
+                  props.busy ||
+                  event.defaultPrevented ||
+                  event.button !== 0 ||
+                  event.shiftKey ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.altKey
+                )
+                  return;
+                // Pointer capture can retarget both clicks to the time plane.
+                const planeNode = event.currentTarget;
+                const hit =
+                  event.target === planeNode
+                    ? planeNode.ownerDocument.elementFromPoint(event.clientX, event.clientY)
+                    : event.target;
+                if (
+                  !(hit instanceof Element) ||
+                  !planeNode.contains(hit) ||
+                  hit.closest(TIMELINE_POINTER_EXCLUDED) ||
+                  hit.closest(TIMELINE_POINTER_TARGETS)
+                )
+                  return;
+                const row = hit.closest('[data-review-clip-row]');
+                const trackId =
+                  row?.closest<HTMLElement>('[data-review-owner]')?.dataset['reviewOwner'];
+                const displayed = sequence.cuts?.sequence ?? sequence.sequence;
+                const track = displayed.tracks.find((item) => item.id === trackId);
+                if (!track || track.locked) return;
+                const time = planeTimeFromBounds(
+                  planeNode.getBoundingClientRect(),
+                  event.clientX,
+                  props.duration,
+                  gutter
+                );
+                const interval = sequenceGapAt(track, time);
+                if (interval) sequence.select({ trackId: track.id, interval });
               }}
               onPointerDown={plane.onPointerDown}
               onPointerMoveCapture={(event) => {
@@ -723,6 +790,7 @@ function ReviewTimelineSurface(
                 hover.clear();
               }}
             >
+              {insertMonitor && <div ref={insertMonitor.lane} className="review-insert-layer" />}
               <ReviewPlanePlaybackRangeOverlay
                 previewSource={plane.previewSource}
                 fallbackRange={displayedRange}
@@ -788,7 +856,7 @@ function ReviewTimelineSurface(
                   gutter={gutter}
                   width={Math.max(1, width * zoom)}
                 />
-                <div inert={props.busy} className="flex flex-col">
+                <div inert={props.busy || insertMonitor?.active} className="flex flex-col">
                   {order.map((track) => {
                     if (sequence && videoDetail(track)) return null;
                     if (track === 'canvasGraphics')
@@ -954,6 +1022,34 @@ const ReviewPlaneSourceLanePresentation = memo(function ReviewPlaneSourceLanePre
   return <ReviewSourceLane {...laneProps} {...commands} drawingRange={drawingRange} />;
 });
 
+function SequenceIntervalHighlight({
+  previewSource,
+  range,
+}: {
+  previewSource: ReviewTimelinePlanePreviewSource;
+  range: ReviewPlaybackRange | null;
+}) {
+  const controls = useContext(SequenceControlsContext);
+  const draft = useSyncExternalStore(previewSource.subscribe, previewSource.readTrack);
+  const selection = draft ?? range?.result ?? range ?? controls?.range;
+  const editing = controls?.cuts;
+  if (!controls || !editing?.track || editing.blocked || !selection || !controls.duration)
+    return null;
+  const anchor = { ...selection, kind: 'range' as const };
+  if (!editing.canApply('cut', anchor)) return null;
+  return rippleRanges(editing.track, selection).map(({ start, end }) => (
+    <span
+      key={start}
+      aria-hidden="true"
+      data-review-cut-preview=""
+      style={{
+        left: (start / controls.duration) * 100 + '%',
+        width: ((end - start) / controls.duration) * 100 + '%',
+      }}
+    />
+  ));
+}
+
 /** Subscribes only the range overlay to imperative track range-drag preview updates. */
 function ReviewPlanePlaybackRangeOverlay(props: {
   previewSource: ReviewTimelinePlanePreviewSource;
@@ -1034,9 +1130,11 @@ function ReviewTimelineEvents(
           reviewInteractionFamily(m) === props.family &&
           (!id ||
             !sequence ||
-            (m.sequenceEvent?.trackId ?? videoItemOwner(sequence, 'press', m.ref.id)) === id)
+            (m.sequenceEvent?.trackId ??
+              props.retainedActionTracks?.get(m.ref.id) ??
+              videoItemOwner(sequence, 'press', m.ref.id)) === id)
       ),
-    [props.markers, props.family, id, sequence]
+    [props.markers, props.family, id, sequence, props.retainedActionTracks]
   );
   const selectedKind = props.selectedTelemetryRef?.kind;
   const selectedId = props.selectedTelemetryRef?.id;

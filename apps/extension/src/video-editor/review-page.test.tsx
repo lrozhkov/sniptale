@@ -16,7 +16,8 @@ const db = vi.hoisted(() => ({
   open: vi.fn(),
 }));
 
-vi.mock('../composition/persistence/infrastructure/indexed-db/core', () => ({
+vi.mock('../composition/persistence/infrastructure/indexed-db/core', async (original) => ({
+  ...(await original<object>()),
   prepareDatabaseForRecovery: db.prepare,
   resetDatabaseFromRecovery: vi.fn(),
 }));
@@ -114,8 +115,8 @@ async function render(search = '') {
 }
 
 async function click(label: string) {
-  const button = [...document.querySelectorAll('button')].find((item) =>
-    item.textContent?.includes(label)
+  const button = [...document.querySelectorAll('button')].find(
+    (item) => item.textContent?.includes(label) || item.getAttribute('aria-label')?.endsWith(label)
   );
   if (!button) throw Error('missing ' + label);
   await act(async () => button.click());

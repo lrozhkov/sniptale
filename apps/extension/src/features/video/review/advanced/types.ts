@@ -492,6 +492,7 @@ export interface QuickEditCursorMotionInherit {
 
 export type QuickEditCursorMotion = import('../../project/cursor-motion').CursorMotion &
   ReviewVisualPlacement & {
+    binding?: 'timeline' | 'recording';
     /** Gallery-only inheritance flags; absent on legacy clips means explicit custom style and path. */
     inherit?: QuickEditCursorMotionInherit;
   };

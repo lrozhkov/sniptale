@@ -5,6 +5,7 @@ import {
   validateComposition,
 } from './composition';
 import { sameReviewValue } from '../history-value';
+import { MAX_QUICK_EDIT_SOURCE_STYLES } from '../advanced/source-style';
 import { createQuickEditWebcam } from '../advanced/webcam';
 import { isSequenceRate } from '../speed';
 import type { ReviewTransitionSettings } from '../types';
@@ -130,6 +131,8 @@ export type SequenceCommand =
       | TrackCommand
       | {
           kind: 'insert';
+          still?: true;
+          insertRange?: SequenceRange;
           source: SequenceSource;
           time: number;
           ripple: boolean;
@@ -252,10 +255,10 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
     case 'trim':
       return replaceClip(
         track,
-        trimClip(requireClip(track, command.clipId), command.edge, command.sourceTime)
+        trimClip(requireClip(track, command.clipId), command.edge, command.sourceTime, ids)
       );
     case 'remove':
-      return deleteClip(track, requireClip(track, command.clipId), command.ripple);
+      return deleteClip(track, requireClip(track, command.clipId), command.ripple, ids);
     case 'cut':
       return cutMaterial(
         command.cutId === undefined ? track : restoreMaterial(track, command.cutId),
@@ -267,9 +270,11 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
     case 'restore':
       return restoreMaterial(track, command.cutId);
     case 'hold':
+      if (requireClip(track, command.clipId).still) throw new RangeError('still-frame');
       if (command.hold.origin) throw new RangeError('invalid-hold-origin');
       return addHold(track, requireClip(track, command.clipId), command.hold);
     case 'update-hold':
+      if (requireClip(track, command.clipId).still) throw new RangeError('still-frame');
       return updateHold(track, command);
     case 'shift':
       return retimeTrack(track, (time) => time + command.seconds);
@@ -577,7 +582,7 @@ function reduce(
         throw new RangeError('invalid-reorder');
       const next = copy
         ? sequence
-        : replaceTrack(sequence, deleteClip(track, clip, !!command.closeGap));
+        : replaceTrack(sequence, deleteClip(track, clip, !!command.closeGap, ids));
       const target = editable(requireTrack(next, command.toTrackId));
       return replaceTrack(next, placeClip(target, clip, command.time, copy, command.ripple, ids));
     }
@@ -746,6 +751,16 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
     for (const clip of track.clips) {
       const source = sources.get(clip.sourceId);
       checkSpan(clip, source);
+      if (
+        clip.still &&
+        (clip.rate !== 1 ||
+          clip.sourceStart !== 0 ||
+          clip.sourceEnd !== 0 ||
+          clip.syncOffset !== undefined ||
+          source?.hasAudio ||
+          clip.holds.some((hold) => hold.frameTime !== 0))
+      )
+        throw new RangeError('invalid-still');
       if (!source?.width || !source.height) throw new RangeError('missing-video-source');
       if (clip.audio && !source?.hasAudio) throw new RangeError('missing-audio-source');
       if (clip.syncOffset !== undefined && !(Math.abs(clip.syncOffset) <= 86400))
@@ -779,6 +794,7 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
         throw new RangeError('clip-overlap');
       previous = clip;
     }
+    if (track.styles.length > MAX_QUICK_EDIT_SOURCE_STYLES) throw new RangeError('style-limit');
     checkRanges(track.styles);
     checkRanges(track.gains);
     checkRanges(track.hidden);

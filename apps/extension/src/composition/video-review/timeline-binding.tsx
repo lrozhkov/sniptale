@@ -1,3 +1,4 @@
+import { retainedActionTracks } from '../../features/video/review/montage/events';
 import { GraphicsRowContext } from './sequence-rows';
 import { ReviewTrackReveal } from './track-workspace';
 import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
@@ -536,8 +537,9 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     onChange: props.onTrackChange,
     activate: trackCommands.activate,
   });
+  const canvasActive = props.annotationEffects?.canvasActive;
   const sequenceControls = useReviewSequenceControls({
-    selectedLane: selectedTrack,
+    selectedLane: selectedTrack === 'annotationEffects' && canvasActive ? undefined : selectedTrack,
     styleLocked: !!props.advanced.ui.lockedTracks?.style,
     compositionLocked: !!props.advanced.ui.lockedTracks?.composition,
     selectedStyleId: props.sourceStyles?.selectedId,
@@ -602,7 +604,6 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     updateCanvas.current = props.annotationEffects?.updateCanvas;
   }, [props.annotationEffects?.updateCanvas]);
   const canvas = props.annotationEffects?.lane?.canvasGraphics;
-  const canvasActive = props.annotationEffects?.canvasActive;
   const selectCanvas = props.annotationEffects?.selectCanvas;
   const graphicRows = useMemo(() => {
     if (!selectCanvas || canvasActive === undefined) return null;
@@ -1586,6 +1587,7 @@ function reviewTimelineHistoryBinding(props: TimelineBindingProps) {
     reviewTrackOutputVisible(props.advanced, family);
   return {
     interactionEditor: props.interactionEditor,
+    retainedActionTracks: retainedActionTracks(props.sequence, props.advanced.interactionTimeline),
     keyboardEnabled: outputVisible('keyboard'),
     mouseEnabled: outputVisible('mouse'),
     onToggleFamily: (family: 'keyboard' | 'mouse') =>

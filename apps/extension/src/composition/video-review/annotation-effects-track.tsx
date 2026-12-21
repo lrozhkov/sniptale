@@ -242,6 +242,9 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
           ? {
               ...item,
               clipDuration: item.end - item.start,
+              ...(item.binding === 'timeline'
+                ? { result: { start: item.start, end: item.end } }
+                : {}),
               start: item.visualAnchor
                 ? displayReviewVisualAnchor(item, display)
                 : item.timeDomain === 'result'

@@ -259,14 +259,19 @@ function connect(token) {
   connection.libraryFile = (file, action, signal) =>
     connection.request(opening, opening, { kind: 'library-media', file, action, signal });
   connection.request = async (generation, version, change) => {
-    if ((change.kind === 'audio' || change.kind === 'presentation') && change.libraryId) {
+    if (
+      ['audio', 'presentation', 'image', 'sequence-video'].includes(change.kind) &&
+      change.libraryId
+    ) {
       const { assertCurrent, signal, ...fields } = change;
-      assertCurrent();
+      if (change.kind !== 'sequence-video') assertCurrent();
       signal.throwIfAborted();
       change = fields;
     } else if (
       (change.kind === 'voice' && change.file) ||
-      ['audio', 'image', 'presentation', 'library-media', 'effect'].includes(change.kind)
+      ['audio', 'image', 'presentation', 'sequence-video', 'library-media', 'effect'].includes(
+        change.kind
+      )
     ) {
       const { file, signal, assertCurrent, ...fields } = change;
       assertCurrent?.();
@@ -285,7 +290,9 @@ function connect(token) {
                 ? 'effect'
                 : change.action === 'inspect-archive'
                   ? 'archive'
-                  : change.kind === 'image' || change.kind === 'presentation'
+                  : change.kind === 'image' ||
+                      change.kind === 'presentation' ||
+                      change.kind === 'sequence-video'
                     ? change.kind
                     : 'media',
         },
@@ -344,7 +351,8 @@ function connect(token) {
             : payload.change?.kind === 'configure' ||
                 payload.query?.kind === 'waveform' ||
                 payload.change?.kind === 'library-media' ||
-                payload.change?.kind === 'presentation'
+                payload.change?.kind === 'presentation' ||
+                payload.change?.kind === 'sequence-video'
               ? 600000
               : 30000
       );

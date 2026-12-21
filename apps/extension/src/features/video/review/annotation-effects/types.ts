@@ -37,6 +37,7 @@ interface CanvasGraphics {
 
 /** Source-time annotation independent from the catalog and disposable timeline rows. */
 export interface ReviewAnnotationEffect extends GraphicPlacement {
+  binding?: 'timeline' | 'recording';
   id: string;
   snapshotId: string;
   enabled: boolean;

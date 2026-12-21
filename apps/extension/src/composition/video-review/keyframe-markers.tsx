@@ -235,12 +235,14 @@ export function resolveReviewShapePropertyLabels(
 /** Maps a shape key's authored elapsed time to its presented result time, or null when cut-hidden. */
 export function mapReviewShapeKeyTarget(
   at: number,
-  slices: ReturnType<typeof projectReviewAnnotationTextClip>['slices']
+  slices: ReturnType<typeof projectReviewAnnotationTextClip>['slices'],
+  duration?: number
 ): number | null {
   for (const slice of slices) {
     const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
     const target = slice.start + (at - slice.offset) / rate;
-    if (target >= slice.start && target <= slice.end) {
+    const terminal = duration === undefined || (at === duration && slice === slices.at(-1));
+    if (target >= slice.start && (target < slice.end || (terminal && target === slice.end))) {
       return Math.min(target, slice.end - 1e-8 / Math.max(1, rate));
     }
   }
@@ -285,7 +287,7 @@ export function projectReviewShapeOverviewKeys(
     if (!keys?.length) continue;
     const fieldLabel = resolvedLabels[fieldName] ?? fieldName;
     for (const key of keys) {
-      const target = mapReviewShapeKeyTarget(key.at, slices);
+      const target = mapReviewShapeKeyTarget(key.at, slices, clip.end - clip.start);
       if (target === null) continue;
       const existing = buckets.find(
         (bucket) => Math.abs(bucket.at - key.at) < SHAPE_OVERVIEW_KEY_MERGE_EPSILON

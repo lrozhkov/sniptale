@@ -35,6 +35,7 @@ import {
   Eye,
   EyeOff,
   Film,
+  Image,
   LockKeyhole,
   LockKeyholeOpen,
   SplitSquareHorizontal,
@@ -51,6 +52,7 @@ import { insideSavedCut, stretchClip, trimClip } from '../../features/video/revi
 import { positionPartners } from '../../features/video/review/montage/placement';
 import { trackName } from './sequence-position';
 import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
+import { formatPreciseTime } from '../library-preview/time-format';
 import type { Controls } from './use-sequence-controls';
 import {
   clipBox,
@@ -162,7 +164,7 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
     if (!blocked) controls.apply({ kind: 'remove', ...selected, ripple });
   }
   function trim(edge: Edge, sourceTime: number, draft?: SequenceClip) {
-    if (blocked || sourceTime === (edge === 'start' ? clip.sourceStart : clip.sourceEnd)) return;
+    if (blocked || sourceTime === trimPoint(clip, edge)) return;
     controls.apply(
       { kind: 'trim', ...target, edge, sourceTime },
       () => controls.focus.select(track.id, clip.id),
@@ -484,6 +486,8 @@ type Drag = {
   intent: ReturnType<typeof createReviewTimelineDragIntent>;
   edge: Edge | 'move';
   width: number;
+  laneLeft: number;
+  pointerTime?: number;
   basis: Controls['sequence'];
   scroll: ReturnType<typeof timelineDragScroll>;
   bypass?: boolean;
@@ -496,6 +500,7 @@ type DropRow = { track: SequenceTrack; offsetY: number };
 type Draft = {
   clip: SequenceClip;
   conflict: boolean;
+  blocker?: SequenceClip;
   row?: DropRow;
   insert?: boolean;
   insideCut?: boolean;
@@ -546,6 +551,23 @@ function adjoiningEdge(track: SequenceTrack, clip: SequenceClip, start: number, 
   return nearest;
 }
 
+// When the grab point is in a gap, keep the full clip in that gap even if
+// one edge extends over its neighbour. Never search past an occupied interval.
+function fitUnderPointer(track: SequenceTrack, clip: SequenceClip, pointer: number) {
+  let left = 0;
+  for (const other of track.clips) {
+    if (other.id === clip.id) continue;
+    if (other.start > pointer) {
+      const right = other.start - spanDuration(clip);
+      if (right < left && !endsAt({ ...clip, start: left }, other.start)) return;
+      return Math.max(left, Math.min(clip.start, right));
+    }
+    left = Math.max(left, clipEnd(other));
+    if (left > pointer) return;
+  }
+  return pointer >= left ? Math.max(left, clip.start) : undefined;
+}
+
 function moveDraft(track: SequenceTrack, draft: Draft, shift: boolean) {
   if (!draft.conflict) return;
   const time = draft.clip.start;
@@ -575,6 +597,11 @@ function moveDraft(track: SequenceTrack, draft: Draft, shift: boolean) {
   draft.conflict = false;
 }
 
+function trimPoint(clip: SequenceClip, edge: Edge) {
+  if (clip.still) return edge === 'start' ? clip.start : clipEnd(clip);
+  return edge === 'start' ? clip.sourceStart : clip.sourceEnd;
+}
+
 function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = false): Draft {
   const { track, clip, controls } = target;
   let changed: SequenceClip;
@@ -584,6 +611,9 @@ function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = f
         ...clip,
         start: Math.max(0, snapped ? clip.start + delta : gestureTime(track, clip.start + delta)),
       };
+    } else if (clip.still) {
+      const point = trimPoint(clip, edge) + delta;
+      changed = trimClip(clip, edge, Math.max(0, snapped ? point : Math.round(point * 1e6) / 1e6));
     } else {
       const current = edge === 'start' ? clip.sourceStart : clip.sourceEnd;
       const duration = controls.sequence.sources.find(
@@ -599,17 +629,15 @@ function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = f
   } catch {
     return { clip, conflict: true };
   }
-  const conflict =
-    changed.start < 0 ||
-    track.clips.some(
-      (item) =>
-        item.id !== clip.id &&
-        item.start < clipEnd(changed) &&
-        clipEnd(item) > changed.start &&
-        !endsAt(changed, item.start) &&
-        !endsAt(item, changed.start)
-    );
-  return { clip: changed, conflict };
+  const blocker = track.clips.find(
+    (item) =>
+      item.id !== clip.id &&
+      item.start < clipEnd(changed) &&
+      clipEnd(item) > changed.start &&
+      !endsAt(changed, item.start) &&
+      !endsAt(item, changed.start)
+  );
+  return { clip: changed, conflict: changed.start < 0 || !!blocker, ...(blocker && { blocker }) };
 }
 
 // The sticky task rail sits above the isolated video rows. Only the hint
@@ -745,8 +773,10 @@ export function ReviewSequenceClip(
     clip.audio?.muted ||
     clip.audio?.volume === 0
   );
-  const filename = source ? target.name(source, number - 1, fallback) : fallback;
-  const range = reviewTimeLabel(display.start) + '–' + reviewTimeLabel(end);
+  const originalName = source ? target.name(source, number - 1, fallback) : fallback;
+  const filename = clip.still ? originalName.replace(/\.webm$/i, '') : originalName;
+  const formatEdge = spanDuration(display) < 0.1 ? formatPreciseTime : reviewTimeLabel;
+  const range = formatEdge(display.start) + '–' + formatEdge(end);
   const rate = Number(display.rate.toFixed(4)) + '×';
   const label = filename + (display.rate !== 1 ? ' · ' + rate : '') + ' · ' + range;
   useReviewDragEscape(drag, () => {
@@ -797,14 +827,26 @@ export function ReviewSequenceClip(
       threshold: current.row && delta === 0 ? 0 : threshold,
     });
     const draftAt = (offset: number, snapped = false): Draft => {
-      if (current.shift && edge !== 'move') {
+      if (!clip.still && current.shift && edge !== 'move') {
         const stretched = stretchClip(target.track, clip, edge, offset);
         return { clip: stretched ?? clip, conflict: !stretched, stretch: true };
       }
       const row = current.row;
       const draft = proposed(row ? { ...target, track: row.track } : target, edge, offset, snapped);
-      if (edge === 'move' && !actions.group && !destination.locked)
+      if (edge === 'move' && !actions.group && !destination.locked) {
+        const pointer = current.pointerTime;
+        if (
+          draft.conflict &&
+          !row &&
+          !bypass &&
+          pointer !== undefined &&
+          (pointer < clip.start || pointer >= clipEnd(clip))
+        ) {
+          const fitted = fitUnderPointer(destination, draft.clip, pointer);
+          if (fitted !== undefined) return { clip: { ...clip, start: fitted }, conflict: false };
+        }
         moveDraft(destination, draft, !!current.shift);
+      }
       if (row) {
         draft.row = row;
         draft.conflict ||= row.track.locked;
@@ -829,7 +871,19 @@ export function ReviewSequenceClip(
       }
     }
     magnet.highlight(null);
-    return draftAt(delta);
+    const draft = draftAt(delta);
+    // A pointer pixel can straddle the edge of an exact fit even with guides off.
+    if (
+      draft.conflict &&
+      joint !== undefined &&
+      !bypass &&
+      !current.shift &&
+      Math.abs(joint - (start + delta)) <= controls.duration / current.width
+    ) {
+      const fitted = draftAt(joint - start, true);
+      if (!fitted.conflict) return fitted;
+    }
+    return draft;
   }
   function showDraft(draft: Draft) {
     if (!drag.current) return;
@@ -853,7 +907,9 @@ export function ReviewSequenceClip(
   const pendingScroll =
     pending && released.current?.clip === pending.clip ? released.current.scroll : undefined;
   function dragDelta(current: Drag, clientX: number) {
-    const pixels = clientX - current.intent.anchorX + (current.scroll?.offset() ?? 0);
+    const x = clientX + (current.scroll?.offset() ?? 0);
+    current.pointerTime = ((x - current.laneLeft) * controls.duration) / current.width;
+    const pixels = x - current.intent.anchorX;
     return current.row && Math.abs(pixels) < 4 ? 0 : (pixels * controls.duration) / current.width;
   }
   useTimelineDragScroll(dragging ? drag.current?.scroll : pendingScroll, () => {
@@ -897,15 +953,16 @@ export function ReviewSequenceClip(
     )
       return;
     const node = event.currentTarget;
-    const width = node.parentElement?.parentElement?.getBoundingClientRect().width;
-    if (!width) return;
+    const lane = node.parentElement?.parentElement?.getBoundingClientRect();
+    if (!lane?.width) return;
     event.stopPropagation();
     node.setPointerCapture(event.pointerId);
     drag.current = {
       node,
       pointerId: event.pointerId,
       edge,
-      width,
+      width: lane.width,
+      laneLeft: lane.left,
       basis: controls.sequence,
       scroll: !box && edge === 'move' ? timelineDragScroll(node, event.clientX) : undefined,
       ...(box ? { box: { clientX: event.clientX, clientY: event.clientY } } : {}),
@@ -989,12 +1046,7 @@ export function ReviewSequenceClip(
         to: draft.row?.track.id ?? target.track.id,
         preview: draft,
       });
-    else
-      actions.trim(
-        current.edge,
-        current.edge === 'start' ? draft.clip.sourceStart : draft.clip.sourceEnd,
-        draft.clip
-      );
+    else actions.trim(current.edge, trimPoint(draft.clip, current.edge), draft.clip);
   }
   function cancel() {
     if (!drag.current) return;
@@ -1044,12 +1096,16 @@ export function ReviewSequenceClip(
       <button
         type="button"
         data-review-video-clip={clip.id}
-        data-review-hint={reviewTimelineHint(
-          filename,
-          clip.start,
-          clipEnd(clip),
-          clip.rate === 1 ? undefined : rate
-        )}
+        data-review-hint={
+          spanDuration(clip) < 0.1
+            ? filename + '\n' + range + ' · ' + formatPreciseTime(spanDuration(clip))
+            : reviewTimelineHint(
+                filename,
+                clip.start,
+                clipEnd(clip),
+                clip.rate === 1 ? undefined : rate
+              )
+        }
         data-review-draggable={advanced && !actions.blocked ? 'true' : undefined}
         title={label}
         aria-label={label}
@@ -1117,6 +1173,7 @@ export function ReviewSequenceClip(
         }}
       >
         <SequencePoster clip={clip} />
+        {clip.still && <Image size={13} className="shrink-0" aria-hidden />}
         {display.rate !== 1 && <span className="shrink-0 font-medium tabular-nums">{rate}</span>}
         <span className="min-w-0 truncate">{filename}</span>
         <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)] @max-[240px]/clip:hidden">
@@ -1152,8 +1209,12 @@ export function ReviewSequenceClip(
             }
             tabIndex={selected ? 0 : -1}
             data-edge={edge}
-            aria-keyshortcuts={EDGE_STRETCH_SHORTCUTS}
-            title={translate('gallery.videoReview.sequenceStretchHint')}
+            aria-keyshortcuts={clip.still ? undefined : EDGE_STRETCH_SHORTCUTS}
+            title={translate(
+              clip.still
+                ? 'gallery.videoReview.presentationDuration'
+                : 'gallery.videoReview.sequenceStretchHint'
+            )}
             aria-label={translate(
               edge === 'start'
                 ? 'gallery.videoReview.sequenceTrimStart'
@@ -1165,19 +1226,30 @@ export function ReviewSequenceClip(
               event.preventDefault();
               event.stopPropagation();
               const delta = (event.key === 'ArrowRight' ? 1 : -1) / 100;
-              if (event.shiftKey) {
+              if (event.shiftKey && !clip.still) {
                 applyStretch(edge, stretchClip(target.track, clip, edge, delta));
                 return;
               }
               const draft = proposed(target, edge, delta);
-              if (!draft.conflict)
-                actions.trim(
-                  edge,
-                  edge === 'start' ? draft.clip.sourceStart : draft.clip.sourceEnd
-                );
+              if (!draft.conflict) actions.trim(edge, trimPoint(draft.clip, edge));
             }}
           />
         ))}
+      {preview?.conflict && preview.blocker && !actions.group && !preview.row?.track.locked && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 min-w-px bg-current opacity-30"
+          style={{
+            left:
+              Math.max(0, (preview.blocker.start - display.start) / spanDuration(display)) * 100 +
+              '%',
+            right:
+              Math.max(0, (clipEnd(display) - clipEnd(preview.blocker)) / spanDuration(display)) *
+                100 +
+              '%',
+          }}
+        />
+      )}
       {preview?.insert && !preview.conflict && (
         <span
           aria-hidden
@@ -1192,7 +1264,13 @@ export function ReviewSequenceClip(
               ? preview.stretch
                 ? translate('gallery.videoReview.sequenceStretchConflict')
                 : !preview.insideCut && !actions.group && preview.edge === 'move'
-                  ? translate('gallery.videoReview.sequenceDropConflict')
+                  ? translate('gallery.videoReview.sequenceDropConflict') +
+                    (preview.blocker
+                      ? ' · ' +
+                        formatPreciseTime(preview.blocker.start) +
+                        ' – ' +
+                        formatPreciseTime(clipEnd(preview.blocker))
+                      : '')
                   : translate('gallery.videoReview.sequenceClipConflict')
               : preview.stretch
                 ? rate +

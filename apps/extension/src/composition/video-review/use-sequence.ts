@@ -49,13 +49,64 @@ export function useSequenceValue<T>(value: T): T {
   return stable;
 }
 
+/** Match the saved track assignment while edits are still buffered in the inspector. */
+export function useSequenceActionPreview(
+  steps: ReturnType<
+    typeof import('./use-advanced-content').useReviewAdvancedContent
+  >['pendingActions']
+) {
+  const execution = useSequenceExecution();
+  return useMemo(() => {
+    const layer = execution?.layerContext;
+    if (!execution || !steps || !layer?.content || !layer.ui) return execution;
+    let sequence = execution.sequence;
+    let content = layer.content;
+    for (const { videoTrackId, value } of steps) {
+      if (
+        videoTrackId &&
+        !sequence.tracks.some((track) => track.id === videoTrackId && !track.locked)
+      )
+        return execution;
+      const {
+        interactionTimeline: _timeline,
+        clickAnimations: _clicks,
+        keyAnimations: _keys,
+        actionsEnabled: _enabled,
+        ...rest
+      } = content;
+      const next: QuickEditAdvancedContent = {
+        ...rest,
+        ...(value.interactionTimeline && { interactionTimeline: value.interactionTimeline }),
+        ...(value.clickAnimations && { clickAnimations: value.clickAnimations }),
+        ...(value.keyAnimations && { keyAnimations: value.keyAnimations }),
+        ...(value.actionsEnabled !== undefined && { actionsEnabled: value.actionsEnabled }),
+      };
+      sequence = linkSequenceContent(sequence, content, next, videoTrackId);
+      content = next;
+    }
+    return {
+      ...prepareSequenceExecution(
+        sequence,
+        execution.canvas,
+        execution.media,
+        content,
+        layer.snapshots,
+        layer.ui
+      ),
+      live: true,
+    };
+  }, [execution, steps]);
+}
+
 /** Show a committed visual edit on its new interval while the history writer is pending. */
 export function useSequenceVisualPreview(
   pending: QuickEditAdvancedContent['zoom'] | undefined,
   graphics?: QuickEditAdvancedContent['annotationEffects'],
-  focusOwners?: ReadonlyMap<string, string>
+  focusOwners?: ReadonlyMap<string, string>,
+  actions?: ReviewSequenceExecution
 ) {
-  const execution = useSequenceExecution();
+  const saved = useSequenceExecution();
+  const execution = actions ?? saved;
   const zoom = useSequenceValue(pending);
   return useMemo(() => {
     const layer = execution?.layerContext;

@@ -430,7 +430,7 @@ export function ReviewShapeInspector({
           },
         };
       }
-      const target = mapReviewShapeKeyTarget(key.at, slices);
+      const target = mapReviewShapeKeyTarget(key.at, slices, duration);
       if (target === null) return [];
       return [
         {
@@ -798,8 +798,8 @@ export function ReviewShapeInspector({
   const ratio = sample ? (layout.aspect * sample.width) / sample.height : 1;
   const bindingField = (
     <InspectorTimingBindingField
-      disabled={disabled || !segments?.length}
-      value={visible.binding ?? 'recording'}
+      disabled={disabled || !segments?.length || visible.graphicTrack === null}
+      value={visible.graphicTrack === null ? 'timeline' : visible.binding}
       onChange={(binding) =>
         change((current) => bindReviewGraphic(current, binding, segments ?? []))
       }

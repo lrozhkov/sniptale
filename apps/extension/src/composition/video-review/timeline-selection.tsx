@@ -78,6 +78,7 @@ type SelectionProps = Omit<ReviewSourceLaneContentProps, 'selection'> & {
   sourceCompact?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   rangeEnabled?: boolean;
+  intervalHighlight?: import('react').ReactNode;
   drawingRange?: Extract<ReviewAnchor, { kind: 'range' }> | null | undefined;
   drawingKind?: 'cut' | 'speed' | undefined;
   freezeRangeEnabled?: boolean | undefined;
@@ -207,6 +208,7 @@ export function ReviewSourceLane(props: SelectionProps) {
         className={`relative ${height} rounded bg-[var(--sniptale-color-surface-hover)]`}
       >
         <ReviewSequenceClips />
+        {props.intervalHighlight}
         {guide !== null ? (
           <div
             aria-hidden="true"

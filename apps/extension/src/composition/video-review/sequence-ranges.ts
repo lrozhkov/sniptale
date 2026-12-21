@@ -7,6 +7,7 @@ import {
   spanDuration,
   spanSegments,
 } from '../../features/video/review/montage/clock';
+import { discardRanges, rippleRanges } from '../../features/video/review/montage/clips';
 import { editSequence, type SequenceCommand } from '../../features/video/review/montage/commands';
 import type {
   ReviewSequence,
@@ -18,10 +19,19 @@ import { resultToAuthoredTime } from '../../features/video/review/montage/output
 import type { ReviewAnchor } from '../../features/video/review/types';
 import { reviewInsertionRange } from './range-placement';
 
+/** Both moved and removed clips can leave space between displayed clip edges. */
+export function sequenceGapAt(track: SequenceTrack, time: number) {
+  const index = track.clips.findIndex((clip) => clip.start > time);
+  if (index <= 0) return;
+  const start = clipEnd(track.clips[index - 1]!);
+  if (time >= start) return { start, end: track.clips[index]!.start };
+}
+
 /** Scale only material. A hold always keeps its own wall time. */
 export function sequenceSpeedPieces(track: SequenceTrack, range: SequenceRange, rate: number) {
   return track.clips.flatMap((clip) => {
     if (
+      clip.still ||
       clip.cut ||
       clip.start >= range.end ||
       clipEnd(clip) <= range.start ||
@@ -41,40 +51,36 @@ export function sequenceSpeedPieces(track: SequenceTrack, range: SequenceRange, 
   });
 }
 
-/** Only explicit ranges can change material. A selection may cross a direct seam. */
+/** Ripple removes elapsed time. Clearing in place requires visible material. */
 export function sequenceEditRange(
   kind: 'speed' | 'cut' | 'background',
   track: SequenceTrack,
   duration: number,
   anchor: ReviewAnchor
 ) {
-  if (track.locked || anchor.kind !== 'range' || anchor.end > duration) return;
+  if (
+    track.locked ||
+    anchor.kind !== 'range' ||
+    !Number.isFinite(anchor.start) ||
+    !Number.isFinite(anchor.end) ||
+    anchor.start < 0 ||
+    anchor.start >= anchor.end
+  )
+    return;
+  if (kind !== 'speed') {
+    const spans = kind === 'cut' ? rippleRanges(track, anchor) : discardRanges(track, anchor);
+    if (!spans.length) return;
+    return { start: spans[0]!.start, end: spans.at(-1)!.end };
+  }
+  if (anchor.end > duration) return;
   const requested = reviewInsertionRange({
     time: anchor.start,
     duration,
     seconds: anchor.end - anchor.start,
     range: anchor,
   });
-  if (!requested) return;
-  const { start, end } = requested;
-  if (kind === 'speed') {
-    if (!sequenceSpeedPieces(track, requested, 1).length) return;
-  } else {
-    let edge = start;
-    for (const item of prepareTrackClock(track.clips).entries) {
-      if (item.end <= start || item.clip.start >= end) continue;
-      if (item.clip.cut || item.clip.start > edge) return;
-      edge = item.end;
-    }
-    if (
-      edge < end ||
-      track.clips.some(
-        (clip) => clip.cut?.mode === 'ripple' && clip.start > start && clip.start < end
-      )
-    )
-      return;
-  }
-  return { start, end };
+  if (!requested || !sequenceSpeedPieces(track, requested, 1).length) return;
+  return { start: requested.start, end: requested.end };
 }
 
 /** Resolve each endpoint in its own file, then restore the authored side of a suppressed hold. */
@@ -88,7 +94,7 @@ export async function sequenceBasicRange(
   const indices = new Map<string, Promise<readonly number[]>>();
   async function snap(time: number, edge: 'start' | 'end') {
     const entry = clock.entryAt(time);
-    if (!entry || entry.clip.cut || entry.clip.start === time)
+    if (!entry || entry.clip.still || entry.clip.cut || entry.clip.start === time)
       return resultToAuthoredTime(original, time, edge);
     const { clip } = entry;
     let index = indices.get(clip.sourceId);
@@ -139,6 +145,7 @@ export function sequenceSimpleConflict(
       ?.clips.some(
         (clip) =>
           !clip.cut &&
+          !clip.still &&
           clip.holds.length &&
           spanSegments(clip).some(
             (part) =>

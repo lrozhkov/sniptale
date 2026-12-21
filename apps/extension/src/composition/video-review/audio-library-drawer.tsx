@@ -8,20 +8,12 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from 'react';
-import {
-  ArrowLeft,
-  Check,
-  Filter,
-  FolderOpen,
-  LoaderCircle,
-  Music,
-  Play,
-  Square,
-} from 'lucide-react';
+import { ArrowLeft, Check, FolderOpen, LoaderCircle, Music, Play, Square } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
+import { MediaSearchTools, useMediaBrowser } from './media-browser';
+import './sequence-library.css';
 import { SearchField } from '../../ui/compact-inspector-controls';
-import { translate, useAppLocale } from '../../platform/i18n';
+import { formatDateTime, translate, useAppLocale } from '../../platform/i18n';
 import { formatDurationLabel } from '../audio-recording/format';
 import { useAudioLibraryState } from '../audio-library/state';
 import type { AudioLibraryPickerProps } from '../audio-library/picker';
@@ -72,7 +64,7 @@ function ReviewAudioLibraryDrawerContent(
 ) {
   const locale = useAppLocale();
   const titleId = useId();
-  const viewsId = useId();
+
   const state = useAudioLibraryState();
   const searchInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -80,7 +72,7 @@ function ReviewAudioLibraryDrawerContent(
   const pending = useRef(false);
   const mounted = useRef(true);
   const [draft, setDraft] = useState<string | null>(null);
-  const [showViews, setShowViews] = useState(false);
+  const browser = useMediaBrowser(state.visible, (item) => item, true);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [retryingAlert, setRetryingAlert] = useState<string | null>(null);
@@ -106,13 +98,13 @@ function ReviewAudioLibraryDrawerContent(
     reset: resetList,
     navigate: navigateGrid,
   } = useReviewPresetDrawerGrid(
-    state.visible,
+    browser.rows,
     (item) => item.id,
     (item) => !!props.unavailable(item)
   );
   const selectedItem =
     state.status === 'ready'
-      ? (state.visible.find((item) => item.id === draft && !props.unavailable(item)) ?? null)
+      ? (browser.rows.find((item) => item.id === draft && !props.unavailable(item)) ?? null)
       : null;
   const isBusy = busy !== null;
   const hasSelection = selectedItem !== null;
@@ -184,6 +176,8 @@ function ReviewAudioLibraryDrawerContent(
     case null:
       break;
   }
+  if (!emptyMessage && state.status === 'ready' && !browser.rows.length)
+    emptyMessage = translate('gallery.app.facetNoMatches');
   const uploadLabel = translate(
     busy === 'upload' ? 'gallery.videoReview.musicAdding' : 'gallery.videoReview.musicUpload'
   );
@@ -222,9 +216,9 @@ function ReviewAudioLibraryDrawerContent(
             tone="utility"
             size="compact"
             className="review-preset-apply"
-            aria-label={translate('gallery.videoReview.musicAdd')}
-            title={translate('gallery.videoReview.musicAdd')}
-            {...addSelectedButton}
+            aria-label={translate('gallery.videoReview.startBack')}
+            title={translate('gallery.videoReview.startBack')}
+            onClick={requestClose}
           >
             <ArrowLeft size={16} aria-hidden="true" />
           </ContentToolbarButton>
@@ -245,7 +239,16 @@ function ReviewAudioLibraryDrawerContent(
         </header>
 
         <div className="review-preset-chrome">
-          <div className="review-preset-tools">
+          <MediaSearchTools
+            controls={browser.controls}
+            resetScroll={resetList}
+            viewId={state.viewId}
+            onViewChange={state.setViewId}
+            options={[
+              { value: '', label: translate('gallery.videoReview.musicAll') },
+              ...state.views.map((view) => ({ value: view.id, label: view.name })),
+            ]}
+          >
             <SearchField
               label={translate('gallery.videoReview.musicSearch')}
               placeholder={translate('gallery.videoReview.musicSearch')}
@@ -268,40 +271,7 @@ function ReviewAudioLibraryDrawerContent(
                 }
               }}
             />
-            {state.views.length > 0 ? (
-              <button
-                type="button"
-                className="review-preset-tool"
-                aria-label={translate('gallery.videoReview.musicFilter')}
-                title={translate('gallery.videoReview.musicFilter')}
-                aria-controls={viewsId}
-                aria-expanded={showViews}
-                data-filtered={state.viewId !== '' || undefined}
-                onClick={() => setShowViews((open) => !open)}
-              >
-                <Filter size={15} aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-          {state.views.length > 0 ? (
-            <div id={viewsId} className="review-preset-categories" hidden={!showViews}>
-              <SegmentedSwitch
-                activeId={state.viewId}
-                onChange={(value) => {
-                  state.setViewId(value);
-                  resetList();
-                }}
-                appearance="neutral"
-                density="compact"
-                wrap
-                ariaLabel={translate('gallery.videoReview.musicFilter')}
-                options={[
-                  { id: '', label: translate('gallery.videoReview.musicAll') },
-                  ...state.views.map((view) => ({ id: view.id, label: view.name })),
-                ]}
-              />
-            </div>
-          ) : null}
+          </MediaSearchTools>
           {alertMessage ? (
             <div role="alert" className="review-audio-library-alert">
               <p>{alertMessage}</p>
@@ -409,7 +379,10 @@ function ReviewAudioLibraryDrawerContent(
                           {item.filename}
                         </span>
                         <span className="review-audio-library-card-meta">
-                          <span>{durationLabel}</span>
+                          <span>
+                            {durationLabel} ·{' '}
+                            {formatDateTime(item.createdAt, { dateStyle: 'short' }, locale)}
+                          </span>
                           {reason ? (
                             <span className="review-audio-library-card-reason"> · {reason}</span>
                           ) : null}

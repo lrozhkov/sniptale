@@ -47,6 +47,13 @@ const sequenceOwnerMappings = [
     'apps/extension/src/composition/video-review/replace-source.tsx',
     'apps/extension/src/composition/video-review/review-resources.ts',
     'apps/extension/src/composition/video-review/sequence-library.tsx',
+    'apps/extension/src/composition/video-review/media-browser.tsx',
+    'apps/extension/src/composition/video-review/media-preview.tsx',
+    'apps/extension/src/composition/video-review/sequence-image.ts',
+    'apps/extension/src/composition/video-review/sequence-import.ts',
+    'apps/extension/src/composition/video-review/sequence-insert-preview.tsx',
+    'apps/extension/src/composition/video-review/sequence-placement.tsx',
+    'apps/extension/src/composition/video-review/use-sequence-import.ts',
     'apps/extension/src/composition/video-review/use-presentation-library.ts',
   ].map((productionFile) => ({
     owner: 'review-sequence-library',

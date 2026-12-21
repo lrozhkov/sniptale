@@ -1,11 +1,16 @@
+import { BACKGROUND_IMAGE_ACCEPT } from '../../workflows/background-images/intake';
+import type { StillInput } from './sequence-image';
+import { useMediaPreview } from './media-preview';
+import { useMediaBrowser } from './media-browser';
 import { MediaLibraryList } from '../../ui/media-library-list';
 import { Film, Mic } from 'lucide-react';
-import { formatPreciseTime } from '../library-preview/time-format';
-import { NativeDrawer } from '@sniptale/ui/product-modal/native-drawer';
-import { ProductModal } from '@sniptale/ui/product-modal';
-import { ReviewSequenceLibrary } from './sequence-library';
-import { DebouncedMediaLibraryHeader } from '../../ui/media-library-header';
-import { useState, type ReactNode } from 'react';
+import { BackgroundLibraryThumbnail } from '../background-resources/library';
+import type { BackgroundLibraryProps } from '../background-resources/picker';
+import { ReviewPresentationContext } from './review-resources';
+import { useSequenceImport } from './use-sequence-import';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { MediaDuration, ReviewSequenceLibrary } from './sequence-library';
+import { useContext, useRef, useState, type ReactNode } from 'react';
 import type { PresentationCard } from './review-resources';
 
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
@@ -31,14 +36,14 @@ function PresentationLibraryThumbnail({
 }) {
   const { anchor, url } = usePresentationLibraryThumbnail(mediaId, sequence);
   return (
-    <span ref={anchor} className="block h-full w-full">
+    <span ref={anchor} className="relative block h-full w-full">
       {url ? (
         <img
           src={url}
           alt=""
           className={`h-full w-full ${fit === 'contain' ? 'object-contain' : 'object-cover'}`}
         />
-      ) : sequence ? (
+      ) : sequence || duration ? (
         <span
           className={
             'flex h-full flex-col items-center justify-center gap-2 text-xs ' +
@@ -46,9 +51,9 @@ function PresentationLibraryThumbnail({
           }
         >
           {microphone ? <Mic size={24} aria-hidden /> : <Film size={24} aria-hidden />}
-          {duration && duration > 0 ? formatPreciseTime(duration) : null}
         </span>
       ) : null}
+      <MediaDuration seconds={duration} />
     </span>
   );
 }
@@ -57,147 +62,248 @@ type Kind = 'image' | 'video' | 'media' | 'sequence';
 type LibraryProps = {
   kind: Kind;
   microphone?: boolean;
+  onUpload?: (file: File) => void;
+  onStill?: ((input: StillInput, filename: string) => void) | undefined;
+  types?: { images: boolean; change(images: boolean): void };
+  imagePicker?: BackgroundLibraryProps;
+  notice?: ReactNode;
   inspectorTitle?: string | undefined;
+  standalone?: boolean;
   anchor: HTMLElement | null;
   onClose(): void;
-  onSelect(id: string): void;
+  onSelect(id: string, file?: File): void;
+  prepareInsert?: boolean;
   busy: boolean;
   selection?:
     | {
         id: string;
+        filename?: string | undefined;
         back?(): void;
         confirming?: boolean;
-        render(item: PresentationCard, inline?: boolean): ReactNode;
+        render(item: Pick<PresentationCard, 'filename'>, inline?: boolean): ReactNode;
       }
     | undefined;
 };
 
-/** Native modal owns focus trapping, Escape and restoration, including inside quick-editor dialogs. */
-export function ReviewPresentationLibrary(props: LibraryProps) {
-  if (props.kind === 'sequence' && props.inspectorTitle)
-    return <PresentationLibraryContent {...props} />;
+/** Connected projects resolve the selected image on the owning host. */
+export function ReviewImageLibrary(props: BackgroundLibraryProps) {
+  const connection = useContext(ReviewPresentationContext);
   return (
-    <NativeDrawer
+    <ReviewPresentationLibrary
       anchor={props.anchor}
+      busy={props.busy}
+      onSelect={connection ? props.onRemoteSelect : props.onSelect}
       onClose={props.onClose}
-      title={translate('settings.editor.backgrounds.library')}
-      dataUi="gallery.videoReview.presentationLibrary.drawer"
-      containKeys
-    >
-      <PresentationLibraryContent {...props} />
-    </NativeDrawer>
+      kind="image"
+      imagePicker={props}
+      inspectorTitle={translate('gallery.videoReview.presentationLibraryImages')}
+      notice={
+        props.failed && (
+          <p role="alert" className="px-3 py-1 text-xs">
+            {translate('settings.editor.backgrounds.failed')}
+          </p>
+        )
+      }
+    />
   );
 }
 
-/** Library listing owns its read/search/retry lifecycle independently of modal placement. */
-function PresentationLibraryContent(props: LibraryProps) {
-  const [appliedQuery, setAppliedQuery] = useState('');
-  const [viewId, setViewId] = useState('section:all');
+export function ReviewPresentationLibrary(props: LibraryProps) {
+  const [images, setImages] = useState(false);
+  if (!props.onStill) return <LibraryContent {...props} />;
+  const choose = props.onStill;
+  return (
+    <LibraryContent
+      {...props}
+      kind={images ? 'image' : 'sequence'}
+      {...(images ? { onUpload: (file: File) => choose({ file }, file.name) } : {})}
+      types={{ images, change: setImages }}
+    />
+  );
+}
+
+function LibraryContent(props: LibraryProps) {
+  const connection = useContext(ReviewPresentationContext);
+  const [query, setQuery] = useState('');
+  const [viewsByType, setViewsByType] = useState<Partial<Record<Kind, string>>>({});
+  const viewId = viewsByType[props.kind] ?? 'section:all';
+  const setViewId = (id: string) => setViewsByType((current) => ({ ...current, [props.kind]: id }));
+  const [imported, setImported] = useState<{ id: string; filename: string }>();
+  const input = useRef<HTMLInputElement>(null);
   const { items, views, visibleItems, activeViewId, status, retry } = usePresentationLibrary(
     props.kind,
-    appliedQuery,
+    query,
     viewId,
     props.microphone
   );
-  const title = translate('settings.editor.backgrounds.library');
-  const selected = props.selection && items.find((item) => item.id === props.selection?.id);
-  const list = (
-    <MediaLibraryList
-      label={title}
-      status={status}
-      total={items.length}
-      items={visibleItems}
-      busy={props.busy}
-      onSelect={props.onSelect}
-      onRetry={retry}
-      emptyLabel={translate('gallery.videoReview.presentationLibraryEmpty')}
-      thumbnail={(item) => (
-        <PresentationLibraryThumbnail
-          mediaId={item.id}
-          sequence={props.kind === 'sequence'}
-          microphone={props.microphone}
-          duration={item.duration}
-          fit="contain"
-        />
-      )}
-    />
-  );
-  if (props.kind === 'sequence' && props.inspectorTitle)
-    return (
-      <ReviewSequenceLibrary
-        anchor={props.anchor}
-        title={props.inspectorTitle}
-        query={appliedQuery}
-        onQuery={setAppliedQuery}
+  const sequence = props.kind === 'sequence';
+  const browser = useMediaBrowser(visibleItems, (item) => item, props.kind !== 'image');
+  const preview = useMediaPreview(browser.rows, (item) => item, !connection, props.prepareInsert);
+  const thumbnail = (item: PresentationCard) =>
+    props.imagePicker && !connection ? (
+      <BackgroundLibraryThumbnail mediaId={item.id} fit="contain" />
+    ) : (
+      <PresentationLibraryThumbnail
+        mediaId={item.id}
+        sequence={sequence}
         microphone={props.microphone}
-        options={presentationLibraryOptions({ kind: props.kind, views })}
-        viewId={activeViewId}
-        onViewChange={setViewId}
-        onClose={props.onClose}
-        onBack={props.selection?.back}
-        confirming={props.selection?.confirming}
-        step={selected && props.selection ? props.selection.render(selected, true) : null}
-      >
-        {list}
-      </ReviewSequenceLibrary>
+        duration={item.duration}
+        fit="contain"
+      />
     );
-  const step = selected && props.selection ? props.selection.render(selected) : null;
-  return (
-    <>
-      <div className="contents" inert={!!selected}>
-        <PresentationLibraryHeader
-          kind={props.kind}
-          views={views}
-          viewId={activeViewId}
-          onViewChange={setViewId}
-          onQuery={setAppliedQuery}
-          onClose={props.onClose}
-        />
-        {list}
-      </div>
-      {step && props.kind === 'sequence' ? (
-        <ProductModal
-          onClose={props.onClose}
-          width="min(440px, calc(100vw - 32px))"
-          maxHeight="calc(100dvh - 24px)"
-          dialogClassName="sniptale-compact-workspace flex min-h-0 flex-col overflow-hidden"
-        >
-          {step}
-        </ProductModal>
-      ) : (
-        step
-      )}
-    </>
+  const importer = useSequenceImport((id, filename, file) => {
+    setImported({ id, filename });
+    retry();
+    props.onSelect(id, file);
+  });
+  function select(id: string) {
+    const image = items.find((item) => item.id === id);
+    if (props.onStill && !sequence && image) props.onStill({ libraryId: id }, image.filename);
+    else props.onSelect(id);
+  }
+  const canImport = sequence && !props.microphone && importer.available;
+  const busy = props.busy || importer.busy;
+  const title =
+    props.inspectorTitle ??
+    translate(
+      props.microphone
+        ? 'gallery.videoReview.sequenceReplaceSource'
+        : 'gallery.videoReview.sequenceInsert'
+    );
+  const selection = props.selection;
+  const selected =
+    selection &&
+    (selection.filename
+      ? { filename: selection.filename }
+      : (items.find((item) => item.id === selection.id) ??
+        (imported?.id === selection.id ? imported : undefined)));
+  const options = presentationLibraryOptions({ kind: props.kind, views });
+  if (props.microphone && options[0]) options[0].label = translate('gallery.videoReview.musicAll');
+  const label = translate(
+    props.microphone
+      ? 'gallery.videoReview.musicSearch'
+      : props.kind === 'media'
+        ? 'gallery.videoReview.presentationSearchMedia'
+        : props.kind === 'image'
+          ? 'settings.editor.backgrounds.search'
+          : 'gallery.videoReview.presentationSearchVideo'
   );
-}
-
-/** Header owns transient typing; applied filters remain with the listing. */
-function PresentationLibraryHeader(props: {
-  kind: Kind;
-  views: GallerySavedView[];
-  viewId: string;
-  onViewChange(id: string): void;
-  onQuery(query: string): void;
-  onClose(): void;
-}) {
   return (
-    <DebouncedMediaLibraryHeader
-      title={translate('settings.editor.backgrounds.library')}
-      dataUi="gallery.videoReview.presentationLibrary"
-      onQuery={props.onQuery}
-      searchLabel={translate(
-        props.kind === 'media'
-          ? 'gallery.videoReview.presentationSearchMedia'
-          : props.kind === 'video' || props.kind === 'sequence'
-            ? 'gallery.videoReview.presentationSearchVideo'
-            : 'settings.editor.backgrounds.search'
-      )}
-      filterLabel={translate('settings.editor.backgrounds.filter')}
-      viewId={props.viewId}
-      onViewChange={props.onViewChange}
-      options={presentationLibraryOptions(props)}
+    <ReviewSequenceLibrary
+      anchor={props.anchor}
+      title={
+        props.prepareInsert && selection ? translate('gallery.videoReview.prepareInsert') : title
+      }
+      standalone={
+        props.standalone || !props.inspectorTitle
+          ? 'gallery.videoReview.presentationLibrary.drawer'
+          : undefined
+      }
+      query={query}
+      controls={browser.controls}
+      types={props.types}
+      searchLabel={label}
+      onQuery={setQuery}
+      options={options}
+      viewId={activeViewId}
+      onViewChange={setViewId}
       onClose={props.onClose}
-    />
+      choosePreview={
+        preview.item
+          ? () => {
+              if (!preview.item) return;
+              preview.close();
+              select(preview.item.id);
+            }
+          : undefined
+      }
+      onBack={preview.item ? preview.close : selection?.back}
+      confirming={selection?.confirming}
+      step={
+        preview.render(thumbnail) ??
+        (selected && selection ? selection.render(selected, true) : null)
+      }
+      busy={busy}
+      onUpload={
+        props.imagePicker?.onUpload ??
+        (canImport || props.onUpload ? () => input.current?.click() : undefined)
+      }
+      notice={
+        <>
+          {props.notice}
+          <input
+            ref={input}
+            hidden
+            type="file"
+            accept={
+              props.onStill && !sequence
+                ? BACKGROUND_IMAGE_ACCEPT
+                : sequence
+                  ? 'video/webm,video/mp4,video/quicktime'
+                  : props.kind === 'media'
+                    ? 'image/*,video/*'
+                    : props.kind + '/*'
+            }
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (!file || busy) return;
+              if (canImport) void importer.upload(file);
+              else props.onUpload?.(file);
+            }}
+          />
+          {importer.busy && (
+            <p
+              className="px-3 py-1 text-xs text-[var(--sniptale-color-text-secondary)]"
+              role="status"
+            >
+              {translate('common.states.loading')}
+            </p>
+          )}
+          {importer.failed && (
+            <p className="px-3 py-1 text-xs" role="alert">
+              {translate('gallery.videoReview.mediaImportFailed')}
+            </p>
+          )}
+          {importer.duplicate && (
+            <div className="space-y-1.5 px-3 py-1.5 text-xs" role="alert">
+              <p>{translate('gallery.videoReview.startDuplicate')}</p>
+              <ProductActionButton
+                compact
+                disabled={busy}
+                onClick={() => {
+                  if (importer.duplicate) void importer.upload(importer.duplicate, true);
+                }}
+              >
+                {translate('gallery.videoReview.startImportCopy')}
+              </ProductActionButton>
+            </div>
+          )}
+        </>
+      }
+    >
+      <MediaLibraryList
+        label={title}
+        status={status}
+        total={items.length}
+        items={browser.rows}
+        busy={busy}
+        onSelect={select}
+        onRetry={retry}
+        emptyLabel={translate(
+          props.microphone
+            ? 'gallery.videoReview.presentationLibraryEmpty'
+            : props.kind === 'image'
+              ? 'gallery.videoReview.noImages'
+              : props.kind === 'media'
+                ? 'gallery.videoReview.presentationLibraryEmpty'
+                : 'gallery.videoReview.noVideos'
+        )}
+        renderCard={preview.card}
+        details={preview.details}
+        thumbnail={thumbnail}
+      />
+    </ReviewSequenceLibrary>
   );
 }
 

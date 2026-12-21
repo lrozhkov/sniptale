@@ -216,6 +216,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/keyboard-feedback`
 - `apps/extension/src/ui/media-library-header.test.tsx`
 - `apps/extension/src/ui/media-library-header.tsx`
+- `apps/extension/src/ui/media-library-list.test.tsx`
 - `apps/extension/src/ui/media-library-list.tsx`
 - `apps/extension/src/ui/native-hints`
 - `apps/extension/src/ui/page-bootstrap`

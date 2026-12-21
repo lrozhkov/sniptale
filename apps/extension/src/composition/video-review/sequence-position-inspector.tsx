@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { FragmentFields } from './sequence-fragment';
 import { fragmentClock } from '../../features/video/review/montage/composition-media';
 import { defaultCarousel } from '../../features/video/review/montage/carousel';
@@ -580,7 +581,7 @@ type BackgroundProps = {
   background?: QuickEditBackgroundSettings;
   pending?: boolean;
   failed?: boolean;
-  onImportImage?: (file: File, origin?: string) => void;
+  onImportImage?: (file: BackgroundImageSource, origin?: string) => void;
   onBackground?: (background: QuickEditBackgroundSettings) => void;
   onPreview?: (background: QuickEditBackgroundSettings | null) => void;
 };

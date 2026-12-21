@@ -72,6 +72,7 @@ type ReviewPreviewScene = Pick<
   | 'clickCues'
   | 'outerFadePlan'
 > & {
+  layerClicks?: NonNullable<StageProps['clickEditing']>['layerClicks'];
   edits: NonNullable<StageProps['cutPreview']>['edits'];
   watermark: NonNullable<StageProps['watermark']>['settings'];
   webcam: NonNullable<StageProps['webcam']>['settings'] | undefined;
@@ -465,10 +466,11 @@ function ReviewPreviewStage(
       clickEditing={
         sceneEditable &&
         scene.overlaysVisible &&
-        scene.clickCues?.length &&
+        (scene.clickCues?.length || scene.layerClicks?.length) &&
         commands.selectClick &&
         commands.moveClick
           ? {
+              layerClicks: scene.layerClicks,
               selectedId:
                 overlays.selection?.kind === 'telemetry' && overlays.selection.ref.kind === 'action'
                   ? overlays.selection.ref.id

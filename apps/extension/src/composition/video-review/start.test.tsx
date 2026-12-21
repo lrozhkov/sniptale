@@ -53,8 +53,8 @@ afterEach(() => {
 });
 
 function byText(text: string) {
-  const button = [...document.querySelectorAll('button')].find((item) =>
-    item.textContent?.includes(text)
+  const button = [...document.querySelectorAll('button')].find(
+    (item) => item.textContent?.includes(text) || item.getAttribute('aria-label')?.endsWith(text)
   );
   if (!button) throw Error('missing ' + text);
   return button;
@@ -91,7 +91,7 @@ it('opens an empty profile without creating work and restores the picker after c
   const source = await render([]);
   expect(container.textContent).toContain('startEmpty');
   await click('startChooseVideo');
-  expect(document.querySelector('dialog')?.textContent).toContain('presentationLibraryEmpty');
+  expect(document.querySelector('dialog')?.textContent).toContain('noVideos');
   await act(async () => {
     document.querySelector('dialog')?.dispatchEvent(new Event('cancel'));
   });
@@ -115,7 +115,7 @@ it('offers a project by its inserted screen, excluding removed and incompatible 
     [screen('second', 1)]
   );
   await click('startChooseVideo');
-  await click('second.webm');
+  await click('second');
   const dialog = document.querySelector('dialog')!;
   expect(dialog.textContent).toContain('Project 3');
   expect(dialog.textContent).toContain('gallery.preview.reviewClips');
@@ -176,7 +176,7 @@ it('shows all screens in recording order after search and chooses an existing pr
   const source = await render([project(0), project(1)], [second, screen('first', 0)]);
   await click('startChooseVideo');
   type(document.querySelector('dialog input:not([type=file])')!, 'second');
-  await click('second.webm');
+  await click('second');
   const dialog = document.querySelector('dialog')!;
   expect(dialog.textContent).toContain('startMainScreen');
   expect(
@@ -207,7 +207,7 @@ it('keeps an imported video selectable if opening it failed', async () => {
   await act(async () => {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await click('saved.webm');
+  await click('saved');
   expect(source.importVideo).toHaveBeenCalledOnce();
   expect(source.create).toHaveBeenCalledOnce();
 });
@@ -242,7 +242,7 @@ it('opens only the requested group and never substitutes another display after d
 it('reports a missing member instead of silently choosing the only remaining screen', async () => {
   const source = await render([], [{ ...screen('first', 0), incompleteGroup: true }]);
   await click('startChooseVideo');
-  await click('first.webm');
+  await click('first');
   expect(document.querySelector('dialog')?.textContent).toContain('startIncomplete');
   expect(source.create).not.toHaveBeenCalled();
   await click('startBack');
@@ -254,7 +254,7 @@ it('holds the picker through server admission after sending an open command', as
   const admission = Promise.withResolvers<void>();
   source.open.mockReturnValueOnce(admission.promise);
   await click('startChooseVideo');
-  await click('second.webm');
+  await click('second');
   await click('1:01');
   await act(async () => {
     document.querySelector('dialog')?.dispatchEvent(new Event('cancel'));
@@ -263,6 +263,10 @@ it('holds the picker through server admission after sending an open command', as
   expect(cards()[0]?.disabled).toBe(true);
   await act(async () => admission.reject(Error('busy')));
   expect(document.querySelector('dialog')?.textContent).toContain('startFailed');
+  await act(async () => {
+    document.querySelector('dialog')?.dispatchEvent(new Event('cancel'));
+  });
+  expect(document.querySelector('dialog[open]')).not.toBeNull();
   await act(async () => {
     document.querySelector('dialog')?.dispatchEvent(new Event('cancel'));
   });
@@ -302,12 +306,12 @@ it('cancels selection during validation and blocks cancellation after dispatch',
       document.querySelector('dialog')?.dispatchEvent(new Event('cancel'));
     });
   await click('startChooseVideo');
-  await click('first.webm');
+  await click('first');
   await escape();
   await act(async () => read.resolve());
   expect(dispatch).not.toHaveBeenCalled();
   await click('startChooseVideo');
-  await click('first.webm');
+  await click('first');
   await escape();
   expect(document.querySelector('dialog[open]')).not.toBeNull();
   expect(dispatch).toHaveBeenCalledOnce();

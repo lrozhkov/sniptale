@@ -2,8 +2,13 @@ import {
   pendingVisualSequence,
   projectSequenceVisuals,
 } from '../../features/video/review/montage/materials';
-import { canvasEvents, canvasCursorMotions } from '../../features/video/review/montage/events';
-import { useSequenceExecution } from './use-sequence';
+import { videoItemOwner } from '../../features/video/review/montage/links';
+import {
+  canvasEvents,
+  canvasCursorMotions,
+  retainedActionTracks,
+} from '../../features/video/review/montage/events';
+import { useSequenceExecution, useSequenceActionPreview } from './use-sequence';
 import { useSequenceEvents } from './use-sequence-events';
 import { useReviewRemovalSource } from './review-removal';
 import {
@@ -215,6 +220,8 @@ export function useReviewEditorState(
       seekAuthoredSelectionDisplay(target.time, { time: target.displayTime });
     else if (target) core.seek(target.time, false);
   };
+  const actionPreview = useSequenceActionPreview(advancedState.pendingActions);
+  const eventSequence = actionPreview?.layerContext?.sequence;
   const actionsApplied = useMemo(
     () => resolveQuickEditEffectiveState(advanced).actionsApplied,
     [advanced]
@@ -227,16 +234,54 @@ export function useReviewEditorState(
     actionsApplied &&
     reviewTrackEnabled(advanced.ui, 'keyboard') &&
     reviewTrackOutputVisible(advanced, 'keyboard');
+  // Editing needs the layer's hit targets, but the canvas must not paint them a second time.
+  const layerClicks = useMemo(() => {
+    if (!eventSequence || !mouseApplied || !advanced.clickAnimations?.length) return;
+    const timeline = advanced.interactionTimeline;
+    const owners = retainedActionTracks(eventSequence, timeline);
+    const markers = wiring.projected.markers;
+    const canvas = new Set(canvasEvents(eventSequence, markers, timeline));
+    const local = markers.filter(
+      (marker) => !canvas.has(marker) && !marker.sequenceEvent?.excluded
+    );
+    const tracks = new Map(
+      local.map(
+        (marker) =>
+          [
+            marker.ref.id,
+            marker.sequenceEvent?.trackId ??
+              owners?.get(marker.ref.id) ??
+              videoItemOwner(eventSequence, 'press', marker.ref.id),
+          ] as const
+      )
+    );
+    return scheduleReviewClicks(
+      local,
+      advanced.clickAnimations,
+      core.timeline.timeMap.getSegments()
+    ).flatMap((cue) => {
+      const trackId = cue.id && tracks.get(cue.id);
+      return trackId && !cue.gesture ? [{ ...cue, trackId }] : [];
+    });
+  }, [
+    eventSequence,
+    mouseApplied,
+    advanced.clickAnimations,
+    advanced.interactionTimeline,
+    wiring.projected.markers,
+    core.timeline.timeMap,
+  ]);
   const clickCues = useMemo(
     () =>
       scheduleReviewClicks(
-        canvasEvents(core.eventSequence, wiring.projected.markers),
+        canvasEvents(eventSequence, wiring.projected.markers, advanced.interactionTimeline),
         mouseApplied ? (advanced.clickAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
     [
-      core.eventSequence,
+      eventSequence,
       wiring.projected.markers,
+      advanced.interactionTimeline,
       mouseApplied,
       advanced.clickAnimations,
       core.timeline.timeMap,
@@ -245,13 +290,14 @@ export function useReviewEditorState(
   const keyCues = useMemo(
     () =>
       scheduleReviewKeys(
-        canvasEvents(core.eventSequence, wiring.projected.markers),
+        canvasEvents(eventSequence, wiring.projected.markers, advanced.interactionTimeline),
         keyboardApplied ? (advanced.keyAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
     [
-      core.eventSequence,
+      eventSequence,
       wiring.projected.markers,
+      advanced.interactionTimeline,
       keyboardApplied,
       advanced.keyAnimations,
       core.timeline.timeMap,
@@ -349,6 +395,7 @@ export function useReviewEditorState(
   });
   return {
     ...state,
+    actionPreview,
     advanced: core.canvasAdvanced,
     authoredSelectionDisplay:
       !core.playing &&
@@ -363,6 +410,7 @@ export function useReviewEditorState(
     interactionEditor,
     cursorMotion,
     clickCues,
+    layerClicks,
     keyCues,
   };
 }

@@ -25,7 +25,7 @@ import {
 } from '../../project/scene/focus-appearance';
 import { projectSourceFocusPhases } from '../../project/motion/source-phase-projection';
 import { projectReviewVisualRange } from '../timeline-placement';
-import { projectReviewVisualAnchor, reviewVisualAnchorDuration } from '../visual-anchor';
+import { projectReviewVisualAnchor, focusAnchorDuration } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
 import { quickEditFocusType } from './focus-layout';
 import type {
@@ -337,7 +337,7 @@ function visibleFocusPhaseSlices(
       : [];
   }
   if (region.visualAnchor) {
-    const duration = reviewVisualAnchorDuration(region.visualAnchor);
+    const duration = focusAnchorDuration(region);
     if (!(duration > 0)) return [];
     return projectReviewVisualAnchor(region.visualAnchor, segments).map((slice) => ({
       start: slice.start,

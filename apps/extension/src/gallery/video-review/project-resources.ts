@@ -220,7 +220,7 @@ export function projectResources(
               value: [
                 cards,
                 views.filter((view) =>
-                  ['all', 'screenshot', 'recording'].includes(view.folderFilter)
+                  ['all', 'screenshot', 'recording', 'audio'].includes(view.folderFilter)
                 ),
               ],
             };

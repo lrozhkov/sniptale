@@ -128,6 +128,7 @@ const fade = time.max(MAX_AUDIO_FADE_SECONDS);
 function intervals(start: z.ZodNumber) {
   const range = { start, end: time.positive() };
   const style = z.strictObject({
+    binding: z.enum(['timeline', 'recording']).exactOptional(),
     ...range,
     id,
     ...phase,
@@ -326,6 +327,7 @@ const clips = z
       .strictObject({
         ...span,
         occurrenceId: id,
+        still: z.literal(true).exactOptional(),
         cut: cut.exactOptional(),
         appearance: override.exactOptional(),
         bindings,

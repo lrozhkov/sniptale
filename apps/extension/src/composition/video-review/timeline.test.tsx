@@ -2830,7 +2830,10 @@ it('styles note-owned range selection neutral without affecting ordinary timelin
     resolve(process.cwd(), 'apps/extension/src/composition/video-review/track-row.css'),
     'utf8'
   );
-  const markerSection = css.slice(css.indexOf('.review-task-marker {'));
+  const markerSection = css.slice(
+    css.indexOf('.review-task-marker {'),
+    css.indexOf('[data-review-cut-preview]')
+  );
   expect(markerSection).not.toContain('--sniptale-color-accent');
   expect(markerSection).toContain('--sniptale-color-field-selected');
   expect(markerSection).toContain('--sniptale-color-field-hover');

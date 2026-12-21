@@ -232,8 +232,13 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     )
   );
   const stable = useRef<ReturnType<typeof resolvePresentationDescription> | null>(null);
+  const montage = useMemo(() => {
+    const execution = input.montage;
+    if (!execution?.layerContext || !Object.keys(clicks).length) return execution;
+    return { ...execution, layerContext: { ...execution.layerContext, clickPreview: clicks } };
+  }, [input.montage, clicks]);
   stable.current = resolvePresentationDescription(
-    input,
+    montage && montage !== input.montage ? { ...input, montage } : input,
     comments,
     placement,
     !!interacting,

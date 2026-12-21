@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { ColorField, SelectField, SegmentedRow } from '../../ui/compact-inspector-controls';
 import { reviewSelectFieldClassName } from './controls';
 import { PreviewNumericRow as ReviewPreviewNumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
@@ -29,7 +30,7 @@ export function ReviewBackgroundInspector(props: {
   composition?: boolean;
   time?: number | undefined;
   pending?: boolean;
-  onImportImage?: ((file: File, originMediaId?: string) => void) | undefined;
+  onImportImage?: ((file: BackgroundImageSource, originMediaId?: string) => void) | undefined;
   background: QuickEditBackgroundSettings;
   onChange(patch: QuickEditBackgroundPatch): void;
   onPreview?(patch: QuickEditBackgroundPatch | null): void;
@@ -85,6 +86,7 @@ export function ReviewBackgroundInspector(props: {
         {imageRequested || (background.enabled && background.type === 'image') ? (
           <BackgroundImagePicker
             pending={props.pending ?? false}
+            onRemoteSelect={(libraryId) => props.onImportImage?.({ libraryId })}
             onSelect={({ file, originMediaId }) => props.onImportImage?.(file, originMediaId)}
           />
         ) : null}

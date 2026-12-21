@@ -26,6 +26,7 @@ export interface SequenceLayerContext {
   snapshots?: readonly ReviewAnnotationEffectSnapshot[] | undefined;
   ui?: QuickEditUiState | undefined;
   eventsOnly?: boolean;
+  clickPreview?: Readonly<Record<string, { x: number; y: number }>>;
   focusPreview?: QuickEditZoomRegion;
 }
 

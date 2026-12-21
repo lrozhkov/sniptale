@@ -262,6 +262,60 @@ it('removes the selected tail of B, closes the seam and undoes the entire comman
   expect(view.invalid).not.toHaveBeenCalled();
 });
 
+it.each(['sequenceCut', 'sequenceBackground'])(
+  'applies %s to the tail and head around a vacant interval in one undo step',
+  async (action) => {
+    const view = fixture({ time: 3, selection: { kind: 'range', start: 3, end: 9 } });
+    const middle = view.current().tracks[0]!.clips[1]!;
+    await act(async () => {
+      await view.session.commitSequence({
+        kind: 'remove',
+        trackId: 'screen',
+        clipId: middle.id,
+        ripple: false,
+      });
+    });
+    const before = view.current();
+    await view.click(action);
+    expect(view.current().tracks[0]!.clips).toMatchObject([
+      { start: 0, sourceEnd: 3 },
+      { start: action === 'sequenceCut' ? 3 : 9, sourceStart: 5 },
+    ]);
+    await act(async () => {
+      await view.session.history('undo');
+    });
+    expect(view.current()).toEqual(before);
+  }
+);
+
+it('closes only the selected part of a gap on the selected track and undoes it once', async () => {
+  const view = fixture({ time: 5, selection: { kind: 'range', start: 5, end: 7 } });
+  const middle = view.current().tracks[0]!.clips[1]!;
+  await act(async () => {
+    await view.session.commitSequence({
+      kind: 'remove',
+      trackId: 'screen',
+      clipId: middle.id,
+      ripple: false,
+    });
+  });
+  const before = view.current();
+  expect(
+    view.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.sequenceBackground"]'
+    )!.disabled
+  ).toBe(true);
+  await view.click('sequenceCut');
+  expect(view.current().tracks[0]!.clips).toEqual([
+    before.tracks[0]!.clips[0],
+    { ...before.tracks[0]!.clips[1], start: 6 },
+  ]);
+  await act(async () => {
+    await view.session.history('undo');
+  });
+  expect(view.current()).toEqual(before);
+});
+
 it('clears material across two seams without moving the next clip or blocking insertion', async () => {
   const view = fixture({ time: 3, selection: { kind: 'range', start: 2, end: 9 } });
   const before = view.current();

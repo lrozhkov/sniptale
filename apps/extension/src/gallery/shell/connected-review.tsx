@@ -63,14 +63,16 @@ export interface GalleryConnection extends Pick<
 export function ConnectedReview({ connection }: { connection: GalleryConnection }) {
   const current = useSyncExternalStore(connection.subscribe, connection.current);
   const start = useMemo(() => connectedStart(connection), [connection]);
+  const importVideo = current?.importVideo;
   const presentation = useMemo<ReviewPresentationSource>(
     () => ({
+      ...(importVideo && { importVideo }),
       list: (sequence) =>
         connection.read({ kind: 'presentation-library', ...(sequence ? { sequence } : {}) }),
       thumbnail: (id, sequence) =>
         connection.read({ kind: 'presentation-thumbnail', id, ...(sequence ? { sequence } : {}) }),
     }),
-    [connection]
+    [connection, importVideo]
   );
   const audio = useMemo<ReviewAudioSource | null>(
     () =>

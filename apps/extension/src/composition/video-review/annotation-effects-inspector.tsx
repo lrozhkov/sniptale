@@ -1,3 +1,4 @@
+import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import {
   EffectControlChoices,
   EffectControlFrame,
@@ -395,6 +396,11 @@ function AnnotationParameters(
       icon: Move,
       content: (
         <>
+          <InspectorTimingBindingField
+            disabled={disabled || instance.graphicTrack === null}
+            value={instance.graphicTrack === null ? 'timeline' : instance.binding}
+            onChange={(binding) => editor.change(instance.id, { binding })}
+          />
           <SelectField
             className={reviewSelectFieldClassName}
             label={translate('gallery.videoReview.annotationAttachment')}

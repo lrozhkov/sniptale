@@ -12,6 +12,7 @@ import type { SequenceWaveform } from './sequence-waveform';
 
 type Resource = Pick<LoadedReview, 'session' | 'sequenceMedia'>;
 type Selection = {
+  interval?: { start: number; end: number };
   trackId: string;
   clipId?: string;
   leftId?: string;
@@ -123,6 +124,8 @@ export function useReviewSequenceControls(input: ControlInputs) {
           selection.group,
           input.range ?? undefined
         );
+      if (selection.interval)
+        input.selectInterval?.(selection.interval.start, selection.interval.end);
       if (selection.clipId || selection.positionId !== undefined) (fromList ?? input.openItem)?.();
       if (selection.styleId) input.selectStyle?.(selection.styleId, captured, { kind: 'preserve' });
       if (time !== undefined) input.seek(time);

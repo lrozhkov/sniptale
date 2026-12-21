@@ -687,3 +687,51 @@ it('refuses invalid track names and retries against the current sequence', async
     await close();
   }
 });
+
+vi.mock('../../composition/video-review/sequence-image', () => ({
+  importSequenceImage: vi.fn(async () => 'recording:still'),
+}));
+vi.mock('../../composition/video-review/sequence-import', () => ({
+  importSequenceVideo: vi.fn(async () => 'recording:import'),
+}));
+
+it('admits a single source per import without changing the sequence before confirmation', async () => {
+  const { apply, events, session, close } = open(
+    undefined,
+    async () => sequenceFixture().sources[0]!
+  );
+  const file = new File(['video'], 'movie.webm');
+  const upload = crypto.randomUUID();
+  const command = (fields: object, bytes?: File) =>
+    apply(
+      events.version(),
+      {
+        kind: 'sequence-video',
+        copy: false,
+        ...fields,
+      },
+      undefined,
+      bytes
+    );
+  try {
+    const sequence = session.getSnapshot().document.sequence;
+    await expect(command({ upload }, file)).resolves.toMatchObject({
+      importedVideo: 'recording:import',
+    });
+    await expect(command({ libraryId: 'image', still: true })).resolves.toMatchObject({
+      importedVideo: 'recording:still',
+    });
+    await expect(command({ upload, still: true }, file)).resolves.toMatchObject({
+      importedVideo: 'recording:still',
+    });
+    await expect(command({ upload })).rejects.toThrow('invalid');
+    await expect(command({ upload, libraryId: 'image' }, file)).rejects.toThrow('invalid');
+    await expect(command({ libraryId: 'image', still: true, copy: true })).rejects.toThrow(
+      'invalid'
+    );
+    await expect(command({ libraryId: 'movie' })).rejects.toThrow('invalid');
+    expect(session.getSnapshot().document.sequence).toEqual(sequence);
+  } finally {
+    await close();
+  }
+});

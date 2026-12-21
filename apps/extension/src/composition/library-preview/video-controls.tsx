@@ -67,8 +67,12 @@ function PlayerButton(props: {
 export function VideoControls({
   model,
   visibility,
+  seekOverlay,
+  actions,
 }: {
   model: PlayerControlsModel;
+  seekOverlay?: ReactNode;
+  actions?: ReactNode;
   visibility: ReturnType<typeof useVideoControlsVisibility>;
 }) {
   const {
@@ -177,6 +181,76 @@ export function VideoControls({
     ? 'text-[14px] leading-5'
     : 'text-[13px] leading-5 @max-[440px]/player:text-[12px] @max-[440px]/player:leading-4';
 
+  const timeline = (
+    <div
+      data-ui="gallery.preview.player.seek-row"
+      className={seekOverlay ? 'relative w-full' : 'w-full'}
+    >
+      <VideoTimeline
+        src={thumbnailSrc}
+        duration={duration}
+        time={displayTime}
+        buffered={buffered}
+        ready={ready}
+        disabled={disabled}
+        imperative={Boolean(liveClock)}
+        seek={onSeek}
+        playerRef={containerRef}
+        rangeRef={rangeRef}
+        ariaLabel={labels?.seek}
+        formatTime={formatTime}
+      />
+      {seekOverlay}
+    </div>
+  );
+  const readout = (
+    <div className="flex min-w-0 items-center gap-2 @max-[560px]/player:gap-1.5 @max-[440px]/player:gap-1">
+      <span
+        data-ui="gallery.preview.player.time"
+        aria-label={
+          seekOverlay ? formatTime(displayTime) : translate('gallery.preview.player.totalDuration')
+        }
+        className={`shrink-0 select-none whitespace-nowrap tabular-nums ${timeTextClassName}`}
+      >
+        {ready ? (
+          <>
+            <span
+              ref={currentReadoutRef}
+              className="font-medium text-[var(--sniptale-color-text-primary)]"
+            >
+              {formatTime(displayTime)}
+            </span>
+            {!seekOverlay && (
+              <span className="text-[var(--sniptale-color-text-secondary)]">
+                {` / ${formatTime(duration)}`}
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="text-[var(--sniptale-color-text-secondary)]">—</span>
+        )}
+      </span>
+      {audio ? <VolumeControls audio={audio} /> : null}
+    </div>
+  );
+  const play = (
+    <PlayerButton
+      primary
+      dataUi="gallery.preview.player.playToggle"
+      label={playLabel}
+      {...(spaceShortcut ? { shortcut: 'Space' } : {})}
+      disabled={transportDisabled}
+      onClick={() => onTogglePlayback()}
+    >
+      {pending || buffering ? (
+        <LoaderCircle size={18} className="animate-spin motion-reduce:animate-none" aria-hidden />
+      ) : playing ? (
+        <Pause size={18} fill="currentColor" aria-hidden />
+      ) : (
+        <Play size={18} fill="currentColor" aria-hidden className="ml-0.5" />
+      )}
+    </PlayerButton>
+  );
   return (
     <div
       ref={visibility.controls}
@@ -186,102 +260,60 @@ export function VideoControls({
       data-visible={visibility.visible}
       className={`shrink-0 ${paddingClassName} ${fullscreen ? '' : 'bg-transparent'}`}
     >
-      <div data-ui="gallery.preview.player.seek-row" className="w-full">
-        <VideoTimeline
-          src={thumbnailSrc}
-          duration={duration}
-          time={displayTime}
-          buffered={buffered}
-          ready={ready}
-          disabled={disabled}
-          imperative={Boolean(liveClock)}
-          seek={onSeek}
-          playerRef={containerRef}
-          rangeRef={rangeRef}
-          ariaLabel={labels?.seek}
-          formatTime={formatTime}
-        />
-      </div>
+      {!seekOverlay && timeline}
       <div
         data-ui="gallery.preview.player.controls-row"
-        className="mt-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3
+        className={
+          seekOverlay
+            ? 'flex min-w-0 items-center gap-2'
+            : `mt-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3
           @max-[560px]/player:gap-2 @max-[499px]/player:flex @max-[499px]/player:justify-between
-          @max-[440px]/player:gap-1"
+          @max-[440px]/player:gap-1`
+        }
       >
-        <div className="flex min-w-0 items-center gap-2 @max-[560px]/player:gap-1.5 @max-[440px]/player:gap-1">
-          <span
-            data-ui="gallery.preview.player.time"
-            aria-label={translate('gallery.preview.player.totalDuration')}
-            className={`shrink-0 select-none whitespace-nowrap tabular-nums ${timeTextClassName}`}
-          >
-            {ready ? (
-              <>
-                <span
-                  ref={currentReadoutRef}
-                  className="font-medium text-[var(--sniptale-color-text-primary)]"
-                >
-                  {formatTime(displayTime)}
+        {seekOverlay ? (
+          <>
+            {play}
+            {readout}
+            {timeline}
+          </>
+        ) : (
+          <>
+            {readout}
+            <div
+              data-ui="gallery.preview.player.transportGroup"
+              className="flex shrink-0 items-center justify-center gap-1.5 @max-[440px]/player:gap-1"
+            >
+              <PlayerButton
+                dataUi="gallery.preview.player.seekBack"
+                label={seekBackLabel}
+                disabled={seekDisabled}
+                className="@max-[440px]/player:!hidden"
+                onClick={() => onSeek(Math.max(0, lastTimeRef.current - seekStepSeconds))}
+              >
+                <span className="sniptale-player-skip-icon" aria-hidden="true">
+                  <RotateCcw size={20} strokeWidth={1.75} aria-hidden />
+                  <span className="sniptale-player-skip-step">{seekStepSeconds}</span>
                 </span>
-                <span className="text-[var(--sniptale-color-text-secondary)]">
-                  {` / ${formatTime(duration)}`}
+              </PlayerButton>
+              {play}
+              <PlayerButton
+                dataUi="gallery.preview.player.seekForward"
+                label={seekForwardLabel}
+                disabled={seekDisabled}
+                className="@max-[440px]/player:!hidden"
+                onClick={() => onSeek(Math.min(duration, lastTimeRef.current + seekStepSeconds))}
+              >
+                <span className="sniptale-player-skip-icon" aria-hidden="true">
+                  <RotateCw size={20} strokeWidth={1.75} aria-hidden />
+                  <span className="sniptale-player-skip-step">{seekStepSeconds}</span>
                 </span>
-              </>
-            ) : (
-              <span className="text-[var(--sniptale-color-text-secondary)]">—</span>
-            )}
-          </span>
-          {audio ? <VolumeControls audio={audio} /> : null}
-        </div>
-        <div
-          data-ui="gallery.preview.player.transportGroup"
-          className="flex shrink-0 items-center justify-center gap-1.5 @max-[440px]/player:gap-1"
-        >
-          <PlayerButton
-            dataUi="gallery.preview.player.seekBack"
-            label={seekBackLabel}
-            disabled={seekDisabled}
-            className="@max-[440px]/player:!hidden"
-            onClick={() => onSeek(Math.max(0, lastTimeRef.current - seekStepSeconds))}
-          >
-            <span className="sniptale-player-skip-icon" aria-hidden="true">
-              <RotateCcw size={20} strokeWidth={1.75} aria-hidden />
-              <span className="sniptale-player-skip-step">{seekStepSeconds}</span>
-            </span>
-          </PlayerButton>
-          <PlayerButton
-            primary
-            dataUi="gallery.preview.player.playToggle"
-            label={playLabel}
-            {...(spaceShortcut ? { shortcut: 'Space' } : {})}
-            disabled={transportDisabled}
-            onClick={() => onTogglePlayback()}
-          >
-            {pending || buffering ? (
-              <LoaderCircle
-                size={18}
-                className="animate-spin motion-reduce:animate-none"
-                aria-hidden
-              />
-            ) : playing ? (
-              <Pause size={18} fill="currentColor" aria-hidden />
-            ) : (
-              <Play size={18} fill="currentColor" aria-hidden className="ml-0.5" />
-            )}
-          </PlayerButton>
-          <PlayerButton
-            dataUi="gallery.preview.player.seekForward"
-            label={seekForwardLabel}
-            disabled={seekDisabled}
-            className="@max-[440px]/player:!hidden"
-            onClick={() => onSeek(Math.min(duration, lastTimeRef.current + seekStepSeconds))}
-          >
-            <span className="sniptale-player-skip-icon" aria-hidden="true">
-              <RotateCw size={20} strokeWidth={1.75} aria-hidden />
-              <span className="sniptale-player-skip-step">{seekStepSeconds}</span>
-            </span>
-          </PlayerButton>
-        </div>
+              </PlayerButton>
+            </div>
+          </>
+        )}
         <div className="flex min-w-0 items-center justify-end gap-1.5 @max-[440px]/player:gap-1">
+          {actions}
           {speed ? (
             <ProductSelect<string>
               aria-label={translate('gallery.preview.player.speed')}

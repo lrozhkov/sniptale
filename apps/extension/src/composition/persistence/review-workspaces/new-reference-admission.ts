@@ -1,3 +1,4 @@
+import { isStillRecordingMediaId } from '../../../features/media-hub/media-id';
 import { promoteReferencedMediaLifecycles } from '../library-lifecycle/promotion';
 import { readLibrarySceneSource, sameLibrarySceneRef } from '../projects/library-scene-source';
 import { listReadyJournals } from '../assets/opfs-store';
@@ -382,7 +383,7 @@ export async function promoteReviewPrimarySourceLifecycles(
     mediaStore: stores.media,
     recordingStore: stores.recordings,
     now,
-    preserveOriginalVisibility: true,
+    preserveOriginalVisibility: !isStillRecordingMediaId(aggregateId),
   });
 }
 

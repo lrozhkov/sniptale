@@ -94,7 +94,8 @@ export function ReviewReplaceSource({ source, name, resource, anchor, inspector,
       kind="sequence"
       microphone={microphone}
       anchor={anchor}
-      inspectorTitle={inspector ? title : undefined}
+      inspectorTitle={title}
+      standalone={!inspector}
       busy={busy}
       onSelect={(id) => void select(id)}
       onClose={close}

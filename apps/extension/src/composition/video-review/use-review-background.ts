@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { useEffect, useRef, useState } from 'react';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
 import { type ReviewLayerTarget, layerImageOperation, withBackgroundImage } from './project-images';
@@ -33,7 +34,7 @@ export function useReviewBackgroundImport(args: {
     []
   );
   const importImage = async (
-    file: File,
+    file: BackgroundImageSource,
     originMediaId?: string,
     target: ReviewBackgroundImportTarget = { kind: 'base' }
   ) => {
@@ -63,8 +64,7 @@ export function useReviewBackgroundImport(args: {
         await args.upload({
           kind: 'image',
           target: 'background',
-          file,
-          originMediaId,
+          ...('libraryId' in file ? file : { file, originMediaId }),
           signal: controller.signal,
           ...(target.kind === 'layer' ? { layer: target.layer } : {}),
           styleId: target.kind === 'source-style' ? target.id : undefined,
@@ -75,6 +75,7 @@ export function useReviewBackgroundImport(args: {
         });
         return;
       }
+      if ('libraryId' in file) throw Error('remote-image-required');
       await importReviewBackgroundImage({
         file,
         ...(originMediaId ? { originMediaId } : {}),

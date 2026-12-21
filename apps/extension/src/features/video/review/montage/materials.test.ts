@@ -257,3 +257,40 @@ it('detaches a canvas graphic from material and restores ownership on transfer t
     expect.objectContaining({ itemId: label.id, position: 'layer' })
   );
 });
+
+it('closes a previous gap under a camera without moving timeline graphics or restarting motion', () => {
+  const gap = planSequenceEdit(
+    added.sequence!,
+    {
+      kind: 'cut',
+      mode: 'background',
+      discard: true,
+      trackId,
+      range: { start: 5, end: 6 },
+    },
+    ids,
+    undefined,
+    after
+  )!.after;
+  const cut = planSequenceEdit(
+    gap,
+    {
+      kind: 'cut',
+      mode: 'ripple',
+      discard: true,
+      trackId,
+      range: { start: 5, end: 6 },
+    },
+    ids,
+    undefined,
+    after
+  )!;
+  const projected = projectSequenceVisuals(cut.after, after);
+  expect(projected.zoom.regions[0]?.visualAnchor).toEqual([
+    { start: 4, end: 5, offset: 0, rate: 1 },
+    { start: 5, end: 7, offset: 2, rate: 1 },
+  ]);
+  expect(projected.annotationEffects?.textClips?.[1]).toEqual(title);
+  expect(parseReviewSequence(cut.after)).toEqual(cut.after);
+  expect(applySequenceChange(cut.after, cut.change, 'undo')).toEqual(gap);
+});

@@ -128,12 +128,15 @@ function parseReviewCursorMotions(
     (entry) => isRecord(entry) && entry['visualAnchor'] !== undefined
   );
   const hasInherit = raw.some((entry) => isRecord(entry) && entry['inherit'] !== undefined);
-  if (!hasVisualAnchor && !hasInherit) return parseCursorMotions(raw, { allowPointEasing });
+  const hasBinding = raw.some((entry) => isRecord(entry) && entry['binding'] !== undefined);
+  if (!hasVisualAnchor && !hasInherit && !hasBinding)
+    return parseCursorMotions(raw, { allowPointEasing });
   const motions: QuickEditCursorMotion[] = [];
   const ids = new Set<string>();
   for (const entry of raw) {
     if (!isRecord(entry)) return null;
-    const { visualAnchor: value, inherit: rawInherit, ...fields } = entry;
+    const { visualAnchor: value, inherit: rawInherit, binding, ...fields } = entry;
+    if (binding !== undefined && binding !== 'timeline' && binding !== 'recording') return null;
     if (rawInherit !== undefined && !allowInherit) return null;
     const inherit = parseQuickEditCursorMotionInherit(rawInherit);
     if (inherit === null) return null;
@@ -156,6 +159,7 @@ function parseReviewCursorMotions(
     ids.add(motion.id);
     motions.push({
       ...motion,
+      ...(binding ? { binding } : {}),
       ...(visualAnchor ? { visualAnchor } : {}),
       ...(inherit ? { inherit } : {}),
     });
@@ -916,7 +920,9 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     text === null ||
     captions === null ||
     annotationEffects === null ||
-    ((annotationEffects?.shapeClips?.some((c) => c.binding !== undefined) ||
+    ((cursorMotions?.some((c) => c.binding !== undefined) ||
+      annotationEffects?.instances.some((c) => c.binding !== undefined) ||
+      annotationEffects?.shapeClips?.some((c) => c.binding !== undefined) ||
       annotationEffects?.textClips?.some((c) => c.binding !== undefined)) &&
       !supportsAdvancedSchema(raw['schemaVersion'], 63)) ||
     (annotationEffects?.textClips?.some((c) => c.parent || c.clipToBox) &&

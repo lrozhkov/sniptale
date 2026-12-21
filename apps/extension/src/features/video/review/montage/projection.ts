@@ -121,6 +121,7 @@ export function createSequenceProjection(
     const style = resolveAppearance(input.track, lane?.clip ?? sample.clip, time);
     return {
       ...sample,
+      eventTrackId: input.track.id,
       ...(fragment
         ? { laneSample: lane ? { ...lane, source: sources.get(lane.clip.sourceId)! } : null }
         : {}),

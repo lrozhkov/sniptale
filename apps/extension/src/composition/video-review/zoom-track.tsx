@@ -4,7 +4,7 @@ import { GraphicLaneLayoutContext, projectGraphicFocusRegion } from './graphic-l
 import {
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
-  reviewVisualAnchorDuration,
+  focusAnchorDuration,
 } from '../../features/video/review/visual-anchor';
 import { reviewTimelineHint } from './timeline-hints';
 import {
@@ -919,10 +919,9 @@ function ReviewZoomRegionBlock(
   const { region, authoredRegion, displayMap, segments, duration, onPreview, onGuide, onKeyDraft } =
     props;
   const { cutOverlap, kindLabel, label, style } = reviewZoomBlockPresentation(props);
+  const sequence = useSequenceExecution();
   const pieces =
-    useSequenceExecution() && !props.dragging
-      ? sequenceRanges(authoredRegion.visualAnchor)
-      : undefined;
+    sequence && !props.dragging ? sequenceRanges(authoredRegion.visualAnchor) : undefined;
   const locale = useAppLocale();
   const isKeyedZoom =
     quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
@@ -946,7 +945,7 @@ function ReviewZoomRegionBlock(
       ? displayReviewVisualAnchor(
           authoredRegion,
           displayMap,
-          at * reviewVisualAnchorDuration(authoredRegion.visualAnchor)
+          at * focusAnchorDuration(authoredRegion)
         )
       : authoredRegion.sourceAnchor && authoredRegion.timeDomain !== 'result'
         ? displayMap.sourceToDisplay(
@@ -1140,31 +1139,33 @@ function ReviewZoomRegionBlock(
     else applyRegionMove(current, current.latestX, bypass);
   });
   let draftKeyDisplayTime: number | null = null;
-  const keyMarkers = (authoredRegion.keys ?? []).map((key, index) => {
-    const draft = props.keyDraft && props.keyDraft.keyId === key.id ? props.keyDraft : null;
-    const at = draft ? draft.at : key.at;
-    const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, at, segments);
-    const unreachable = presented === null;
-    const displayAt = keyDisplayTime(at, presented);
-    if (draft && !unreachable) draftKeyDisplayTime = displayAt;
-    const boundary = focusKeyBoundaryKind(key);
-    const markerLabel = resolveFocusKeyLabel(authoredRegion, key, index);
-    const title = unreachable
-      ? `${markerLabel} · ${translate('gallery.videoReview.focusKeyHidden')}`
-      : `${markerLabel} · ${reviewTimeLabel(presented)}`;
-    return {
-      id: key.id,
-      positionPercent: displayMap
-        ? ((displayAt - region.start) / Math.max(0.001, region.end - region.start)) * 100
-        : at * 100,
-      label: markerLabel,
-      title,
-      selected: props.selected && props.selectedKeyId === key.id,
-      unreachable,
-      draggable: !unreachable && boundary === null,
-      boundary: boundary ?? undefined,
-    };
-  });
+  const keyMarkers = (authoredRegion.keys ?? [])
+    .map((key, index) => {
+      const draft = props.keyDraft && props.keyDraft.keyId === key.id ? props.keyDraft : null;
+      const at = draft ? draft.at : key.at;
+      const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, at, segments);
+      const unreachable = presented === null;
+      const displayAt = keyDisplayTime(at, presented);
+      if (draft && !unreachable) draftKeyDisplayTime = displayAt;
+      const boundary = focusKeyBoundaryKind(key);
+      const markerLabel = resolveFocusKeyLabel(authoredRegion, key, index);
+      const title = unreachable
+        ? `${markerLabel} · ${translate('gallery.videoReview.focusKeyHidden')}`
+        : `${markerLabel} · ${reviewTimeLabel(presented)}`;
+      return {
+        id: key.id,
+        positionPercent: displayMap
+          ? ((displayAt - region.start) / Math.max(0.001, region.end - region.start)) * 100
+          : at * 100,
+        label: markerLabel,
+        title,
+        selected: props.selected && props.selectedKeyId === key.id,
+        unreachable,
+        draggable: !unreachable && boundary === null,
+        boundary: boundary ?? undefined,
+      };
+    })
+    .filter((marker) => !sequence || !marker.unreachable);
   const keyGesture =
     props.drag.current?.kind === 'key' &&
     props.drag.current.id === region.id &&

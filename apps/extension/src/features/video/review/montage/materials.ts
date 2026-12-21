@@ -25,6 +25,9 @@ function projectedSpans(
   const clocks = new Map<string, Spans>();
   for (const target of unplaced) clocks.set(bindingKey(target.kind, target.itemId), []);
   for (const track of tracks) {
+    for (const link of track.bindings ?? []) {
+      if (link.anchor) clocks.set(bindingKey(link.kind, link.itemId), [...link.anchor]);
+    }
     for (const clip of track.clips) {
       if (!clip.bindings) continue;
       const segments = spanSegments(clip);
@@ -64,6 +67,33 @@ function matchesProjectClock(spans: Spans, item: ReviewVisualPlacement) {
     edge = span.end;
   }
   return Math.abs(edge - item.end) <= VISUAL_EDGE_TOLERANCE;
+}
+
+/** A layer crossing empty time has no single clip owner. Capture its phase before a ripple. */
+export function captureGapClocks(
+  sequence: ReviewSequence,
+  content: QuickEditAdvancedContent,
+  trackId: string,
+  start: number
+): ReviewSequence {
+  const track = sequence.tracks.find((entry) => entry.id === trackId);
+  if (!track?.bindings?.length) return sequence;
+  const find = indexSequenceOwners(content);
+  const bindings = track.bindings.map((link) => {
+    if (link.anchor) return link;
+    const item = find(link);
+    if (
+      !followsLayerAcrossGaps(link.kind) &&
+      !(link.kind === 'cursor' && item?.binding === 'recording')
+    )
+      return link;
+    if (!item || item.binding === 'timeline' || item.end <= start) return link;
+    return { ...link, anchor: [{ start: item.start, end: item.end, offset: 0, rate: 1 }] };
+  });
+  return {
+    ...sequence,
+    tracks: sequence.tracks.map((entry) => (entry === track ? { ...track, bindings } : entry)),
+  };
 }
 
 /** Preserve intact layer gestures across a new gap without reviving previously trimmed material. */

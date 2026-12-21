@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import type { ReviewInteractionTimeline } from '../interaction-types';
 import { resolveReviewInteractions } from '../interaction-timeline';
 import type { QuickEditCursorMotion } from '../advanced/types';
 import type { ReviewTelemetryMarker } from '../telemetry-types';
@@ -23,13 +24,86 @@ function localItems(sequence: ReviewSequence) {
   return ids;
 }
 
+// A retained click or key can be dragged far outside the original telemetry window.
+// Match the same occurrence that eventInRun uses, even across a split or a hold.
+const occurrences = new WeakMap<ReviewSequence, Map<string, SequenceEventRun[]>>();
+
+function retainedActionTrack(
+  sequence: ReviewSequence,
+  change: ReviewInteractionTimeline['overrides'][number]
+) {
+  if (!change.source || change.timeDomain !== 'result' || change.ref.kind !== 'action') return;
+  let occurrence = 'initial-occurrence';
+  const id = change.ref.id;
+  if (id.startsWith('seq:')) {
+    // Opaque digests still require the recording reader to establish ownership.
+    if (!id.startsWith('seq:[')) return;
+    try {
+      const pair: unknown = JSON.parse(id.slice(4));
+      if (
+        !Array.isArray(pair) ||
+        typeof pair[0] !== 'string' ||
+        typeof pair[1] !== 'string' ||
+        sequenceEventId(pair[0], pair[1]) !== id
+      )
+        return;
+      occurrence = pair[0];
+    } catch {
+      return;
+    }
+  }
+  let index = occurrences.get(sequence);
+  if (!index) {
+    index = new Map();
+    for (const run of sequenceEventRuns(sequence).runs) {
+      const group = index.get(run.occurrenceId) ?? [];
+      group.push(run);
+      index.set(run.occurrenceId, group);
+    }
+    occurrences.set(sequence, index);
+  }
+  const runs = index.get(occurrence);
+  if (!runs?.length) return;
+  const at = change.sourceRange?.start ?? change.source.start;
+  const original = runs.find((run) => run.start <= at && at < run.end);
+  if (original) return original.trackId;
+  const first = runs[0]!.trackId;
+  return runs.every((run) => run.trackId === first) ? first : undefined;
+}
+
+const retainedTracks = new WeakMap<
+  ReviewSequence,
+  { timeline: ReviewInteractionTimeline; owners: ReadonlyMap<string, string> }
+>();
+
+export function retainedActionTracks(
+  sequence?: ReviewSequence,
+  timeline?: ReviewInteractionTimeline
+) {
+  if (!sequence || !timeline?.overrides.length) return;
+  const cached = retainedTracks.get(sequence);
+  if (cached?.timeline === timeline) return cached.owners;
+  const owners = new Map<string, string>();
+  for (const change of timeline.overrides) {
+    const track = retainedActionTrack(sequence, change);
+    if (track) owners.set(change.ref.id, track);
+  }
+  for (const press of timeline.presses) owners.delete(press.id);
+  retainedTracks.set(sequence, { timeline, owners });
+  return owners;
+}
+
 export function canvasEvents(
   sequence: ReviewSequence | undefined,
-  markers: ReviewTelemetryMarker[]
+  markers: ReviewTelemetryMarker[],
+  timeline?: ReviewInteractionTimeline
 ) {
   if (!sequence) return markers;
   const { press } = localItems(sequence);
-  return markers.filter((marker) => !marker.sequenceEvent && !press.has(marker.ref.id));
+  const retained = retainedActionTracks(sequence, timeline);
+  return markers.filter(
+    (marker) => !marker.sequenceEvent && !press.has(marker.ref.id) && !retained?.has(marker.ref.id)
+  );
 }
 
 export function canvasCursorMotions(

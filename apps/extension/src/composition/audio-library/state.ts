@@ -28,7 +28,9 @@ export function useAudioLibraryState() {
       ([media, saved]) => {
         if (!active) return;
         setItems(
-          media.filter((item) => item.kind === 'audio' && item.lifecycle?.trashedAt === undefined)
+          media
+            .filter((item) => item.kind === 'audio' && item.lifecycle?.trashedAt === undefined)
+            .sort((a, b) => b.createdAt - a.createdAt)
         );
         setViews(
           saved.filter((view) => view.folderFilter === 'audio' || view.folderFilter === 'all')

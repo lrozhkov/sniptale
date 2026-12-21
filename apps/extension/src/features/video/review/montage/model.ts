@@ -36,6 +36,7 @@ export interface AppearanceOverride {
 }
 
 export interface SequenceStyle extends SequenceRange {
+  binding?: 'timeline' | 'recording';
   id: string;
   appearance: AppearanceOverride;
   enter?: QuickEditSourceStyleTransition;
@@ -68,7 +69,7 @@ export interface SequenceBinding {
   id: string;
   kind: 'focus' | 'effect' | 'label' | 'shape' | 'cursor' | 'press' | 'caption';
   itemId: string;
-  /** Physical interval and its phase at attachment, including offsets inside holds. */
+  /** Physical clip spans, or remaining project spans for a layer spanning gaps after a ripple. */
   anchor?: NonNullable<import('../visual-anchor').ReviewVisualPlacement['visualAnchor']>;
   time: 'material' | 'project';
   position: 'layer' | 'canvas';
@@ -85,7 +86,11 @@ export interface SequenceMediaSpan {
   holds: readonly SequenceHold[];
 }
 
+export const STILL_CLIP_SECONDS = 5;
+
 export interface SequenceClip extends SequenceMediaSpan {
+  /** A static image is held for its entire result interval, including in basic mode. */
+  still?: true;
   id: string;
   occurrenceId: string;
   /** File seconds subtracted from the picture only. This never relocates a key or an edit. */

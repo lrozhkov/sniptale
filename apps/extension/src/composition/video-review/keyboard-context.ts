@@ -45,7 +45,12 @@ export function reviewKeyboardTarget(
   if (!(target instanceof HTMLElement) || target.closest(hidden)) return null;
   const editor = target.closest(editorSelector);
   if (!editor) return null;
-  if (editor.querySelector('[data-ui="gallery.videoReview.modeChoice"]')) return null;
+  if (
+    editor.querySelector(
+      '[data-ui="gallery.videoReview.modeChoice"],[data-ui="gallery.videoReview.insertMonitor"]'
+    )
+  )
+    return null;
   const portalScope = editor.closest('dialog[open]') ?? editor;
   if (
     Array.from(portalScope.querySelectorAll(layers)).some(

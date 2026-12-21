@@ -130,7 +130,7 @@ export function connectedReview(
     veto = blocked;
     mark(generation, editing, veto);
   }
-  const { pointer, interaction, acquireAnnotation, upload, ...edits } = connectedEdits(
+  const { pointer, interaction, acquireAnnotation, upload, importVideo, ...edits } = connectedEdits(
     observer,
     () => ({ sequence, version }),
     async (base, change) => {
@@ -244,6 +244,7 @@ export function connectedReview(
   const resource = opening();
   return {
     resource,
+    importVideo,
     navigation,
     pointer,
     receive,

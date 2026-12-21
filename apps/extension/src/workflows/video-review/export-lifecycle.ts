@@ -1210,12 +1210,12 @@ export function reviewExportPresentations(
   const segments = buildReviewTimeMap(duration, edits);
   return {
     keyCues: scheduleReviewKeys(
-      canvasEvents(eventSequence, markers),
+      canvasEvents(eventSequence, markers, advanced.interactionTimeline),
       advanced.keyAnimations ?? [],
       segments
     ),
     clickCues: scheduleReviewClicks(
-      canvasEvents(eventSequence, markers),
+      canvasEvents(eventSequence, markers, advanced.interactionTimeline),
       advanced.clickAnimations ?? [],
       segments
     ),

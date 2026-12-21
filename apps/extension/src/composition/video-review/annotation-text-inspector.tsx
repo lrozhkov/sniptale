@@ -126,8 +126,8 @@ export function ReviewAnnotationTextInspector({
       content: (
         <>
           <InspectorTimingBindingField
-            disabled={disabled || !segments?.length}
-            value={visible.binding ?? 'recording'}
+            disabled={disabled || !segments?.length || visible.graphicTrack === null}
+            value={visible.graphicTrack === null ? 'timeline' : visible.binding}
             onChange={(binding) =>
               change((current) => bindReviewGraphic(current, binding, segments ?? []))
             }
