@@ -30,6 +30,7 @@ type Decoration = Pick<
   windowHeader?: QuickEditWindowHeader | undefined;
   framing?: Parameters<typeof computeCompositionLayout>[1] | undefined;
   crop: (input: Drawable) => Drawable;
+  projection?: ((renderer: ReviewSpatialRenderer) => ReviewSpatialRenderer) | undefined;
   direct?:
     | ((layout: ReturnType<typeof computeQuickEditSceneLayout>) => CanvasRenderingContext2D)
     | undefined;
@@ -99,6 +100,23 @@ export function createSequenceLayers(
     const cursor = prepared.cursor
       ? await sequenceCursorOverlays(sample, time, context, signal, events)
       : undefined;
+    // Project-wide event settings make a plan possible on every track. Resolve
+    // the actual cues before allocating a material surface for this timestamp.
+    if (
+      playback &&
+      decoration?.framing &&
+      !decoration.windowHeader &&
+      !background.enabled &&
+      !regions.length &&
+      !layerVisuals(sample) &&
+      !cursor?.clicks.length &&
+      !cursor?.keys.length &&
+      !cursor?.cursorMotions?.length &&
+      !cursor?.recordedCursor
+    ) {
+      signal.throwIfAborted();
+      return 'plain' as const;
+    }
     const { content, ui } = context;
     const follow = regions.some((region) =>
       region.effect === '3d'
@@ -243,7 +261,10 @@ export function createSequenceLayers(
           };
           drawReviewSceneFrame(target, {
             ...scene,
-            spatialRenderer: renderer,
+            spatialRenderer:
+              direct && renderer && decoration?.projection
+                ? decoration.projection(renderer)
+                : renderer,
             spatialWorkingOutput: renderer && playback ? size : undefined,
             motionBlur: layout.spatial?.fitWindow
               ? motionBlur.map((pass) => ({

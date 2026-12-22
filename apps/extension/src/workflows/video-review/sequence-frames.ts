@@ -425,7 +425,7 @@ export async function acquireSequenceFrame(
     if (demands.some((item) => !lease?.bindings.has(item.id)))
       throw new Error('Missing sequence frame.');
     warmIncoming(execution, provider, time, demands, !!playbackRaster, !!options?.discontinuity);
-    const { source, release } = await drawing.draw(
+    const { source, release, playback } = await drawing.draw(
       frame,
       raster,
       lease?.bindings ?? new Map(),
@@ -440,6 +440,7 @@ export async function acquireSequenceFrame(
     }
     const binding = {
       source,
+      ...(playback ? { playback } : {}),
       timestamp: frame.time,
       nextTimestamp: frame.time + 0.000001,
       target: time,

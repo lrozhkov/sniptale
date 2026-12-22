@@ -32,6 +32,7 @@ import {
   reviewGpuPreviewConcurrency,
   type ReviewGpuFixedEndpointLease,
   type ReviewGpuPresentedFrame,
+  type ReviewGpuPlaybackGroup,
   type ReviewGpuPresentationExecution,
 } from './gpu-preview';
 import {
@@ -205,6 +206,7 @@ type CanvasPublicationOutput = RenderCanvasLease & {
 type PublicationOutput = CanvasPublicationOutput | ReviewGpuPresentedFrame;
 type Drawable = Pick<VideoCompositionFrameSource, 'orientation'> & {
   prepare?(signal: AbortSignal): Promise<void>;
+  playbackGroup?: ReviewGpuPlaybackGroup;
   videoFrame?(): VideoFrame; // Borrowed until the captured frame lease is released.
   draw(
     context: CanvasRenderingContext2D,
@@ -1133,7 +1135,15 @@ async function drawPreparedFrame(
     syncAndAdmit
   );
   try {
-    const raw = frame.source.videoFrame?.();
+    const stack =
+      acquireOutput &&
+      frame.playback &&
+      !frame.transition &&
+      !frame.exportEnhancer &&
+      !scene.sourceStyles?.length
+        ? frame.source.playbackGroup
+        : undefined;
+    const raw = stack?.primary ?? frame.source.videoFrame?.();
     const gpu = assets.gpu;
     const videoDissolveRaster =
       acquireOutput && assets.preparedScene
@@ -1169,6 +1179,7 @@ async function drawPreparedFrame(
         dimensions,
         geometry,
         frame: raw,
+        ...(stack ? { playbackGroup: stack } : {}),
         exportEnhancer: frame.exportEnhancer,
         ...(frame.source.freezeSampleIdentity
           ? { freezeSampleIdentity: frame.source.freezeSampleIdentity }

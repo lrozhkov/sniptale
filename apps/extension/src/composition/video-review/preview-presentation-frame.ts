@@ -187,9 +187,103 @@ export function captureReviewPreviewFrame(args: {
   }
 }
 
+// A composed canvas has already been normalized. Snapshot it once and return the
+// decoder leases immediately. Native planes instead remain borrowed through GPU completion.
+function capturePlayback(
+  args: Parameters<typeof captureDecodedReviewPreviewFrame>[0],
+  playback: NonNullable<PreviewSourceBinding['playback']>
+) {
+  const { source, timestamp, target } = args.binding;
+  const frames: VideoFrame[] = [];
+  let fallbackReservation: { release(): void } | undefined;
+  let reservation: { release(): void } | undefined;
+  let camera: ReviewWebcamFrameLease | undefined;
+  let released = false;
+  let borrowed = true;
+  const releaseSource = () => {
+    if (borrowed) {
+      borrowed = false;
+      args.releaseSource();
+    }
+  };
+  const release = () => {
+    if (released) return;
+    released = true;
+    camera?.release();
+    for (const frame of frames) frame.close();
+    fallbackReservation?.release();
+    releaseSource();
+    reservation?.release();
+  };
+  function read(input: PreviewSourceBinding['source']) {
+    const frame = input.toVideoFrame?.();
+    if (!frame) throw new Error('Missing playback frame.');
+    frames.push(frame);
+    return frame;
+  }
+  try {
+    let raw: VideoFrame | undefined;
+    let group: RenderFrame['source']['playbackGroup'];
+    if (playback !== 'raster') {
+      try {
+        const layers = playback.planes.map(({ source, ...layer }) => ({
+          ...layer,
+          source: read(source),
+          inverse: layer.inverse ?? ([1, 0, 0, 0, 1, 0, 0, 0, 1] as const),
+        }));
+        reservation = args.reserveSource(
+          frames.reduce((sum, frame) => sum + previewSourceFrameBytes(frame), 0)
+        );
+        group = {
+          primary: frames[0]!,
+          group: { kind: 'group', output: playback.size, logical: playback.size, layers },
+          ...(playback.mask ? { mask: playback.mask } : {}),
+        };
+      } catch {
+        // A stack can exceed admission even when the completed canvas fits.
+        for (const frame of frames.splice(0)) frame.close();
+      }
+    }
+    if (!group) {
+      raw = read(source);
+      reservation = args.reserveSource(previewSourceFrameBytes(raw));
+    }
+    if (raw) releaseSource();
+    camera = args.captureCamera();
+    const value = reviewPreviewRenderFrame(
+      args,
+      target,
+      {
+        timestamp,
+        backing: previewTransitionBacking(args.description, args.time),
+        ...(group ? { playbackGroup: group } : {}),
+        videoFrame: () => {
+          if (released) throw new Error('Playback frame expired.');
+          if (!raw) {
+            const fallback = read(source);
+            fallbackReservation = args.reserveSource(previewSourceFrameBytes(fallback));
+            raw = fallback;
+          }
+          return raw;
+        },
+        draw(ctx, x, y, w, h) {
+          if (released) throw new Error('Playback frame expired.');
+          if (raw) ctx.drawImage(raw, x, y, w, h);
+          else source.draw(ctx, x, y, w, h);
+        },
+      },
+      camera
+    );
+    return { value, release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 /** Takes ownership of a decoded source lease, including every failed capture attempt. */
 export function captureDecodedReviewPreviewFrame(args: {
-  binding: Pick<PreviewSourceBinding, 'source' | 'target' | 'timestamp'>;
+  binding: Pick<PreviewSourceBinding, 'source' | 'target' | 'timestamp' | 'playback'>;
   freezeSampleIdentity?: object | undefined;
   releaseSource(): void;
   description: Description;
@@ -200,6 +294,7 @@ export function captureDecodedReviewPreviewFrame(args: {
   reserveSource(bytes: number): { release(): void };
   captureCamera(): ReviewWebcamFrameLease | undefined;
 }) {
+  if (args.binding.playback) return capturePlayback(args, args.binding.playback);
   let raw: VideoFrame | undefined;
   let sample: VideoSample | undefined;
   let gpu: VideoFrame | undefined;

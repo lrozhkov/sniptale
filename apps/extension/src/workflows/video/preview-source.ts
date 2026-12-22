@@ -35,6 +35,23 @@ export interface PreviewSourceDemand {
 /** An immutable drawable and its actual presentation interval, in seconds. */
 export interface PreviewSourceBinding {
   readonly source: VideoCompositionFrameSource;
+  /** A finished playback raster or a stack of native frames held by this lease. */
+  readonly playback?:
+    | 'raster'
+    | {
+        size: { width: number; height: number };
+        mask?: { key: string; paint(ctx: CanvasRenderingContext2D): void };
+        planes: readonly {
+          source: VideoCompositionFrameSource;
+          rect: { x: number; y: number; width: number; height: number };
+          opacity: number;
+          blend: 'over' | 'add';
+          inverse?: import('../../features/video/composition/motion/spatial-geometry').QuickEditHomography;
+          clip?: { rect: { x: number; y: number; width: number; height: number }; radius: number };
+
+          orientation?: { rotation: 0; flip: boolean };
+        }[];
+      };
   readonly timestamp: number;
   readonly nextTimestamp: number;
   readonly target: number;

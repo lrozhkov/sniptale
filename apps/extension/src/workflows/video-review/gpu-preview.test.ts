@@ -660,10 +660,6 @@ it('blends native video inside one source plane before building the rest of the 
     };
     const presented = await f.owner.renderPresentation(input);
     if (!presented) throw new Error('Expected direct GPU output');
-    const groups = (layers: readonly GpuPreviewLayer[]): GpuPreviewGroup[] =>
-      layers.flatMap(({ source }) =>
-        'layers' in source ? [source, ...groups(source.layers)] : []
-      );
     const mixed = groups(surface.present.mock.lastCall![0].layers).find(
       (group) =>
         group.layers.some((layer) => layer.source === f.frame) &&
@@ -683,6 +679,39 @@ it('blends native video inside one source plane before building the rest of the 
     expect(rightFrame.close).toHaveBeenCalledOnce();
     expect(f.frame.close).not.toHaveBeenCalled();
     presented.release();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('masks only the upper plane of a playback group without mutating its input', async () => {
+  const f = fixture();
+  const paint = vi.fn();
+  const top = { close: vi.fn() } as unknown as VideoFrame;
+  const group: GpuPreviewGroup = {
+    kind: 'group',
+    logical: scene.source,
+    output: scene.source,
+    layers: [f.frame, top].map((source) => ({
+      source,
+      rect: { x: 0, y: 0, ...scene.source },
+      inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+    })),
+  };
+  try {
+    expect(
+      await f.owner.render({
+        ...f.input,
+        playbackGroup: { primary: f.frame, group, mask: { key: 'test-mask', paint } },
+      })
+    ).toBe(true);
+    const layers = io.render.mock.lastCall![0].layers as GpuPreviewLayer[];
+    const stack = groups(layers).find((s) => s.layers.some((l) => l.source === top));
+    expect(paint).toHaveBeenCalledOnce();
+    expect(stack?.layers[0]?.source).toBe(f.frame);
+    expect(stack?.layers[0]?.alphaMask).toBeUndefined();
+    expect(stack?.layers[1]?.alphaMask?.rect).toEqual({ x: 0, y: 0, ...scene.source });
+    expect(group.layers[1]?.alphaMask).toBeUndefined();
   } finally {
     f.owner.dispose();
   }
@@ -10629,3 +10658,9 @@ it('applies authored GL transition to distinct solid split backgrounds at midpoi
     }
   }
 });
+
+function groups(layers: readonly GpuPreviewLayer[]): GpuPreviewGroup[] {
+  return layers.flatMap(({ source }) =>
+    'layers' in source ? [source, ...groups(source.layers)] : []
+  );
+}
