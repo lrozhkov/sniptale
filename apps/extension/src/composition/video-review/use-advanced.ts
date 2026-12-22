@@ -1,3 +1,4 @@
+import { useSequenceLayout } from './use-sequence';
 import {
   pendingVisualSequence,
   projectSequenceVisuals,
@@ -204,17 +205,14 @@ export function useReviewAdvanced(
       setSaveFailed(false);
     }
   }, [contentState, controls, session, setOptimistic]);
+  const layout = useSequenceLayout(snapshot.document.sequence);
   const content = useMemo(
     () =>
       projectSequenceVisuals(
-        pendingVisualSequence(
-          snapshot.document.sequence,
-          snapshot.document.advancedContent,
-          contentState.content
-        ),
+        pendingVisualSequence(layout, snapshot.document.advancedContent, contentState.content),
         contentState.content
       ),
-    [snapshot.document.sequence, snapshot.document.advancedContent, contentState.content]
+    [layout, snapshot.document.advancedContent, contentState.content]
   );
   const ui = optimistic?.value.ui ?? persisted.ui;
   const duration = currentDuration(

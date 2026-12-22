@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, Suspense, startTransition, useRef } from 'react';
+import { act, Suspense, startTransition, useRef, useState } from 'react';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { createReviewPlaybackPresentationClock } from './playback-presentation-clock.test-support';
 import { createRoot, type Root } from 'react-dom/client';
@@ -9,6 +9,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewAnchor, ReviewAnnotation } from '../../features/video/review/types';
 import { ReviewTimelineHoverGuide } from './timeline-hover';
 import { ReviewTimeline } from './timeline';
+import { sameSequenceLayout, useSequenceLayout, useRangeRevision } from './use-sequence';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import type { ProjectStructure } from '../../features/video/review/montage/structure';
+import { createReviewCommandFixture } from './editor-fixture.test-support';
+import { markerWrites, structureKeys, useReviewEditorShortcuts } from './use-review-shortcuts';
+import { StructureProvider, useStructure } from './project-structure';
+import { TaskRailContext, ReviewCommentMarkers } from './timeline-comment-markers';
+import { ReviewFeedback } from './feedback';
+import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { StructurePointRail, StructureStrip, StructureTools } from './structure-strip';
+import { MarkerForm } from './structure-panel';
 import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
 import * as i18n from '../../platform/i18n';
 import {
@@ -2971,5 +2982,655 @@ it('exposes active, playing, and folded popover toolbar button states on the liv
     environment.host!.remove();
     scrollWidth.mockRestore();
     layout.mockRestore();
+  }
+});
+
+it('keeps marker drag, chapter and color changes stable through publication and delayed saves', async () => {
+  vi.useFakeTimers();
+  const commands = createReviewCommandFixture(() => ({ time: 0, duration: 8 }));
+  const guideTime = vi.fn();
+  const task: ReviewAnnotation = { id: 'task', anchor: { kind: 'point', time: 2 }, text: 'Text' };
+  const feed = {
+    annotations: [task],
+    editTask: vi.fn().mockResolvedValue(true),
+    lockedTaskIds: new Set<string>(),
+    fixedCommentIds: new Set<string>(),
+  };
+  const gate = Promise.withResolvers<void>();
+  const persisted = Promise.withResolvers<void>();
+  const writes: ProjectStructure[] = [];
+  const notice = vi.fn();
+  function Controls() {
+    const model = useStructure()!;
+    return <MarkerForm item={model.markers[0]!} model={model} />;
+  }
+  function Harness() {
+    const [sequence, setSequence] = useState(() => ({
+      ...sequenceFixture(8),
+      structure: {
+        scenes: [
+          { id: 'a', title: 'A', start: 0, end: 4, chapter: false, excluded: false },
+          { id: 'b', title: 'B', start: 4, end: 8, chapter: false, excluded: false },
+        ],
+        markers: [{ id: 'm', time: 1, color: 'blue', title: '', chapter: false }],
+      } as ProjectStructure,
+    }));
+    return (
+      <StructureProvider
+        sequence={sequence}
+        commands={commands}
+        setNotice={notice}
+        tasksActive={false}
+        openTasks={vi.fn()}
+        leaveTasks={vi.fn()}
+        duration={8}
+        time={0}
+        playing={false}
+        frameRate={30}
+        magnet={false}
+        active={() => false}
+        busy={false}
+        clipId={undefined}
+        group={undefined}
+        range={null}
+        intro={0}
+        seek={vi.fn()}
+        select={vi.fn()}
+        pause={vi.fn()}
+        play={vi.fn()}
+        download={vi.fn()}
+        read={() => ({ epoch: 0, mapRevision: 0, resultTime: 0, source: null, media: null })}
+        subscribe={() => () => {}}
+        submit={async (command) => {
+          if (!('value' in command)) throw Error();
+          writes.push(command.value);
+          if (writes.length === 1) await gate.promise;
+          setSequence((old) => ({ ...old, structure: command.value }));
+          if (writes.length === 1) await persisted.promise;
+        }}
+      >
+        <Controls />
+        <TaskRailContext.Provider value={feed}>
+          <ReviewCommentMarkers duration={8} annotations={[task]} onComment={vi.fn()} />
+        </TaskRailContext.Provider>
+        <ReviewTimelineResizeGuide
+          viewport={{ current: null }}
+          duration={8}
+          width={800}
+          gutter={0}
+          onBoundaryTime={guideTime}
+        >
+          <StructureStrip width={800} />
+          <StructurePointRail width={800} tasks={null} anchors={undefined} busy={false}>
+            {null}
+          </StructurePointRail>
+        </ReviewTimelineResizeGuide>
+      </StructureProvider>
+    );
+  }
+  try {
+    act(() => environment.root!.render(<Harness />));
+    const host = environment.host!;
+    act(() => host.querySelector<HTMLButtonElement>('.review-task-marker')!.click());
+    const link = document.querySelector<HTMLButtonElement>(
+      '.story-popover .story-note-tools button[aria-pressed]'
+    )!;
+    const heldLink = Promise.withResolvers<boolean>();
+    feed.editTask.mockReturnValueOnce(heldLink.promise);
+    act(() => link.click());
+    expect(feed.editTask).toHaveBeenLastCalledWith(task, { clipId: 'a1' });
+    expect(link.getAttribute('aria-pressed')).toBe('true');
+    expect(link.disabled).toBe(false);
+    expect(document.querySelector('.story-popover button:disabled')).toBeNull();
+    act(() => link.click());
+    expect(link.getAttribute('aria-pressed')).toBe('false');
+    expect(feed.editTask).toHaveBeenCalledOnce();
+    await act(async () => heldLink.resolve(true));
+    expect(feed.editTask).toHaveBeenLastCalledWith({ ...task, clipId: 'a1' }, { clipId: null });
+    expect(link.getAttribute('aria-pressed')).toBe('false');
+    feed.editTask.mockResolvedValueOnce(false);
+    await act(async () => link.click());
+    expect(link.getAttribute('aria-pressed')).toBe('false');
+    act(() => {
+      link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    const edge = host.querySelector<HTMLButtonElement>('.story-grip.end')!;
+    Object.assign(edge, { setPointerCapture: vi.fn() });
+    Object.defineProperty(edge.closest('.story-rail')!, 'clientWidth', { value: 800 });
+    dispatchPlane(edge, [
+      { type: 'pointerdown', x: 400 },
+      { type: 'pointermove', x: 500 },
+    ]);
+    expect(guideTime).toHaveBeenLastCalledWith(5);
+    dispatchPlane(edge, [{ type: 'pointercancel', x: 500 }]);
+    expect(guideTime).toHaveBeenLastCalledWith(null);
+    expect(writes).toHaveLength(0);
+    const flag = host.querySelector<HTMLButtonElement>('.story-flag')!;
+    const change = (color: string) =>
+      act(() =>
+        host.querySelector<HTMLButtonElement>('.story-swatch[data-ink="' + color + '"]')!.click()
+      );
+    Object.assign(flag, { setPointerCapture: vi.fn() });
+    const [chapter, binding] = host.querySelectorAll<HTMLButtonElement>(
+      '.story-note-tools .story-tool[aria-pressed]'
+    );
+    const states: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) states.push(record.attributeName + ':' + record.oldValue);
+    });
+    observer.observe(chapter!, {
+      attributeFilter: ['aria-pressed', 'disabled'],
+      attributeOldValue: true,
+    });
+    observer.observe(binding!, { attributeFilter: ['disabled'], attributeOldValue: true });
+    act(() => chapter!.click());
+    expect(chapter!.getAttribute('aria-pressed')).toBe('true');
+    change('gold');
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(writes).toHaveLength(1);
+    expect(chapter!.disabled).toBe(false);
+    expect(binding!.disabled).toBe(false);
+    await act(async () => gate.resolve());
+    expect(chapter!.getAttribute('aria-pressed')).toBe('true');
+    act(() => chapter!.click());
+    expect(chapter!.getAttribute('aria-pressed')).toBe('false');
+    change('rose');
+    expect(flag.dataset['ink']).toBe('rose');
+    expect(flag.dataset['reviewHint']).toContain('00:01');
+    const pole = flag.style.marginLeft;
+    expect(parseFloat(pole)).toBeCloseTo(14 / 3, 3);
+    dispatchPlane(flag, [
+      { type: 'pointerdown', x: 100 },
+      { type: 'pointermove', x: 300 },
+    ]);
+    expect(flag.style.left).toBe('37.5%');
+    expect(flag.style.marginLeft).toBe(pole);
+    expect(host.querySelector('.story-drag-origin')).toBeTruthy();
+    expect(host.querySelector('[data-resizing=true]')).toBeTruthy();
+    expect(guideTime).toHaveBeenLastCalledWith(3);
+    dispatchPlane(flag, [{ type: 'pointerup', x: 300 }]);
+    expect(guideTime).toHaveBeenLastCalledWith(null);
+    expect(flag.dataset['reviewSnapStart']).toBe('3');
+    expect(flag.style.marginLeft).toBe(pole);
+    await act(async () => persisted.resolve());
+    expect(chapter!.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(writes).toHaveLength(2);
+    observer.disconnect();
+    expect(states).toEqual(['aria-pressed:false', 'aria-pressed:true']);
+    const buttons = host.querySelectorAll('.story-note-tools .story-tool[aria-pressed]');
+    expect(buttons[0]).toBe(chapter);
+    expect(buttons[1]).toBe(binding);
+    expect(writes[1]?.markers[0]).toMatchObject({ time: 3, color: 'rose', chapter: false });
+    expect(notice).toHaveBeenLastCalledWith({
+      message: expect.stringContaining('00:03'),
+      info: true,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shows task marker information as a status and failures as alerts', () => {
+  const view = (info: boolean) =>
+    act(() =>
+      environment.root!.render(
+        <ReviewFeedback message="notice" info={info} originalFeedback={null} onDismiss={vi.fn()} />
+      )
+    );
+  view(true);
+  expect(environment.host!.querySelector('[role=status] .lucide-info')).toBeTruthy();
+  view(false);
+  expect(environment.host!.querySelector('[role=alert]')).toBeTruthy();
+});
+
+it('seeks from the task rail and moves and resizes task markers without activating them', () => {
+  const onMoveComment = vi.fn();
+  const preview = vi.fn();
+  const { host, props } = renderTimeline({
+    onMoveComment,
+    onResizePreviewTime: preview,
+    annotations: [
+      { id: 'p', text: 'p', anchor: { kind: 'point', time: 1 } },
+      { id: 'r', text: 'r', anchor: { kind: 'range', start: 1, end: 3 } },
+    ],
+  });
+  const rail = host.querySelector<HTMLElement>('[data-review-task-rail]')!;
+  vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 400, 24));
+  dispatchPlane(rail, [{ type: 'pointerdown', x: 200 }]);
+  expect(props.onSeek).toHaveBeenCalledWith(1, false);
+  function drag(selector: string, delta: number) {
+    const node = rail.querySelector<HTMLElement>(selector)!;
+    const button = node.closest('button')!;
+    Object.assign(button, { setPointerCapture: vi.fn() });
+    dispatchPlane(node, [
+      { type: 'pointerdown', x: 200 },
+      { type: 'pointermove', x: 200 + delta },
+      { type: 'pointerup', x: 200 + delta },
+    ]);
+    return onMoveComment.mock.lastCall?.[1];
+  }
+  const point = rail.querySelector<HTMLElement>('[data-marker-kind=point]')!;
+  Object.assign(point, { setPointerCapture: vi.fn() });
+  dispatchPlane(point, [
+    { type: 'pointerdown', x: 200 },
+    { type: 'pointermove', x: 250 },
+    { type: 'pointercancel', x: 250 },
+  ]);
+  expect(onMoveComment).not.toHaveBeenCalled();
+  expect(preview).toHaveBeenCalledWith(1.5);
+  expect(preview).toHaveBeenLastCalledWith(null);
+  dispatchPlane(point, [
+    { type: 'pointerdown', x: 200 },
+    { type: 'pointermove', x: 250 },
+  ]);
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  act(() => {
+    point.dispatchEvent(escape);
+  });
+  expect(escape.defaultPrevented).toBe(true);
+  expect(preview).toHaveBeenLastCalledWith(null);
+  expect(onMoveComment).not.toHaveBeenCalled();
+  expect(point.dataset['moving']).toBe('false');
+  expect(drag('[data-marker-kind=point]', 50)).toEqual({ kind: 'point', time: 1.5 });
+  expect(drag('[data-marker-kind=range]', 200)).toEqual({ kind: 'range', start: 2, end: 4 });
+  expect(drag('[data-task-edge=start]', 50)).toEqual({ kind: 'range', start: 1.5, end: 3 });
+  expect(drag('[data-task-edge=end]', -50)).toEqual({ kind: 'range', start: 1, end: 2.5 });
+  act(() => point.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+  expect(props.onComment).not.toHaveBeenCalled();
+  expect(props.onSeek).toHaveBeenCalledTimes(1);
+});
+
+it('holds the dropped task marker through a delayed write and restores it on refusal', async () => {
+  const gate = Promise.withResolvers<boolean>();
+  const preview = vi.fn();
+  const release = vi.fn();
+  const { host } = renderTimeline({
+    onResizePreviewRelease: release,
+    onResizePreviewTime: preview,
+    onMoveComment: () => gate.promise,
+    annotations: [{ id: 'p', text: 'p', anchor: { kind: 'range', start: 1, end: 2 } }],
+  });
+  const plane = planeWithMetrics(host);
+  const rail = host.querySelector<HTMLElement>('[data-review-task-rail]')!;
+  vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 400, 24));
+  const button = rail.querySelector('button')!;
+  Object.assign(button, { setPointerCapture: vi.fn() });
+  const edge = button.querySelector<HTMLElement>('[data-task-edge=end]')!;
+  dispatchPlane(edge, [
+    { type: 'pointerdown', x: 300 },
+    { type: 'pointermove', x: 400 },
+  ]);
+  expect(button.style.width).toBe('50%');
+  expect(host.querySelector('[data-resizing=true]')).toBeTruthy();
+  expect(preview).toHaveBeenLastCalledWith(3);
+  const origin = rail.querySelector<HTMLElement>('.story-drag-origin');
+  dispatchPlane(button, [
+    { type: 'pointerup', x: 400 },
+    { type: 'lostpointercapture', x: 400 },
+  ]);
+  expect(button.style.width).toBe('50%');
+  expect(plane.contains(button)).toBe(true);
+  expect(release).toHaveBeenCalledOnce();
+  expect(preview).toHaveBeenLastCalledWith(null);
+  expect(origin?.style.width).toBe('25%');
+  expect(rail.querySelector('.story-guide,.story-drag-origin')).toBeNull();
+  await act(async () => gate.resolve(false));
+  expect(button.style.width).toBe('25%');
+});
+
+it('retains the task marker rail clip layout and prepared range only across metadata edits', () => {
+  const initial = sequenceFixture(8);
+  let snapshot = {
+    document: { sequence: initial },
+    snapshot: { workspace: { revision: 1, advanced: { ui: {} } } },
+  };
+  const session = { getSnapshot: () => snapshot } as unknown as Parameters<
+    typeof useRangeRevision
+  >[0];
+  let view: ReturnType<typeof useSequenceLayout>;
+  let range!: ReturnType<typeof useRangeRevision>;
+  function Harness() {
+    view = useSequenceLayout(snapshot.document.sequence);
+    range = useRangeRevision(session, true);
+    return null;
+  }
+  const render = () => act(() => environment.root!.render(<Harness />));
+  render();
+  const original = view!;
+  const before = range;
+  const update = (sequence: typeof initial) => {
+    snapshot = { ...snapshot, document: { sequence } };
+    render();
+    snapshot = {
+      document: { sequence },
+      snapshot: {
+        workspace: {
+          ...snapshot.snapshot.workspace,
+          revision: snapshot.snapshot.workspace.revision + 1,
+        },
+      },
+    };
+    render();
+  };
+  update({
+    ...structuredClone(initial),
+    structure: {
+      scenes: [],
+      markers: [{ id: 'm', time: 1, color: 'blue', title: '', chapter: false }],
+    },
+  });
+  expect(view!).toBe(original);
+  expect(sameSequenceLayout(snapshot.document.sequence, original)).toBe(true);
+  expect(range.revision).toBe(1);
+  expect(before.accepts(2)).toBe(true);
+  expect(before.accepts(3)).toBe(false);
+  update({ ...initial, tracks: [] });
+  expect(view!).not.toBe(original);
+  expect(range.revision).toBe(3);
+  expect(before.accepts(3)).toBe(false);
+});
+
+it('edits task marker text in place and keeps a refused draft until Escape', async () => {
+  const note: ReviewAnnotation = { id: 'n', text: 'previous', anchor: { kind: 'point', time: 1 } };
+  const editTask = vi.fn().mockResolvedValue(false);
+  const feed = {
+    annotations: [note],
+    editTask,
+    fixedCommentIds: new Set<string>(),
+    lockedTaskIds: new Set<string>(),
+  };
+  act(() =>
+    environment.root!.render(
+      <TaskRailContext.Provider value={feed}>
+        <ReviewCommentMarkers duration={4} annotations={[note]} onComment={vi.fn()} />
+      </TaskRailContext.Provider>
+    )
+  );
+  act(() => environment.host!.querySelector('button')!.click());
+  const field = document.querySelector<HTMLTextAreaElement>('.story-popover textarea')!;
+  expect(field.value).toBe('previous');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      field,
+      'updated'
+    );
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const key = (value: string) =>
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }));
+  await act(async () => {
+    key('Enter');
+  });
+  expect(editTask).toHaveBeenCalledWith(note, { text: 'updated' });
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe('updated');
+  act(() => {
+    key('Escape');
+  });
+  expect(field.isConnected).toBe(false);
+  expect(editTask).toHaveBeenCalledTimes(1);
+  act(() => environment.host!.querySelector('button')!.click());
+  const remove = document.querySelector<HTMLButtonElement>(
+    '.story-popover .story-note-tools button'
+  )!;
+  await act(async () => remove.click());
+  expect(editTask).toHaveBeenLastCalledWith(note, { remove: true });
+  expect(remove.isConnected).toBe(true);
+  editTask.mockResolvedValueOnce(true);
+  await act(async () => remove.click());
+  expect(remove.isConnected).toBe(false);
+});
+
+it('opens a task draft from the editor without a pre-existing task rail', async () => {
+  const commands = createReviewCommandFixture(() => ({ duration: 4, time: 2 }));
+  const feed = {
+    commands,
+    annotations: [],
+    editTask: vi.fn().mockResolvedValue(true),
+    lockedTaskIds: new Set<string>(),
+    fixedCommentIds: new Set<string>(),
+  };
+  const editor = document.createElement('dialog');
+  editor.open = true;
+  editor.dataset['ui'] = 'gallery.videoReview.dialog';
+  editor.append(environment.host!);
+  document.body.append(editor);
+  const marker = vi.fn();
+  structureKeys.set(commands, marker);
+  let anchor: ReviewAnchor = { kind: 'point', time: 2 };
+  const { props } = renderTimeline();
+  function Harness() {
+    useReviewEditorShortcuts({
+      commands,
+      time: 2,
+      navigation: { start: 0, end: 4 },
+      seek: vi.fn(),
+      play: vi.fn(),
+      composerAnnotation: null,
+      busy: false,
+      exporterPhase: 'idle',
+      exporterAvailable: true,
+      boundaries: undefined,
+      run: async (action) => action(),
+      undo: vi.fn(),
+      redo: vi.fn(),
+      cancelDrawing: vi.fn(),
+      pointTool: vi.fn(),
+      remove: vi.fn(),
+      addComment: (open) => open!(anchor),
+      toggleCut: vi.fn(),
+    });
+    return (
+      <TaskRailContext.Provider value={feed}>
+        <ReviewTimeline {...props} />
+      </TaskRailContext.Provider>
+    );
+  }
+  const key = (target: Element, value: string, code = '') =>
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: value, code, bubbles: true, cancelable: true })
+    );
+  const field = () => editor.querySelector<HTMLTextAreaElement>('.story-popover textarea');
+  try {
+    act(() => environment.root!.render(<Harness />));
+    expect(editor.querySelector('[data-review-task-rail]')).toBeNull();
+    act(() => {
+      key(document.body, 'т', 'KeyN');
+    });
+    expect(document.activeElement).toBe(field());
+    expect(editor.querySelector('[data-marker-kind=point]')).toBeTruthy();
+    act(() => {
+      key(field()!, 'm', 'KeyM');
+      key(field()!, 'Escape');
+    });
+    expect(marker).not.toHaveBeenCalled();
+    expect(feed.editTask).not.toHaveBeenCalled();
+    expect(field()).toBeNull();
+    anchor = { kind: 'range', start: 1, end: 3 };
+    const slider = document.createElement('div');
+    slider.setAttribute('role', 'slider');
+    editor.append(slider);
+    act(() => {
+      key(slider, 'n', 'KeyN');
+    });
+    expect(editor.querySelector<HTMLElement>('[data-marker-kind=range]')?.style.width).toBe('50%');
+    const text = field()!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        text,
+        'New'
+      );
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      key(text, 'Enter');
+    });
+    expect(feed.editTask).toHaveBeenCalledOnce();
+    expect(feed.editTask).toHaveBeenCalledWith(expect.objectContaining({ text: 'New', anchor }), {
+      create: true,
+      explicit: true,
+    });
+    expect(field()).toBeNull();
+  } finally {
+    structureKeys.delete(commands);
+    editor.remove();
+  }
+});
+
+it('opens and focuses a marker name before persistence and reopens it without a duplicate', async () => {
+  vi.useFakeTimers();
+  const host = environment.host!;
+  document.body.append(host);
+  const commands = createReviewCommandFixture(() => ({ time: 2, duration: 8 }));
+  const gate = Promise.withResolvers<void>();
+  const writes: ProjectStructure[] = [];
+  let refuse = false;
+  function Harness() {
+    const [sequence, setSequence] = useState(() => sequenceFixture(8));
+    return (
+      <StructureProvider
+        sequence={sequence}
+        commands={commands}
+        setNotice={vi.fn()}
+        tasksActive={false}
+        openTasks={vi.fn()}
+        leaveTasks={vi.fn()}
+        duration={8}
+        time={2}
+        playing={false}
+        frameRate={30}
+        magnet={false}
+        active={() => false}
+        busy={false}
+        clipId={undefined}
+        group={undefined}
+        range={null}
+        intro={0}
+        seek={vi.fn()}
+        select={vi.fn()}
+        pause={vi.fn()}
+        play={vi.fn()}
+        download={vi.fn()}
+        read={() => ({ epoch: 0, mapRevision: 0, resultTime: 2, source: null, media: null })}
+        subscribe={() => () => {}}
+        submit={async (command) => {
+          if (!('value' in command)) throw Error();
+          if (refuse) throw Error('refused');
+          writes.push(command.value);
+          await gate.promise;
+          setSequence((old) => ({ ...old, structure: command.value }));
+        }}
+      >
+        <StructureTools />
+        <StructurePointRail width={800} tasks={null} anchors={undefined} busy={false}>
+          {null}
+        </StructurePointRail>
+      </StructureProvider>
+    );
+  }
+  const open = () => {
+    act(() => {
+      structureKeys.get(commands)!(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM' }), host);
+    });
+    const field = document.querySelector<HTMLInputElement>('.story-popover input')!;
+    expect(field).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    return field;
+  };
+  try {
+    act(() => environment.root!.render(<Harness />));
+    expect(host.querySelector('[data-structure-tools] [aria-keyshortcuts="M"]')).toBeNull();
+    const discarded = open();
+    act(() => {
+      discarded.value = 'Discard new';
+      discarded.blur();
+      document
+        .querySelector<HTMLButtonElement>('.story-popover .story-swatch[data-ink="rose"]')!
+        .click();
+    });
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(writes).toHaveLength(0);
+    act(() => {
+      discarded.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(host.querySelector('.story-flag')).toBeNull();
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(writes).toHaveLength(0);
+    const field = open();
+    expect(document.activeElement).toBe(field);
+    act(() => {
+      field.value = 'Demo';
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(field.isConnected).toBe(false);
+    // Exit before the debounce expires must wait for the same write as manual save.
+    const flush = markerWrites.get(commands)!;
+    const exit = flush();
+    expect(writes).toHaveLength(1);
+    const save = flush();
+    const beforeReceipt = open();
+    act(() => {
+      beforeReceipt.value = 'Updated';
+      beforeReceipt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await act(async () => {
+      gate.resolve();
+    });
+    expect(await exit).toBe(true);
+    expect(await save).toBe(true);
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(writes.at(-1)?.markers).toMatchObject([{ title: 'Updated', time: 2 }]);
+    const existing = open();
+    expect(existing.value).toBe('Updated');
+    act(() => {
+      existing.value = 'Discard';
+      existing.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(existing.isConnected).toBe(false);
+    expect(host.querySelectorAll('.story-flag')).toHaveLength(1);
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(writes).toHaveLength(2);
+    const retry = open();
+    refuse = true;
+    act(() => {
+      retry.value = 'Retry';
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(32);
+    });
+    const concurrent = open();
+    act(() => {
+      document
+        .querySelector<HTMLButtonElement>('.story-popover .story-swatch[data-ink="rose"]')!
+        .click();
+      concurrent.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await act(async () => {
+      expect(await flush()).toBe(false);
+      await vi.runOnlyPendingTimersAsync();
+    });
+    refuse = false;
+    await act(async () => {
+      expect(await flush()).toBe(true);
+    });
+    expect(writes).toHaveLength(3);
+    expect(writes.at(-1)?.markers).toMatchObject([{ title: 'Retry', time: 2, color: 'rose' }]);
+  } finally {
+    host.remove();
+    vi.useRealTimers();
   }
 });

@@ -1,3 +1,4 @@
+import { sameSequenceLayout } from './use-sequence';
 import { useContext, useState } from 'react';
 import { SplitSquareHorizontal, SquareDashed } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -7,7 +8,6 @@ import {
   ProductModalFooter,
   ProductModalHeader,
 } from '@sniptale/ui/product-modal';
-import { sameReviewValue } from '../../features/video/review/history-value';
 import { translate } from '../../platform/i18n';
 import { formatPreciseTime } from '../library-preview/time-format';
 import type { ReviewCommandContext } from './command-context';
@@ -108,7 +108,7 @@ export function SequenceStyleActions({
             </ProductActionButton>
             <ProductActionButton
               disabled={
-                blocked || !sameReviewValue(dialog.context.document.sequence, controls.sequence)
+                blocked || !sameSequenceLayout(dialog.context.document.sequence, controls.sequence)
               }
               onClick={() => {
                 const selected = crypto.randomUUID();

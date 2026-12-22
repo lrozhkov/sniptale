@@ -1,3 +1,4 @@
+import { sameSequenceLayout } from './use-sequence';
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { ToggleField } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
@@ -10,7 +11,6 @@ import {
 } from '../../features/video/review/montage/clock';
 import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
 import type { ReviewTransitionSettings } from '../../features/video/review/types';
-import { sameReviewValue } from '../../features/video/review/history-value';
 import { translate } from '../../platform/i18n';
 import { ReviewButton, reviewTextButtonClassName, reviewTimeLabel } from './controls';
 import type { Controls } from './use-sequence-controls';
@@ -205,7 +205,7 @@ export function SequenceJoinInspector({
   const disabled = track.locked || controls.blocked;
   const commit = async (value: ReviewTransitionSettings | null) => {
     const captured = controls.commands.capture();
-    if (disabled || !captured || !sameReviewValue(captured.document.sequence, controls.sequence))
+    if (disabled || !captured || !sameSequenceLayout(captured.document.sequence, controls.sequence))
       return false;
     try {
       await controls.resource.session.commitSequence(

@@ -1,3 +1,5 @@
+import { StructureOpen } from './project-structure';
+import { StructureTools, StructureStrip, StructurePointRail } from './structure-strip';
 import { screenSequence } from '../../features/video/review/montage/webcam';
 import { compositionOf } from '../../features/video/review/montage/composition';
 import { createPortal } from 'react-dom';
@@ -170,7 +172,9 @@ function ReviewRulerTail({ duration, width }: { duration: number; width: number 
 export function ReviewRulerRow(props: {
   extended?: boolean;
   tasks?: ReactNode;
+  taskAnchors?: readonly import('../../features/video/review/types').ReviewAnnotation[];
   tasksBusy?: boolean;
+  onTaskSeek?: ((time: number, snap?: boolean) => void) | undefined;
   taskRange?: ReviewPlaybackRange | null | undefined;
   time: number;
   duration: number;
@@ -186,25 +190,32 @@ export function ReviewRulerRow(props: {
       className="sticky top-0 z-40 bg-[var(--sniptale-color-surface-panel)]"
     >
       <ReviewTrackRow ruler label="" rulerContent={props.controls}>
-        <ReviewRuler
+        <StructureStrip width={props.width} />
+        <div className="relative">
+          <ReviewRuler
+            duration={props.duration}
+            width={props.width}
+            interaction={props.interaction}
+            range={props.range}
+          />
+          {props.extended && <ReviewRulerTail duration={props.duration} width={props.width} />}
+        </div>
+        <StructurePointRail
           duration={props.duration}
+          onSeek={props.onTaskSeek}
           width={props.width}
-          interaction={props.interaction}
-          range={props.range}
-        />
-        {props.extended && <ReviewRulerTail duration={props.duration} width={props.width} />}
-        {props.tasks ? (
-          <div data-review-task-rail="" inert={props.tasksBusy} className="relative isolate h-6">
-            <div className="absolute inset-x-0 top-full isolate">{props.tasks}</div>
-            <ReviewPlaybackRangeOverlay
-              taskRail
-              range={props.range ?? props.taskRange ?? null}
-              duration={props.duration}
-              gutter={0}
-              width={props.width}
-            />
-          </div>
-        ) : null}
+          anchors={props.taskAnchors}
+          busy={props.tasksBusy}
+          tasks={props.tasks}
+        >
+          <ReviewPlaybackRangeOverlay
+            taskRail
+            range={props.range ?? props.taskRange ?? null}
+            duration={props.duration}
+            gutter={0}
+            width={props.width}
+          />
+        </StructurePointRail>
       </ReviewTrackRow>
       <ReviewPlayhead
         ruler
@@ -432,6 +443,7 @@ export function ReviewToolbar(props: {
     onInlineClockHiddenChange: setInlineClockHidden,
   });
   const menuOpen = viewportFolded && viewportMenuOpen;
+  const dismissStructure = useContext(StructureOpen);
   const sequence = useContext(SequenceControlsContext);
   const clip = sequence?.clip;
   const track = sequence?.track;
@@ -697,6 +709,7 @@ export function ReviewToolbar(props: {
           onZoom={props.onZoom}
         />
         <div data-toolbar-utilities className="flex shrink-0 items-center gap-0.5">
+          <StructureTools />
           {props.onOpenExport ? (
             <>
               <ReviewToolbarSeparator />
@@ -706,9 +719,12 @@ export function ReviewToolbar(props: {
                 label={translate('gallery.videoReview.exportSection')}
                 toolbarLabel={translate('gallery.videoReview.exportSection')}
                 toolbarPriority={4}
-                aria-pressed={!!props.exportActive}
+                aria-pressed={!dismissStructure && !!props.exportActive}
                 className={plain}
-                onClick={props.onOpenExport}
+                onClick={() => {
+                  dismissStructure?.(null);
+                  props.onOpenExport?.();
+                }}
               >
                 <FileVideo size={16} aria-hidden="true" />
               </ReviewButton>

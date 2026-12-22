@@ -69,7 +69,7 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined, fps?:
   );
   const positionLane = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Focus>();
-  const [moveNotice, setMoveNotice] = useState<{ message: string } | null>(null);
+  const [moveNotice, setMoveNotice] = useState<{ message: string; info?: boolean } | null>(null);
   useEffect(() => {
     if (!moveNotice) return;
     const timeout = window.setTimeout(() => setMoveNotice(null), 5000);

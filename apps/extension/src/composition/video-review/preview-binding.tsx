@@ -32,7 +32,7 @@ import type { ReviewTransportPosition, ReviewTransportVisualStart } from './tran
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
-import { ReviewFeedback } from './feedback';
+import { ReviewFeedback, ReviewMoveFeedback } from './feedback';
 import { ReviewPreviewFrame } from './preview-frame';
 import { ReviewStageBinding } from './stage-binding';
 import { reviewStagePickRegions } from './stage-focus';
@@ -139,6 +139,7 @@ interface ReviewPreviewStatus {
   preparingPlayback: boolean;
   exporting: boolean;
   message: string | null;
+  messageInfo?: boolean | undefined;
   originalFeedback: Parameters<typeof ReviewFeedback>[0]['originalFeedback'];
   history?:
     | {
@@ -185,8 +186,6 @@ export interface ReviewPreviewInputs {
 }
 
 type PreviewProps = ReviewPreviewInputs & {
-  moveNotice?: { message: string } | null;
-  dismissMoveNotice?: () => void;
   sceneActive: boolean;
   watermarkEditingAvailability?: ReviewWatermarkEditingAvailability | undefined;
   annotationMagnetEnabled?: boolean | undefined;
@@ -284,19 +283,7 @@ function ReviewPreviewContent(props: SurfaceProps) {
               fullscreen={fullscreen}
               focusInteracting={zoom.previewing}
             />
-            {props.moveNotice && props.dismissMoveNotice && (
-              <div
-                className="pointer-events-none absolute inset-x-3 bottom-3 z-[42] mx-auto
-                max-h-full w-fit max-w-[min(calc(100%_-_1.5rem),32rem)]
-                overflow-auto rounded-[var(--sniptale-radius-sm)]"
-              >
-                <ReviewFeedback
-                  message={props.moveNotice.message}
-                  originalFeedback={null}
-                  onDismiss={props.dismissMoveNotice}
-                />
-              </div>
-            )}
+            <ReviewMoveFeedback />
             <div
               data-ui="gallery.videoReview.previewNoticeStack"
               className="pointer-events-none absolute inset-x-0 top-0 z-40 flex max-h-full flex-col
@@ -336,6 +323,7 @@ function ReviewPreviewContent(props: SurfaceProps) {
                 </div>
               ) : null}
               <ReviewFeedback
+                info={status.messageInfo}
                 message={status.message}
                 originalFeedback={status.originalFeedback}
                 onDismiss={commands.dismissFeedback}

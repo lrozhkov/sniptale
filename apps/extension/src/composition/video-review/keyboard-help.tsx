@@ -27,7 +27,7 @@ import { formatHotkey } from '../../features/keyboard-shortcuts/hotkey-format';
 import { formatReviewAriaKeyshortcuts, reviewPrimaryModifierAriaKey } from './keyboard-context';
 import { reviewIconButtonClassName } from './controls';
 
-function shortcutColumns() {
+function shortcutColumns(withStructure: boolean) {
   const primary = (key: string) => formatReviewAriaKeyshortcuts(reviewPrimaryModifierAriaKey(key));
   const shift = (key: string) =>
     formatHotkey({ key, shiftKey: true, ctrlKey: false, metaKey: false, altKey: false });
@@ -62,7 +62,17 @@ function shortcutColumns() {
           ],
           [translate('gallery.videoReview.keyboardCut'), 'C'],
           [translate('gallery.videoReview.keyboardPointer'), 'V'],
-          [translate('gallery.videoReview.addComment'), 'M'],
+          [translate('gallery.videoReview.addComment'), withStructure ? 'N' : 'M'],
+          ...(withStructure
+            ? [
+                [translate('gallery.videoReview.structurePanel.add'), 'M'],
+                [translate('gallery.videoReview.structurePanel.edit'), shift('M')],
+                [
+                  translate('gallery.videoReview.structurePanel.jump'),
+                  alt('ArrowLeft') + ' / ' + alt('ArrowRight'),
+                ],
+              ]
+            : []),
           [
             translate('gallery.videoReview.keyboardZoom'),
             'Ctrl+' + translate('gallery.videoReview.keyboardWheel'),
@@ -147,7 +157,11 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
     const timeout = window.setTimeout(() => setStatus('idle'), 2500);
     return () => window.clearTimeout(timeout);
   }, [status]);
-  const columns = shortcutColumns();
+  const columns = shortcutColumns(
+    !!anchor
+      .closest('[data-ui="gallery.videoReview.dialog"]')
+      ?.querySelector('[data-structure-tools]')
+  );
   const heading = translate('gallery.keyboard.title');
   const note = translate('gallery.videoReview.keyboardContext');
   const sections = columns

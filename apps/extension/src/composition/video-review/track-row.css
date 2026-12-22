@@ -772,8 +772,11 @@
 }
 
 .review-task-marker[data-marker-kind='point'] {
-  height: 18px;
+  height: 20px;
   min-width: 18px;
+  padding-inline: 2px;
+  border: 0;
+  background: transparent;
   transform: translateX(-50%);
 }
 
@@ -781,16 +784,19 @@
   content: '';
   position: absolute;
   left: 50%;
-  top: 100%;
+  top: calc(100% - 1px);
   width: 1px;
-  height: 4px;
+  height: 3px;
   transform: translateX(-50%);
   background-color: var(--review-task-marker-stem);
   pointer-events: none;
 }
 
+.review-task-marker:is(:hover, [data-selected='true'], [data-hovered='true']) svg {
+  transform: scale(1.12);
+}
 .review-task-marker[data-marker-kind='range'] {
-  height: 16px;
+  height: 17px;
   min-width: 8px;
   padding-inline: 3px;
 }
@@ -816,7 +822,7 @@
 
 .review-task-marker-hit {
   position: absolute;
-  inset: -3px -4px -5px -4px;
+  inset: -2px -2px;
 }
 
 .review-task-marker[data-marker-kind='range'] .review-task-marker-hit {
@@ -899,6 +905,10 @@
   --review-task-marker-stem: var(--sniptale-color-text-primary);
 }
 
+/* Keep a point reachable over an interval, including its hover state. */
+.review-task-marker[data-marker-kind='point'] {
+  z-index: 23;
+}
 .review-task-marker:focus-visible {
   z-index: 22;
   outline: 1px solid var(--sniptale-color-text-primary);
@@ -929,6 +939,10 @@
     color: Highlight;
   }
 
+  /* Keep a point reachable over an interval, including its hover state. */
+  .review-task-marker[data-marker-kind='point'] {
+    z-index: 23;
+  }
   .review-task-marker:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
@@ -1327,4 +1341,38 @@
   .review-clip-fade-handle {
     display: none;
   }
+}
+
+.review-task-marker[data-movable='true'] {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.review-task-marker[data-moving='true'] {
+  cursor: grabbing;
+  z-index: 20;
+  border-color: currentColor;
+}
+.review-task-marker [data-task-edge] {
+  position: absolute;
+  z-index: 2;
+  inset-block: -3px;
+  width: min(10px, calc(25% + 4px));
+  cursor: ew-resize;
+  display: grid;
+  place-items: center;
+}
+.review-task-marker [data-task-edge='start'] {
+  left: -4px;
+}
+.review-task-marker [data-task-edge='end'] {
+  right: -4px;
+}
+.review-task-marker:is(:hover, :focus-visible, [data-selected='true'], [data-moving='true'])
+  [data-task-edge]::before {
+  content: '';
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: currentColor;
 }

@@ -39,7 +39,7 @@ import { prepareReviewExporter } from './use-export';
 import type { useReviewExport } from './use-export';
 import { useReviewAudio } from './use-review-audio';
 import type { useReviewEdits } from './use-edits';
-import { useReviewEditorShortcuts } from './use-review-shortcuts';
+import { markerWrites, useReviewEditorShortcuts } from './use-review-shortcuts';
 import { reviewTimelineNavigationBounds } from './track-projection';
 import {
   useReviewSelectionLifecycle,
@@ -295,13 +295,16 @@ export function useReviewEditorWiring(args: {
   const flushStaged = async () => {
     await args.advancedState.flush();
   };
-  const manualSave = () =>
-    args.run(async () => {
+  const manualSave = async () => {
+    const markers = markerWrites.get(args.commands)?.();
+    if (markers && !(await markers)) return false;
+    return args.run(async () => {
       await args.composer.flush();
       await flushStaged();
       await args.session.drainAutosave();
       await args.session.saveBuffered();
     });
+  };
   const history = createReviewHistoryActions({
     session: args.session,
     run: args.run,
@@ -392,7 +395,7 @@ function useWiredReviewShortcuts(
       selectReviewPointer(args, audio);
     },
     remove: removeSelection,
-    addComment: () => comments.add(),
+    addComment: (open) => (open ? comments.add(undefined, undefined, open) : comments.add()),
     toggleCut: () => {
       if (audio.originalRangeSelected && args.activeSelection.kind === 'none') return;
       if (!args.document.sequence || selectedReviewRange(args)) {

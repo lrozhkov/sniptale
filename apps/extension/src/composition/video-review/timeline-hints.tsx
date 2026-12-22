@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { reviewTimeLabel } from './controls';
 import { formatReviewAriaKeyshortcuts } from './keyboard-context';
@@ -76,7 +76,8 @@ function supportsAriaLabel(node: Element): boolean {
 function getSuppressedTrackContent(target: Element): Element | null {
   const trackContent = target.closest('[data-review-track-content]');
   if (!trackContent || trackContent.closest('[data-review-track="text"]')) return null;
-  if (target.closest('[data-review-markers],[data-review-clip-target]')) return null;
+  if (target.closest('[data-review-markers],[data-structure-marker],[data-review-clip-target]'))
+    return null;
   return trackContent;
 }
 
@@ -308,6 +309,24 @@ export function ReviewTimelineHints() {
   const [hint, setHint] = useState<{ text: string; target: HTMLElement; host: Element } | null>(
     null
   );
+  const board = !!hint?.target.closest('.story-board');
+  useLayoutEffect(() => {
+    const node = tooltip.current;
+    if (!node || !board || !hint) return;
+    const rect = hint.target.getBoundingClientRect();
+    const left = Math.max(
+      8,
+      Math.min(innerWidth - node.offsetWidth - 8, rect.left + (rect.width - node.offsetWidth) / 2)
+    );
+    const top =
+      rect.top >= node.offsetHeight + 8 ? rect.top - node.offsetHeight - 8 : rect.bottom + 8;
+    node.style.left = left + 'px';
+    node.style.top = Math.max(8, Math.min(innerHeight - node.offsetHeight - 8, top)) + 'px';
+    return () => {
+      node.style.removeProperty('left');
+      node.style.removeProperty('top');
+    };
+  }, [board, hint]);
   useEffect(() => {
     const surface = anchor.current?.closest('[data-ui="gallery.videoReview.timeline"]');
     if (!surface) return;
@@ -667,11 +686,20 @@ export function ReviewTimelineHints() {
               role="tooltip"
               className="review-timeline-hint"
               style={{
-                positionAnchor: anchorName,
+                positionAnchor: board ? undefined : anchorName,
+                ...(board
+                  ? {
+                      positionArea: 'none',
+                      positionTryFallbacks: 'none',
+                      justifySelf: 'auto',
+                      margin: 0,
+                    }
+                  : {}),
                 // A focused row can move under the settings button after a keyboard reorder.
-                pointerEvents: hint.target.closest('[data-ui="gallery.videoReview.trackHeader"]')
-                  ? 'none'
-                  : undefined,
+                pointerEvents:
+                  board || hint.target.closest('[data-ui="gallery.videoReview.trackHeader"]')
+                    ? 'none'
+                    : undefined,
               }}
               onPointerEnter={() => clearTimeout(leaveTimer.current)}
               onPointerLeave={(event) => {

@@ -1,3 +1,4 @@
+import { StructureOverview, SceneDragPreview } from './structure-strip';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import { InsertMonitorContext } from './sequence-insert-preview';
 import { intervalImpact, sequenceGapAt } from './sequence-ranges';
@@ -59,7 +60,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { ReviewTrackRow, ReviewTrackCuts, reviewTrackMetrics } from './track-row';
 import { createTrackProjection } from './track-projection';
 import { ReviewPlayhead, ReviewRulerRow, ReviewToolbar } from './timeline-chrome';
-import { ReviewCommentMarkers } from './timeline-comment-markers';
+import { ReviewCommentMarkers, TaskRailContext, useTaskDraft } from './timeline-comment-markers';
 import { ReviewSourceLane, type ReviewSourceLaneContentProps } from './timeline-selection';
 import type {
   ComponentProps,
@@ -209,6 +210,10 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     actionsTrackVisible?: boolean;
     onMarker(marker: ReviewTelemetryMarker): void;
     onComment(annotation: ReviewAnnotation): void;
+    fixedCommentIds?: ReadonlySet<string> | undefined;
+    onMoveComment?:
+      | ((note: ReviewAnnotation, anchor: ReviewAnchor) => Promise<boolean>)
+      | undefined;
   };
 
 const TIMELINE_POINTER_EXCLUDED = [
@@ -536,7 +541,7 @@ function ReviewTimelineSurface(
       data-ui="gallery.videoReview.timeline"
       data-active-tool-lane={activeLane ?? undefined}
       data-review-note-range={noteRangeSelection ? 'true' : undefined}
-      className={`@container flex min-h-0 ${timelineHeight} min-w-0 max-w-full shrink-0 flex-col
+      className={`@container relative flex min-h-0 ${timelineHeight} min-w-0 max-w-full shrink-0 flex-col
         overflow-hidden border-t border-[var(--sniptale-color-border-soft)]`}
     >
       <ReviewTimelineHints />
@@ -561,6 +566,7 @@ function ReviewTimelineSurface(
         />
         {props.speedEditor}
       </div>
+      <StructureOverview />
       <ReviewTimelinePanes
         viewport={viewport}
         busy={props.busy}
@@ -624,6 +630,7 @@ function ReviewTimelineSurface(
                 } as CSSProperties
               }
               onPointerDownCapture={(event) => {
+                if (event.target instanceof Element && event.target.closest('.story-rail')) return;
                 cancelPendingResizeApproval();
                 pendingResizeRelease.current = null;
                 resizeReleasePointer.current = null;
@@ -797,6 +804,7 @@ function ReviewTimelineSurface(
                 hover.clear();
               }}
             >
+              <SceneDragPreview />
               <span aria-hidden="true" data-review-magnet-guide="" />
               {insertMonitor && <div ref={insertMonitor.lane} className="review-insert-layer" />}
               <ReviewPlanePlaybackRangeOverlay
@@ -832,19 +840,24 @@ function ReviewTimelineSurface(
               >
                 <ReviewPlaneRulerRow
                   extended={extended}
+                  onTaskSeek={props.onSeek}
+                  taskAnchors={props.annotations}
+                  taskDisplay={props.sourceDisplay?.sourceToDisplay}
                   tasksBusy={!!props.busy}
                   taskRange={displayedRange}
-                  tasks={
-                    props.annotations.some(
+                  renderTasks={(annotations, fixed) =>
+                    annotations.some(
                       ({ anchor }) => anchor.kind === 'point' || anchor.kind === 'range'
                     ) ? (
                       <ReviewCommentMarkers
-                        annotations={props.annotations}
+                        annotations={annotations}
                         duration={props.duration}
                         edits={props.sourceLaneEdits ?? props.edits}
                         selectedAnnotationId={props.selectedAnnotationId}
                         hoveredAnnotation={props.hoveredAnnotation}
                         hoveredAnnotationId={props.hoveredAnnotationId}
+                        fixedCommentIds={fixed ?? props.fixedCommentIds}
+                        onMoveComment={props.onMoveComment}
                         onComment={props.onComment}
                       />
                     ) : null
@@ -1103,11 +1116,36 @@ function ReviewPlanePlaybackRangeOverlay(props: {
 function ReviewPlaneRulerRow(
   props: ComponentProps<typeof ReviewRulerRow> & {
     previewSource: ReviewTimelinePlanePreviewSource;
+    taskDisplay: ((value: number, edge?: 'end') => number) | undefined;
+    renderTasks: (
+      annotations: readonly ReviewAnnotation[],
+      fixed: ReadonlySet<string> | undefined
+    ) => ReactNode;
   }
 ) {
-  const { previewSource, range, ...rulerProps } = props;
+  const { previewSource, range, renderTasks, taskDisplay, ...rulerProps } = props;
+  const draft = useTaskDraft(props.duration, taskDisplay);
+  const feed = useContext(TaskRailContext);
+  const notes = feed?.annotations ?? props.taskAnchors ?? [];
+  const tasks = renderTasks(notes, feed?.fixedCommentIds);
   const trackPreview = useSyncExternalStore(previewSource.subscribe, previewSource.readTrack);
-  return <ReviewRulerRow {...rulerProps} range={trackPreview ?? range} />;
+  return (
+    <ReviewRulerRow
+      {...rulerProps}
+      taskAnchors={notes}
+      tasks={
+        draft ? (
+          <>
+            {tasks}
+            {draft}
+          </>
+        ) : (
+          tasks
+        )
+      }
+      range={trackPreview ?? range}
+    />
+  );
 }
 
 const REVIEW_TIMELINE_ACTIONS_MAX_HEIGHT =
@@ -1710,6 +1748,25 @@ export function ReviewTimeline(props: TimelineProps) {
               (item) => item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
             ) ?? marker
           )
+        }
+        onMoveComment={
+          props.onMoveComment
+            ? (note, value) => {
+                const original = props.annotations.find((item) => item.id === note.id);
+                if (!original) return Promise.resolve(false);
+                const mapped = range(value, true);
+                if (
+                  mapped.kind === 'range' &&
+                  original.anchor.kind === 'range' &&
+                  note.anchor.kind === 'range' &&
+                  value.kind === 'range'
+                ) {
+                  if (value.start === note.anchor.start) mapped.start = original.anchor.start;
+                  if (value.end === note.anchor.end) mapped.end = original.anchor.end;
+                }
+                return props.onMoveComment!(original, mapped);
+              }
+            : undefined
         }
         onComment={(note) =>
           props.onComment(props.annotations.find((item) => item.id === note.id) ?? note)

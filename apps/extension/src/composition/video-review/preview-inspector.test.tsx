@@ -205,7 +205,7 @@ it('provides both shipped translations for each preview label', () => {
         key === 'recordingCursorArchived' ||
         key.startsWith('workspaceColor')
       ) {
-        expect(message.trim()).not.toBe('');
+        expect(message).toMatch(/\S/);
       }
     }
   }

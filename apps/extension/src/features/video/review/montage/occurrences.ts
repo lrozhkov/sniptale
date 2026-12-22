@@ -54,7 +54,12 @@ function copiedGraphics(source: ReviewAnnotationEffects, lookup: Identity) {
 
 type Pair = { source: SequenceClip; copy: SequenceClip };
 
-function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], ids: SequenceIds) {
+export function copyOwners(
+  content: QuickEditAdvancedContent,
+  pairs: readonly Pair[],
+  ids: SequenceIds,
+  extra: readonly Pick<SequenceBinding, 'kind' | 'itemId'>[] = []
+) {
   const replacements = new Map<string, string>();
   function reserve(kind: SequenceBinding['kind'], itemId: string) {
     const key = bindingKey(kind, itemId);
@@ -62,6 +67,7 @@ function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], i
     return replacements.get(key)!;
   }
   const lookup: Identity = (kind, id) => replacements.get(bindingKey(kind, id));
+  for (const entry of extra) reserve(entry.kind, entry.itemId);
   const clips = new Map<string, SequenceClip>();
   const occurrences = new Map<string, Pair[]>();
   for (const pair of pairs) {
@@ -91,7 +97,7 @@ function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], i
     )
       reserve('caption', fragment.id);
   }
-  if (!replacements.size) return { content, clips };
+  if (!replacements.size) return { content, clips, lookup };
   const next = { ...content };
   const regions = content.zoom.regions.flatMap((region) => {
     const id = lookup('focus', region.id);
@@ -133,7 +139,7 @@ function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], i
     if (phrases.length)
       next.text = { ...content.text, fragments: [...content.text.fragments, ...phrases] };
   }
-  return { content: next, clips };
+  return { content: next, clips, lookup };
 }
 
 /** The saved delta includes every new owner. Undo and redo never re-run the ID generator. */

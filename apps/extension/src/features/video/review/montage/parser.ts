@@ -532,7 +532,39 @@ export function isSequenceComposition(value: unknown) {
   return composition.safeParse(value).success;
 }
 
+const structure = z.strictObject({
+  scenes: z
+    .array(
+      z.strictObject({
+        id,
+        start: time,
+        end: time,
+        title: z.string().max(160),
+        excluded: z.boolean(),
+        chapter: z.boolean(),
+      })
+    )
+    .max(5000)
+    .refine(distinct)
+    .refine((items) =>
+      items.every((item, i) => item.end > item.start && (!i || items[i - 1]!.end <= item.start))
+    ),
+  markers: z
+    .array(
+      z.strictObject({
+        id,
+        time,
+        title: z.string().max(160),
+        color: z.enum(['blue', 'teal', 'gold', 'rose', 'violet']),
+        chapter: z.boolean(),
+        clipId: id.exactOptional(),
+      })
+    )
+    .max(20000)
+    .refine(distinct),
+});
 const sequence = z.strictObject({
+  structure: structure.exactOptional(),
   composition: composition.exactOptional(),
   sources,
   tracks,
@@ -584,6 +616,7 @@ const update = z
 
 const change = z
   .strictObject({
+    structure: replacement(z.array(structure).max(1)).exactOptional(),
     composition: replacement(z.array(composition).max(1)).exactOptional(),
     unplaced: replacement(unplaced).exactOptional(),
     sources: replacement(sources),
@@ -601,6 +634,7 @@ const change = z
         !entry.removed.length &&
         !entry.added.length &&
         !!(
+          entry.structure ||
           entry.composition ||
           entry.sources ||
           entry.sounds ||

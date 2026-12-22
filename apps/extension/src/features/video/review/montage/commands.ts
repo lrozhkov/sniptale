@@ -119,6 +119,7 @@ type TrackCommand =
   | { kind: 'lock'; locked: boolean };
 
 export type SequenceCommand =
+  | import('./structure').StructureCommand
   | { kind: 'composition'; value: NonNullable<ReviewSequence['composition']> }
   | TargetCommand
   | { kind: 'replace-source'; sourceId: string; source: SequenceSource }
@@ -550,6 +551,7 @@ function reduce(
   ids: SequenceIds,
   lockedAudio: ReadonlySet<SequenceSound['lane']>
 ): ReviewSequence {
+  if (command.kind === 'structure') throw new RangeError('structure-requires-history');
   if (command.kind === 'composition') {
     const tracks = sequence.tracks.map((track) =>
       track.positions.length ? { ...track, positions: [] } : track

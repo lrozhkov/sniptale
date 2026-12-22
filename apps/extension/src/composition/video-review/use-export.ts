@@ -711,7 +711,13 @@ function reviewExportInputPlan(
     advanced,
     actionAudioPresent,
     sequenceCanvasChanged:
-      !!sequence && (!source || source.width !== index?.width || source.height !== index.height),
+      !!sequence &&
+      ((!selection &&
+        ui.mode === 'advanced' &&
+        !!sequence.structure?.scenes.some((s) => s.excluded)) ||
+        !source ||
+        source.width !== index?.width ||
+        source.height !== index.height),
     ...(index ? { videoCopyBoundaries: index.physical?.boundaries ?? index.boundaries } : {}),
   });
 }
@@ -760,6 +766,7 @@ async function downloadReviewExport(args: {
         sequenceOutput(effectiveSequence(sequence, state.snapshot.workspace.advanced.ui.mode))
           .native);
     const applied =
+      !!sequence?.structure?.scenes.some((scene) => scene.excluded) ||
       !unchanged ||
       plan.video === 'render' ||
       plan.audio === 'process' ||

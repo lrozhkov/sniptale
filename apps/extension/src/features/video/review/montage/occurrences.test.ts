@@ -7,6 +7,7 @@ import { shapeParent } from '../../project/motion/shape-parent';
 import { applyReviewOperation, replayReviewHistory } from '../document';
 import type { ReviewDocument, ReviewOperation } from '../types';
 import { parseReviewOperation } from '../validation';
+import { planSequenceEdit, applySequenceChange } from './history';
 import { editSequence } from './commands';
 import { projectSequenceVisuals } from './materials';
 import { clipDuplicate } from './occurrences';
@@ -184,4 +185,187 @@ it('refuses to attach content to a missing or retimed duplicate', () => {
   const edited = { ...first, tracks: [{ ...track, clips: [clip, copy] }] };
   expect(() => clipDuplicate(first, edited, content, [clip.id], ids)).toThrow('invalid-duplicate');
   expect(clip.sourceStart).toBe(0);
+});
+
+it('reorders one uncut clip across a project cursor and stores both halves in reversible history', () => {
+  const { after } = fixture();
+  const cursor = after.cursorMotions[0]!;
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    cursorMotionEnabled: true,
+    cursorMotions: [cursor],
+  };
+  const sequence = sequenceFixture();
+  const track = sequence.tracks[0]!;
+  track.bindings = [
+    { id: 'layer', kind: 'cursor', time: 'project', position: 'layer', itemId: cursor.id },
+  ];
+  let serial = 0;
+  const result = planSequenceEdit(
+    sequence,
+    {
+      kind: 'structure',
+      operation: { mode: 'move', start: 0, end: 4, at: 8, music: false, graphics: true },
+    },
+    () => 'new-' + ++serial,
+    undefined,
+    content
+  )!;
+  const raw = {
+    target: 'sequence',
+    action: 'structure',
+    id: 'move',
+    at: 1,
+    change: result.change,
+    content: result.content,
+  };
+  expect(parseReviewOperation(JSON.parse(JSON.stringify(raw)), 12)).toBeTruthy();
+  expect(result.after.tracks[0]!.clips.map((c) => c.start)).toEqual([0, 4, 8]);
+  expect(
+    result.after.tracks[0]!.bindings?.map((b) => b.anchor?.map((a) => [a.start, a.end, a.offset]))
+  ).toEqual([[[0, 3, 3]], [[5, 8, 0]]]);
+  expect(applySequenceChange(result.after, result.change, 'undo')).toEqual(sequence);
+});
+
+it('swaps two newly split scenes across a timeline title without changing its clock', () => {
+  const sequence = sequenceFixture();
+  const scene = {
+    id: 'first-scene',
+    start: 0,
+    end: 4,
+    title: 'Left',
+    chapter: true,
+    excluded: false,
+  };
+  sequence.structure = {
+    scenes: [scene, { ...scene, id: 'second-scene', start: 4, end: 12, title: 'Right' }],
+    markers: [],
+  };
+  const text = {
+    ...createReviewAnnotationTextClip('title', 'Scene', 2, 5, 0),
+    binding: 'timeline' as const,
+    graphicTrack: null,
+  };
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [], textClips: [text] },
+  };
+  let serial = 0;
+  const r = planSequenceEdit(
+    sequence,
+    {
+      kind: 'structure',
+      operation: { mode: 'move', start: 0, end: 4, at: 12, music: false, graphics: true },
+    },
+    () => 'new-' + ++serial,
+    undefined,
+    content
+  )!;
+  const op = {
+    target: 'sequence',
+    action: 'structure',
+    id: 'move',
+    at: 1,
+    change: r.change,
+    content: r.content,
+  };
+  expect(parseReviewOperation(JSON.parse(JSON.stringify(op)), 12)).toBeTruthy();
+  expect(r.after.structure?.scenes.map((s) => s.title)).toEqual(['Right', 'Left']);
+  expect(
+    r.content?.after.annotationEffects?.textClips?.map((t) => [
+      t.start,
+      t.end,
+      t.phaseIn,
+      t.phaseOut,
+      t.binding,
+      t.visualAnchor,
+    ])
+  ).toEqual([
+    [0, 1, 2, undefined, 'timeline', undefined],
+    [10, 12, undefined, 1, 'timeline', undefined],
+  ]);
+  expect(applySequenceChange(r.after, r.change, 'undo')).toEqual(sequence);
+});
+
+it('keeps adjacent edges valid when swapping a short first scene back to the origin', () => {
+  const content = createQuickEditAdvancedContent();
+  const end = 4.570592147279284;
+  let serial = 0;
+  const move = (sequence: ReturnType<typeof sequenceFixture>, cut: number, at: number) =>
+    planSequenceEdit(
+      sequence,
+      {
+        kind: 'structure',
+        operation: { mode: 'move', start: 0, end: cut, at, music: false, graphics: true },
+      },
+      () => 'new-' + ++serial,
+      undefined,
+      content
+    )!.after;
+  const after = move(sequenceFixture(), end * 0.1, end);
+  const [, middle, last] = after.tracks[0]!.clips;
+  // The scene boundary is independent of the media split rounded to source time.
+  const restored = move(after, middle!.start, end);
+  const clips = restored.tracks[0]!.clips;
+  expect(clips.map((c) => c.sourceStart)).toEqual([0, end * 0.1, last!.sourceStart]);
+  expect(clips[1]!.start).toBe(clips[0]!.sourceEnd);
+  expect(clips[1]!.sourceEnd).toBe(clips[2]!.sourceStart);
+});
+
+it('replays linked task points and ranges across a scene split and detaches lost samples', () => {
+  const sequence = sequenceFixture();
+  const source = sequence.sources[0]!;
+  const content = createQuickEditAdvancedContent();
+  const baseline: ReviewDocument = {
+    sequence,
+    advancedContent: content,
+    annotations: [
+      { id: 'a', text: 'Point', anchor: { kind: 'point', time: 5 }, clipId: 'a1' },
+      { id: 'b', text: 'Range', anchor: { kind: 'range', start: 1, end: 3 }, clipId: 'a1' },
+      { id: 'c', text: 'Free', anchor: { kind: 'point', time: 5 } },
+    ],
+    edits: [],
+    canvasComments: [],
+  };
+  let serial = 0;
+  function edit(mode: 'move' | 'delete') {
+    const plan = planSequenceEdit(
+      sequence,
+      {
+        kind: 'structure',
+        operation: { mode, start: 0, end: 4, at: 12, music: false, graphics: true },
+      },
+      () => 'new-' + ++serial,
+      undefined,
+      content
+    )!;
+    const op = parseReviewOperation(
+      { target: 'sequence', action: 'structure', id: mode, at: 1, change: plan.change },
+      12
+    )!;
+    expect(replayReviewHistory([op], 0, source, baseline)).toEqual(baseline);
+    return replayReviewHistory([op], 1, source, baseline);
+  }
+  const moved = edit('move');
+  expect(moved.annotations[0]).toMatchObject({
+    clipId: moved.sequence!.tracks[0]!.clips[0]!.id,
+    anchor: { kind: 'point', time: 1 },
+  });
+  expect(moved.annotations[1]?.anchor).toEqual({ kind: 'range', start: 9, end: 11 });
+  expect(moved.annotations[2]).toEqual(baseline.annotations[2]);
+  const deleted = edit('delete');
+  expect(deleted.annotations[1]).toEqual({
+    id: 'b',
+    text: 'Range',
+    anchor: { kind: 'range', start: 1, end: 3 },
+  });
+  const task = moved.annotations[0]!;
+  const update = {
+    target: 'annotation',
+    id: 'save',
+    at: 2,
+    before: task,
+    after: { ...task, text: 'New' },
+  };
+  expect(parseReviewOperation(JSON.parse(JSON.stringify(update)), 12)).toEqual(update);
 });

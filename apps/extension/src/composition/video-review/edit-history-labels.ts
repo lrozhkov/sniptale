@@ -801,6 +801,8 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
       return translate('gallery.videoReview.sequenceReplaceSource', locale);
     if (operation.action === 'split') return translate('gallery.videoReview.sequenceSplit', locale);
     if (operation.action === 'trim') return translate('gallery.videoReview.sequenceTrim', locale);
+    if (operation.action === 'structure')
+      return translate('gallery.videoReview.structurePanel.title', locale);
     if (operation.action === 'composition')
       return translate('gallery.videoReview.sequenceArrangement', locale);
     if (operation.action === 'position' || operation.action === 'remove-position')

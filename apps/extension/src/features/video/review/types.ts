@@ -37,6 +37,8 @@ export type ReviewNoteContext =
     };
 
 export interface ReviewAnnotation {
+  /** The source sample at the point or start of the task range follows this clip. */
+  clipId?: string;
   id: string;
   text: string;
   anchor: ReviewNoteContext;

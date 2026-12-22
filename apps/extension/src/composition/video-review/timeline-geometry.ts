@@ -1,3 +1,4 @@
+import { SceneFit } from './project-structure';
 import {
   useCallback,
   useContext,
@@ -139,6 +140,8 @@ export function useReviewTimelineNavigation(
       : scale.value;
   const wheelTarget = useRef<HTMLElement>(null);
   const zoomTarget = useRef<number | null>(null);
+  const fit = useContext(SceneFit);
+  const lastFit = useRef(fit);
   const lastNavigationRevision = useRef(props.navigationRevision);
   const follow = useReviewPlaybackFollow(props, viewport, width, zoom);
   const { suspend } = follow;
@@ -147,6 +150,27 @@ export function useReviewTimelineNavigation(
     [props.duration, props.edits]
   );
   useLayoutEffect(() => {
+    if (fit && fit !== lastFit.current && viewport.current) {
+      lastFit.current = fit;
+      const visible = props.extended ? viewport.current.clientWidth || width : width;
+      const scale = Math.max(
+        1,
+        Math.min(
+          16,
+          ((visible / Math.max(1, width)) * props.duration) / Math.max(0.05, fit.end - fit.start)
+        )
+      );
+      const center = (fit.start + fit.end) / 2;
+      if (scale !== zoom) {
+        zoomTarget.current = center;
+        setScale({ value: scale, duration: props.duration });
+      } else
+        viewport.current.scrollLeft = Math.max(
+          0,
+          (center / Math.max(0.05, props.duration)) * width * zoom - visible / 2
+        );
+      return;
+    }
     const requestedSeek = props.navigationRevision !== lastNavigationRevision.current;
     lastNavigationRevision.current = props.navigationRevision;
     const target = zoomTarget.current;
@@ -164,6 +188,7 @@ export function useReviewTimelineNavigation(
     )
       revealBoundary(viewport.current, props.time, navigation, props.duration, gutter, width, zoom);
   }, [
+    fit,
     props.time,
     props.playing,
     props.navigationRevision,

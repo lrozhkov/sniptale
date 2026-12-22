@@ -290,6 +290,7 @@ export interface SequenceComposition {
 
 /** Authored output clock. Tracks paint in array order, independent of editor row order. */
 export interface ReviewSequence {
+  structure?: import('./structure').ProjectStructure;
   composition?: SequenceComposition;
   /** Removing the last target does not turn its annotations into global overlays. */
   unplaced?: readonly Pick<SequenceBinding, 'kind' | 'itemId'>[];
@@ -303,6 +304,7 @@ export type SequenceIds = () => string;
 
 /** Persisted operation names are shared with the admission schema. */
 export const sequenceActions = [
+  'structure',
   'replace-source',
   'insert',
   'split',

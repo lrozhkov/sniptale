@@ -952,7 +952,9 @@ it('closes the preview only after saving the note and preserves it when saving f
     expect(onClose).toHaveBeenCalledOnce();
     expect(fixture.back).not.toHaveBeenCalled();
     expect(fixture.persistedSnapshot.draft).toBeNull();
-    expect(fixture.persistedSnapshot.workspace.history.at(-1)).toMatchObject({
+    const history = fixture.persistedSnapshot.workspace.history;
+    expect(history.filter((entry) => entry.target === 'annotation')).toHaveLength(1);
+    expect(history.at(-1)).toMatchObject({
       target: 'annotation',
       after: { text: 'Keep this note' },
     });
@@ -1038,7 +1040,7 @@ it('creates edits from recorded actions, selects their properties and recalculat
   }
 }, 30000);
 
-it('adds a note from the primary toolbar group and focuses the notes composer', async () => {
+it('focuses the shortcut task card without replacing the selected inspector', async () => {
   const fixture = createEditorFixture(integration);
   try {
     await act(async () =>
@@ -1063,10 +1065,11 @@ it('adds a note from the primary toolbar group and focuses the notes composer', 
     const field = fixture.host.querySelector('textarea');
     expect(field).not.toBeNull();
     expect(document.activeElement).toBe(field);
-    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')).toBeNull();
     expect(
-      fixture.host.querySelectorAll('[data-ui="gallery.videoReview.commentComposer"]')
-    ).toHaveLength(1);
+      fixture.host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')
+    ).not.toBeNull();
+    expect(field?.closest('[data-ui="gallery.videoReview.taskEditor"]')).not.toBeNull();
+    expect(fixture.host.querySelectorAll('textarea')).toHaveLength(1);
   } finally {
     await fixture.cleanup();
   }

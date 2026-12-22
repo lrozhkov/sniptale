@@ -1,3 +1,5 @@
+import { editScenes } from './scene-edit';
+import { followMarkers } from './structure';
 import { syncSequence } from './sequence-sync';
 import { planClipGroup } from './clip-group';
 import { planClipPlacement } from './clips';
@@ -32,6 +34,32 @@ export function planSequenceEdit(
   content?: QuickEditAdvancedContent,
   locks?: QuickEditUiState['lockedTracks']
 ) {
+  if (command.kind === 'structure') {
+    if (
+      'operation' in command &&
+      (sequence.tracks.some((t) => t.locked) ||
+        Object.entries(locks ?? {}).some(
+          ([lane, locked]) => locked && (lane !== 'music' || command.operation.music)
+        ))
+    )
+      throw new RangeError('track-locked');
+    if (!content) throw new RangeError('missing-content');
+    const changed =
+      'value' in command
+        ? { sequence: { ...sequence, structure: command.value }, content }
+        : editScenes(sequence, content, command.operation, ids);
+    if (sameReviewValue(changed.sequence, sequence) && sameReviewValue(changed.content, content))
+      return null;
+    validateSequence(changed.sequence, sequence);
+    return {
+      after: changed.sequence,
+      change: differenceOfSequence(sequence, changed.sequence),
+      independent: undefined,
+      ...(!sameReviewValue(content, changed.content)
+        ? { content: { before: content, after: changed.content } }
+        : {}),
+    };
+  }
   let basis = sequence;
   if (content && command.kind === 'cut' && command.discard) {
     basis =
@@ -110,7 +138,7 @@ export function planSequenceEdit(
             : undefined
         )
       : undefined;
-  const result = moved?.sequence ?? after;
+  const result = followMarkers(sequence, moved?.sequence ?? after);
   if (result !== after) validateSequence(result, sequence);
   return {
     after: result,

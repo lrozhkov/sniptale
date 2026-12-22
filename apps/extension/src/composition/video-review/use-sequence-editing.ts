@@ -4,7 +4,6 @@ import {
 } from '../../features/video/review/montage/speed-layout';
 import { translate } from '../../platform/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { sameReviewValue } from '../../features/video/review/history-value';
 import { discardRanges, restoreMaterial } from '../../features/video/review/montage/clips';
 import {
   clipEnd,
@@ -24,7 +23,7 @@ import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame
 import { reviewCommandInsertion, type ReviewCommandContext } from './command-context';
 import { sequenceBasicRange, sequenceEditRange, sequenceSimpleConflict } from './sequence-ranges';
 import type { ReviewEditingInput } from './review-editing-input';
-import { useSequenceExecution } from './use-sequence';
+import { useSequenceExecution, sameSequenceLayout } from './use-sequence';
 
 type Speed = Extract<SequenceCommand, { kind: 'speed' }>;
 type HoldPatch = Extract<SequenceCommand, { kind: 'update-hold' }>['patch'];
@@ -104,7 +103,7 @@ export function useSequenceEditing(
     needsSelection = false
   ): Promise<boolean> {
     const context = supplied ?? commands.capture();
-    if (!context || blocked || !sameReviewValue(context.document.sequence, authored))
+    if (!context || blocked || !sameSequenceLayout(context.document.sequence, authored))
       return Promise.resolve(false);
     if (needsSelection && !commandSelection(context)) {
       args.onInvalid('selection-required');

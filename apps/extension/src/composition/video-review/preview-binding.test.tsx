@@ -76,6 +76,7 @@ vi.mock('./preview-frame', () => ({
   },
 }));
 vi.mock('./feedback', () => ({
+  ReviewMoveFeedback: () => null,
   ReviewFeedback: (props: unknown) => {
     io.feedback(props);
     return null;
@@ -376,6 +377,7 @@ beforeEach(() => {
       subscribe: () => () => {},
     },
     message: 'notice',
+    messageInfo: false,
     clickCues: [],
     keyCues: [],
     displayRegion: undefined,

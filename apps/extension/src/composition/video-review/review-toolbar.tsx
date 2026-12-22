@@ -1,6 +1,7 @@
 import { reviewFocusTypeTrack } from '../../features/video/review/advanced/focus-layout';
 import { graphicKinds, type GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
 import { graphicName } from './graphic-kind';
+import { StructureOpen } from './project-structure';
 import { reviewAgentHint, useReviewInbox } from './review-inbox';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import {
@@ -76,7 +77,7 @@ import {
   ChevronsUp,
   ChevronsUpDown,
   Bot,
-  StickyNote,
+  CircleCheck,
   Settings2,
   ZoomIn,
   ScanEye,
@@ -990,6 +991,8 @@ export function ReviewInspectorToolbarNavigation(props: {
 }) {
   const navigation = props.navigation;
   const value = useReviewInbox();
+  const structure = useContext(StructureOpen);
+  if (structure !== undefined) return null;
   const jobs = value?.session.getSnapshot().snapshot.workspace.advanced.ui.review?.jobs;
   const waiting = jobs?.some((item) => item.state === 'question');
   return (
@@ -1014,7 +1017,7 @@ export function ReviewInspectorToolbarNavigation(props: {
             <Bot size={16} aria-hidden="true" />
           </span>
         ) : (
-          <StickyNote size={16} aria-hidden="true" />
+          <CircleCheck size={16} aria-hidden="true" />
         )}
       </ReviewButton>
     </>

@@ -1,3 +1,4 @@
+import { sameSequenceLayout } from './use-sequence';
 import { OriginalClipFades } from './sequence-audio';
 import { useInsertPosition } from './sequence-placement';
 import { mediaDisplayName } from '../../ui/media-library-list';
@@ -672,7 +673,7 @@ export function ReviewSequenceSplitButton({ controls }: { controls: Controls }) 
   );
   function split() {
     const context = commands.capture();
-    if (!context || !sameReviewValue(context.document.sequence, controls.sequence)) return;
+    if (!context || !sameSequenceLayout(context.document.sequence, controls.sequence)) return;
     const trackId = controls.track?.id;
     if (!trackId || context.position.resultTime === null) return;
     const time = gestureTime(controls.track, context.position.resultTime, controls.focus.frameRate);
@@ -1051,7 +1052,7 @@ export function ReviewSequenceInsertButton({
     }
     const { commands } = controls;
     const context = commands.capture();
-    if (!context || !sameReviewValue(context.document.sequence, controls.sequence)) return;
+    if (!context || !sameSequenceLayout(context.document.sequence, controls.sequence)) return;
     if (context.position.resultTime === null) return;
     const time = gestureTime(existing, context.position.resultTime, controls.focus.frameRate);
     commands.admit(context, () =>

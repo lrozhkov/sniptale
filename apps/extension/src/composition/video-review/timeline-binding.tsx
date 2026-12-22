@@ -231,6 +231,8 @@ type TimelineBindingProps = ReviewTimelinePreviewCallbacks & {
   onClearSelection(): void;
   selectedObject: boolean;
   onComment(annotation: ReviewAnnotation): void;
+  fixedCommentIds?: ReadonlySet<string> | undefined;
+  onMoveComment?: ((note: ReviewAnnotation, anchor: ReviewAnchor) => Promise<boolean>) | undefined;
   onSeek(value: number, snap?: boolean): void;
   onSeekResult?(value: number): void;
   onPlay(): void;
@@ -1013,6 +1015,8 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
               sequenceControls?.clear('item');
               props.onClearSelection();
             }}
+            fixedCommentIds={props.fixedCommentIds}
+            onMoveComment={props.onMoveComment}
             onComment={(note) =>
               (props.beforeAction ?? ((action) => action()))(() => props.onComment(note))
             }

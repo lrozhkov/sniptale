@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ReviewSequencePaint } from './use-sequence';
+import { ReviewSequencePaint, sameSequenceLayout } from './use-sequence';
 import type { WindowPreview } from './sequence-styles';
 import { sameReviewValue } from '../../features/video/review/history-value';
 import { clipEnd } from '../../features/video/review/montage/clock';
@@ -123,7 +123,7 @@ export function useReviewSequenceControls(input: ControlInputs) {
   function select(selection: Selection, time?: number, fromList?: () => void) {
     if (input.blocked) return;
     const context = commands.capture();
-    if (!context || !sameReviewValue(context.document.sequence, sequence)) return;
+    if (!context || !sameSequenceLayout(context.document.sequence, sequence)) return;
     commands.admit(context, (captured) => {
       input.selectTrack();
       setFailed(false);
@@ -195,7 +195,7 @@ export function useReviewSequenceControls(input: ControlInputs) {
       } else setFailed(true);
     };
     const context = commands.capture();
-    if (!context || !sameReviewValue(context.document.sequence, sequence)) {
+    if (!context || !sameSequenceLayout(context.document.sequence, sequence)) {
       fail();
       return;
     }
@@ -217,7 +217,7 @@ export function useReviewSequenceControls(input: ControlInputs) {
           if (
             rollback &&
             (!accepted ||
-              sameReviewValue(resource.session.getSnapshot().document.sequence, sequence))
+              sameSequenceLayout(resource.session.getSnapshot().document.sequence, sequence))
           )
             rollback();
           if (command.kind === 'clip-timing') setTimingPending(false);
@@ -261,7 +261,7 @@ export function useReviewSequenceControls(input: ControlInputs) {
           () => {
             if (
               refused &&
-              sameReviewValue(resource.session.getSnapshot().document.sequence, sequence)
+              sameSequenceLayout(resource.session.getSnapshot().document.sequence, sequence)
             )
               refused();
             settle(true);

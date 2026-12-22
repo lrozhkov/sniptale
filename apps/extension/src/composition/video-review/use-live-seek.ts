@@ -660,6 +660,11 @@ export function useReviewLiveSeek(
   ]);
   const hoverAnchor = useRef<{ value: LiveSeekAnchor } | null>(null);
   const resizeActive = useRef(false);
+  const heldTime = useRef<{
+    time: number;
+    resultTime: number | undefined;
+    anchor: LiveSeekAnchor;
+  } | null>(null);
   const resizeResource = useRef<LiveSeekResource | null>(null);
   const previousAnchor = useRef<LiveSeekAnchor | null>(enabled && !blocked ? currentAnchor : null);
   useEffect(() => {
@@ -743,6 +748,21 @@ export function useReviewLiveSeek(
       dismiss
     );
     queue.current = owner;
+    // A cold editor may finish building the presentation queue after the
+    // pointer stops. Reissue only a still-held time, never an old edit draft.
+    const held = heldTime.current;
+    if (
+      held &&
+      resizeActive.current &&
+      resizeResource.current === resource &&
+      matchesResizeAnchor(held.anchor, latest.current.anchor)
+    ) {
+      const result = held.resultTime ?? map.sourceToTimeline(held.time);
+      if (result !== null) {
+        hoverAnchor.current = { value: latest.current.anchor };
+        owner.request(clampLiveSeekResultTime(result, map.getDuration()));
+      }
+    }
     const continuity = resizeContinuity.current;
     if (continuity) {
       if (
@@ -968,6 +988,7 @@ export function useReviewLiveSeek(
         return;
       }
       if (latest.current.resizeBusy) return;
+      heldTime.current = draft ? null : { time, resultTime, anchor: latest.current.anchor };
       resizeActive.current = true;
       resizeResource.current = latest.current.resource;
       resizeContinuity.current = null;

@@ -1,3 +1,4 @@
+import { markerWrites, taskExits } from './use-review-shortcuts';
 import {
   pendingVisualSequence,
   projectSequenceVisuals,
@@ -8,7 +9,7 @@ import {
   canvasCursorMotions,
   retainedActionTracks,
 } from '../../features/video/review/montage/events';
-import { useSequenceExecution, useSequenceActionPreview } from './use-sequence';
+import { useSequenceExecution, useSequenceActionPreview, useSequenceLayout } from './use-sequence';
 import { useSequenceEvents } from './use-sequence-events';
 import { useReviewRemovalSource } from './review-removal';
 import {
@@ -619,9 +620,10 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       base.advanced.ui.mode === 'advanced',
   });
   // Selection and navigation use the track intervals. Rendering uses the composition only.
+  const hasSequence = !!base.layoutSequence;
   const canvasAdvanced = useMemo(
-    () => (base.snapshot.document.sequence ? sequenceCanvasContent(base.advanced) : base.advanced),
-    [base.advanced, base.snapshot.document.sequence]
+    () => (hasSequence ? sequenceCanvasContent(base.advanced) : base.advanced),
+    [base.advanced, hasSequence]
   );
   const features = useMemo(() => {
     const effective = resolveQuickEditEffectiveState(canvasAdvanced, {
@@ -726,7 +728,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     run: async (
       action: () => Promise<unknown>,
       success?: string,
-      options?: { durableNote: true }
+      options?: { durableNote?: true; deferBusy?: true }
     ): Promise<unknown> => {
       try {
         await annotationEffects.flush();
@@ -933,6 +935,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     isBusy,
     setBusy,
     message,
+    messageInfo,
     setMessage,
     run: raw,
     canStart,
@@ -941,19 +944,15 @@ function useReviewEditorBase(resource: LoadedReview) {
     () => setMessage(translate('gallery.videoReview.trackEditBlocked')),
     [setMessage]
   );
-  const sequenceSelection = useSequenceSelection(
-    snapshot.document.sequence,
-    exporter.index?.frameRate
-  );
+  const layoutSequence = useSequenceLayout(snapshot.document.sequence);
+  const sequenceSelection = useSequenceSelection(layoutSequence, exporter.index?.frameRate);
   const sharedAdvanced = useReviewAdvanced(
     session,
     beforeEdit,
     reportLocked,
     sequenceSelection.trackId
   );
-  const styleTrack = snapshot.document.sequence?.tracks.find(
-    (track) => track.id === sequenceSelection.trackId
-  );
+  const styleTrack = layoutSequence?.tracks.find((track) => track.id === sequenceSelection.trackId);
   const { advancedState: styledState, styleState } = useSequenceStyles(
     session,
     sharedAdvanced,
@@ -963,7 +962,7 @@ function useReviewEditorBase(resource: LoadedReview) {
   const { advancedState, sequenceAudio } = useSequenceAudio(
     session,
     styledState,
-    snapshot.document.sequence,
+    layoutSequence,
     sequenceSelection.trackId,
     beforeEdit,
     () => setMessage(translate('gallery.videoReview.sequenceFailed'))
@@ -974,9 +973,9 @@ function useReviewEditorBase(resource: LoadedReview) {
       resolveQuickEditEffectiveState(
         sharedAdvanced.advanced,
         { facts: resource.telemetry, source },
-        snapshot.document.sequence
+        layoutSequence
       ),
-    [sharedAdvanced.advanced, resource.telemetry, source, snapshot.document.sequence]
+    [sharedAdvanced.advanced, resource.telemetry, source, layoutSequence]
   );
   const [selection, publishSelection] = useState<ReviewAnchor>(
     composer.annotation?.anchor.kind === 'point' || composer.annotation?.anchor.kind === 'range'
@@ -1170,10 +1169,24 @@ function useReviewEditorBase(resource: LoadedReview) {
     Promise.resolve(
       speechGuard.perform(() => {
         if (options?.durableNote) {
-          return raw(async () => {
-            await composer.finishNew({ durable: true });
-            await action();
-          }, success);
+          const finish = () =>
+            raw(async () => {
+              await composer.finishNew({ durable: true });
+              await action();
+            }, success);
+          // Flush independent rail edits before taking the exclusive editor lock.
+          const finishTasks = () => {
+            const pending = taskExits.get(commands)?.(() => raw(() => session.flush()));
+            if (!pending) return finish();
+            return pending.then((ok) =>
+              ok && commandPort.current === commands ? finish() : false
+            );
+          };
+          const markers = markerWrites.get(commands)?.();
+          if (!markers) return finishTasks();
+          return markers.then((ok) =>
+            ok && commandPort.current === commands ? finishTasks() : false
+          );
         }
         const rawOptions =
           options?.deferBusy || options?.resizeGesture
@@ -1213,6 +1226,7 @@ function useReviewEditorBase(resource: LoadedReview) {
   return {
     session,
     sequenceSelection,
+    layoutSequence,
     styleState,
     styleTrack,
     sequenceAudio,
@@ -1260,6 +1274,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     busy,
     setBusy,
     message,
+    messageInfo,
     setMessage,
     run,
     runComposer: raw,
@@ -1748,7 +1763,21 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     updateBusy(value);
     setResizeActionBusy(false);
   };
-  const [message, setMessage] = useState<string | null>(null);
+  const [{ message, messageInfo }, setStatus] = useState<{
+    message: string | null;
+    messageInfo: boolean;
+  }>({ message: null, messageInfo: false });
+  const setMessage = useCallback(
+    (value: string | null | ((previous: string | null) => string | null)) => {
+      setStatus((previous) => {
+        const message = typeof value === 'function' ? value(previous.message) : value;
+        if (message === previous.message && (typeof value === 'function' || !previous.messageInfo))
+          return previous;
+        return { message, messageInfo: false };
+      });
+    },
+    []
+  );
   const raw = async (
     action: () => Promise<unknown>,
     success?: string,
@@ -1772,7 +1801,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     setMessage(null);
     try {
       await action();
-      if (success) setMessage(success);
+      if (success) setStatus({ message: success, messageInfo: true });
       return true;
     } catch (error) {
       setMessage(reviewActionFailure(error));
@@ -1795,6 +1824,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     isBusy: () => busyRef.current,
     setBusy,
     message,
+    messageInfo,
     setMessage,
     run: raw,
     canStart,

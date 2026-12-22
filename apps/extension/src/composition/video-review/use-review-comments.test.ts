@@ -86,6 +86,11 @@ it('routes M to the connected task composer without a competing blank draft', ()
     exporterPhase: 'idle',
   } as unknown as Parameters<typeof useReviewCommentActions>[0];
   const actions = useReviewCommentActions(args);
+  const inline = vi.fn();
+  actions.add(undefined, undefined, inline);
+  expect(inline).toHaveBeenCalledWith({ kind: 'point', time: 6.7 });
+  expect(target).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
   actions.add();
   expect(change).not.toHaveBeenCalled();
   expect(target).toHaveBeenCalledWith({ kind: 'compose', anchor: { kind: 'point', time: 6.7 } });
