@@ -11,5 +11,9 @@
 }
 
 .sniptale-compact-workspace .sniptale-watermark-columns {
-  row-gap: 4px;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--sniptale-inspector-color-column-min, 290px)), 1fr)
+  );
+  gap: 4px var(--sniptale-inspector-column-gap, 16px);
 }

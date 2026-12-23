@@ -53,61 +53,69 @@ export function ReviewProjectInfo(props: {
   }, [assetId, props.active, props.cameraPending, props.cameraAttempt]);
   return (
     <section className="review-project-info" data-ui="gallery.videoReview.projectInfo">
-      <div className="space-y-1">
-        <h3>{translate('videoEditor.app.projectNameLabel')}</h3>
-        {props.onRename ? (
-          <ReviewProjectTitle name={props.name} busy={props.busy} onRename={props.onRename} />
-        ) : (
-          <p className="break-words text-sm">{props.name}</p>
-        )}
-      </div>
-      {props.active && props.readCover && props.onSetCover && (
-        <ProjectCover
-          key={props.projectId}
-          read={props.readCover}
-          save={props.onSetCover}
-          busy={props.busy}
-        />
-      )}
-      <div className="space-y-1">
-        <h3>{translate('gallery.preview.source')}</h3>
-        {props.sequence ? (
-          <SequenceProperties
-            sequence={props.sequence}
-            resource={props.resource}
-            index={props.index}
-          />
-        ) : (
-          <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
-            <ProjectProperty
-              label={translate('gallery.preview.filename')}
-              value={props.resource.file.name}
+      <div className="sniptale-inspector-columns">
+        <div className="grid min-w-0 grid-cols-1 gap-3">
+          <div className="space-y-1">
+            <h3>{translate('videoEditor.app.projectNameLabel')}</h3>
+            {props.onRename ? (
+              <ReviewProjectTitle name={props.name} busy={props.busy} onRename={props.onRename} />
+            ) : (
+              <p className="break-words text-sm">{props.name}</p>
+            )}
+          </div>
+          {props.active && props.readCover && props.onSetCover && (
+            <ProjectCover
+              key={props.projectId}
+              read={props.readCover}
+              save={props.onSetCover}
+              busy={props.busy}
             />
-            <SourceProperties source={props.resource.source} />
-            {props.index && <CodecProperties index={props.index} />}
-          </dl>
-        )}
-      </div>
-      {assetId ? (
-        <div className="space-y-1" data-ui="gallery.videoReview.projectCameraInfo">
-          <h3>{translate('gallery.videoReview.webcam')}</h3>
-          {cameraSource ? (
-            <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
-              {cameraFilename ? (
-                <ProjectProperty
-                  label={translate('gallery.preview.filename')}
-                  value={cameraFilename}
-                />
-              ) : null}
-              <SourceProperties source={cameraSource} />
-            </dl>
-          ) : (
-            <p className="text-xs text-[var(--sniptale-color-text-muted)]">
-              {translate(cameraFailed ? 'gallery.preview.sourceMissing' : 'common.states.loading')}
-            </p>
           )}
         </div>
-      ) : null}
+        <div className="grid min-w-0 grid-cols-1 gap-3">
+          <div className="space-y-1">
+            <h3>{translate('gallery.preview.source')}</h3>
+            {props.sequence ? (
+              <SequenceProperties
+                sequence={props.sequence}
+                resource={props.resource}
+                index={props.index}
+              />
+            ) : (
+              <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
+                <ProjectProperty
+                  label={translate('gallery.preview.filename')}
+                  value={props.resource.file.name}
+                />
+                <SourceProperties source={props.resource.source} />
+                {props.index && <CodecProperties index={props.index} />}
+              </dl>
+            )}
+          </div>
+          {assetId ? (
+            <div className="space-y-1" data-ui="gallery.videoReview.projectCameraInfo">
+              <h3>{translate('gallery.videoReview.webcam')}</h3>
+              {cameraSource ? (
+                <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
+                  {cameraFilename ? (
+                    <ProjectProperty
+                      label={translate('gallery.preview.filename')}
+                      value={cameraFilename}
+                    />
+                  ) : null}
+                  <SourceProperties source={cameraSource} />
+                </dl>
+              ) : (
+                <p className="text-xs text-[var(--sniptale-color-text-muted)]">
+                  {translate(
+                    cameraFailed ? 'gallery.preview.sourceMissing' : 'common.states.loading'
+                  )}
+                </p>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
     </section>
   );
 }

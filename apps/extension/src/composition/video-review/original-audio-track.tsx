@@ -29,7 +29,7 @@ import {
   useState,
   type PointerEvent,
 } from 'react';
-import { Volume2, VolumeX, Link2 } from 'lucide-react';
+import { AudioWaveform, Volume2, VolumeX, Link2 } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import type {
@@ -215,7 +215,7 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
       track="originalAudio"
       muted={muted}
       label={translate('gallery.videoReview.audioOriginal')}
-      icon={muted ? VolumeX : Volume2}
+      icon={AudioWaveform}
       controls={
         <OriginalAudioControls
           original={props.original}

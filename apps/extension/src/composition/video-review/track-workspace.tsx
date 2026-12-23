@@ -9,7 +9,12 @@ import {
 import { createPortal } from 'react-dom';
 import type { ReviewInspectorTrackView } from './inspector-navigation';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
-import { ReviewInspectorActionTray, type ReviewInspectorSection } from './inspector-sections';
+import {
+  ReviewInspectorActionTray,
+  ReviewInspectorSections,
+  useAllInspectorSections,
+  type ReviewInspectorSection,
+} from './inspector-sections';
 import {
   Palette,
   Film,
@@ -137,11 +142,11 @@ export function ReviewTrackWorkspaceHeading({
     <h2
       id={`${id}-title`}
       data-ui="gallery.videoReview.trackHeading"
-      className="review-track-heading flex min-w-0 items-center gap-1.5 text-sm font-semibold"
+      className="review-track-heading flex min-w-0 items-center gap-2 text-sm font-semibold"
     >
       <Icon
-        size={16}
-        className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
+        size={18}
+        className="review-inspector-header-icon shrink-0 text-[var(--sniptale-color-text-secondary)]"
         aria-hidden="true"
       />
       <span
@@ -185,6 +190,7 @@ export function ReviewTrackWorkspace({
   trackActions?: ReactNode;
   sections: readonly ReviewInspectorSection[];
 }) {
+  const showAll = useAllInspectorSections();
   const headerSectionSlot = useContext(ReviewTrackHeaderSectionSlotContext);
   const [activeLabelClipped, setActiveLabelClipped] = useState(false);
   const read = useCallback(() => view.read(track), [view, track]);
@@ -196,7 +202,7 @@ export function ReviewTrackWorkspace({
   const choices = [
     ...(view.project
       ? []
-      : [{ id: 'list', label: translate('gallery.videoReview.trackTab'), icon: List }]),
+      : [{ id: 'list', label: translate('gallery.videoReview.trackList'), icon: List }]),
     ...parameters,
   ];
   const activeChoice =
@@ -207,6 +213,9 @@ export function ReviewTrackWorkspace({
   const breadcrumbOverflow = useOverflowTitle<HTMLSpanElement>(activeChoice?.label, {
     enabled: Boolean(headerSectionSlot && activeChoice && activeLabelClipped),
   });
+  if (view.project && showAll) {
+    return <ReviewInspectorSections sections={sections} />;
+  }
   const headerBreadcrumb =
     headerSectionSlot && activeChoice && activeLabelClipped
       ? createPortal(
@@ -245,7 +254,7 @@ export function ReviewTrackWorkspace({
       <div
         id={`${id}-list`}
         role="tabpanel"
-        aria-label={translate('gallery.videoReview.trackTab')}
+        aria-label={translate('gallery.videoReview.trackList')}
         aria-labelledby={choices.length > 1 ? `${id}-list-tab` : undefined}
         hidden={selected !== 'list'}
         style={{ display: selected !== 'list' ? 'none' : undefined }}
@@ -265,7 +274,7 @@ export function ReviewTrackWorkspace({
           id={`${id}-${current.id}`}
           aria-label={current.label}
           aria-labelledby={choices.length > 1 ? `${id}-${current.id}-tab` : undefined}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3"
+          className="review-track-tabpanel min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3"
         >
           {current.content}
         </div>

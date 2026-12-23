@@ -296,21 +296,34 @@ function isDepthPreciseField(field: CameraPoseFieldId): boolean {
   return field === 'depthX' || field === 'depthY' || field === 'depthWidth';
 }
 
+function isPositionSectionField(field: CameraPoseFieldId): boolean {
+  return (
+    field === 'targetX' ||
+    field === 'targetY' ||
+    field === 'distance' ||
+    field === 'x' ||
+    field === 'y' ||
+    field === 'z'
+  );
+}
+
 export function CameraFields(props: {
   value: CameraPerspective | undefined;
   preview: CameraPerspective | undefined;
   keyed: boolean;
   manualFocus?: boolean | undefined;
   layout?: 'default' | 'gallery' | undefined;
+  section?: 'all' | 'camera' | 'position' | undefined;
   header?: ReactNode;
   toolHeader?: ReactNode;
   previewSurface?: ReactNode;
   previewPlacement?: 'top' | 'middle' | undefined;
-  previewGroup?: 'pose' | 'lens' | undefined;
+  previewGroup?: 'pose' | 'lens' | 'focus' | undefined;
   poseDiff?: CameraPoseDiff | undefined;
   showRowMarks?: boolean | undefined;
   showPoseSummary?: boolean | undefined;
   revealRequest?: { field: CameraPoseFieldId; seq: number } | null | undefined;
+  onRevealHandled?: ((seq: number) => void) | undefined;
   onRevealField?: ((field: CameraPoseFieldId) => void) | undefined;
   children?: ReactNode;
   orientationControls?: ReactNode;
@@ -331,12 +344,15 @@ export function CameraFields(props: {
   const [positionOpen, setPositionOpen] = useState(false);
   const [focusOpen, setFocusOpen] = useState(false);
   const [poseOpen, setPoseOpen] = useState(true);
-  const [lensOpen, setLensOpen] = useState(false);
-  const [eyePositionOpen, setEyePositionOpen] = useState(false);
+  const [lensOpen, setLensOpen] = useState(true);
+  const [focusGroupOpen, setFocusGroupOpen] = useState(true);
+  const [targetOpen, setTargetOpen] = useState(true);
+  const [eyePositionOpen, setEyePositionOpen] = useState(true);
   const [motionOpen, setMotionOpen] = useState(true);
   const [pendingFocus, setPendingFocus] = useState<{
     field: CameraPoseFieldId;
     seq: number;
+    requestSeq?: number | undefined;
   } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const pose = props.value ?? DEFAULT_CAMERA_PERSPECTIVE;
@@ -348,28 +364,37 @@ export function CameraFields(props: {
   const showRowMarks = props.showRowMarks ?? true;
   const showPoseSummary = props.showPoseSummary ?? true;
   const isGallery = props.layout === 'gallery';
+  const section = props.section ?? 'all';
+  const onRevealHandled = props.onRevealHandled;
   const previewAtTop = props.previewPlacement === 'top';
   const lastRevealSeqRef = useRef(0);
 
   useEffect(() => {
     const req = props.revealRequest;
-    if (!req || req.seq === lastRevealSeqRef.current) return;
+    if (!req) {
+      lastRevealSeqRef.current = 0;
+      return;
+    }
+    if (req.seq === lastRevealSeqRef.current) return;
+    if (
+      isGallery &&
+      section !== 'all' &&
+      (isPositionSectionField(req.field) ? section !== 'position' : section !== 'camera')
+    ) {
+      return;
+    }
     lastRevealSeqRef.current = req.seq;
     if (isGallery) {
-      if (
-        req.field === 'targetX' ||
-        req.field === 'targetY' ||
-        req.field === 'distance' ||
-        req.field === 'rotateX' ||
-        req.field === 'rotateY' ||
-        req.field === 'rotateZ'
-      ) {
+      if (req.field === 'rotateX' || req.field === 'rotateY' || req.field === 'rotateZ') {
         setPoseOpen(true);
-      } else if (req.field === 'x' || req.field === 'y' || req.field === 'z') {
+      } else if (req.field === 'strength' || req.field === 'fov') {
         setLensOpen(true);
+      } else if (req.field === 'targetX' || req.field === 'targetY' || req.field === 'distance') {
+        setTargetOpen(true);
+      } else if (req.field === 'x' || req.field === 'y' || req.field === 'z') {
         setEyePositionOpen(true);
       } else {
-        setLensOpen(true);
+        setFocusGroupOpen(true);
       }
     } else if (req.field === 'fov' || req.field === 'x' || req.field === 'y' || req.field === 'z') {
       setPositionOpen(true);
@@ -380,24 +405,33 @@ export function CameraFields(props: {
     ) {
       setFocusOpen(true);
     }
-    if (!(isGallery && isDepthPreciseField(req.field))) {
-      setPendingFocus((current) => ({ field: req.field, seq: (current?.seq ?? 0) + 1 }));
+    if (isGallery && isDepthPreciseField(req.field)) {
+      onRevealHandled?.(req.seq);
+    } else {
+      setPendingFocus((current) => ({
+        field: req.field,
+        seq: (current?.seq ?? 0) + 1,
+        requestSeq: req.seq,
+      }));
     }
-  }, [props.revealRequest, isGallery]);
+  }, [props.revealRequest, isGallery, section, onRevealHandled]);
 
   useEffect(() => {
     if (!pendingFocus || !containerRef.current) return;
     const targetGroupOpen = isGallery
-      ? pendingFocus.field === 'targetX' ||
-        pendingFocus.field === 'targetY' ||
-        pendingFocus.field === 'distance' ||
-        pendingFocus.field === 'rotateX' ||
+      ? pendingFocus.field === 'rotateX' ||
         pendingFocus.field === 'rotateY' ||
         pendingFocus.field === 'rotateZ'
         ? poseOpen
-        : pendingFocus.field === 'x' || pendingFocus.field === 'y' || pendingFocus.field === 'z'
-          ? lensOpen && eyePositionOpen
-          : lensOpen
+        : pendingFocus.field === 'strength' || pendingFocus.field === 'fov'
+          ? lensOpen
+          : pendingFocus.field === 'targetX' ||
+              pendingFocus.field === 'targetY' ||
+              pendingFocus.field === 'distance'
+            ? targetOpen
+            : pendingFocus.field === 'x' || pendingFocus.field === 'y' || pendingFocus.field === 'z'
+              ? eyePositionOpen
+              : focusGroupOpen
       : pendingFocus.field === 'fov' ||
           pendingFocus.field === 'x' ||
           pendingFocus.field === 'y' ||
@@ -416,7 +450,21 @@ export function CameraFields(props: {
       target.scrollIntoView?.({ block: 'nearest' });
     }
     setPendingFocus(null);
-  }, [pendingFocus, isGallery, positionOpen, focusOpen, poseOpen, lensOpen, eyePositionOpen]);
+    if (pendingFocus.requestSeq !== undefined) {
+      onRevealHandled?.(pendingFocus.requestSeq);
+    }
+  }, [
+    pendingFocus,
+    isGallery,
+    positionOpen,
+    focusOpen,
+    poseOpen,
+    lensOpen,
+    focusGroupOpen,
+    targetOpen,
+    eyePositionOpen,
+    onRevealHandled,
+  ]);
 
   function revealField(item: CameraPoseChangedField) {
     if (item.group === 'position') setPositionOpen(true);
@@ -450,6 +498,7 @@ export function CameraFields(props: {
         <PreviewNumericRow
           label={translate(`gallery.videoReview.camera_${field}`)}
           enterBehavior="blur"
+          rangePresentation="field"
           value={show(camera[field])}
           previewValue={preview ? show(preview[field]) : undefined}
           unit={angle ? 'deg' : '%'}
@@ -538,6 +587,7 @@ export function CameraFields(props: {
             <PreviewNumericRow
               label={translate(`gallery.videoReview.camera_${field}`)}
               enterBehavior="blur"
+              rangePresentation="field"
               value={position[field] * 100}
               previewValue={displayed ? displayed[field] * 100 : undefined}
               unit="%"
@@ -563,62 +613,85 @@ export function CameraFields(props: {
     translate('gallery.videoReview.cameraMm');
 
   if (isGallery) {
-    const shownPose = props.preview ?? pose;
-    const shownCamera = preview ?? camera;
-    const zoomPercent = Math.round(100 / shownCamera.distance);
-    const defaultOrientationSummary = `${zoomPercent}% · ${Math.round(
-      shownPose.rotateX
-    )}° / ${Math.round(shownPose.rotateY)}°`;
-    const lensSummaryText = props.lensSummary ? `${focalLabel} · ${props.lensSummary}` : focalLabel;
-    const previewInLens = props.previewGroup === 'lens' && lensOpen;
+    const showCamera = section === 'all' || section === 'camera';
+    const showPosition = section === 'all' || section === 'position';
+    const previewInFocus =
+      (props.previewGroup === 'focus' || props.previewGroup === 'lens') && focusGroupOpen;
     return (
-      <div ref={containerRef} className="sniptale-parameter-stack" data-ui="focus.camera">
+      <div ref={containerRef} className="sniptale-inspector-columns" data-ui="focus.camera">
         {props.header}
         {poseSummary}
-        {!previewInLens ? props.previewSurface : null}
-        <CameraDetails
-          label={translate('gallery.videoReview.cameraPoseGroup')}
-          open={poseOpen}
-          onOpenChange={setPoseOpen}
-          summary={props.orientationSummary ?? defaultOrientationSummary}
-          className="review-camera-group"
-          groupId="pose"
-        >
-          {lens('targetX')}
-          {lens('targetY')}
-          {lens('distance')}
-          {props.orientationControls}
-        </CameraDetails>
-        <CameraDetails
-          label={translate('gallery.videoReview.cameraLensGroup')}
-          open={lensOpen}
-          onOpenChange={setLensOpen}
-          summary={lensSummaryText}
-          className="review-camera-group"
-          groupId="lens"
-        >
-          {props.opticsControls}
-          {lens('fov')}
-          {previewInLens ? props.previewSurface : null}
-          {props.depthControls}
-          {!props.manualFocus ? (
-            <>
-              {lens('blur')}
-              {lens('focusDistance')}
-              {lens('focusRange')}
-            </>
-          ) : null}
-          <CameraDetails
-            label={translate('gallery.videoReview.cameraEyePosition')}
-            open={eyePositionOpen}
-            onOpenChange={setEyePositionOpen}
-            className="review-camera-nested-group"
-            groupId="eye"
-          >
-            {eyePositionFields}
-          </CameraDetails>
-        </CameraDetails>
-        {!props.keyed && (props.cursor || props.motionControls || props.bindingControl) ? (
+        {showCamera ? (
+          <>
+            <CameraDetails
+              label={translate('gallery.videoReview.cameraPoseGroup')}
+              open={poseOpen}
+              onOpenChange={setPoseOpen}
+              summary={props.orientationSummary}
+              className="review-camera-group"
+              groupId="pose"
+            >
+              {!previewInFocus ? props.previewSurface : null}
+              {props.orientationControls}
+            </CameraDetails>
+            <CameraDetails
+              label={translate('gallery.videoReview.cameraLensGroup')}
+              open={lensOpen}
+              onOpenChange={setLensOpen}
+              summary={focalLabel}
+              className="review-camera-group"
+              groupId="lens"
+            >
+              {props.opticsControls}
+              {lens('fov')}
+            </CameraDetails>
+            <CameraDetails
+              label={translate('gallery.videoReview.cameraFocus')}
+              open={focusGroupOpen}
+              onOpenChange={setFocusGroupOpen}
+              summary={props.lensSummary}
+              className="review-camera-group"
+              groupId="focus"
+            >
+              {previewInFocus ? props.previewSurface : null}
+              {props.depthControls}
+              {!props.manualFocus ? (
+                <>
+                  {lens('blur')}
+                  {lens('focusDistance')}
+                  {lens('focusRange')}
+                </>
+              ) : null}
+            </CameraDetails>
+          </>
+        ) : null}
+        {showPosition ? (
+          <>
+            <CameraDetails
+              label={translate('gallery.videoReview.zoomPreview')}
+              open={targetOpen}
+              onOpenChange={setTargetOpen}
+              className="review-camera-group"
+              groupId="target"
+            >
+              {lens('targetX')}
+              {lens('targetY')}
+              {lens('distance')}
+            </CameraDetails>
+            <CameraDetails
+              label={translate('videoEditor.sidebar.cameraPlacementLabel')}
+              open={eyePositionOpen}
+              onOpenChange={setEyePositionOpen}
+              className="review-camera-group"
+              groupId="eye"
+            >
+              {eyePositionFields}
+            </CameraDetails>
+          </>
+        ) : null}
+        {section === 'all' &&
+        !props.keyed &&
+        (props.cursor || props.motionControls || props.bindingControl) ? (
           <CameraDetails
             label={translate('gallery.videoReview.cameraMotionGroup')}
             open={motionOpen}

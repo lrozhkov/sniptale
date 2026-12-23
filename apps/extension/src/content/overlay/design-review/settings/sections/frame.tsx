@@ -98,9 +98,10 @@ function ZIndexField({ actions, disabled, state }: SectionProps) {
         <div
           data-ui="shared.ui.compact-inspector.numeric-value-field"
           data-stepper-placement="sides"
+          data-stepper-density="compact"
           className={cx(
             'group/compact-numeric relative flex min-w-0 flex-1 items-center gap-0',
-            'sniptale-numeric-value sniptale-framed-stepper sniptale-design-review-stepper-compact',
+            'sniptale-numeric-value sniptale-framed-stepper',
             disabled && 'cursor-not-allowed opacity-55'
           )}
           onPointerDown={(event) => {
@@ -185,7 +186,11 @@ function ZIndexField({ actions, disabled, state }: SectionProps) {
 
 function FrameSizeFields({ actions, disabled, state }: SectionProps) {
   return (
-    <div className="sniptale-design-review-pair" data-ui="content.design-review.frame-size">
+    <div
+      className="sniptale-design-review-pair"
+      data-stepper-density="paired"
+      data-ui="content.design-review.frame-size"
+    >
       <NumericField
         stacked
         disabled={disabled}

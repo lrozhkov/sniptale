@@ -119,13 +119,11 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           setPlaybackFocus(event.currentTarget, true);
         }}
         aria-label={translate('gallery.videoReview.title')}
-        style={{
-          backgroundColor: 'var(--sniptale-color-surface-canvas)',
-          backgroundImage:
-            'linear-gradient(var(--sniptale-color-surface-panel), var(--sniptale-color-surface-panel))',
-        }}
-        className="sniptale-compact-workspace fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none
-          overflow-hidden border-0 p-0 text-[var(--sniptale-color-text-primary)] outline-none"
+        className={[
+          'sniptale-compact-workspace bg-[var(--sniptale-color-surface-panel)]',
+          'fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 p-0',
+          'text-[var(--sniptale-color-text-primary)] outline-none',
+        ].join(' ')}
       >
         <NativeHints excludeSelector={'[data-ui="gallery.videoReview.timeline"]'} />
         {children}

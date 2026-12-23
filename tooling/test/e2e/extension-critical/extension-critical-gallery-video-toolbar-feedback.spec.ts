@@ -806,13 +806,12 @@ for (const width of [1280, 1920])
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
           ).toBe(true);
-          expect(await scroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+          await expect
+            .poll(() => scroll.evaluate((node) => node.scrollWidth - node.clientWidth))
+            .toBe(0);
           const geometry = await readToolbarGeometry(toolbar);
           expect(geometry.collisions).toEqual([]);
           expect(geometry.outside).toEqual([]);
-          await scroll.evaluate((node) => {
-            node.scrollLeft = node.scrollWidth;
-          });
           await expect(more).toBeInViewport();
           await openHelp();
           await page.keyboard.press('Escape');

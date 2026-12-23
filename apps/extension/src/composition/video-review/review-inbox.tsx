@@ -3,6 +3,7 @@ import { ReviewHostContext } from './review-host';
 import { VoiceInputButton } from '../voice-input/button';
 import { getVoiceInputProviderErrorKey } from '../voice-input/provider-error-copy';
 import { useReviewVoice } from './voice';
+import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import {
   createContext,
@@ -101,34 +102,50 @@ export function InboxMenu({ history }: { history: () => void }) {
   if (!value) return null;
   const { agent, connection, navigation } = value;
   const jobs = value.session.getSnapshot().snapshot.workspace.advanced.ui.review?.jobs;
+  const menuButtonClassName = `${reviewTextButtonClassName} justify-start`;
   if (!connection)
     return jobs?.some((entry) => entry.state === 'done') ? (
-      <button
-        type="button"
+      <ReviewButton
+        label={label('doneTab')}
+        className={menuButtonClassName}
         onClick={() => {
           history();
           navigation.setSection('comments');
         }}
       >
-        {label('doneTab')}
-      </button>
+        <span>{label('doneTab')}</span>
+      </ReviewButton>
     ) : null;
   return (
     <>
-      <span className="text-xs">{label(connection.delivery)}</span>
+      <span className="px-1.5 py-1 text-xs text-[var(--sniptale-color-text-secondary)]">
+        {label(connection.delivery)}
+      </span>
       {!connection.expired && connection.paused && (
-        <button type="button" onClick={() => agent.configure({ paused: false })}>
-          {label('resume')}
-        </button>
+        <ReviewButton
+          label={label('resume')}
+          className={menuButtonClassName}
+          onClick={() => agent.configure({ paused: false })}
+        >
+          <span>{label('resume')}</span>
+        </ReviewButton>
       )}
       {!connection.expired && interruptedConnection(connection) && (
-        <button type="button" onClick={() => agent.configure({ retry: connection.retry + 1 })}>
-          {label('retryLink')}
-        </button>
+        <ReviewButton
+          label={label('retryLink')}
+          className={menuButtonClassName}
+          onClick={() => agent.configure({ retry: connection.retry + 1 })}
+        >
+          <span>{label('retryLink')}</span>
+        </ReviewButton>
       )}
-      <button type="button" onClick={agent.detach}>
-        {label('disconnect')}
-      </button>
+      <ReviewButton
+        label={label('disconnect')}
+        className={menuButtonClassName}
+        onClick={agent.detach}
+      >
+        <span>{label('disconnect')}</span>
+      </ReviewButton>
     </>
   );
 }

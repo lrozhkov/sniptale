@@ -16,7 +16,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight, Image, Plus } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../platform/i18n';
 import { PreviewNumericIdleEscapeContext } from '../compact-inspector-controls/numeric-preview';
@@ -27,6 +27,10 @@ import {
 import { ReviewPresetDrawerList, type ReviewPresetOption } from './list';
 import './preset-drawer.css';
 
+type DrawerHeaderCommands = {
+  headerActions?: ReactNode;
+  sectionHeaderActions?: ReactNode;
+};
 type Slot = {
   target: HTMLDivElement | null;
   active: symbol | null;
@@ -38,6 +42,21 @@ type Slot = {
   setScope(scope: string): void;
   setTarget(target: HTMLDivElement | null): void;
 };
+export const DrawerHeaderContext = createContext<DrawerHeaderCommands>({});
+
+/** Custom library headers keep the host actions even when opened from the timeline. */
+export function PresetDrawerHeaderActions(props: { hasSections?: boolean | undefined }) {
+  const { headerActions, sectionHeaderActions } = useContext(DrawerHeaderContext);
+  const sections = props.hasSections ? sectionHeaderActions : null;
+  if (!headerActions && !sections) return null;
+  return (
+    <div className="review-preset-header-actions">
+      {sections}
+      {headerActions}
+    </div>
+  );
+}
+
 type DetailDrawerSlots = {
   chrome: HTMLDivElement | null;
   footer: HTMLElement | null;
@@ -221,7 +240,17 @@ export function ReviewPresetDrawerProvider({ children }: { children: ReactNode }
     }
   }, [active, nested]);
   const slot = useMemo<Slot>(
-    () => ({ target, active, nested, open, close, openNested, closeNested, setScope, setTarget }),
+    () => ({
+      target,
+      active,
+      nested,
+      open,
+      close,
+      openNested,
+      closeNested,
+      setScope,
+      setTarget,
+    }),
     [active, close, closeNested, nested, open, openNested, setScope, setTarget, target]
   );
   return <DrawerSlot value={slot}>{children}</DrawerSlot>;
@@ -240,6 +269,8 @@ export function PresetDrawerHost(props: {
   scope: string;
   detailParentTitle?: string | undefined;
   inline?: boolean;
+  headerActions?: ReactNode;
+  sectionHeaderActions?: ReactNode;
 }) {
   const slot = useContext(DrawerSlot);
   if (!slot)
@@ -257,7 +288,14 @@ export function PresetDrawerHost(props: {
           className={props.inline && slot.active !== null ? 'hidden' : 'contents'}
           inert={slot.active !== null}
         >
-          {props.children}
+          <DrawerHeaderContext
+            value={{
+              headerActions: props.headerActions,
+              sectionHeaderActions: props.sectionHeaderActions,
+            }}
+          >
+            {props.children}
+          </DrawerHeaderContext>
         </div>
       </DetailParentTitleContext>
       <div
@@ -279,6 +317,8 @@ export function ReviewInspectorDetailDrawer(props: {
   navLabel?: string | undefined;
   previousLabel?: string | undefined;
   nextLabel?: string | undefined;
+  hasSections?: boolean | undefined;
+  bubbleShortcut?: ((event: globalThis.KeyboardEvent) => boolean) | undefined;
   dataUi?: string | undefined;
   focusKey?: string | undefined;
   restoreOnRemoval?: boolean | undefined;
@@ -315,6 +355,7 @@ export function ReviewInspectorDetailDrawer(props: {
   const hasNestedRef = useRef(false);
   hasNestedRef.current = Boolean(slot?.nested);
   const open = slot ? slot.active === owner.current : true;
+
   const hasPrevious = Boolean(props.previous);
   const hasNext = Boolean(props.next);
   const openSlot = slot?.open;
@@ -384,7 +425,7 @@ export function ReviewInspectorDetailDrawer(props: {
       if (!backDisabled) close();
       return;
     }
-    event.stopPropagation();
+    if (!props.bubbleShortcut?.(event.nativeEvent)) event.stopPropagation();
   };
 
   if (!open) return null;
@@ -394,6 +435,7 @@ export function ReviewInspectorDetailDrawer(props: {
   const nextLabel = props.nextLabel ?? translate('gallery.videoReview.focusKeyNext');
   const navLabel = props.navLabel ?? translate('gallery.videoReview.focusPoints');
   const showStepButtons = props.previous !== undefined || props.next !== undefined;
+
   const fullTitle = parentTitle ? `${parentTitle} · ${props.title}` : props.title;
 
   const drawer = (
@@ -487,6 +529,7 @@ export function ReviewInspectorDetailDrawer(props: {
             </ContentToolbarButton>
           </div>
         ) : null}
+        <PresetDrawerHeaderActions hasSections={props.hasSections} />
       </header>
       <div className="review-preset-chrome" ref={setChromeNode}>
         {props.chrome}
@@ -582,6 +625,10 @@ type TriggerProps = Pick<
   'ref' | 'disabled' | 'onClick' | 'aria-expanded'
 > & { 'data-local-space-activation': 'true' };
 
+function prefersReducedMotion(): boolean {
+  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
+
 /** Keep drafts local. The caller remains responsible for the accepted edit and any recovery. */
 export function PresetDrawerField<T extends ReviewPresetOption>(props: {
   label: string;
@@ -602,6 +649,8 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
   action?: boolean;
   layout?: 'list';
   reapply?: boolean;
+  emptyValue?: string | undefined;
+  emptyLabel?: string | undefined;
   accessories?: {
     render(option: T): ReactNode;
     notice?: string | null;
@@ -620,8 +669,10 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
   const chosen = useRef(false);
   const [draft, setDraft] = useState(props.value);
   const [localOpen, setLocalOpen] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const [favorites, setFavorites] = useState<ReadonlySet<string>>(() => new Set());
   const open = slot ? slot.active === owner.current : localOpen;
+
   const closeSlot = slot?.close;
   const stop = props.accessories?.stop;
   const release = props.accessories?.release ?? stop;
@@ -672,18 +723,26 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
       return;
     }
     applying.current = true;
+    setPlaying(false);
     close(!props.renderTrigger);
     props.onChange(option);
   };
   const accepted = props.options.find((option) => option.value === props.value);
+  const selected =
+    accepted && (props.emptyValue === undefined || accepted.value !== props.emptyValue)
+      ? accepted
+      : undefined;
   const useOverflow = useOverflowHintScope();
-  const triggerValueLabel = accepted?.label ?? translate('gallery.videoReview.presetDrawerChoose');
+  const triggerValueLabel = selected
+    ? selected.label
+    : (props.emptyLabel ?? accepted?.label ?? translate('gallery.videoReview.presetDrawerChoose'));
   const triggerProps: TriggerProps = {
     ref: trigger,
     'data-local-space-activation': 'true',
     'aria-expanded': open,
     disabled: props.disabled || !props.options.some((option) => !option.disabled),
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      setPlaying(false);
       if (open) {
         close(true);
         return;
@@ -702,14 +761,12 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
     <button
       {...triggerProps}
       type="button"
-      className={
-        props.action
-          ? 'review-preset-trigger'
-          : 'review-preset-trigger review-preset-trigger-preview'
-      }
+      className="review-preset-trigger"
       aria-label={props.label}
       aria-describedby={accepted && !props.action ? valueId : undefined}
-      title={useOverflow ? undefined : accepted?.label}
+      title={useOverflow ? undefined : props.action ? props.label : triggerValueLabel}
+      onPointerLeave={() => setPlaying(false)}
+      onBlur={() => setPlaying(false)}
     >
       {props.action ? (
         <>
@@ -718,37 +775,38 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
         </>
       ) : (
         <>
-          <span className="review-preset-trigger-frame" aria-hidden>
-            {props.renderTriggerPreview ? (
-              props.renderTriggerPreview(accepted)
-            ) : accepted ? (
-              props.renderPreview(accepted, false)
-            ) : (
-              <Image size={20} />
-            )}
-          </span>
-          <span className="review-preset-trigger-caption">
-            {useOverflow ? (
-              <TextWithOverflowHint className="review-preset-trigger-label" text={props.label} />
-            ) : (
-              <span className="review-preset-trigger-label">{props.label}</span>
-            )}
-            {useOverflow ? (
-              <TextWithOverflowHint
-                className="review-preset-trigger-value"
-                id={valueId}
-                includeVertical
-                text={triggerValueLabel}
-              />
-            ) : (
-              <span className="review-preset-trigger-value" id={valueId}>
-                {triggerValueLabel}
-              </span>
-            )}
-          </span>
+          {selected ? (
+            <span
+              className="review-preset-trigger-frame"
+              aria-hidden
+              onPointerEnter={(event) => {
+                if (event.pointerType === 'mouse' && !prefersReducedMotion()) {
+                  setPlaying(true);
+                }
+              }}
+              onPointerLeave={() => setPlaying(false)}
+            >
+              {props.renderTriggerPreview
+                ? props.renderTriggerPreview(selected)
+                : props.renderPreview(selected, playing)}
+            </span>
+          ) : (
+            <Plus size={15} aria-hidden />
+          )}
+          {useOverflow ? (
+            <TextWithOverflowHint
+              className="review-preset-trigger-value"
+              id={valueId}
+              text={triggerValueLabel}
+            />
+          ) : (
+            <span className="review-preset-trigger-value" id={valueId}>
+              {triggerValueLabel}
+            </span>
+          )}
         </>
       )}
-      <ChevronRight size={16} aria-hidden />
+      <LayoutGrid size={16} aria-hidden />
     </button>
   );
   const content = open ? (
@@ -770,6 +828,7 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
       }}
       applyLabel={props.applyLabel}
       backCloses={props.backCloses}
+      headerActions={<PresetDrawerHeaderActions />}
       onApply={apply}
       onCancel={() => close(true)}
       renderPreview={props.renderPreview}

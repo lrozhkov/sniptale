@@ -1052,3 +1052,219 @@ it('preserves the inspector-owned shared tool when the region changes', async ()
   expect(onTool).not.toHaveBeenCalled();
   expect(onCommit).not.toHaveBeenCalled();
 });
+
+function attachTiltCapture(svg: SVGSVGElement) {
+  let captured = false;
+  const setPointerCapture = vi.fn(() => {
+    captured = true;
+  });
+  const hasPointerCapture = vi.fn(() => captured);
+  const releasePointerCapture = vi.fn(() => {
+    captured = false;
+  });
+  Object.assign(svg, { setPointerCapture, hasPointerCapture, releasePointerCapture });
+  return { setPointerCapture, hasPointerCapture, releasePointerCapture };
+}
+
+function sendTiltPointer(
+  target: Element,
+  type: string,
+  init: { button?: number; clientX?: number; clientY?: number; pointerId?: number } = {}
+) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    button: init.button ?? 0,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
+  });
+  Object.defineProperty(event, 'pointerId', { value: init.pointerId ?? 3 });
+  return act(async () => {
+    target.dispatchEvent(event);
+  });
+}
+
+it('unavailable 3D preview uses interactive tilt schematic for drag preview, axis locks, and commit', async () => {
+  const authored = spatialRegion();
+  const onCommit = vi.fn();
+  const onPreview = vi.fn();
+  const view = renderPreview({
+    region: authored,
+    sourceTime: null,
+    spatialEdit: { region: authored, revision: 'tilt', onCommit },
+    onPreview,
+  });
+  await act(async () => Promise.resolve());
+  expect(view.section().dataset['status']).toBe('unavailable');
+  expect(host.querySelector('[role="status"]')?.className).toContain('sr-only');
+  const svg = host.querySelector<SVGSVGElement>(
+    'svg[data-ui="gallery.videoReview.spatialTiltSchematic"]'
+  )!;
+  expect(svg.getAttribute('role')).toBe('application');
+  expect(svg.dataset['drag']).toBe('tilt');
+  expect(svg.querySelector('title')?.textContent).toBe('gallery.videoReview.spatialDragTilt');
+  const capture = attachTiltCapture(svg);
+
+  await sendTiltPointer(svg, 'pointerdown', { button: 2, clientX: 100, clientY: 100 });
+  await sendTiltPointer(svg, 'pointermove', { clientX: 110, clientY: 92 });
+  await sendTiltPointer(svg, 'pointerup', { clientX: 110, clientY: 92 });
+  expect(capture.setPointerCapture).not.toHaveBeenCalled();
+  expect(onCommit).not.toHaveBeenCalled();
+
+  await sendTiltPointer(svg, 'pointerdown', { clientX: 100, clientY: 100 });
+  await sendTiltPointer(svg, 'pointerup', { clientX: 100, clientY: 100 });
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+
+  onPreview.mockClear();
+  await sendTiltPointer(svg, 'pointerdown', { clientX: 100, clientY: 100 });
+  await sendTiltPointer(svg, 'pointermove', { clientX: 110, clientY: 92 });
+  const previewCalls = onPreview.mock.calls.length;
+  expect(onPreview).toHaveBeenLastCalledWith({
+    perspective: { ...authored.perspective, enabled: true, rotateX: 33, rotateY: -20 },
+  });
+  await sendTiltPointer(svg, 'pointermove', { clientX: 110, clientY: 92 });
+  expect(onPreview).toHaveBeenCalledTimes(previewCalls);
+  expect(onCommit).not.toHaveBeenCalled();
+  await sendTiltPointer(svg, 'pointerup', { clientX: 110, clientY: 92 });
+  expect(onCommit).toHaveBeenCalledExactlyOnceWith('tilt', {
+    perspective: { ...authored.perspective, enabled: true, rotateX: 33, rotateY: -20 },
+  });
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+
+  const axisButton = (text: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text)!;
+  await act(async () => axisButton('X').click());
+  await sendTiltPointer(svg, 'pointerdown', { clientX: 100, clientY: 100 });
+  await sendTiltPointer(svg, 'pointermove', { clientX: 120, clientY: 90 });
+  await sendTiltPointer(svg, 'pointerup', { clientX: 120, clientY: 90 });
+  expect(onCommit).toHaveBeenLastCalledWith('tilt', {
+    perspective: { ...authored.perspective, enabled: true, rotateX: 35, rotateY: -30 },
+  });
+
+  await act(async () => axisButton('Y').click());
+  await sendTiltPointer(svg, 'pointerdown', { clientX: 100, clientY: 100 });
+  await sendTiltPointer(svg, 'pointermove', { clientX: 115, clientY: 80 });
+  await sendTiltPointer(svg, 'pointerup', { clientX: 115, clientY: 80 });
+  expect(onCommit).toHaveBeenLastCalledWith('tilt', {
+    perspective: { ...authored.perspective, enabled: true, rotateX: 25, rotateY: -15 },
+  });
+});
+
+it('tilt schematic cancels active drags on Escape, pointer cancel, lost capture, and disable', async () => {
+  const authored = spatialRegion();
+  const onCommit = vi.fn();
+  const onPreview = vi.fn();
+  renderPreview({
+    region: authored,
+    sourceTime: null,
+    spatialEdit: { region: authored, revision: 'cancel', onCommit },
+    onPreview,
+  });
+  await act(async () => Promise.resolve());
+  const svg = host.querySelector<SVGSVGElement>(
+    'svg[data-ui="gallery.videoReview.spatialTiltSchematic"]'
+  )!;
+  attachTiltCapture(svg);
+
+  await sendTiltPointer(svg, 'pointercancel');
+  expect(onPreview).not.toHaveBeenCalled();
+
+  await sendTiltPointer(svg, 'pointerdown', { clientX: 100, clientY: 100 });
+  await sendTiltPointer(svg, 'pointermove', { clientX: 112, clientY: 90 });
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await sendTiltPointer(svg, 'pointerup', { clientX: 112, clientY: 90 });
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+  expect(onCommit).not.toHaveBeenCalled();
+
+  for (const cancelType of ['pointercancel', 'lostpointercapture'] as const) {
+    await sendTiltPointer(svg, 'pointerdown', { clientX: 100, clientY: 100 });
+    await sendTiltPointer(svg, 'pointermove', { clientX: 115, clientY: 95 });
+    await sendTiltPointer(svg, cancelType, { clientX: 115, clientY: 95 });
+    await sendTiltPointer(svg, 'pointerup', { clientX: 115, clientY: 95 });
+    expect(onPreview).toHaveBeenLastCalledWith(null);
+    expect(onCommit).not.toHaveBeenCalled();
+  }
+
+  await sendTiltPointer(svg, 'pointerdown', { clientX: 100, clientY: 100 });
+  await sendTiltPointer(svg, 'pointermove', { clientX: 115, clientY: 95 });
+  renderPreview({
+    region: authored,
+    sourceTime: null,
+    spatialEdit: { region: authored, revision: 'cancel', enabled: false, onCommit },
+    onPreview,
+  });
+  await act(async () => Promise.resolve());
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(svg.getAttribute('aria-hidden')).toBe('true');
+  expect(svg.getAttribute('role')).toBeNull();
+});
+
+it('tilt schematic handles keyboard arrows, shift step, clamping, and non-interactive fallback', async () => {
+  const authored = spatialRegion();
+  const onCommit = vi.fn();
+  renderPreview({
+    region: authored,
+    sourceTime: null,
+    spatialEdit: { region: authored, revision: 'keys', onCommit },
+  });
+  await act(async () => Promise.resolve());
+  const svg = () =>
+    host.querySelector<SVGSVGElement>('svg[data-ui="gallery.videoReview.spatialTiltSchematic"]')!;
+  const press = (key: string, shiftKey = false) =>
+    act(async () => {
+      svg().dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }));
+    });
+
+  await press('ArrowUp');
+  expect(onCommit).toHaveBeenLastCalledWith('keys', {
+    perspective: { ...authored.perspective, enabled: true, rotateX: 26, rotateY: -30 },
+  });
+  await press('ArrowDown', true);
+  expect(onCommit).toHaveBeenLastCalledWith('keys', {
+    perspective: { ...authored.perspective, enabled: true, rotateX: 20, rotateY: -30 },
+  });
+  await press('ArrowRight');
+  expect(onCommit).toHaveBeenLastCalledWith('keys', {
+    perspective: { ...authored.perspective, enabled: true, rotateX: 25, rotateY: -29 },
+  });
+  await press('ArrowLeft', true);
+  expect(onCommit).toHaveBeenLastCalledWith('keys', {
+    perspective: { ...authored.perspective, enabled: true, rotateX: 25, rotateY: -35 },
+  });
+
+  const callsAfterArrows = onCommit.mock.calls.length;
+  await press('Tab');
+  expect(onCommit).toHaveBeenCalledTimes(callsAfterArrows);
+
+  const axisY = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => b.textContent === 'Y'
+  )!;
+  await act(async () => axisY.click());
+  await press('ArrowUp');
+  expect(onCommit).toHaveBeenCalledTimes(callsAfterArrows);
+
+  const clamped = region({
+    effect: '3d',
+    perspective: { enabled: true, rotateX: 60, rotateY: -60, rotateZ: 0, strength: 0.5 },
+  });
+  renderPreview({
+    region: clamped,
+    sourceTime: null,
+    spatialEdit: { region: clamped, revision: 'clamped', onCommit },
+  });
+  await act(async () => Promise.resolve());
+  await press('ArrowLeft');
+  expect(onCommit).toHaveBeenCalledTimes(callsAfterArrows);
+
+  renderPreview({ region: region({ effect: '3d' }), sourceTime: null });
+  await act(async () => Promise.resolve());
+  expect(svg().getAttribute('aria-hidden')).toBe('true');
+  expect(svg().querySelector('title')).toBeNull();
+  expect(host.querySelector('button[title="gallery.videoReview.spatialToolTilt"]')).toBeNull();
+  await press('ArrowUp');
+  expect(onCommit).toHaveBeenCalledTimes(callsAfterArrows);
+});

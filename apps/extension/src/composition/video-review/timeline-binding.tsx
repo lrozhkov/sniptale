@@ -63,7 +63,7 @@ import {
   type RefObject,
 } from 'react';
 import {
-  AudioLines,
+  Mic,
   Camera,
   Captions,
   EyeOff,
@@ -75,7 +75,7 @@ import {
   Snowflake,
   Sticker,
   Layers,
-  Volume2,
+  AudioWaveform,
   type LucideIcon,
 } from 'lucide-react';
 import type { TrackMenuCommand } from './track-controls-menu';
@@ -494,7 +494,9 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     [effectiveEdits, loopSnapTimes]
   );
   const previousAudioSnapTimes = useRef<readonly number[]>(EMPTY_SNAP_TIMES);
-  const nextAudioSnapTimes = reviewAudioSnapTimes(effectiveProps);
+  // The mounted magnet already owns visible zoom endpoints. A model fallback
+  // would also include collapsed or scrolled-out rows.
+  const nextAudioSnapTimes = reviewAudioSnapTimes(effectiveProps, false);
   const audioSnapTimes =
     previousAudioSnapTimes.current.length === nextAudioSnapTimes.length &&
     previousAudioSnapTimes.current.every((value, index) =>
@@ -1115,6 +1117,7 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
     return {
       context,
       sourceId: context.scope.sourceAssetId,
+      videoTrackId: props.sequenceSelection?.trackId,
       start: target?.start ?? current.time,
       end: target?.end,
       duration: current.duration,
@@ -1179,6 +1182,7 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       {
         catalog: choice.catalog,
         documentId: choice.documentId,
+        ...(target.videoTrackId ? { videoTrackId: target.videoTrackId } : {}),
         start: target.start,
         timeDomain: 'result',
         endMax,
@@ -1316,7 +1320,8 @@ export function reviewAudioSnapTimes(
   props: Pick<
     TimelineBindingProps,
     'outputTime' | 'edits' | 'toOutputTime' | 'advanced' | 'playbackRange'
-  >
+  >,
+  includeMotion = true
 ) {
   return [
     ...(props.outputTime === null ? [] : [props.outputTime]),
@@ -1327,7 +1332,7 @@ export function reviewAudioSnapTimes(
     ...props.edits
       .flatMap((edit) => [props.toOutputTime(edit.start), props.toOutputTime(edit.end)])
       .filter((time): time is number => time !== null),
-    ...appliedReviewMotion(props.advanced)
+    ...(includeMotion ? appliedReviewMotion(props.advanced) : [])
       .filter((region) => !region.dormant)
       .flatMap((region) => [region.start, region.end]),
   ];
@@ -1390,10 +1395,10 @@ const EXCLUDED_TRACK_PRESENTATION: Record<
   webcam: { label: 'gallery.videoReview.webcam', icon: Camera },
   zoom: { label: 'gallery.videoReview.zoomTrack', icon: Focus },
   cursorMotion: { label: 'gallery.videoReview.cursorMotionTrack', icon: MousePointer2 },
-  originalAudio: { label: 'gallery.videoReview.audioOriginal', icon: Volume2 },
+  originalAudio: { label: 'gallery.videoReview.audioOriginal', icon: AudioWaveform },
   annotationEffects: { label: 'gallery.videoReview.annotationEffects', icon: Sticker },
   text: { label: 'gallery.videoReview.textTrack', icon: Captions },
-  voiceover: { label: 'gallery.videoReview.audioVoiceover', icon: AudioLines },
+  voiceover: { label: 'gallery.videoReview.audioVoiceover', icon: Mic },
   music: { label: 'gallery.videoReview.musicTrackName', icon: Music },
 };
 

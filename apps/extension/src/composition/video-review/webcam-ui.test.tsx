@@ -1019,53 +1019,62 @@ it('snaps webcam hidden edge in display domain under freeze, clears highlight on
     act(() => node.dispatchEvent(event));
   };
 
-  // Hidden range source [3, 4] displays at [5, 6]; drag end +97px -> display 6.97, within 3px of display 7 (source 5).
-  const handle = hiddenHandle('end', 'hidden');
-  dispatch(handle, 'pointerdown', 600);
-  dispatch(handle, 'pointermove', 697);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
-  dispatch(handle, 'pointerup', 697);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+  vi.useFakeTimers();
+  try {
+    // Source [3, 4] displays at [5, 6]. A 97px drag ends 3px before display 7 (source 5).
+    const handle = hiddenHandle('end', 'hidden');
+    dispatch(handle, 'pointerdown', 600);
+    dispatch(handle, 'pointermove', 697);
+    act(() => vi.advanceTimersByTime(120));
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    dispatch(handle, 'pointerup', 697);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
 
-  // Target past neighbor (display 10 > neighbor start display 9) is rejected by bounds and never highlighted.
-  vi.mocked(editor.resizeHidden).mockClear();
-  dispatch(handle, 'pointerdown', 600);
-  dispatch(handle, 'pointermove', 997);
-  expect(clampedTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  dispatch(handle, 'pointerup', 997);
-  expect(editor.resizeHidden).not.toHaveBeenCalled();
+    // Target past neighbor (display 10 > neighbor start display 9) is rejected by bounds and never highlighted.
+    vi.mocked(editor.resizeHidden).mockClear();
+    dispatch(handle, 'pointerdown', 600);
+    dispatch(handle, 'pointermove', 997);
+    act(() => vi.advanceTimersByTime(120));
+    expect(clampedTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    dispatch(handle, 'pointerup', 997);
+    expect(editor.resizeHidden).not.toHaveBeenCalled();
 
-  // Alt bypasses snap and clears highlight.
-  dispatch(handle, 'pointerdown', 600);
-  dispatch(handle, 'pointermove', 697, true);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  dispatch(handle, 'pointerup', 697, true);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
-    start: 3,
-    end: expect.closeTo(4.97, 6),
-  });
+    // Alt bypasses snap and clears highlight.
+    dispatch(handle, 'pointerdown', 600);
+    dispatch(handle, 'pointermove', 697, true);
+    act(() => vi.advanceTimersByTime(120));
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    dispatch(handle, 'pointerup', 697, true);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
+      start: 3,
+      end: expect.closeTo(4.97, 6),
+    });
 
-  // Global toggle off disables snap and highlight without Alt, and Alt temporarily enables them.
-  vi.mocked(editor.resizeHidden).mockClear();
-  magnetEnabled = false;
-  mount();
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600);
-  dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
-    start: 3,
-    end: expect.closeTo(4.97, 6),
-  });
+    // Global toggle off disables snap and highlight without Alt, and Alt temporarily enables them.
+    vi.mocked(editor.resizeHidden).mockClear();
+    magnetEnabled = false;
+    mount();
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600);
+    dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697);
+    act(() => vi.advanceTimersByTime(120));
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
+      start: 3,
+      end: expect.closeTo(4.97, 6),
+    });
 
-  vi.mocked(editor.resizeHidden).mockClear();
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600, true);
-  dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697, true);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697, true);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+    vi.mocked(editor.resizeHidden).mockClear();
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600, true);
+    dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697, true);
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697, true);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('preserves mounted pointer capture, mismatch rejection, cancel, and commit semantics on webcam markers', () => {

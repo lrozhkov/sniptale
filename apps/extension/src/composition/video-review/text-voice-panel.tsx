@@ -12,7 +12,7 @@ import type { ReviewSpeechProfile } from '../../features/video/review/speech-tra
 import { useReviewTextVoiceOperation, type ReviewTextVoiceAccess } from './use-text-voice';
 import { SpeechSynthesisProfileFields } from '../../ui/video-text/speech/profile';
 import { useAIScenarioModelSelection } from '../../workflows/ai-settings/use-scenario-model-selection';
-import { ReviewButton, reviewTextButtonClassName } from './controls';
+import { ReviewButton, ReviewDetails, reviewTextButtonClassName } from './controls';
 import { formatNumber, translate, useAppLocale } from '../../platform/i18n';
 import { ReviewTextInspectorForm } from './text-inspector-form';
 
@@ -86,41 +86,46 @@ export function ReviewTextVoiceForm(props: Props) {
       </ReviewDetailDrawerChrome>
       <div className="review-text-form-grid">
         <div className="review-text-form-primary sniptale-parameter-stack min-w-0">
-          {props.ids.length > 1 ? (
-            <p className="review-text-form-note">
-              {translate('gallery.videoReview.textVoiceScope').replace(
-                '{count}',
-                String(props.ids.length)
-              )}
-            </p>
-          ) : null}
-          {props.ids.length !== 1 && (
-            <p className="review-text-form-note">
-              {translate('gallery.videoReview.textVoiceLocalSingle')}
-            </p>
-          )}
-          <ToggleField
-            label={translate('gallery.videoReview.textVoiceMuteSource')}
-            value={operation.muteSource}
-            disabled={
-              props.disabled ||
-              operation.running ||
-              operation.pendingApplyIds.length > 0 ||
-              (!sourceAudioAvailable && !operation.muteSource)
-            }
-            onChange={operation.setMuteSource}
-          />
-          {!sourceAudioAvailable && (
-            <p className="review-text-form-note">
-              {translate('gallery.videoReview.textVoiceMuteUnavailable')}
-            </p>
-          )}
-          {!props.access.session.getSnapshot().autosaveEnabled && (
-            <p className="review-text-form-note">
-              {translate('gallery.videoReview.textVoiceSaveDisclosure')}
-            </p>
-          )}
-          <hr className="review-text-voice-divider" />
+          <ReviewDetails
+            initiallyOpen
+            preferenceId="text-voice-source-options"
+            label={translate('gallery.videoReview.textVoiceSource')}
+          >
+            {props.ids.length > 1 ? (
+              <p className="review-text-form-note !px-0">
+                {translate('gallery.videoReview.textVoiceScope').replace(
+                  '{count}',
+                  String(props.ids.length)
+                )}
+              </p>
+            ) : null}
+            {props.ids.length !== 1 && (
+              <p className="review-text-form-note !px-0">
+                {translate('gallery.videoReview.textVoiceLocalSingle')}
+              </p>
+            )}
+            <ToggleField
+              label={translate('gallery.videoReview.textVoiceMuteSource')}
+              value={operation.muteSource}
+              disabled={
+                props.disabled ||
+                operation.running ||
+                operation.pendingApplyIds.length > 0 ||
+                (!sourceAudioAvailable && !operation.muteSource)
+              }
+              onChange={operation.setMuteSource}
+            />
+            {!sourceAudioAvailable && (
+              <p className="review-text-form-note !px-0">
+                {translate('gallery.videoReview.textVoiceMuteUnavailable')}
+              </p>
+            )}
+            {!props.access.session.getSnapshot().autosaveEnabled && (
+              <p className="review-text-form-note !px-0">
+                {translate('gallery.videoReview.textVoiceSaveDisclosure')}
+              </p>
+            )}
+          </ReviewDetails>
           <div hidden={source !== 'ai'} className="min-w-0">
             <TextVoiceSettings
               active={source === 'ai'}
@@ -149,12 +154,12 @@ export function ReviewTextVoiceForm(props: Props) {
           )}
           {operation.running && (
             <div role="status" className="review-text-form-status">
-              <LoaderCircle size={14} className="animate-spin" />
+              <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
               {translate('gallery.videoReview.textVoiceWaiting').replace(
                 '{seconds}',
                 String(operation.elapsed)
               )}
-              <span>
+              <span className="tabular-nums">
                 {operation.completed} / {operation.total}
               </span>
               <ReviewButton
@@ -380,75 +385,87 @@ function TextVoiceResults({
   const pending = visible.filter((preview) => !accepted.has(preview.clipId));
   if (!visible.length) return null;
   return (
-    <div className="review-text-voice-takes review-text-form-secondary">
-      {visible.slice(0, limit).map((preview) => {
-        const filename = 'filename' in preview && preview.filename ? preview.filename : null;
-        const primaryTitle =
-          preview.textSnapshot.kind === 'ai'
-            ? preview.textSnapshot.text
-            : (filename ?? preview.textSnapshot.text);
-        const takeSource =
-          preview.textSnapshot.kind === 'gallery'
-            ? 'library' in preview && preview.library
-              ? translate('gallery.videoReview.textVoiceGallery')
-              : translate('gallery.videoReview.textVoiceAudioFile')
-            : translate(sourceLabel[preview.textSnapshot.kind]);
-        return (
-          <div key={preview.clipId} className="review-text-voice-take">
-            <div className="review-text-voice-take-header">
-              <p className="review-text-voice-take-title">
-                <TextWithOverflowHint className="block truncate" text={primaryTitle} />
-              </p>
-              <p className="review-text-voice-take-meta">
-                {takeSource} ·{' '}
-                {translate('gallery.videoReview.textVoiceDuration').replace(
-                  '{duration}',
-                  formatNumber(preview.duration, { maximumFractionDigits: 2 }, locale)
-                )}
-              </p>
-            </div>
-            <audio
-              className="review-text-voice-audio"
-              controls
-              src={preview.url}
-              aria-label={translate('gallery.videoReview.speechPreview')}
-            />
-            <div className="review-text-voice-take-footer">
-              {accepted.has(preview.clipId) ? (
-                <p className="review-text-voice-accepted">
-                  <Check size={14} aria-hidden="true" />
-                  <span>{translate('gallery.videoReview.textVoiceAccepted')}</span>
+    <div className="review-text-voice-takes review-text-form-secondary !px-0">
+      <ReviewDetails
+        initiallyOpen
+        preferenceId="text-voice-takes"
+        label={translate('gallery.videoReview.speechPreview')}
+      >
+        {visible.slice(0, limit).map((preview) => {
+          const filename = 'filename' in preview && preview.filename ? preview.filename : null;
+          const primaryTitle =
+            preview.textSnapshot.kind === 'ai'
+              ? preview.textSnapshot.text
+              : (filename ?? preview.textSnapshot.text);
+          const takeSource =
+            preview.textSnapshot.kind === 'gallery'
+              ? 'library' in preview && preview.library
+                ? translate('gallery.videoReview.textVoiceGallery')
+                : translate('gallery.videoReview.textVoiceAudioFile')
+              : translate(sourceLabel[preview.textSnapshot.kind]);
+          return (
+            <div
+              key={preview.clipId}
+              className={[
+                'review-text-voice-take rounded-[var(--sniptale-editor-radius,6px)]',
+                'bg-[var(--sniptale-color-surface-panel)]',
+              ].join(' ')}
+            >
+              <div className="review-text-voice-take-header">
+                <p className="review-text-voice-take-title">
+                  <TextWithOverflowHint className="block truncate" text={primaryTitle} />
                 </p>
-              ) : (
-                <ReviewButton
-                  primary
-                  label={translate('gallery.videoReview.speechApply')}
-                  className="review-text-footer-command"
-                  disabled={
-                    disabled ||
-                    operation.running ||
-                    (operation.pendingApplyIds.length > 0 &&
-                      (operation.pendingApplyIds.length !== 1 ||
-                        operation.pendingApplyIds[0] !== preview.clipId))
-                  }
-                  onClick={() => operation.apply([preview])}
-                >
-                  {translate('gallery.videoReview.speechApply')}
-                </ReviewButton>
-              )}
+                <p className="review-text-voice-take-meta">
+                  {takeSource} ·{' '}
+                  {translate('gallery.videoReview.textVoiceDuration').replace(
+                    '{duration}',
+                    formatNumber(preview.duration, { maximumFractionDigits: 2 }, locale)
+                  )}
+                </p>
+              </div>
+              <audio
+                className="review-text-voice-audio"
+                controls
+                src={preview.url}
+                aria-label={translate('gallery.videoReview.speechPreview')}
+              />
+              <div className="review-text-voice-take-footer">
+                {accepted.has(preview.clipId) ? (
+                  <p className="review-text-voice-accepted">
+                    <Check size={14} aria-hidden="true" />
+                    <span>{translate('gallery.videoReview.textVoiceAccepted')}</span>
+                  </p>
+                ) : (
+                  <ReviewButton
+                    primary
+                    label={translate('gallery.videoReview.speechApply')}
+                    className="review-text-footer-command"
+                    disabled={
+                      disabled ||
+                      operation.running ||
+                      (operation.pendingApplyIds.length > 0 &&
+                        (operation.pendingApplyIds.length !== 1 ||
+                          operation.pendingApplyIds[0] !== preview.clipId))
+                    }
+                    onClick={() => operation.apply([preview])}
+                  >
+                    {translate('gallery.videoReview.speechApply')}
+                  </ReviewButton>
+                )}
+              </div>
             </div>
-          </div>
-        );
-      })}
-      {visible.length > limit && (
-        <ReviewButton
-          label={translate('gallery.videoReview.textFragmentMore')}
-          className={buttonClass}
-          onClick={() => setLimit((value) => value + 50)}
-        >
-          {translate('gallery.videoReview.textFragmentMore')}
-        </ReviewButton>
-      )}
+          );
+        })}
+        {visible.length > limit && (
+          <ReviewButton
+            label={translate('gallery.videoReview.textFragmentMore')}
+            className={buttonClass}
+            onClick={() => setLimit((value) => value + 50)}
+          >
+            {translate('gallery.videoReview.textFragmentMore')}
+          </ReviewButton>
+        )}
+      </ReviewDetails>
       {pending.length > 1 && operation.pendingApplyIds.length !== 1 && (
         <ReviewDetailDrawerFooter className="review-text-voice-take-footer">
           <ReviewButton

@@ -592,7 +592,10 @@
   box-shadow: 0 0 0 1px var(--sniptale-color-surface-panel);
 }
 
-[data-ui='gallery.videoReview.timePlane']:has(.review-insert-axis)
+.review-insert-layer:has(.review-insert-axis)
+  ~ :is([data-ui='gallery.videoReview.playhead'], [data-ui='gallery.videoReview.rulerPlayhead']),
+.review-insert-layer:has(.review-insert-axis)
+  ~ *
   :is([data-ui='gallery.videoReview.playhead'], [data-ui='gallery.videoReview.rulerPlayhead']) {
   visibility: hidden;
 }

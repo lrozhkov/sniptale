@@ -1,3 +1,4 @@
+import { ReviewSearchField } from './search-field';
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -9,11 +10,10 @@ import {
   Columns2,
   Film,
   Layers,
-  MousePointer2,
+  MousePointerClick,
   Palette,
   RotateCcw,
   Scan,
-  Search,
   Shapes,
   Stamp,
   type LucideIcon,
@@ -36,9 +36,6 @@ import {
 const button =
   'flex h-8 items-center justify-center gap-1.5 px-2 ' +
   'hover:bg-[var(--sniptale-color-surface-hover)] disabled:opacity-40';
-const panel =
-  'rounded-[var(--sniptale-radius-sm)] border border-solid border-[var(--sniptale-color-border-strong)] ' +
-  'bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]';
 const heading =
   'flex h-7 items-center justify-between px-2 text-[11px] font-medium text-[var(--sniptale-color-text-secondary)]';
 
@@ -135,7 +132,7 @@ export const PreviewMonitorControls = memo(function PreviewMonitorControls(props
     ['spatial', Box, translate('gallery.videoReview.focus3d')],
     ['style', Palette, translate('gallery.videoReview.overlayStyle')],
     ['graphics', Shapes, translate('gallery.videoReview.annotationEffects')],
-    ['actions', MousePointer2, translate('gallery.videoReview.monitorActions')],
+    ['actions', MousePointerClick, translate('gallery.videoReview.monitorActions')],
     ['captions', Captions, translate('gallery.videoReview.textTrack')],
   ];
   if (controls.webcam) effects.push(['webcam', Camera, translate('gallery.videoReview.webcam')]);
@@ -161,10 +158,10 @@ export const PreviewMonitorControls = memo(function PreviewMonitorControls(props
   if (props.fullscreen)
     return view ? (
       <span
-        className={
-          panel +
-          ' pointer-events-none absolute left-2 top-2 z-20 max-w-48 truncate px-2 py-1 text-xs'
-        }
+        className={[
+          'review-preview-overlay-badge pointer-events-none absolute left-2 top-2 z-20',
+          'max-w-48 truncate px-2 py-1 text-xs',
+        ].join(' ')}
       >
         {name}
       </span>
@@ -173,9 +170,8 @@ export const PreviewMonitorControls = memo(function PreviewMonitorControls(props
     <div
       ref={root}
       className={
-        panel +
-        ' absolute top-2 z-30 flex items-center overflow-hidden text-xs ' +
-        (props.inset ? 'left-12' : 'left-2')
+        'review-preview-overlay-group absolute top-2 z-30 flex items-center overflow-hidden text-xs ' +
+        (props.inset ? 'left-11' : 'left-2')
       }
       onKeyDown={(event) => {
         if (!visible) return;
@@ -199,7 +195,7 @@ export const PreviewMonitorControls = memo(function PreviewMonitorControls(props
     >
       <button
         type="button"
-        className={button}
+        className="review-preview-overlay-segment"
         disabled={props.disabled}
         aria-label={hint}
         title={hint}
@@ -212,11 +208,11 @@ export const PreviewMonitorControls = memo(function PreviewMonitorControls(props
         <Columns2 size={16} aria-hidden />
         {view && <span className="max-w-32 truncate">{name}</span>}
       </button>
-      <span className="h-4 w-px bg-[var(--sniptale-color-border-soft)]" />
+      <span className="h-4 w-px shrink-0 bg-[var(--sniptale-color-border-soft)]" />
       <button
         ref={trigger}
         type="button"
-        className={button + ' !px-1'}
+        className="review-preview-overlay-segment review-preview-overlay-chevron"
         aria-label={label}
         title={label}
         aria-expanded={visible}
@@ -262,17 +258,13 @@ export const PreviewMonitorControls = memo(function PreviewMonitorControls(props
                 }}
               />
               {tracks.length > 5 && (
-                <label className="m-1 flex items-center gap-2 rounded bg-[var(--sniptale-color-surface-hover)] px-2">
-                  <Search size={14} aria-hidden />
-                  <input
-                    type="search"
-                    className="h-7 min-w-0 flex-1 bg-transparent text-xs"
-                    aria-label={translate('gallery.videoReview.monitorSearch')}
-                    placeholder={translate('gallery.videoReview.monitorSearch')}
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                <div className="m-1">
+                  <ReviewSearchField
+                    label={translate('gallery.videoReview.monitorSearch')}
+                    query={query}
+                    onChange={setQuery}
                   />
-                </label>
+                </div>
               )}
               <div className="max-h-28 overflow-y-auto overscroll-contain">
                 {!matches.length && (

@@ -231,7 +231,7 @@ function NumericRangeInput(props: {
 /** Snap user proposals only; derived controlled values and exact interval endpoints stay intact. */
 export function snapRangeProposal(value: number, min: number, max: number, step: number): number {
   const bounded = clampNumber(value, min, max);
-  if (bounded === min || bounded === max) return bounded;
+  if (bounded === min || bounded === max || !(step > 0) || !Number.isFinite(step)) return bounded;
   const snapped = min + Math.round((bounded - min) / step) * step;
   return clampNumber(Number(snapped.toPrecision(15)), min, max);
 }

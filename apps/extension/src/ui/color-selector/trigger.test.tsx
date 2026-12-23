@@ -382,36 +382,48 @@ it('commits valid input on blur and discards an edit when the consumer value cha
   expect(onCommit).toHaveBeenCalledTimes(1);
 });
 
-it('opts into native hex pointer editing without select-all, while keyboard activation still selects', () => {
-  renderTrigger({ nativeValuePointerEditing: true }, true);
-  const editor = container!.querySelector<HTMLElement>('.inspector-hex-editor')!;
-  const input = editor.querySelector<HTMLInputElement>('input')!;
-  expect(editor.dataset['nativePointerEditing']).toBe('true');
-  expect(input.readOnly).toBe(true);
-  const select = vi.spyOn(input, 'select');
-  input.setSelectionRange(2, 2);
-  const direct = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
-  act(() => input.dispatchEvent(direct));
-  expect(direct.defaultPrevented).toBe(false);
-  expect(input.readOnly).toBe(false);
-  expect(editor.querySelector('.inspector-hex-trigger')).toBeNull();
-  expect(select).not.toHaveBeenCalled();
-  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
-  act(() => input.focus());
-  const blank = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
-  act(() => editor.dispatchEvent(blank));
-  expect(blank.defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(input);
-  expect([input.selectionStart, input.selectionEnd]).toEqual([
-    input.value.length,
-    input.value.length,
-  ]);
-  act(() => input.blur());
-  const keyboardTrigger = editor.querySelector<HTMLButtonElement>('.inspector-hex-trigger')!;
-  act(() => keyboardTrigger.click());
-  expect(document.activeElement).toBe(input);
-  expect(select).toHaveBeenCalledOnce();
-  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+it('selects full hex on initial native pointer focus as well as keyboard activation', () => {
+  const frames: FrameRequestCallback[] = [];
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  try {
+    renderTrigger({ nativeValuePointerEditing: true }, true);
+    const editor = container!.querySelector<HTMLElement>('.inspector-hex-editor')!;
+    const input = editor.querySelector<HTMLInputElement>('input')!;
+    expect(editor.dataset['nativePointerEditing']).toBe('true');
+    expect(input.readOnly).toBe(true);
+    const select = vi.spyOn(input, 'select');
+    input.setSelectionRange(2, 2);
+    const direct = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    act(() => input.dispatchEvent(direct));
+    expect(direct.defaultPrevented).toBe(false);
+    expect(input.readOnly).toBe(false);
+    expect(editor.querySelector('.inspector-hex-trigger')).toBeNull();
+    expect(select).not.toHaveBeenCalled();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+    act(() => input.focus());
+    act(() => frames.splice(0).forEach((callback) => callback(0)));
+    expect(select).toHaveBeenCalledOnce();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+    input.setSelectionRange(2, 2);
+    const blank = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    act(() => editor.dispatchEvent(blank));
+    expect(blank.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+    expect(select).toHaveBeenCalledOnce();
+    act(() => input.blur());
+    const keyboardTrigger = editor.querySelector<HTMLButtonElement>('.inspector-hex-trigger')!;
+    act(() => keyboardTrigger.click());
+    act(() => frames.splice(0).forEach((callback) => callback(0)));
+    expect(document.activeElement).toBe(input);
+    expect(select).toHaveBeenCalledTimes(2);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+  } finally {
+    frame.mockRestore();
+  }
 });
 
 it('promotes native hex editing when the pointer bridge focuses before React pointerdown', () => {

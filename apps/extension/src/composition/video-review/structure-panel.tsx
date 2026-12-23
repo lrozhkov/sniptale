@@ -1,3 +1,4 @@
+import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
 import {
   memo,
@@ -14,10 +15,10 @@ import {
   X,
   Pencil,
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   CircleCheck,
   ChevronDown,
-  ChevronUp,
   GripVertical,
   EyeOff,
   Eye,
@@ -29,7 +30,6 @@ import {
   Trash2,
   Focus,
   PanelTop,
-  Image as ImageIcon,
   Scissors,
   ChevronRight,
   Check,
@@ -40,6 +40,7 @@ import {
   Rows3,
 } from 'lucide-react';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
+import { ReviewInspectorColumns } from './inspector-sections';
 import {
   ReviewButton,
   reviewIconButtonClassName,
@@ -94,14 +95,20 @@ export function Tool({
 }
 function Label({
   input,
+  popup = false,
   name,
   save,
   placeholder,
+  onConfirm,
+  onCancel,
 }: {
   input: RefObject<HTMLInputElement | null> | undefined;
+  popup?: boolean;
   name: string;
   save: (s: string) => void;
   placeholder: string;
+  onConfirm?: (() => void) | undefined;
+  onCancel?: (() => void) | undefined;
 }) {
   const local = useRef<HTMLInputElement>(null);
   const ref = input ?? local;
@@ -109,31 +116,42 @@ function Label({
     if (ref.current) ref.current.value = name;
   }, [name, ref]);
   return (
-    <input
-      ref={ref}
-      className="story-name"
-      aria-label={story('name')}
-      placeholder={placeholder}
-      maxLength={160}
-      defaultValue={name}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
-        if (e.key === 'Escape') {
-          if (!input) e.stopPropagation();
-          e.currentTarget.value = name;
-          e.currentTarget.blur();
-        }
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.currentTarget.blur();
-        }
-      }}
-      onBlur={(e) => {
-        if (input) return;
-        const title = e.currentTarget.value.trim();
-        if (name !== title) save(title);
-      }}
-    />
+    <div className="sniptale-text-value flex-1" data-framed>
+      <ProductInput
+        ref={ref}
+        className="sniptale-input-compact"
+        aria-label={story('name')}
+        placeholder={placeholder}
+        maxLength={160}
+        defaultValue={name}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape') {
+            if (!popup) e.stopPropagation();
+            e.currentTarget.value = name;
+            e.currentTarget.blur();
+            if (!popup) onCancel?.();
+          }
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (!popup) {
+              const title = e.currentTarget.value.trim();
+              if (name !== title) save(title);
+              onConfirm?.();
+            } else {
+              e.currentTarget.blur();
+            }
+          }
+        }}
+        onBlur={(e) => {
+          if (popup) return;
+          if (e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-story-cancel]'))
+            return;
+          const title = e.currentTarget.value.trim();
+          if (name !== title) save(title);
+        }}
+      />
+    </div>
   );
 }
 function ScopeField({
@@ -296,6 +314,7 @@ export function SceneButton({
       {...props}
       draggable={false}
       data-scene-button=""
+      aria-pressed={model.selected.includes(scene.id)}
       onDragStart={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;
@@ -343,7 +362,7 @@ export function SceneButton({
           e.preventDefault();
           return;
         }
-        props.onClick?.(e);
+        if (e.detail < 2) model.selectScene(scene, e.shiftKey);
       }}
       onDoubleClick={(e) => {
         if (!suppress.current) props.onDoubleClick?.(e);
@@ -428,6 +447,7 @@ const LinkControl = memo(function LinkControl({
 type MarkerPopupFields = {
   input?: RefObject<HTMLInputElement | null> | undefined;
   confirm?: (() => void) | undefined;
+  cancel?: (() => void) | undefined;
 };
 
 export function MarkerForm({
@@ -435,13 +455,17 @@ export function MarkerForm({
   item,
   input,
   confirm,
+  cancel,
 }: { model: StoryModel; item: ProjectMarker } & MarkerPopupFields) {
   const excluded = chapterClock(m.scenes, m.duration, m.intro)(item.time) === undefined;
+  const closeEditor = useCallback(() => m.edit(undefined), [m]);
   return (
     <MarkerFields
       {...item}
       input={input}
       confirm={confirm}
+      cancel={cancel}
+      closeEditor={closeEditor}
       busy={m.busy}
       tracks={m.sequence.tracks}
       selected={m.clip?.id}
@@ -454,6 +478,8 @@ export function MarkerForm({
 const MarkerFields = memo(function MarkerFields({
   input,
   confirm,
+  cancel,
+  closeEditor,
   tracks,
   selected,
   unavailable,
@@ -462,6 +488,7 @@ const MarkerFields = memo(function MarkerFields({
   ...item
 }: ProjectMarker &
   MarkerPopupFields & {
+    closeEditor: () => void;
     tracks: StoryModel['sequence']['tracks'];
     selected: string | undefined;
     unavailable: 'lastPoint' | 'unpublished' | undefined;
@@ -469,20 +496,42 @@ const MarkerFields = memo(function MarkerFields({
     busy: boolean;
   }) {
   useAppLocale();
+  const localInput = useRef<HTMLInputElement>(null);
+  const fieldRef = input ?? localInput;
   const attach = useCallback(
     (id?: string) => updateMarker(item.id, { clipId: id ?? null }),
     [item.id, updateMarker]
   );
+  const handleConfirm = () => {
+    if (confirm) {
+      confirm();
+      return;
+    }
+    const title = fieldRef.current?.value.trim() ?? item.title;
+    if (title !== item.title) updateMarker(item.id, { title });
+    closeEditor();
+  };
+  const handleCancel = () => {
+    if (cancel) {
+      cancel();
+      return;
+    }
+    if (fieldRef.current) fieldRef.current.value = item.title;
+    closeEditor();
+  };
   return (
-    <div className="story-form" data-structure-marker={item.id}>
+    <div className="story-form story-editor" data-structure-marker={item.id}>
       <Label
-        input={input}
+        input={fieldRef}
+        popup={!!input}
         key={item.id}
         name={item.title}
         save={(title) => updateMarker(item.id, { title })}
         placeholder={story('marker')}
+        onConfirm={confirm ? undefined : closeEditor}
+        onCancel={cancel ? undefined : closeEditor}
       />
-      <div className="story-line story-note-tools">
+      <div className="story-line story-colors">
         {markerColors.map((color) => (
           <button
             type="button"
@@ -497,6 +546,16 @@ const MarkerFields = memo(function MarkerFields({
             <span>{color === item.color && <Check size={12} />}</span>
           </button>
         ))}
+      </div>
+      <div className="story-line story-note-tools">
+        <LinkControl
+          tracks={tracks}
+          selected={selected}
+          time={item.time}
+          clipId={item.clipId}
+          disabled={busy}
+          attach={attach}
+        />
         <Tool
           neutral
           pressed={item.chapter}
@@ -506,23 +565,28 @@ const MarkerFields = memo(function MarkerFields({
         >
           {item.chapter ? <Bookmark size={15} fill="currentColor" /> : <BookmarkPlus size={15} />}
         </Tool>
-        <LinkControl
-          tracks={tracks}
-          selected={selected}
-          time={item.time}
-          clipId={item.clipId}
+        <Tool
+          label={story('removeMarker')}
           disabled={busy}
-          attach={attach}
-        />
-        <span className="story-push" />
-        <Tool label={story('removeMarker')} onClick={() => updateMarker(item.id, null)}>
+          onClick={() => updateMarker(item.id, null)}
+        >
           <Trash2 size={15} />
         </Tool>
-        {confirm && (
-          <Tool label={translate('gallery.videoReview.save')} onClick={confirm}>
-            <Check size={15} />
+        <span className="story-push" />
+        <span
+          className="contents"
+          data-story-cancel=""
+          onPointerDown={(e) => {
+            if (!input) e.preventDefault();
+          }}
+        >
+          <Tool label={story('cancel')} disabled={busy} onClick={handleCancel}>
+            <X size={15} />
           </Tool>
-        )}
+        </span>
+        <Tool label={translate('gallery.videoReview.save')} disabled={busy} onClick={handleConfirm}>
+          <Check size={15} />
+        </Tool>
       </div>
     </div>
   );
@@ -579,29 +643,31 @@ function SceneName({ m, s }: { m: StoryModel; s: ProjectScene }) {
         }
       }}
     >
-      <input
-        key={s.id}
-        ref={input}
-        className="story-name"
-        defaultValue={draft?.base === s.title ? draft.value : s.title}
-        onChange={(e) => {
-          e.currentTarget.setCustomValidity('');
-          m.nameDrafts.current.set(s.id, { base: s.title, value: e.currentTarget.value });
-        }}
-        maxLength={160}
-        aria-label={story('name')}
-        readOnly={m.busy}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (
-            e.key === 'Enter' ||
-            (e.key === 'Tab' && !e.shiftKey && e.currentTarget.value.trim() && !m.busy)
-          ) {
-            e.preventDefault();
-            void commit(e.key === 'Tab');
-          }
-        }}
-      />
+      <div className="sniptale-text-value flex-1" data-framed>
+        <ProductInput
+          key={s.id}
+          ref={input}
+          className="sniptale-input-compact"
+          defaultValue={draft?.base === s.title ? draft.value : s.title}
+          onChange={(e) => {
+            e.currentTarget.setCustomValidity('');
+            m.nameDrafts.current.set(s.id, { base: s.title, value: e.currentTarget.value });
+          }}
+          maxLength={160}
+          aria-label={story('name')}
+          readOnly={m.busy}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (
+              e.key === 'Enter' ||
+              (e.key === 'Tab' && !e.shiftKey && e.currentTarget.value.trim() && !m.busy)
+            ) {
+              e.preventDefault();
+              void commit(e.key === 'Tab');
+            }
+          }}
+        />
+      </div>
       <Tool label={story('done')} disabled={m.busy} onClick={() => void commit()}>
         <Check size={15} />
       </Tool>
@@ -647,60 +713,52 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
         }
       }}
     >
-      {chosen.length > 1 && (
-        <strong>
-          {story('scenes')} · {chosen.length}
-        </strong>
-      )}
-      {chosen.length === 1 && <SceneName m={m} s={s} />}
-      <div className="story-line">
-        <time>
-          {stamp(span.start)} – {stamp(span.end)}
-        </time>
-        <span className="story-push" />
-        <Tool label={story('play')} onClick={() => m.playScene(span)}>
-          <Play size={15} />
-        </Tool>
-        <Tool label={story('focus')} onClick={() => m.fitSelection(span)}>
-          <Focus size={16} />
-        </Tool>
-        <Tool label={story('selectRange')} onClick={() => m.select(span)}>
-          <PanelTop size={15} />
-        </Tool>
-      </div>
-      {m.gap && <p role="status">{story('groupGap')}</p>}
-      {(!m.renaming || chosen.length > 1) && (
-        <>
-          <div className="story-pair">
-            <ReviewButton
+      <div className="story-editor">
+        <div className="story-line story-meta">
+          {chosen.length > 1 && (
+            <strong>
+              {story('scenes')} · {chosen.length}
+            </strong>
+          )}
+          <time>
+            {stamp(span.start)} – {stamp(span.end)}
+          </time>
+          <span className="story-push" />
+          <Tool label={story('play')} onClick={() => m.playScene(span)}>
+            <Play size={15} />
+          </Tool>
+          <Tool label={story('focus')} onClick={() => m.fitSelection(span)}>
+            <Focus size={15} />
+          </Tool>
+          <Tool label={story('selectRange')} onClick={() => m.select(span)}>
+            <PanelTop size={15} />
+          </Tool>
+        </div>
+        {chosen.length === 1 && <SceneName m={m} s={s} />}
+        {m.gap && <p role="status">{story('groupGap')}</p>}
+        {(!m.renaming || chosen.length > 1) && (
+          <div className="story-line story-note-tools">
+            <Tool
+              neutral
               label={story('prev')}
               disabled={!left || m.busy || m.gap}
               onClick={() => left && void m.operate('move', span, left.start)}
             >
-              <ChevronUp size={15} />
-              {story('earlier')}
-            </ReviewButton>
-            <ReviewButton
+              <ArrowLeft size={15} />
+            </Tool>
+            <Tool
+              neutral
               label={story('next')}
               disabled={!right || m.busy || m.gap}
               onClick={() => right && void m.operate('move', span, right.end)}
             >
-              <ChevronDown size={15} />
-              {story('later')}
-            </ReviewButton>
-          </div>
-          <p className="story-scope">{m.scopeLabel}</p>
-          <Section label={story('scope')}>
-            <p>{story('lanes')}</p>
-            <ScopeField label={story('graphics')} value={m.graphics} change={m.setGraphics} />
-            <ScopeField label={story('music')} value={m.music} change={m.setMusic} />
-            <p>{story('scopeNote')}</p>
-          </Section>
-          <Section label={story('options')}>
-            <button
-              type="button"
-              className="story-action"
+              <ArrowRight size={15} />
+            </Tool>
+            <Tool
+              neutral
+              pressed={s.excluded}
               disabled={m.busy}
+              label={story(s.excluded ? 'restore' : 'exclude')}
               onClick={() =>
                 void m.save({
                   scenes: m.scenes.map((v) =>
@@ -709,99 +767,152 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
                 })
               }
             >
-              {s.excluded ? <Eye size={15} /> : <EyeOff size={15} />}
-              {story(s.excluded ? 'restore' : 'exclude')}
-            </button>
-            <button
-              type="button"
-              className="story-action"
-              disabled={m.gap || m.busy}
-              onClick={() => void m.operate('duplicate', span)}
-            >
-              <Copy size={15} />
-              {story('duplicate')}
-            </button>
-            <button
-              type="button"
-              className="story-action"
-              disabled={m.gap || m.busy}
-              onClick={() => m.download(span)}
-            >
-              <Download size={15} />
-              {story('export')}
-            </button>
-            {chosen.length > 1 && (
-              <button
-                type="button"
-                className="story-action"
-                disabled={!continuous || m.busy}
-                onClick={() =>
-                  void m.save({
-                    scenes: m.scenes.flatMap((v) =>
-                      v === s ? [{ ...s, ...span }] : chosen.includes(v) ? [] : [v]
-                    ),
-                  })
-                }
+              {s.excluded ? <EyeOff size={15} /> : <Eye size={15} />}
+            </Tool>
+            {chosen.length === 1 && (
+              <Tool
+                neutral
+                pressed={s.chapter}
+                disabled={m.busy}
+                label={story(s.chapter ? 'chapterOn' : 'chapterOff')}
+                onClick={() => void m.changeScene(s, { chapter: !s.chapter })}
               >
-                {story('merge')}
-              </button>
+                {s.chapter ? (
+                  <Bookmark size={15} fill="currentColor" />
+                ) : (
+                  <BookmarkPlus size={15} />
+                )}
+              </Tool>
             )}
-          </Section>
-          <Section label={story('removeGroup')}>
-            {' '}
-            <button
-              type="button"
-              className="story-action"
-              disabled={m.busy}
-              onClick={() =>
-                void m.save({ scenes: m.scenes.filter((v) => !chosen.includes(v)) }).then((ok) => {
-                  if (ok) m.setDetails(false);
-                })
-              }
-            >
-              <Rows3 size={14} />
-              {story('remove')}
-            </button>
-            {confirm ? (
-              <>
-                <p>
-                  {chosen.map((v) => v.title).join(' · ')} · {stamp(span.start)}–{stamp(span.end)}
-                </p>
-                <p>{story('confirm')}</p>
-                <div className="story-line">
+            <span className="story-push" />
+            <Tool label={story('backList')} onClick={() => m.setDetails(false)}>
+              <X size={15} />
+            </Tool>
+          </div>
+        )}
+      </div>
+      {(!m.renaming || chosen.length > 1) && (
+        <>
+          <p className="story-scope">{m.scopeLabel}</p>
+          <ReviewInspectorColumns>
+            <Section label={story('scope')}>
+              <p>{story('lanes')}</p>
+              <ScopeField label={story('graphics')} value={m.graphics} change={m.setGraphics} />
+              <ScopeField label={story('music')} value={m.music} change={m.setMusic} />
+              <p>{story('scopeNote')}</p>
+            </Section>
+            <div className="review-inspector-section-column">
+              <Section label={story('options')}>
+                <button
+                  type="button"
+                  className="story-action"
+                  disabled={m.busy}
+                  onClick={() =>
+                    void m.save({
+                      scenes: m.scenes.map((v) =>
+                        chosen.includes(v) ? { ...v, excluded: !s.excluded } : v
+                      ),
+                    })
+                  }
+                >
+                  {s.excluded ? <Eye size={15} /> : <EyeOff size={15} />}
+                  {story(s.excluded ? 'restore' : 'exclude')}
+                </button>
+                <button
+                  type="button"
+                  className="story-action"
+                  disabled={m.gap || m.busy}
+                  onClick={() => void m.operate('duplicate', span)}
+                >
+                  <Copy size={15} />
+                  {story('duplicate')}
+                </button>
+                <button
+                  type="button"
+                  className="story-action"
+                  disabled={m.gap || m.busy}
+                  onClick={() => m.download(span)}
+                >
+                  <Download size={15} />
+                  {story('export')}
+                </button>
+                {chosen.length > 1 && (
                   <button
-                    ref={cancel}
                     type="button"
                     className="story-action"
-                    onClick={() => ask(false)}
+                    disabled={!continuous || m.busy}
+                    onClick={() =>
+                      void m.save({
+                        scenes: m.scenes.flatMap((v) =>
+                          v === s ? [{ ...s, ...span }] : chosen.includes(v) ? [] : [v]
+                        ),
+                      })
+                    }
                   >
-                    {story('cancel')}
+                    {story('merge')}
                   </button>
+                )}
+              </Section>
+              <Section label={story('removeGroup')}>
+                {' '}
+                <button
+                  type="button"
+                  className="story-action"
+                  disabled={m.busy}
+                  onClick={() =>
+                    void m
+                      .save({ scenes: m.scenes.filter((v) => !chosen.includes(v)) })
+                      .then((ok) => {
+                        if (ok) m.setDetails(false);
+                      })
+                  }
+                >
+                  <Rows3 size={14} />
+                  {story('remove')}
+                </button>
+                {confirm ? (
+                  <>
+                    <p>
+                      {chosen.map((v) => v.title).join(' · ')} · {stamp(span.start)}–
+                      {stamp(span.end)}
+                    </p>
+                    <p>{story('confirm')}</p>
+                    <div className="story-line">
+                      <button
+                        ref={cancel}
+                        type="button"
+                        className="story-action"
+                        onClick={() => ask(false)}
+                      >
+                        {story('cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        className="story-action story-danger"
+                        disabled={m.gap || m.busy}
+                        onClick={() => {
+                          ask(false);
+                          void m.operate('delete', span);
+                        }}
+                      >
+                        {story('delete')}
+                      </button>
+                    </div>
+                  </>
+                ) : (
                   <button
                     type="button"
                     className="story-action story-danger"
                     disabled={m.gap || m.busy}
-                    onClick={() => {
-                      ask(false);
-                      void m.operate('delete', span);
-                    }}
+                    onClick={() => ask(true)}
                   >
+                    <Trash2 size={14} />
                     {story('delete')}
                   </button>
-                </div>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="story-action story-danger"
-                disabled={m.gap || m.busy}
-                onClick={() => ask(true)}
-              >
-                <Trash2 size={14} />
-                {story('delete')}
-              </button>
-            )}
-          </Section>
+                )}
+              </Section>
+            </div>
+          </ReviewInspectorColumns>
         </>
       )}
     </div>
@@ -993,7 +1104,6 @@ export function StructurePanel({
   taskActions: ReactNode;
 }) {
   const m = useStructure();
-  const [thumbs, setThumbs] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const tab = m?.panel ?? (m?.tasksActive ? 'tasks' : null);
   const open = !!tab;
@@ -1063,6 +1173,7 @@ export function StructurePanel({
           e.preventDefault();
           if (m.renaming) m.rename(false);
           else if (details) m.setDetails(false);
+          else if (tab === 'scenes' && m.chosen.length) m.clearScenes();
           else m.show(null);
           e.stopPropagation();
         }
@@ -1075,18 +1186,8 @@ export function StructurePanel({
         <strong>{story('title')}</strong>
         {tab === 'tasks' && taskName}
         <span className="story-push" />
-        {tab === 'scenes' && !details && (
-          <>
-            <Tool label={story('preview')} pressed={thumbs} onClick={() => setThumbs(!thumbs)}>
-              <ImageIcon size={16} />
-            </Tool>
-            <Tool label={story('strip')} pressed={!m.hidden} onClick={() => m.hide(!m.hidden)}>
-              <PanelTop size={16} />
-            </Tool>
-          </>
-        )}
-        {heightButton}
         {tab === 'tasks' && taskActions}
+        {heightButton}
       </div>
       <ReviewInspectorSectionNavigation
         variant="track"
@@ -1121,14 +1222,7 @@ export function StructurePanel({
             {tab === 'chapters' ? (
               <Chapters model={m} />
             ) : details && selected ? (
-              <>
-                <button type="button" className="story-action" onClick={() => m.setDetails(false)}>
-                  <ArrowLeft size={15} />
-                  {story('backList')}
-                </button>
-
-                <SceneForm model={m} s={selected} />
-              </>
+              <SceneForm model={m} s={selected} />
             ) : tab === 'scenes' ? (
               <>
                 <div className="story-line">
@@ -1204,13 +1298,11 @@ export function StructurePanel({
                           <SceneButton
                             model={m}
                             scene={s}
-                            aria-pressed={m.selected.includes(s.id)}
                             type="button"
                             className="story-row"
                             aria-keyshortcuts="F2"
                             aria-current={inside === s}
                             title={s.title + ' · ' + story('reorder')}
-                            onClick={(e) => m.choose(s, e.shiftKey)}
                             onKeyDown={(e) => {
                               if (e.key === 'F2' && !e.repeat) {
                                 e.preventDefault();
@@ -1221,7 +1313,7 @@ export function StructurePanel({
                             onDoubleClick={() => m.fit(s)}
                           >
                             <GripVertical size={14} aria-label={story('reorder')} />
-                            {thumbs && <Poster s={s} model={m} />}
+                            <Poster s={s} model={m} />
                             <span>{s.title}</span>
                             {s.excluded && <EyeOff size={14} aria-label={story('excluded')} />}
                             <time>{stamp(s.end - s.start)}</time>

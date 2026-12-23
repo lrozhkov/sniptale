@@ -1,7 +1,6 @@
-import { ArrowUp, ArrowDown, ChevronDown, Trash2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
-import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import {
   createSourceImageFilter,
   parseSourceImageFilterStack,
@@ -10,8 +9,10 @@ import {
 } from '../features/image-filters/contract';
 import { translate, type TranslationKey } from '../platform/i18n';
 import { CompactSelect } from './compact-inspector-controls';
+import { InspectorDisclosureView } from './compact-inspector-controls/disclosure';
 import { DraftNumericRow } from './compact-inspector-controls/numeric-preview';
-import './compact-inspector-controls/disclosure.css';
+
+export const MAX_SOURCE_IMAGE_FILTERS = 16;
 const kinds = [
   'color',
   'monochrome',
@@ -96,7 +97,7 @@ function appendSourceFilter(
   kind: SourceImageFilter['kind']
 ) {
   const filters = value?.filters ?? [];
-  if (filters.length >= 16) return null;
+  if (filters.length >= MAX_SOURCE_IMAGE_FILTERS) return null;
   const entry = createSourceImageFilter(kind, crypto.randomUUID());
   return parseSourceImageFilterStack({ version: 1, filters: [...filters, entry] });
 }
@@ -104,7 +105,7 @@ function appendSourceFilter(
 function SourceImageFilterPicker(props: FilterProps) {
   const filters = props.value?.filters ?? [];
   const options = kinds.map((kind) => ({ value: kind, label: translate(addNames[kind]) }));
-  const disabled = !!props.disabled || filters.length >= 16;
+  const disabled = !!props.disabled || filters.length >= MAX_SOURCE_IMAGE_FILTERS;
   const add = (kind: SourceImageFilter['kind']) => {
     if (disabled) return;
     const stack = appendSourceFilter(props.value, kind);
@@ -112,16 +113,14 @@ function SourceImageFilterPicker(props: FilterProps) {
   };
   if (props.renderAdd) return props.renderAdd({ options, disabled, add });
   return (
-    <div className="px-2">
-      <CompactSelect
-        aria-label={translate('videoEditor.sidebar.sourceFiltersAdd')}
-        placeholder={translate('videoEditor.sidebar.sourceFiltersAdd')}
-        value=""
-        disabled={disabled}
-        options={options}
-        onChange={add}
-      />
-    </div>
+    <CompactSelect
+      aria-label={translate('videoEditor.sidebar.sourceFiltersAdd')}
+      placeholder={translate('videoEditor.sidebar.sourceFiltersAdd')}
+      value=""
+      disabled={disabled}
+      options={options}
+      onChange={add}
+    />
   );
 }
 
@@ -144,10 +143,13 @@ export function SourceImageFilterFields(props: FilterProps & { revealId?: string
     publish(next);
   };
   return (
-    <fieldset className="sniptale-parameter-stack" data-ui="shared.ui.source-image-filter-fields">
+    <fieldset
+      className="m-0 min-w-0 border-0 p-0 sniptale-parameter-stack"
+      data-ui="shared.ui.source-image-filter-fields"
+    >
       <SourceImageFilterPicker {...props} />
       {filters.length === 0 ? (
-        <p className="px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
+        <p className="m-0 text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate('videoEditor.sidebar.sourceFiltersEmpty')}
         </p>
       ) : null}
@@ -163,10 +165,14 @@ export function SourceImageFilterFields(props: FilterProps & { revealId?: string
           onMove={(delta) => move(index, delta)}
           onRemove={() => publish(filters.filter((item) => item.id !== entry.id))}
         >
-          <div className="sniptale-parameter-stack sniptale-parameter-dependents">
+          <fieldset
+            disabled={!!props.disabled || !entry.enabled}
+            className="m-0 min-w-0 border-0 p-0 sniptale-parameter-stack sniptale-parameter-dependents"
+          >
             <DraftNumericRow
               label={translate('videoEditor.sidebar.sourceFiltersIntensity')}
               rangePresentation="field"
+              enterBehavior="blur"
               value={entry.intensity * 100}
               min={0}
               max={100}
@@ -191,6 +197,7 @@ export function SourceImageFilterFields(props: FilterProps & { revealId?: string
                 <DraftNumericRow
                   key={key}
                   label={translate(range.labelKey)}
+                  enterBehavior="blur"
                   {...(key === 'seed'
                     ? { stepperPlacement: 'none' }
                     : { rangePresentation: 'field' })}
@@ -213,7 +220,7 @@ export function SourceImageFilterFields(props: FilterProps & { revealId?: string
                 />
               );
             })}
-          </div>
+          </fieldset>
         </SourceFilterStage>
       ))}
     </fieldset>
@@ -234,68 +241,78 @@ function SourceFilterStage(props: {
   const [open, setOpen] = useState(props.reveal);
   const stage = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (props.reveal) stage.current?.scrollIntoView?.({ block: 'nearest' });
+    if (props.reveal) {
+      setOpen(true);
+      stage.current?.scrollIntoView?.({ block: 'nearest' });
+    }
   }, [props.reveal]);
-  const bodyId = useId();
   const { filter, disabled } = props;
   const label = translate(names[filter.kind]);
   return (
     <section
-      className="min-w-0 border-t border-[var(--sniptale-color-border-subtle)] pt-2"
+      className="min-w-0 border-t border-[var(--sniptale-color-border-soft)] pt-1.5"
       ref={stage}
       data-source-filter-id={filter.id}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-1 px-2">
-        <button
-          type="button"
-          className="sniptale-disclosure-trigger basis-24 flex-1"
-          data-local-space-activation="true"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => setOpen(!open)}
-        >
-          <span>{label}</span>
-          <ChevronDown size={14} aria-hidden />
-        </button>
-        <div className="flex shrink-0 items-center gap-1" role="group" aria-label={label}>
-          <ProductGlassSwitch
-            role="switch"
-            aria-label={translate('videoEditor.sidebar.sourceFiltersEnabled')}
-            aria-checked={filter.enabled}
-            on={filter.enabled}
-            disabled={disabled}
-            onClick={props.onToggle}
-          />
-          <EditorIconButton
-            title={translate('videoEditor.sidebar.sourceFiltersUp')}
-            variant="utility"
-            disabled={disabled || props.first}
-            onClick={() => props.onMove(-1)}
-          >
-            <ArrowUp size={16} aria-hidden />
-          </EditorIconButton>
-          <EditorIconButton
-            title={translate('videoEditor.sidebar.sourceFiltersDown')}
-            variant="utility"
-            disabled={disabled || props.last}
-            onClick={() => props.onMove(1)}
-          >
-            <ArrowDown size={16} aria-hidden />
-          </EditorIconButton>
-          <EditorIconButton
-            title={translate('common.actions.delete')}
-            variant="utility"
-            danger
-            disabled={disabled}
-            onClick={props.onRemove}
-          >
-            <Trash2 size={16} aria-hidden />
-          </EditorIconButton>
-        </div>
-      </div>
-      <div id={bodyId} className="pt-2" hidden={!open}>
+      <InspectorDisclosureView
+        dataUi="shared.ui.source-image-filter-stage"
+        variant="structural"
+        label={label}
+        collapsedChevron="right"
+        localSpaceActivation
+        open={open}
+        onOpenChange={setOpen}
+        bodyClassName="sniptale-parameter-stack"
+        actions={
+          <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label={label}>
+            <EditorIconButton
+              title={translate('videoEditor.sidebar.sourceFiltersEnabled')}
+              variant="utility"
+              aria-pressed={filter.enabled}
+              disabled={disabled}
+              onClick={props.onToggle}
+              className={
+                filter.enabled
+                  ? 'text-[var(--sniptale-color-accent)] enabled:hover:text-[var(--sniptale-color-accent-emphasis)]'
+                  : 'opacity-45'
+              }
+            >
+              {filter.enabled ? (
+                <Eye size={15} aria-hidden="true" />
+              ) : (
+                <EyeOff size={15} aria-hidden="true" />
+              )}
+            </EditorIconButton>
+            <EditorIconButton
+              title={translate('videoEditor.sidebar.sourceFiltersUp')}
+              variant="utility"
+              disabled={disabled || props.first}
+              onClick={() => props.onMove(-1)}
+            >
+              <ArrowUp size={15} aria-hidden="true" />
+            </EditorIconButton>
+            <EditorIconButton
+              title={translate('videoEditor.sidebar.sourceFiltersDown')}
+              variant="utility"
+              disabled={disabled || props.last}
+              onClick={() => props.onMove(1)}
+            >
+              <ArrowDown size={15} aria-hidden="true" />
+            </EditorIconButton>
+            <EditorIconButton
+              title={translate('common.actions.delete')}
+              variant="utility"
+              danger
+              disabled={disabled}
+              onClick={props.onRemove}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+            </EditorIconButton>
+          </div>
+        }
+      >
         {props.children}
-      </div>
+      </InspectorDisclosureView>
     </section>
   );
 }

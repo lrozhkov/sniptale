@@ -39,7 +39,11 @@ export function TextSection({ actions, disabled, state, compact }: SectionProps)
           {...fieldState(state, actions, 'font-family')}
           onChange={(value) => change('font-family', value)}
         />
-        <div className="sniptale-design-review-pair" data-ui="content.design-review.font-metrics">
+        <div
+          className="sniptale-design-review-pair"
+          data-stepper-density="paired"
+          data-ui="content.design-review.font-metrics"
+        >
           <NumericField
             stacked
             disabled={disabled}
@@ -126,7 +130,11 @@ function TextNumericFields({ actions, disabled, state }: SectionProps) {
 
 function TextSpacingFields({ actions, disabled, state }: SectionProps) {
   return (
-    <div className="sniptale-design-review-pair" data-ui="content.design-review.text-spacing">
+    <div
+      className="sniptale-design-review-pair"
+      data-stepper-density="paired"
+      data-ui="content.design-review.text-spacing"
+    >
       <NumericField
         stacked
         rawCss

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
-import type React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { NumericRow, NumericValueField } from './numeric';
+import { translate } from '../../platform/i18n';
+import { NumericRow, NumericValueField, type NumericValueFieldProps } from './numeric';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -43,7 +43,7 @@ function createTestRoot() {
   return { container, root };
 }
 
-function renderNumeric(props: Partial<React.ComponentProps<typeof NumericValueField>> = {}) {
+function renderNumeric(props: Partial<NumericValueFieldProps> = {}) {
   createTestRoot();
   const onCommitValue = props.onCommitValue ?? vi.fn();
 
@@ -84,6 +84,11 @@ function renderScrubbedNumericRow(onCommitValue: (value: number) => void) {
 
 function input() {
   return container!.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')!;
+}
+
+function increaseButton(label = 'Opacity') {
+  const ariaLabel = translate('shared.ui.numericIncrease').replace('{field}', label);
+  return container!.querySelector<HTMLButtonElement>(`button[aria-label="${ariaLabel}"]`)!;
 }
 
 afterEach(() => {
@@ -270,13 +275,17 @@ it('syncs non-editing prop updates into the visible numeric draft', () => {
 
 it('covers compact numeric keyboard, stepper, and blur commit edges', () => {
   const onCommitValue = vi.fn();
-  const { onCommitValue: commit } = renderNumeric({ onCommitValue, step: 2, value: 20 });
-  const increase = container?.querySelector<HTMLButtonElement>(
-    'button[aria-label="Opacity increase"]'
-  );
+  const { onCommitValue: commit } = renderNumeric({
+    onCommitValue,
+    step: 2,
+    stepperPlacement: 'sides',
+    value: 20,
+  });
+  const increase = increaseButton('Opacity');
+  expect(increase).not.toBeNull();
 
   act(() => {
-    increase?.dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
+    increase.dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
     window.dispatchEvent(createPointerEvent('pointerup', { bubbles: true }));
   });
   expect(commit).toHaveBeenCalledWith(22);

@@ -1,5 +1,6 @@
+import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Images, Replace } from 'lucide-react';
+import { ChevronRight, Film, Image, Images, Mic, Music, Replace } from 'lucide-react';
 import { isUnavailableSequenceMedia } from '../../workflows/video-review/sequence-media';
 import { ReviewReplaceSource, type ReplacementResource } from './replace-source';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -140,9 +141,10 @@ export function ReviewSourceHeading({
   return (
     <>
       <div className="group/source flex min-w-0 items-center gap-1">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={name}>
-          {name}
-        </span>
+        <TextWithOverflowHint
+          className="min-w-0 flex-1 truncate text-[13px] font-medium"
+          text={name}
+        />
         <div
           className={
             missing
@@ -197,10 +199,47 @@ export function ReviewSourceHeading({
   );
 }
 
+export function sequenceClipIdentity(
+  still: boolean | undefined,
+  index: number,
+  locale?: AppLocale
+) {
+  return {
+    icon: still ? Image : Film,
+    label: translate(
+      still ? 'gallery.videoReview.sequenceStill' : 'gallery.videoReview.sequenceClip',
+      locale
+    ).replace('{number}', String(index + 1)),
+  };
+}
+
+export function TrackItemBody(row: {
+  label: string;
+  time: string;
+  detail?: string | undefined;
+  status?: string | undefined;
+}) {
+  return (
+    <span className="review-track-items-body">
+      <TextWithOverflowHint className="review-history-target block truncate" text={row.label} />
+      <span className="review-track-items-meta">
+        <TextWithOverflowHint className="truncate tabular-nums" text={row.time} />
+        {row.detail ? <TextWithOverflowHint className="truncate" text={row.detail} /> : null}
+        {row.status ? (
+          <span className="review-track-items-status shrink-0">· {row.status}</span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
 type FragmentRow = {
   id: string;
   start: number;
   label: string;
+  icon: typeof Film;
+  time: string;
+  context: string;
   target?: { trackId: string; clipId: string };
 };
 
@@ -224,12 +263,15 @@ function groupedFragments(sequence: ReviewSequence, locale: AppLocale) {
     const lane =
       track.name ??
       translate('gallery.videoReview.sequenceTrack', locale).replace('{number}', String(i + 1));
-    for (const clip of track.clips) {
+    for (const [index, clip] of track.clips.entries()) {
       if (clip.cut) continue;
+      const time = reviewTimeLabel(clip.start) + ' – ' + reviewTimeLabel(clipEnd(clip));
       add(clip.sourceId, 'video:' + clip.occurrenceId, {
         id: clip.id,
         start: clip.start,
-        label: lane + ' · ' + reviewTimeLabel(clip.start) + ' – ' + reviewTimeLabel(clipEnd(clip)),
+        ...sequenceClipIdentity(clip.still, index, locale),
+        time,
+        context: lane + ' · ' + time,
         target: { trackId: track.id, clipId: clip.id },
       });
     }
@@ -241,10 +283,14 @@ function groupedFragments(sequence: ReviewSequence, locale: AppLocale) {
         : 'gallery.videoReview.audioVoiceover',
       locale
     );
+    const time = reviewTimeLabel(sound.start) + ' – ' + reviewTimeLabel(clipEnd(sound));
     add(sound.sourceId, 'audio:' + sound.lane, {
       id: sound.id,
       start: sound.start,
-      label: lane + ' · ' + reviewTimeLabel(sound.start) + ' – ' + reviewTimeLabel(clipEnd(sound)),
+      label: lane,
+      icon: sound.lane === 'music' ? Music : Mic,
+      time,
+      context: lane + ' · ' + time,
     });
   }
   for (const groups of rows.values())
@@ -294,14 +340,17 @@ export function ReviewProjectSources(props: {
         : rows;
       const parts = matches(title + ' ' + occurrence)
         ? local
-        : local.filter((part) => matches(part.label));
+        : local.filter((part) => matches(part.label) || matches(part.context));
       if (!parts.length) return [];
       return (
         <div key={group} className="space-y-1" data-ui="gallery.videoReview.sourceGroup">
           {occurrence && (
             <p className="text-xs text-[var(--sniptale-color-text-secondary)]">{occurrence}</p>
           )}
-          {parts.map(({ id, target, label }) => {
+          {parts.map(({ id, target, label, icon: Icon, time, context }) => {
+            const content = (
+              <TrackItemBody label={label} time={target && !props.trackId ? context : time} />
+            );
             const active =
               !!target &&
               !!controls?.clip &&
@@ -314,9 +363,13 @@ export function ReviewProjectSources(props: {
                 data-static={!target || undefined}
                 data-active={active || undefined}
               >
+                <span className="review-list-row-lead" aria-hidden="true">
+                  <Icon size={16} className="review-list-row-icon" />
+                </span>
                 {target ? (
                   <button
-                    className="review-track-items-open text-xs tabular-nums"
+                    className="review-track-items-open"
+                    aria-label={label + ' · ' + context}
                     type="button"
                     aria-pressed={active}
                     disabled={!controls || controls.blocked}
@@ -331,11 +384,11 @@ export function ReviewProjectSources(props: {
                       else controls.select(target);
                     }}
                   >
-                    {label}
+                    {content}
                     {rowChevron}
                   </button>
                 ) : (
-                  <span className="review-track-items-static text-xs tabular-nums">{label}</span>
+                  <span className="review-track-items-static">{content}</span>
                 )}
               </div>
             );

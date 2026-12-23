@@ -137,7 +137,8 @@ function useStateChoiceDisplay(
     else measure()?.();
     const observer = globalThis.ResizeObserver ? new ResizeObserver(refresh) : null;
     observer?.observe(node);
-    void node.ownerDocument.fonts?.ready.then(refresh);
+    const fonts = node.ownerDocument.fonts;
+    if (fonts && fonts.status !== 'loaded') void fonts.ready.then(refresh);
     node.addEventListener('focusout', refresh);
     return () => {
       disposed = true;

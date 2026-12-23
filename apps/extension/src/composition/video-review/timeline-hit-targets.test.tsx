@@ -297,7 +297,7 @@ it.each(['release', 'Escape', 'cancel', 'tool-change'] as const)(
     )!;
     expect(preview.style.left).toBe('25%');
     expect(preview.style.width).toBe('37.5%');
-    expect(preview.className).toContain('sniptale-color-info');
+    expect(preview.className).toContain('review-timeline-item-speed');
     expect(host.querySelector('[data-ui="gallery.videoReview.sourceRange"]')).toBeNull();
     if (completion === 'Escape')
       act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));

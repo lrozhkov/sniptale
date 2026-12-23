@@ -352,7 +352,7 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     const sourceLabel = translate('gallery.videoReview.sourceWidth');
     expect(
       host.querySelector('input[aria-label="' + sourceLabel + '"]')?.closest('details')?.open
-    ).toBe(false);
+    ).toBe(true);
     expect(host.querySelector('[role=switch]')).toBeNull();
     await click(translate('gallery.videoReview.followRegion'));
     expect(host.textContent).toContain('0:00.7');
@@ -586,7 +586,7 @@ it('keeps other property keys visible when viewing, switching, or editing rectan
     expect(panel).not.toBeNull();
     const firstField = host.querySelector('[data-shape-field="fill"]')!;
     expect(
-      panel.compareDocumentPosition(firstField) & Node.DOCUMENT_POSITION_FOLLOWING
+      firstField.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     const scopeEl = () => panel.querySelector('[data-keyframe-scope]');
     const contentFields = () =>

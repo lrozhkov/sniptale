@@ -35,7 +35,7 @@ function TimingChoice(props: ComponentProps<typeof InspectorTimingBindingField>)
     <fieldset
       disabled={disabled}
       className={[
-        'm-0 min-w-0 border-0 p-0',
+        'm-0 min-w-0 border-0 p-0 disabled:opacity-60',
         'disabled:[&_button.sniptale-inspector-select]:cursor-not-allowed',
         'disabled:[&_button.sniptale-inspector-select]:opacity-55',
       ].join(' ')}
@@ -73,21 +73,25 @@ export function ClipLinkState({ linked, group }: { linked: boolean; group: boole
   const fixed = translate('gallery.videoReview.timingIndependent');
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium leading-5 ${
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs leading-5 ${
         linked
-          ? 'text-[var(--sniptale-color-text-primary)]'
-          : 'text-[var(--sniptale-color-text-secondary)]'
+          ? 'font-medium text-[var(--sniptale-color-text-primary)]'
+          : 'font-normal text-[var(--sniptale-color-text-secondary)]'
       }`}
     >
-      <Status
-        size={15}
-        aria-hidden
-        className={linked ? 'text-[var(--sniptale-color-accent-emphasis)]' : undefined}
-      />
-      <span className="grid">
+      <span className="grid text-right">
         <span className={`col-start-1 row-start-1 ${linked ? '' : 'invisible'}`}>{together}</span>
         <span className={`col-start-1 row-start-1 ${linked ? 'invisible' : ''}`}>{fixed}</span>
       </span>
+      <Status
+        size={15}
+        aria-hidden
+        className={
+          linked
+            ? 'shrink-0 text-[var(--sniptale-color-accent)]'
+            : 'shrink-0 text-[var(--sniptale-color-text-secondary)]'
+        }
+      />
     </span>
   );
 }
@@ -123,6 +127,9 @@ export function ClipLinkRow({
         : 'gallery.videoReview.timingLinkClip'
   );
   const blocked = disabled || !!reason;
+  const nameToneClassName = blocked
+    ? 'text-[color:color-mix(in_srgb,var(--sniptale-color-text-primary)_58%,var(--sniptale-color-surface-panel))]'
+    : 'text-[var(--sniptale-color-text-primary)]';
   const press = useCommandPress({
     disabled: blocked,
     onClick: () => {
@@ -139,25 +146,49 @@ export function ClipLinkRow({
       aria-pressed={linked}
       aria-disabled={blocked}
       title={[name, detail, reason || action].join(' · ')}
-      className="grid min-h-14 w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5
-        rounded-[var(--sniptale-radius-sm)] px-2 py-2 text-left text-xs
-        aria-[disabled=false]:cursor-pointer
-        aria-[disabled=false]:hover:bg-[var(--sniptale-color-surface-hover)] aria-disabled:cursor-default
-        focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--sniptale-color-field-focus)]"
+      className={[
+        'grid min-h-11 w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2',
+        'rounded-[var(--sniptale-editor-radius,var(--sniptale-radius-sm))] px-2 py-1.5 text-left text-xs',
+        'transition-colors duration-[var(--sniptale-duration-fast,120ms)] motion-reduce:transition-none',
+        linked && !blocked
+          ? 'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_66%,transparent)]'
+          : 'bg-transparent',
+        'aria-[disabled=false]:cursor-pointer',
+        'aria-[disabled=false]:hover:bg-[var(--sniptale-color-surface-hover)]',
+        'aria-disabled:cursor-default',
+        'focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--sniptale-color-field-focus)]',
+      ].join(' ')}
     >
-      <Icon aria-hidden size={16} className="text-[var(--sniptale-color-text-secondary)]" />
-      <span className="min-w-0 truncate text-[13px] leading-5 text-[var(--sniptale-color-text-primary)]">
-        {name}
+      <Icon
+        aria-hidden
+        size={15}
+        className={
+          blocked
+            ? 'text-[color:color-mix(in_srgb,var(--sniptale-color-text-secondary)_70%,transparent)]'
+            : linked
+              ? 'text-[var(--sniptale-color-text-primary)]'
+              : 'text-[var(--sniptale-color-text-secondary)]'
+        }
+      />
+      <span className="min-w-0">
+        <span className={`block truncate text-[13px] leading-[18px] ${nameToneClassName}`}>
+          {name}
+        </span>
+        <span
+          className={[
+            'block truncate text-[11px] leading-[15px]',
+            'tabular-nums text-[var(--sniptale-color-text-secondary)]',
+          ].join(' ')}
+        >
+          {detail}
+        </span>
+        {reason && (
+          <span className="block text-[11px] leading-[15px] text-[var(--sniptale-color-text-secondary)]">
+            {reason}
+          </span>
+        )}
       </span>
       <ClipLinkState linked={linked} group={group} />
-      <span className="col-start-2 col-end-4 truncate text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
-        {detail}
-      </span>
-      {reason && (
-        <span className="col-start-2 col-end-4 text-xs text-[var(--sniptale-color-text-secondary)]">
-          {reason}
-        </span>
-      )}
     </button>
   );
 }

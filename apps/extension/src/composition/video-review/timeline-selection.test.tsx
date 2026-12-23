@@ -919,11 +919,15 @@ it('handles style pointer cancel, lost capture, Alt snap bypass, and keyboard or
   );
   expect(onSelectSourceStyle).toHaveBeenCalledExactlyOnceWith('style-a');
 
-  // Disabled rangeEnabled blocks pointer drags and keyboard resize.
+  // Disabled rangeEnabled keeps selection enabled while blocking drags and keyboard resize.
   refs = renderStyleLane(false);
-  expect(refs.body.disabled).toBe(true);
+  expect(refs.body.disabled).toBe(false);
+  expect(refs.body.getAttribute('data-review-draggable')).toBeNull();
   expect(refs.startHandle.disabled).toBe(true);
   expect(refs.endHandle.disabled).toBe(true);
+  onSelectSourceStyle.mockClear();
+  await act(async () => refs.body.click());
+  expect(onSelectSourceStyle).toHaveBeenCalledExactlyOnceWith('style-a');
   await dispatch(refs.block, 'pointerdown', 200);
   await dispatch(refs.block, 'pointermove', 350);
   await dispatch(refs.block, 'pointerup', 350);
@@ -2135,97 +2139,110 @@ it(
         block.dispatchEvent(event);
       });
 
-    // Global magnet ON: stationary Alt keydown disables snap, clears guide/highlight, and commits unsnapped.
-    await dispatch('pointerdown', 200, 1);
-    await dispatch('pointermove', 305, 1);
-    expect(block.style.left).toBe('30%');
-    expect(guideNode()?.style.left).toBe('50%');
-    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+    const settle = () =>
+      act(async () => {
+        vi.advanceTimersByTime(120);
+      });
 
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    expect(guideNode()).toBeNull();
-    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // Global magnet ON: stationary Alt keydown disables snap, clears guide/highlight, and commits unsnapped.
+      await dispatch('pointerdown', 200, 1);
+      await dispatch('pointermove', 305, 1);
+      await settle();
+      expect(block.style.left).toBe('30%');
+      expect(guideNode()?.style.left).toBe('50%');
+      expect(target.dataset['reviewMagnetEdge']).toBe('start');
 
-    await dispatch('pointerup', 305, 1, true);
-    expect(change).toHaveBeenLastCalledWith(edit, {
-      kind: 'range',
-      start: expect.closeTo(3.05, 6),
-      end: expect.closeTo(5.05, 6),
-    });
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      expect(guideNode()).toBeNull();
+      expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
 
-    // Global magnet ON: stationary Alt keydown then keyup restores snap, guide/highlight, and commits snapped.
-    change.mockClear();
-    await dispatch('pointerdown', 200, 2);
-    await dispatch('pointermove', 305, 2);
-    expect(block.style.left).toBe('30%');
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    expect(guideNode()).toBeNull();
-    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
-    expect(block.style.left).toBe('30%');
-    expect(guideNode()?.style.left).toBe('50%');
-    expect(target.dataset['reviewMagnetEdge']).toBe('start');
-    await dispatch('pointerup', 305, 2, false);
-    expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
+      await dispatch('pointerup', 305, 1, true);
+      expect(change).toHaveBeenLastCalledWith(edit, {
+        kind: 'range',
+        start: expect.closeTo(3.05, 6),
+        end: expect.closeTo(5.05, 6),
+      });
 
-    // Global magnet OFF: stationary Alt keydown enables snap, shows guide/highlight, and commits snapped.
-    change.mockClear();
-    magnetEnabled = false;
-    mount();
-    await dispatch('pointerdown', 200, 3);
-    await dispatch('pointermove', 305, 3);
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    expect(guideNode()).toBeNull();
-    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+      // Global magnet ON: stationary Alt keydown then keyup restores snap, guide/highlight, and commits snapped.
+      change.mockClear();
+      await dispatch('pointerdown', 200, 2);
+      await dispatch('pointermove', 305, 2);
+      await settle();
+      expect(block.style.left).toBe('30%');
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      expect(guideNode()).toBeNull();
+      act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+      expect(block.style.left).toBe('30%');
+      expect(guideNode()?.style.left).toBe('50%');
+      expect(target.dataset['reviewMagnetEdge']).toBe('start');
+      await dispatch('pointerup', 305, 2, false);
+      expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
 
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-    expect(block.style.left).toBe('30%');
-    expect(guideNode()?.style.left).toBe('50%');
-    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+      // Global magnet OFF: stationary Alt keydown enables snap, shows guide/highlight, and commits snapped.
+      change.mockClear();
+      magnetEnabled = false;
+      mount();
+      await dispatch('pointerdown', 200, 3);
+      await dispatch('pointermove', 305, 3);
+      await settle();
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      expect(guideNode()).toBeNull();
+      expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
 
-    await dispatch('pointerup', 305, 3, true);
-    expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      expect(block.style.left).toBe('30%');
+      expect(guideNode()?.style.left).toBe('50%');
+      expect(target.dataset['reviewMagnetEdge']).toBe('start');
 
-    // Global magnet OFF: stationary Alt keydown then keyup reverses back to unsnapped and commits unsnapped.
-    change.mockClear();
-    await dispatch('pointerdown', 200, 4);
-    await dispatch('pointermove', 305, 4);
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-    expect(block.style.left).toBe('30%');
-    expect(target.dataset['reviewMagnetEdge']).toBe('start');
-    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    expect(guideNode()).toBeNull();
-    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
-    await dispatch('pointerup', 305, 4, false);
-    expect(change).toHaveBeenLastCalledWith(edit, {
-      kind: 'range',
-      start: expect.closeTo(3.05, 6),
-      end: expect.closeTo(5.05, 6),
-    });
+      await dispatch('pointerup', 305, 3, true);
+      expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
 
-    // Release with altKey=false overrides stored Alt bypass without a prior keyup and commits once.
-    change.mockClear();
-    magnetEnabled = true;
-    mount();
-    await dispatch('pointerdown', 200, 5);
-    await dispatch('pointermove', 305, 5, true);
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    await dispatch('pointerup', 305, 5, false);
-    expect(change).toHaveBeenCalledTimes(1);
-    expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
+      // Global magnet OFF: stationary Alt keydown then keyup reverses back to unsnapped and commits unsnapped.
+      change.mockClear();
+      await dispatch('pointerdown', 200, 4);
+      await dispatch('pointermove', 305, 4);
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      expect(block.style.left).toBe('30%');
+      expect(target.dataset['reviewMagnetEdge']).toBe('start');
+      act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      expect(guideNode()).toBeNull();
+      expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+      await dispatch('pointerup', 305, 4, false);
+      expect(change).toHaveBeenLastCalledWith(edit, {
+        kind: 'range',
+        start: expect.closeTo(3.05, 6),
+        end: expect.closeTo(5.05, 6),
+      });
 
-    // Alt pressed before drag intent activates does not start a drag or trigger a timeline seek.
-    change.mockClear();
-    await dispatch('pointerdown', 200, 6);
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-    expect(block.style.left).toBe('20%');
-    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
-    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
-    await dispatch('pointerup', 200, 6);
-    expect(change).not.toHaveBeenCalled();
-    expect(seek).not.toHaveBeenCalled();
+      // Release with altKey=false overrides stored Alt bypass without a prior keyup and commits once.
+      change.mockClear();
+      magnetEnabled = true;
+      mount();
+      await dispatch('pointerdown', 200, 5);
+      await dispatch('pointermove', 305, 5, true);
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      await dispatch('pointerup', 305, 5, false);
+      expect(change).toHaveBeenCalledTimes(1);
+      expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
+
+      // Alt pressed before drag intent activates does not start a drag or trigger a timeline seek.
+      change.mockClear();
+      await dispatch('pointerdown', 200, 6);
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      expect(block.style.left).toBe('20%');
+      expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+      act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+      await dispatch('pointerup', 200, 6);
+      expect(change).not.toHaveBeenCalled();
+      expect(seek).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 

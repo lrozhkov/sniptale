@@ -411,11 +411,12 @@ function mountMagnetContract(
   }
   const pointer = (
     type: string,
-    init: { clientY?: number; altKey?: boolean; pointerId?: number } = {}
+    init: { clientX?: number; clientY?: number; altKey?: boolean; pointerId?: number } = {}
   ) => {
     const event = new MouseEvent(type, {
       bubbles: true,
       button: 0,
+      clientX: init.clientX ?? 0,
       clientY: init.clientY ?? sourceY,
       altKey: init.altKey ?? false,
     });
@@ -476,7 +477,29 @@ it('disables both DOM and fallback candidates and clears highlight when enabled 
   ).toBeNull();
 });
 
-it('locks origin Y on pointerdown so vertical pointermove drift does not switch preference to distant lanes', () => {
+it('passes targets in motion, rechecks on rest and never snaps after release', () => {
+  vi.useFakeTimers();
+  const view = mountMagnetContract({
+    display: createReviewDisplayMap(10, []),
+    targets: [{ id: 'target', start: '5', y: 60 }],
+  });
+  const settled = vi.fn();
+  const unsubscribe = view.magnet.subscribe(settled);
+  view.pointer('pointerdown');
+  view.pointer('pointermove', { clientX: 24 });
+  expect(view.magnet.point({ time: 4.96 }).candidate).toBeNull();
+  act(() => vi.advanceTimersByTime(120));
+  expect(settled).toHaveBeenCalledOnce();
+  expect(view.magnet.point({ time: 4.96 }).time).toBe(5);
+  view.pointer('pointermove', { clientX: 48 });
+  view.pointer('pointerup', { clientX: 48 });
+  expect(view.magnet.point({ time: 4.96 }).candidate).toBeNull();
+  act(() => vi.advanceTimersByTime(150));
+  expect(settled).toHaveBeenCalledOnce();
+  unsubscribe();
+});
+
+it('tracks pointer Y only among comparable edges and resists jitter between lanes', () => {
   const display = createReviewDisplayMap(20, []);
   // 2000px / 20s = 100 px/s -> 1px = 0.01s, 8px = 0.08s, 3px tieband = 0.03s.
   const view = mountMagnetContract({
@@ -491,13 +514,18 @@ it('locks origin Y on pointerdown so vertical pointermove drift does not switch 
     ],
   });
   view.pointer('pointerdown', { clientY: 60 });
-  // Drift pointer vertically down to y = 200 during horizontal drag.
+  const first = view.magnet.point({ time: 5 });
+  expect(first.target?.element).toBe(view.node('adjacent'));
+  view.magnet.highlight(first.target);
+  view.pointer('pointermove', { clientY: 131 });
+  expect(view.magnet.point({ time: 5 }).time).toBe(5.02);
   view.pointer('pointermove', { clientY: 200 });
-
-  // Comparable x (2px vs 0.5px, diff 1.5px <= 3px tieband): adjacent lane still wins despite pointer drift.
   const comparable = view.magnet.point({ time: 5 });
-  expect(comparable.time).toBe(5.02);
-  expect(comparable.target?.element).toBe(view.node('adjacent'));
+  expect(comparable.time).toBe(5.005);
+  expect(comparable.target?.element).toBe(view.node('distant'));
+  view.magnet.highlight(comparable.target);
+  view.pointer('pointermove', { clientY: 60 });
+  expect(view.magnet.point({ time: 5 }).time).toBe(5.02);
 
   // Substantial x difference (5px vs 0.5px, diff 4.5px > 3px tieband): nearer x wins.
   const substantial = view.magnet.point({ time: 8 });

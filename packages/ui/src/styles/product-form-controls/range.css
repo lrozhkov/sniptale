@@ -177,3 +177,17 @@
   --sniptale-range-thumb-inner-inset: 3.5px;
   transition: none;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-range {
+    transition-duration: 0ms;
+  }
+
+  .sniptale-range::-webkit-slider-thumb {
+    transition-duration: 0ms;
+  }
+
+  .sniptale-range::-moz-range-thumb {
+    transition-duration: 0ms;
+  }
+}

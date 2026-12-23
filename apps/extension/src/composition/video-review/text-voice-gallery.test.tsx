@@ -38,6 +38,8 @@ vi.mock('../../workflows/video-review/text-take', () => ({
   cleanupReviewTextTakePreview: io.cleanup,
 }));
 vi.mock('../../platform/i18n', () => ({
+  formatDateTime: (value: number) => String(value),
+  formatNumber: (value: number) => String(value),
   translate: (key: string) => key,
   useAppLocale: () => 'en',
 }));
@@ -109,7 +111,11 @@ beforeEach(() => {
   );
   vi.stubGlobal('Audio', function Audio() {
     const audio = {
+      currentTime: 0,
+      duration: 2,
       onended: null as (() => void) | null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
       async play() {},
       pause,
     };

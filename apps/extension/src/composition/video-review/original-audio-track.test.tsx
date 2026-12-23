@@ -411,7 +411,7 @@ it('requires the audio tool for drawing, ignores overlapping ranges and edits in
       '[data-ui="gallery.videoReview.originalAudioRange"]'
     )!;
     expect(block.textContent).toBe('150%');
-    expect(block.className).not.toContain('sniptale-color-danger');
+    expect(block.classList.contains('review-timeline-item-cut')).toBe(false);
     expect(f.host.querySelector('[role="tab"][aria-controls$="-timing"]')).toBeNull();
     expect(
       f.host.querySelector(`input[aria-label="${translate('gallery.videoReview.rangeStart')}"]`)
@@ -436,7 +436,7 @@ it('requires the audio tool for drawing, ignores overlapping ranges and edits in
     );
     expect(f.editor.selectedOriginal!.volume).toBe(0);
     expect(block.textContent).toBe('');
-    expect(block.className).toContain('var(--sniptale-color-danger)_12%');
+    expect(block.classList.contains('review-timeline-item-cut')).toBe(true);
     expect(block.classList.contains('review-timeline-item-selected')).toBe(true);
     act(() =>
       f.host

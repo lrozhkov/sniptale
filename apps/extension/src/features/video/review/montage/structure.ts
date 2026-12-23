@@ -1,26 +1,14 @@
 import type { ReviewAnnotation } from '../types';
-import type { ReviewSequence, SequenceRange } from './model';
+import type { ProjectScene, ProjectStructure, ReviewSequence, SequenceRange } from './model';
 import { prepareTrackClock, resultAtAddress } from './clock';
 
-export interface ProjectScene extends SequenceRange {
-  id: string;
-  title: string;
-  chapter: boolean;
-  excluded: boolean;
-}
-export const markerColors = ['blue', 'teal', 'gold', 'rose', 'violet'] as const;
-export interface ProjectMarker {
-  id: string;
-  time: number;
-  title: string;
-  chapter: boolean;
-  color: (typeof markerColors)[number];
-  clipId?: string;
-}
-export interface ProjectStructure {
-  scenes: readonly ProjectScene[];
-  markers: readonly ProjectMarker[];
-}
+export {
+  markerColors,
+  type ProjectScene,
+  type ProjectMarker,
+  type ProjectStructure,
+} from './model';
+
 export type SceneOperation = SequenceRange & {
   mode: 'duplicate' | 'move' | 'delete';
   at: number;

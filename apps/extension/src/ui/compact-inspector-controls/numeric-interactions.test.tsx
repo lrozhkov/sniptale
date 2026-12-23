@@ -4,13 +4,14 @@ import { act, useState } from 'react';
 import type React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { translate } from '../../platform/i18n';
 import { OpacityField } from './inspector-numeric-fields';
-import { NumericRow, NumericValueField } from './numeric';
+import { NumericRow, NumericValueField, type NumericValueFieldProps } from './numeric';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function renderNumeric(props: Partial<React.ComponentProps<typeof NumericValueField>> = {}) {
+function renderNumeric(props: Partial<NumericValueFieldProps> = {}) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -42,6 +43,15 @@ function input() {
     throw new Error('numeric input missing');
   }
   return field;
+}
+
+function increaseButton(label = 'Opacity') {
+  const ariaLabel = translate('shared.ui.numericIncrease').replace('{field}', label);
+  const button = container?.querySelector<HTMLButtonElement>(`button[aria-label="${ariaLabel}"]`);
+  if (!button) {
+    throw new Error(`numeric increase button missing: ${ariaLabel}`);
+  }
+  return button;
 }
 
 function setInputValue(field: HTMLInputElement, value: string) {
@@ -159,13 +169,15 @@ it('steps focused wheel through irregular domain boundaries and commits without 
 
 it('previews stepper repeats and commits the completed hold once', () => {
   vi.useFakeTimers();
-  const { onCommitValue, onPreviewValue } = renderNumeric({ step: 5, value: 10 });
-  const increase = container?.querySelector<HTMLButtonElement>(
-    'button[aria-label="Opacity increase"]'
-  );
+  const { onCommitValue, onPreviewValue } = renderNumeric({
+    step: 5,
+    stepperPlacement: 'sides',
+    value: 10,
+  });
+  const increase = increaseButton();
 
   act(() => {
-    increase?.dispatchEvent(
+    increase.dispatchEvent(
       createPointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse' })
     );
     vi.advanceTimersByTime(220);
@@ -210,8 +222,12 @@ it.each(['pointercancel', 'Escape', 'Undo', 'blur', 'unmount'])(
   'restores the accepted value without committing a held stepper on %s',
   (interruption) => {
     vi.useFakeTimers();
-    const { onCommitValue, onPreviewValue } = renderNumeric({ value: 10, step: 5 });
-    const button = container!.querySelector('button[aria-label="Opacity increase"]')!;
+    const { onCommitValue, onPreviewValue } = renderNumeric({
+      value: 10,
+      step: 5,
+      stepperPlacement: 'sides',
+    });
+    const button = increaseButton();
     act(() => {
       button.dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
       vi.advanceTimersByTime(300);
@@ -246,8 +262,8 @@ it.each(['pointercancel', 'Escape', 'Undo', 'blur', 'unmount'])(
 
 it('keeps two completed holds separate and ignores another pointer release', () => {
   vi.useFakeTimers();
-  const { onCommitValue } = renderNumeric({ value: 10, step: 5 });
-  const button = container!.querySelector('button[aria-label="Opacity increase"]')!;
+  const { onCommitValue } = renderNumeric({ value: 10, step: 5, stepperPlacement: 'sides' });
+  const button = increaseButton();
   act(() => {
     button.dispatchEvent(createPointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
     window.dispatchEvent(createPointerEvent('pointerup', { pointerId: 2 }));
@@ -266,22 +282,24 @@ it('keeps two completed holds separate and ignores another pointer release', () 
 });
 
 it('does not accept an empty stepper action at the numeric boundary', () => {
-  const { onCommitValue } = renderNumeric({ value: 100 });
+  const { onCommitValue } = renderNumeric({ value: 100, stepperPlacement: 'sides' });
+  const button = increaseButton();
+  expect(button.disabled).toBe(true);
   act(() => {
-    container!
-      .querySelector('button[aria-label="Opacity increase"]')!
-      .dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
+    button.dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
     window.dispatchEvent(createPointerEvent('pointerup'));
   });
   expect(onCommitValue).not.toHaveBeenCalled();
 });
 
 it.each([false, true])('keeps an indeterminate value isolated until accepted=%s', (accept) => {
-  const { onCommitValue, onPreviewValue } = renderNumeric({ value: null, step: 5 });
+  const { onCommitValue, onPreviewValue } = renderNumeric({
+    value: null,
+    step: 5,
+    stepperPlacement: 'sides',
+  });
   act(() => {
-    container!
-      .querySelector('button[aria-label="Opacity increase"]')!
-      .dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
+    increaseButton().dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
   });
   expect(input().value).toBe('5');
   expect(onPreviewValue).not.toHaveBeenCalled();
@@ -293,14 +311,17 @@ it.each([false, true])('keeps an indeterminate value isolated until accepted=%s'
 });
 
 it('keeps the unit visible outside the input when the stepper changes an active edit field', () => {
-  const { onCommitValue } = renderNumeric({ step: 1, unit: 'px', value: 18 });
-  const increase = container?.querySelector<HTMLButtonElement>(
-    'button[aria-label="Opacity increase"]'
-  );
+  const { onCommitValue } = renderNumeric({
+    step: 1,
+    stepperPlacement: 'sides',
+    unit: 'px',
+    value: 18,
+  });
+  const increase = increaseButton();
 
   act(() => {
     input().focus();
-    increase?.dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
+    increase.dispatchEvent(createPointerEvent('pointerdown', { bubbles: true }));
     window.dispatchEvent(createPointerEvent('pointerup', { bubbles: true }));
   });
 
@@ -405,20 +426,20 @@ it('keeps mixed and disabled values inert', () => {
   const { onCommitValue, onPreviewValue } = renderNumeric({
     disabled: true,
     scrub: { min: 0, max: 100, step: 1 },
+    stepperPlacement: 'sides',
     value: null,
   });
-  const increase = container?.querySelector<HTMLButtonElement>(
-    'button[aria-label="Opacity increase"]'
-  );
+  const increase = increaseButton();
   const range = container?.querySelector<HTMLInputElement>('input[aria-label="Opacity range"]');
 
   act(() => {
-    increase?.dispatchEvent(
+    increase.dispatchEvent(
       createPointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse' })
     );
   });
 
   expect(input().disabled).toBe(true);
+  expect(increase.disabled).toBe(true);
   expect(input().placeholder).toBe('—');
   expect(range).toBeNull();
   expect(onPreviewValue).not.toHaveBeenCalled();
@@ -731,11 +752,18 @@ it('keeps the inline scale unit, nonzero minimum and separate exact-entry step',
     act(() => slider.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true })));
     expect(onCommitValue).toHaveBeenLastCalledWith(expected);
   }
-  act(() => container?.querySelector<HTMLButtonElement>('button.field-action')?.click());
-  const field = container.querySelector<HTMLInputElement>('[role="spinbutton"]')!;
-  expect(field.getAttribute('aria-valuemin')).toBe('1');
+  const field = container.querySelector<HTMLInputElement>(
+    'input[type="text"][aria-label="Scale"]'
+  )!;
+  expect(container.querySelector('.sniptale-numeric-unit')?.textContent).toBe('x');
   act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
   expect(field.value).toBe('1.6');
+  expect(onCommitValue).toHaveBeenLastCalledWith(1.6);
+  act(() => field.focus());
+  act(() => setInputValue(field, '0.5'));
+  act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(field.value).toBe('1');
+  expect(onCommitValue).toHaveBeenLastCalledWith(1);
 });
 
 it('steps from the accepted value even when the pencil shows a rounded number', () => {

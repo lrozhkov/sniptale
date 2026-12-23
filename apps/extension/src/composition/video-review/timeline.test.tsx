@@ -522,9 +522,10 @@ it('marks the selected source edit while preserving neutral surfaces', () => {
   const blocks = host.querySelectorAll<HTMLElement>('[data-ui="gallery.videoReview.editBlock"]');
   expect(blocks[0]!.querySelector('button')!.getAttribute('aria-pressed')).toBe('false');
   expect(blocks[1]!.querySelector('button')!.getAttribute('aria-pressed')).toBe('true');
+  expect(blocks[0]!.classList.contains('review-timeline-item-selected')).toBe(false);
   expect(blocks[1]!.classList.contains('review-timeline-item-selected')).toBe(true);
-  expect(blocks[0]!.className).toContain('var(--sniptale-color-danger)_12%');
-  expect(blocks[1]!.className).toContain('var(--sniptale-color-info)_12%');
+  expect(blocks[0]!.classList.contains('review-timeline-item-cut')).toBe(true);
+  expect(blocks[1]!.classList.contains('review-timeline-item-speed')).toBe(true);
   expect(host.querySelector('[data-ui="gallery.videoReview.sourceRange"]')).toBeNull();
 });
 
@@ -658,24 +659,27 @@ it('fits the time plane to live CSS width without a resize-observer frame of ove
   expect(viewport.style.overflowX).toBe('hidden');
 });
 
-it('keeps export before More and available while timeline edits are busy', async () => {
+it('keeps export in More and available while timeline edits are busy', async () => {
   const onOpenExport = vi.fn();
   renderTimeline({ busy: true, onOpenExport });
   const buttons = environment.host!.querySelectorAll<HTMLButtonElement>(
     '[data-ui="gallery.videoReview.toolbar"] button'
   );
-  expect(buttons[buttons.length - 1]!.getAttribute('aria-label')).toBe(
-    'gallery.videoReview.moreActions'
-  );
-  const opener = buttons[buttons.length - 2]!;
-  expect(opener.getAttribute('aria-label')).toBe('gallery.videoReview.exportSection');
-  expect(opener.getAttribute('title')).toBe('gallery.videoReview.exportSection');
-  expect(opener.previousElementSibling?.getAttribute('data-ui')).toBe(
-    'gallery.videoReview.toolbar.separator'
-  );
-  expect(opener.disabled).toBe(false);
-  await act(async () => opener.click());
+  const more = buttons[buttons.length - 1]!;
+  expect(more.getAttribute('aria-label')).toBe('gallery.videoReview.moreActions');
+  expect(more.disabled).toBe(false);
+  await act(async () => more.click());
+  const opener = document
+    .querySelector(
+      '[data-ui="gallery.videoReview.utilityMenu"] [data-ui="gallery.videoReview.openExport"]'
+    )
+    ?.closest<HTMLButtonElement>('[role="menuitem"]');
+  expect(opener).not.toBeNull();
+  expect(opener!.textContent).toBe('gallery.videoReview.exportSection');
+  expect(opener!.disabled).toBe(false);
+  await act(async () => opener!.click());
   expect(onOpenExport).toHaveBeenCalledOnce();
+  expect(document.querySelector('[data-ui="gallery.videoReview.utilityMenu"]')).toBeNull();
 });
 
 it('cancels focus capture and preview when the drawing capability changes', () => {
@@ -2947,12 +2951,19 @@ it('exposes active, playing, and folded popover toolbar button states on the liv
     )!;
     expect(playToggle.dataset['playing']).toBe('false');
 
-    const exportToggle = host.querySelector<HTMLButtonElement>(
+    const more = host.querySelector<HTMLButtonElement>(
       '.review-timeline-toolbar [data-toolbar-utilities] ' +
-        'button.review-command[data-ui="gallery.videoReview.openExport"]'
+        'button[data-ui="gallery.videoReview.moreActions"]'
     )!;
-    expect(exportToggle.getAttribute('aria-pressed')).toBe('false');
-    expect(exportToggle.querySelector('svg')).not.toBeNull();
+    const exportItem = () =>
+      document
+        .querySelector(
+          '[data-ui="gallery.videoReview.utilityMenu"] [data-ui="gallery.videoReview.openExport"]'
+        )
+        ?.closest<HTMLButtonElement>('button.review-export-command[role="menuitem"]');
+    act(() => more.click());
+    expect(exportItem()?.classList.contains('sniptale-popover-item-selected')).toBe(false);
+    expect(exportItem()?.querySelector('svg')).not.toBeNull();
 
     renderTimeline({
       playing: true,
@@ -2961,7 +2972,8 @@ it('exposes active, playing, and folded popover toolbar button states on the liv
       navigationControls,
     });
     expect(playToggle.dataset['playing']).toBe('true');
-    expect(exportToggle.getAttribute('aria-pressed')).toBe('true');
+    expect(exportItem()?.classList.contains('sniptale-popover-item-selected')).toBe(true);
+    act(() => more.click());
 
     const trigger = host.querySelector<HTMLButtonElement>(
       '[data-ui="gallery.videoReview.viewportMenuTrigger"]'

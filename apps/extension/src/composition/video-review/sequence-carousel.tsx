@@ -1,14 +1,21 @@
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, DiamondPlus } from 'lucide-react';
+import { DiamondPlus } from 'lucide-react';
 import type { Carousel, SequenceComposition } from '../../features/video/review/montage/model';
 import { defaultCompositionDuration } from '../../features/video/review/montage/composition';
-import { carouselSequence } from '../../features/video/review/montage/carousel';
+import { carouselCard, carouselSequence } from '../../features/video/review/montage/carousel';
 import { translate } from '../../platform/i18n';
 import { SelectField, ToggleField, ToggleGrid } from '../../ui/compact-inspector-controls';
+import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { DraftNumericRow as NumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
-import { ReviewButton, reviewTextButtonClassName, reviewSelectFieldClassName } from './controls';
+import {
+  ReviewButton,
+  reviewDeleteButtonClassName,
+  reviewSelectFieldClassName,
+  reviewTextButtonClassName,
+} from './controls';
 import { trackName } from './sequence-position';
 import type { Controls } from './sequence-controls';
+import { useSequenceExecution } from './use-sequence';
 
 export type SchemePanel = 'order' | 'appearance' | 'spacing' | 'generation';
 export type SchemePanels = { active: SchemePanel | null; toggle(panel: SchemePanel): void };
@@ -30,26 +37,21 @@ export function SchemeGroup({
 }) {
   const open = panels.active === id;
   return (
-    <div className="sniptale-parameter-stack">
-      <div className="flex items-center gap-1">
-        <ReviewButton
-          label={label}
-          aria-expanded={open}
-          className={reviewTextButtonClassName + ' min-w-0 flex-1 justify-start'}
-          onClick={() => panels.toggle(id)}
-        >
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          {label}
-          {summary && (
-            <span className="ml-auto tabular-nums text-[var(--sniptale-color-text-secondary)]">
-              {summary}
-            </span>
-          )}
-        </ReviewButton>
-        {action}
-      </div>
-      {open && children}
-    </div>
+    <InspectorDisclosureView
+      dataUi="gallery.videoReview.disclosure"
+      variant="structural"
+      label={label}
+      {...(summary ? { summary, summaryLayout: 'inline' as const } : {})}
+      atomicToggle
+      actions={action}
+      open={open}
+      onOpenChange={(next) => {
+        if (next !== open) panels.toggle(id);
+      }}
+      bodyClassName="review-inspector-section-body sniptale-parameter-stack"
+    >
+      {children}
+    </InspectorDisclosureView>
   );
 }
 
@@ -60,9 +62,11 @@ type Props = {
   change(value: Carousel): void;
   disabled: boolean;
 };
-const button = reviewTextButtonClassName + ' !w-full justify-start';
+const button = reviewTextButtonClassName + ' review-inspector-parameter-command !w-full';
+const removeButton = reviewDeleteButtonClassName + ' review-inspector-parameter-command !w-full';
 
 export function CarouselFields({ controls, value, change, disabled, panels }: Props) {
+  const canvas = useSequenceExecution()?.canvas ?? controls.sequence.sources[0];
   const [picked, setPicked] = useState<string>();
   const ordered = picked && value.ids.includes(picked) ? picked : value.centerId;
   const patch = (update: Partial<Carousel>) => change({ ...value, ...update });
@@ -79,18 +83,21 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
     unit: '%' | 'px' | 'deg' = '%'
   ) => (
     <NumberRow
-      stepperPlacement="sides"
+      enterBehavior="blur"
+      rangePresentation="field"
       label={translate(`gallery.videoReview.carousel_${key}`)}
       value={value[key]}
       min={min}
       max={max}
+      scrubMin={min}
+      scrubMax={max}
       step={1}
       unit={unit}
       onChange={(next) => patch({ [key]: next })}
     />
   );
   return (
-    <fieldset disabled={disabled} className="sniptale-parameter-stack min-w-0">
+    <fieldset disabled={disabled} className="sniptale-parameter-stack m-0 min-w-0 border-0 p-0">
       <SelectField
         className={reviewSelectFieldClassName}
         label={translate('gallery.videoReview.carouselMode')}
@@ -101,6 +108,61 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
         }))}
         onChange={(mode: Carousel['mode']) => patch({ mode })}
       />
+      {canvas && value.ids.length > 1 && (
+        <div
+          role="group"
+          aria-label={translate('gallery.videoReview.carousel')}
+          style={{ aspectRatio: canvas.width / canvas.height }}
+          className={[
+            'relative mx-auto max-h-36 max-w-full overflow-hidden',
+            'rounded-[var(--sniptale-editor-radius,6px)] bg-[var(--sniptale-color-field)]',
+          ].join(' ')}
+        >
+          {value.ids.map((id) => {
+            const card = carouselCard(value, id, canvas);
+            if (!card || card.effect.opacity < 0.01) return null;
+            const { box, effect } = card;
+            const centered = id === value.centerId;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={centered}
+                onClick={() => patch({ centerId: id })}
+                style={{
+                  left: box.x * 100 + '%',
+                  top: box.y * 100 + '%',
+                  width: box.width * 100 + '%',
+                  height: box.height * 100 + '%',
+                  zIndex: centered ? 2 : 1,
+                  opacity: effect.opacity,
+                  transform: `perspective(360px) rotateY(${effect.y}deg) rotateX(${effect.x}deg)`,
+                  filter: `brightness(${1 - effect.dim / 160}) blur(${effect.blur / 8}px)`,
+                }}
+                className={[
+                  'absolute grid cursor-pointer place-items-center overflow-hidden',
+                  'rounded-[var(--sniptale-editor-radius,6px)] border px-1 text-[11px]',
+                  'font-medium transition-[left,top,width,height,transform,filter] duration-150',
+                  ...(centered
+                    ? [
+                        'border-[var(--sniptale-color-accent)]',
+                        'bg-[var(--sniptale-color-surface-panel)]',
+                        'text-[var(--sniptale-color-accent)]',
+                      ]
+                    : [
+                        'border-[var(--sniptale-color-border-soft)]',
+                        'bg-[var(--sniptale-color-surface-hover)]',
+                        'text-[var(--sniptale-color-text-secondary)]',
+                        'hover:text-[var(--sniptale-color-text-primary)]',
+                      ]),
+                ].join(' ')}
+              >
+                <span className="max-w-full truncate">{trackName(controls, id)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <SelectField
         className={reviewSelectFieldClassName}
         label={translate('gallery.videoReview.carouselCenter')}
@@ -169,6 +231,8 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
           {value.ids.length > 1 && (
             <>
               <NumberRow
+                enterBehavior="blur"
+                stepperPlacement="sides"
                 label={translate('gallery.videoReview.carouselPlace')}
                 min={1}
                 max={value.ids.length}
@@ -182,7 +246,7 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
                 }}
               />
               <ReviewButton
-                className={button}
+                className={removeButton}
                 label={translate('gallery.videoReview.carouselRemove')}
                 onClick={() => {
                   const ids = value.ids.filter((id) => id !== ordered);
@@ -254,9 +318,11 @@ export function CarouselGenerator({
   const label = translate('gallery.videoReview.carouselGenerate');
   const header = translate('gallery.videoReview.carouselSequence');
   return (
-    <fieldset disabled={disabled} className="sniptale-parameter-stack min-w-0">
+    <fieldset disabled={disabled} className="sniptale-parameter-stack m-0 min-w-0 border-0 p-0">
       <SchemeGroup panels={panels} id="generation" label={header}>
         <NumberRow
+          enterBehavior="blur"
+          stepperPlacement="sides"
           label={translate('gallery.videoReview.carouselInterval')}
           value={interval}
           min={0.1}
@@ -267,6 +333,8 @@ export function CarouselGenerator({
           onChange={setIntervalSeconds}
         />
         <NumberRow
+          enterBehavior="blur"
+          stepperPlacement="sides"
           label={translate('gallery.videoReview.webcamTransitionDuration')}
           value={Math.min(transition, interval)}
           min={0}
@@ -278,6 +346,8 @@ export function CarouselGenerator({
         />
         {value.loop && (
           <NumberRow
+            enterBehavior="blur"
+            stepperPlacement="sides"
             label={translate('gallery.videoReview.carouselCycles')}
             value={cycles}
             min={1}
@@ -308,14 +378,14 @@ export function CarouselGenerator({
             save({ ...composition, points });
           }}
         >
-          <DiamondPlus size={14} />
+          <DiamondPlus size={14} aria-hidden="true" />
           {label} ({keys.length})
         </ReviewButton>
-        <div className="text-xs opacity-70">
+        <p className="px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate(
             keys.length ? 'gallery.videoReview.carouselLimit' : 'gallery.videoReview.carouselEmpty'
           )}
-        </div>
+        </p>
       </SchemeGroup>
     </fieldset>
   );

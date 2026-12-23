@@ -5,7 +5,8 @@ import { MediaSearchTools, type MediaControls } from './media-browser';
 import { NativeDrawer } from '@sniptale/ui/product-modal/native-drawer';
 import { SearchField } from '../../ui/compact-inspector-controls';
 import { translate } from '../../platform/i18n';
-import { ReviewPresetDrawerOverlay } from './preset-drawer';
+import { ReviewButton } from './controls';
+import { PresetDrawerHeaderActions, ReviewPresetDrawerOverlay } from './preset-drawer';
 import { formatTime } from '../library-preview/time-format';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import './sequence-library.css';
@@ -18,6 +19,7 @@ export function MediaDuration({ seconds }: { seconds: number | null | undefined 
 
 type Props = {
   title: string;
+  count?: number | undefined;
   anchor: HTMLElement | null;
   standalone?: string | undefined;
   searchLabel: string;
@@ -56,7 +58,12 @@ export function ReviewSequenceLibrary(props: Props) {
         dataUi={props.standalone}
         onClose={back}
       >
-        <section className="review-preset-drawer review-media-drawer min-h-0 flex-1 overflow-hidden">
+        <section
+          className={[
+            'sniptale-compact-workspace review-preset-drawer review-media-drawer',
+            'min-h-0 flex-1 overflow-hidden',
+          ].join(' ')}
+        >
           <SequenceLibraryBody {...props} back={back} />
         </section>
       </NativeDrawer>
@@ -103,10 +110,10 @@ function SequenceLibraryBody(props: Props & { back(): void }) {
   const selected = !!props.step;
   const tabs = useId();
   const kind = props.types?.images ? 'image' : 'video';
-  const [size, setSize] = useState(136);
+  const [size, setSize] = useState(122);
   const sizes = [
     { width: 92, icon: Grid3X3, label: translate('gallery.app.viewModeCompactGrid') },
-    { width: 136, icon: Grid2X2, label: translate('gallery.videoReview.mediaStandardGrid') },
+    { width: 122, icon: Grid2X2, label: translate('gallery.videoReview.mediaStandardGrid') },
     { width: 216, icon: Square, label: translate('gallery.app.viewModeLargeGrid') },
   ];
   useLayoutEffect(() => {
@@ -137,6 +144,11 @@ function SequenceLibraryBody(props: Props & { back(): void }) {
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={props.title}>
           {props.title}
         </h2>
+        {!selected && props.count !== undefined && (
+          <span className="review-preset-count" aria-live="polite">
+            {props.count}
+          </span>
+        )}
         {!selected && (
           <div
             className="review-media-sizes"
@@ -160,6 +172,7 @@ function SequenceLibraryBody(props: Props & { back(): void }) {
             ))}
           </div>
         )}
+        {!props.standalone && <PresetDrawerHeaderActions />}
       </header>
       <div className={selected ? 'hidden' : 'contents'} inert={selected}>
         <div className="review-preset-chrome review-media-chrome">
@@ -212,6 +225,7 @@ function SequenceLibraryBody(props: Props & { back(): void }) {
         <div
           ref={results}
           className="review-media-results"
+          data-inspector-layout="collection"
           aria-busy={props.busy}
           {...(props.types && {
             role: 'tabpanel',
@@ -224,30 +238,47 @@ function SequenceLibraryBody(props: Props & { back(): void }) {
         </div>
         {props.onUpload && (
           <footer className="review-preset-footer flex-col">
-            <button
-              type="button"
-              className="review-preset-audio-reference w-full justify-center"
-              disabled={props.busy}
+            <ReviewButton
+              label={uploadLabel}
               title={uploadLabel}
+              className={
+                'review-preset-audio-reference w-full gap-1.5 ' +
+                '!border !border-solid !border-[var(--sniptale-color-field-border)] ' +
+                '!bg-[var(--sniptale-color-field)] !px-2.5 !text-[var(--sniptale-color-text-primary)] ' +
+                'enabled:hover:!border-[var(--sniptale-color-field-focus)] ' +
+                'enabled:hover:!bg-[var(--sniptale-color-surface-hover)] [&_svg]:shrink-0'
+              }
+              disabled={props.busy}
               onClick={props.onUpload}
             >
               <FolderOpen size={15} aria-hidden />
               <span className="review-preset-audio-reference-label">{uploadLabel}</span>
-            </button>
+            </ReviewButton>
           </footer>
         )}
       </div>
       {props.step}
       {props.step && props.choosePreview && (
         <footer className="review-preset-footer">
-          <button
-            type="button"
-            className="review-preset-footer-apply"
+          <ReviewButton
+            label={translate('common.actions.cancel')}
+            className={
+              '!border !border-solid !border-[var(--sniptale-color-field-border)] ' +
+              '!bg-[var(--sniptale-color-surface-panel)] !px-2.5 !text-[var(--sniptale-color-text-primary)] ' +
+              'enabled:hover:!bg-[var(--sniptale-color-surface-hover)]'
+            }
+            disabled={props.confirming}
+            onClick={props.back}
+          />
+          <ReviewButton
+            label={translate('gallery.videoReview.mediaChoose')}
+            className={
+              'review-preset-footer-apply !bg-[var(--sniptale-color-accent)] !px-3 ' +
+              '!text-[var(--sniptale-color-text-inverse)] enabled:hover:!opacity-90'
+            }
             disabled={props.busy}
             onClick={props.choosePreview}
-          >
-            {translate('gallery.videoReview.mediaChoose')}
-          </button>
+          />
         </footer>
       )}
     </>

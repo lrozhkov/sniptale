@@ -13,7 +13,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { focusTextInputAtEnd } from '../compact-inspector-controls/shared';
+import { selectFieldOnEntry } from '@sniptale/ui/compact-inspector-controls/focus';
 import './inspector-color-value.css';
 
 function parseColorValue(text: string, transparentLabel: string | undefined) {
@@ -107,7 +107,7 @@ export function HexValue({
             return;
           event.preventDefault();
           if (!editing) flushSync(() => begin(true));
-          focusTextInputAtEnd(input.current);
+          input.current?.focus({ preventScroll: true });
         }}
         data-ui={editing ? 'shared.ui.color-selector.value-editor' : undefined}
       >
@@ -119,12 +119,13 @@ export function HexValue({
           tabIndex={editing ? undefined : -1}
           readOnly={!editing}
           disabled={nativePointerEditing && disabled}
-          onFocus={() => {
+          onFocus={(event) => {
             // The content pointer bridge focuses the input at window capture and stops the
             // pointerdown before React can receive it. Promote here before its caret placement.
             if (nativePointerEditing && !disabled && !editing) {
               flushSync(() => begin(true));
             }
+            if (nativePointerEditing) selectFieldOnEntry(event.currentTarget);
           }}
           onPointerDown={(event) => {
             if (nativePointerEditing && !disabled && !editing && event.button === 0) {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { selectFieldOnEntry } from '@sniptale/ui/compact-inspector-controls/focus';
 import { Search } from 'lucide-react';
 import { OptionRowValue, OptionToggleIndicator } from './control-renderers';
 import { cx } from './shared';
@@ -136,6 +137,7 @@ export function SearchField(props: {
         ref={inputRef}
         aria-label={props.label}
         type="search"
+        onFocus={(event) => selectFieldOnEntry(event.currentTarget)}
         disabled={props.disabled}
         {...assistance}
         {...props.inputProps}

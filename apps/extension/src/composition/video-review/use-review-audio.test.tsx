@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { useReviewAudio } from './use-review-audio';
+import { boundAudioNames } from '../persistence/projects/library-audio-source';
+import { useReviewAudio, useReviewAudioAssets } from './use-review-audio';
 import {
   anchorReviewVoiceover,
   anchorReviewVoiceoverAtSource,
@@ -894,6 +895,35 @@ it('passes preserve intent on audio import and original range creation while kee
     );
     act(() => hook.selectOriginal(createdRangeId));
     expect(onOriginalSelection).toHaveBeenLastCalledWith(createdRangeId, undefined);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+vi.mock('../persistence/projects/library-audio-source', () => ({
+  boundAudioNames: vi.fn(async () => []),
+}));
+
+it('never looks up retained bindings without a project connection', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const clip = createQuickEditAudioClip({
+    id: 'music',
+    assetId: 'project-asset:foreign',
+    timelineStart: 1,
+    duration: 2,
+    endMax: 10,
+  });
+  const root = createRoot(document.createElement('div'));
+  function Harness() {
+    useReviewAudioAssets({ original: { muted: false, volume: 1 }, voiceover: [], music: [clip] });
+    return null;
+  }
+  try {
+    vi.mocked(boundAudioNames).mockClear();
+    await act(async () => root.render(<Harness />));
+    await vi.dynamicImportSettled();
+    expect(boundAudioNames).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

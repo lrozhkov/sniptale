@@ -28,6 +28,26 @@ export interface SequenceRange {
   end: number;
 }
 
+export interface ProjectScene extends SequenceRange {
+  id: string;
+  title: string;
+  chapter: boolean;
+  excluded: boolean;
+}
+export const markerColors = ['blue', 'teal', 'gold', 'rose', 'violet'] as const;
+export interface ProjectMarker {
+  id: string;
+  time: number;
+  title: string;
+  chapter: boolean;
+  color: (typeof markerColors)[number];
+  clipId?: string;
+}
+export interface ProjectStructure {
+  scenes: readonly ProjectScene[];
+  markers: readonly ProjectMarker[];
+}
+
 /** Missing families inherit. An explicit null disables a header or filter stack. */
 export interface AppearanceOverride {
   background?: QuickEditBackgroundSettings;
@@ -290,7 +310,7 @@ export interface SequenceComposition {
 
 /** Authored output clock. Tracks paint in array order, independent of editor row order. */
 export interface ReviewSequence {
-  structure?: import('./structure').ProjectStructure;
+  structure?: ProjectStructure;
   composition?: SequenceComposition;
   /** Removing the last target does not turn its annotations into global overlays. */
   unplaced?: readonly Pick<SequenceBinding, 'kind' | 'itemId'>[];

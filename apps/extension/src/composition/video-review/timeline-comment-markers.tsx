@@ -1,3 +1,4 @@
+import { useVisibleClipEdges } from './timeline-magnets';
 import { taskExits, taskKeys } from './use-review-shortcuts';
 import type { ReviewCommandPort } from './command-context';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
@@ -116,6 +117,7 @@ function ReviewCommentMarker(props: CommentMarkerProps) {
   const dismissStructure = useContext(StructureOpen);
   const previous = useRef<string | null>(null);
   const model = useStructure();
+  const visibleClipEdges = useVisibleClipEdges();
   const suppress = useRef(false);
   const drag = useRef<{
     pointer: number;
@@ -127,6 +129,7 @@ function ReviewCommentMarker(props: CommentMarkerProps) {
     min: number;
     max: number;
     span: number;
+    clipEdges: number[];
     snap?: number;
     trailing?: boolean;
     next?: ReviewAnchor;
@@ -240,6 +243,7 @@ function ReviewCommentMarker(props: CommentMarkerProps) {
           const span = range && !edge ? anchor.end - anchor.start : 0;
           const minLength = range ? Math.min(anchor.end - anchor.start, model?.frame ?? 1 / 30) : 0;
           drag.current = {
+            clipEdges: visibleClipEdges(),
             pointer: e.pointerId,
             x: e.clientX,
             step: props.duration / width,
@@ -544,30 +548,20 @@ function TaskPopup({
       dismiss={() => void submit(false)}
       cancel={cancel}
     >
-      <div className="story-line">
-        <CircleCheck size={14} />
-        <time>
-          {at.kind === 'point'
-            ? stamp(at.time)
-            : at.kind === 'range'
-              ? stamp(at.start) + ' – ' + stamp(at.end)
-              : ''}
-        </time>
-        <span className="story-push" />
-        <Tool
-          label={story('close')}
-          disabled={busy}
-          onClick={() => {
-            cancel();
-            anchor.focus({ preventScroll: true });
-          }}
-        >
-          <X size={15} />
-        </Tool>
-      </div>
-      <div className="story-form">
+      <div className="story-form story-editor">
+        <div className="story-line story-meta">
+          <CircleCheck size={13} />
+          <time>
+            {at.kind === 'point'
+              ? stamp(at.time)
+              : at.kind === 'range'
+                ? stamp(at.start) + ' – ' + stamp(at.end)
+                : ''}
+          </time>
+        </div>
         <textarea
           aria-label={label}
+          placeholder={label}
           maxLength={100000}
           rows={3}
           value={text}
@@ -592,7 +586,6 @@ function TaskPopup({
               attach={attach}
             />
           )}
-          <span className="story-push" />
           {!draft && (
             <Tool
               label={translate('gallery.videoReview.deleteComment')}
@@ -602,6 +595,17 @@ function TaskPopup({
               <Trash2 size={15} />
             </Tool>
           )}
+          <span className="story-push" />
+          <Tool
+            label={story('cancel')}
+            disabled={busy}
+            onClick={() => {
+              cancel();
+              if (!creating) anchor.focus({ preventScroll: true });
+            }}
+          >
+            <X size={15} />
+          </Tool>
           <Tool
             label={translate('gallery.videoReview.save')}
             disabled={busy || !text.trim()}

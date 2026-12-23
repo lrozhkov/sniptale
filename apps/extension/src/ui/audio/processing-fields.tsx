@@ -16,10 +16,9 @@ import {
   unavailableAudioProcessor,
 } from '../../features/video/audio/effects/catalog';
 import { translate, useAppLocale, type TranslationKey } from '../../platform/i18n';
-import { ToggleField, SelectField } from '../compact-inspector-controls';
+import { CompactStateButton, ToggleField, SelectField } from '../compact-inspector-controls';
 import { DraftNumericRow } from '../compact-inspector-controls/numeric-preview';
 import '../compact-inspector-controls/disclosure.css';
-import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import type { CompactInspectorUnit } from '../compact-inspector-controls/shared';
 
 const names: Record<AudioEffectSettings['kind'], TranslationKey> = {
@@ -257,7 +256,7 @@ function AudioEffectFields(props: {
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <button
           type="button"
-          className="sniptale-disclosure-trigger basis-24 flex-1"
+          className="sniptale-disclosure-trigger min-w-0 max-w-full flex-[1_1_max-content]"
           data-local-space-activation="true"
           aria-expanded={open}
           aria-controls={bodyId}
@@ -266,14 +265,12 @@ function AudioEffectFields(props: {
           <span>{label}</span>
           <ChevronDown size={14} aria-hidden="true" />
         </button>
-        <div className="flex shrink-0 items-center gap-1">
-          <ProductGlassSwitch
-            role="switch"
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <CompactStateButton
             aria-label={label}
-            aria-checked={effect.enabled}
-            on={effect.enabled}
+            value={effect.enabled}
             disabled={props.disabled}
-            onClick={() => props.onChange({ enabled: !effect.enabled })}
+            onChange={(enabled) => props.onChange({ enabled })}
           />
           <EditorIconButton
             title={translate('audioProcessing.moveUp')}

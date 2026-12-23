@@ -4,6 +4,7 @@ import { visibleBeats } from '../../features/video/audio/rhythm';
 import { audioGainAt, sampleGainContour } from '../../features/video/audio/source-envelope';
 import { getAudioFadeFactor } from '../../features/video/audio/fades';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
+import type { SequenceWaveform } from './sequence-waveform';
 import { useWaveformViewport } from './use-waveform-viewport';
 import type { ReviewWaveformWindow } from '../../workflows/video-review/waveform';
 import type { ReviewTrackProjection } from './track-projection';
@@ -23,7 +24,8 @@ export function useReviewWaveforms(
   duration: number,
   audio: { voiceover: readonly QuickEditAudioClip[]; music: readonly QuickEditAudioClip[] },
   enabled: boolean,
-  hasOriginalAudio = true
+  hasOriginalAudio = true,
+  publishedAudio?: string
 ) {
   const connection = useContext(ReviewAudioContext);
   const [waveforms, setWaveforms] = useState<ReadonlyMap<string, ReviewWaveform>>(new Map());
@@ -47,6 +49,10 @@ export function useReviewWaveforms(
     cache.current.clear();
     setWaveforms(new Map());
   }, [source]);
+  // The clip can mount before its library binding is published.
+  useEffect(() => {
+    if (publishedAudio) cache.current.delete(publishedAudio);
+  }, [publishedAudio]);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
@@ -80,7 +86,7 @@ export function useReviewWaveforms(
     return () => {
       active = false;
     };
-  }, [source, duration, ids, enabled, hasOriginalAudio, revision, connection]);
+  }, [source, duration, ids, enabled, hasOriginalAudio, revision, connection, publishedAudio]);
   return waveforms;
 }
 
@@ -92,7 +98,7 @@ export function ReviewAudioWaveform(props: {
   sampleTime?: ((fraction: number) => number) | undefined;
   projection?: ReviewTrackProjection | undefined;
   timelineStart?: number;
-  waveform?: ReviewWaveform | undefined;
+  waveform?: SequenceWaveform | undefined;
   offset?: number;
   duration: number;
   volume: number;
@@ -119,12 +125,18 @@ export function ReviewAudioWaveform(props: {
     1,
     Math.min(8192, Math.ceil(viewport.width * (viewport.end - viewport.start)))
   );
-  const [detail, setDetail] = useState<{
+  const [loaded, setDetail] = useState<{
     wave: ReviewWaveform;
     value: ReviewWaveformWindow;
   } | null>(null);
+  const cached = useMemo(
+    () => wave?.cachedWindow?.(start, end, buckets),
+    [wave, start, end, buckets]
+  );
+  const detail = cached ?? (loaded?.wave === wave ? loaded?.value : undefined);
   useEffect(() => {
     if (
+      cached ||
       !wave?.loadWindow ||
       end <= start ||
       wave.duration / wave.peaks.length <= (end - start) / buckets
@@ -144,7 +156,7 @@ export function ReviewAudioWaveform(props: {
       active = false;
       controller.abort();
     };
-  }, [wave, start, end, buckets]);
+  }, [cached, wave, start, end, buckets]);
   const { gainPoints, offset = 0, volume, fadeIn = 0, fadeOut = 0 } = props;
   const levelAt = useCallback(
     (local: number) =>
@@ -186,8 +198,12 @@ export function ReviewAudioWaveform(props: {
   }, [gainPoints, buckets, levelAt, localAt, viewport.start, viewport.end]);
   const path = useMemo(() => {
     const wave = props.waveform;
-    if (!wave || (!wave.peaks.length && detail?.wave !== wave)) return '';
-    const count = Math.min(buckets, Math.max(wave.peaks.length, detail?.value.peaks.length ?? 0));
+    if (!wave || (!wave.peaks.length && !detail)) return '';
+    // One bar per three CSS pixels. Retain the peak of the entire time slice.
+    const count = Math.min(
+      Math.ceil(buckets / 3),
+      Math.max(wave.peaks.length, detail?.peaks.length ?? 0)
+    );
     let result = '';
     for (let i = 0; i < count; i++) {
       const fraction = viewport.start + (i / count) * (viewport.end - viewport.start);
@@ -196,10 +212,7 @@ export function ReviewAudioWaveform(props: {
       const start = (props.offset ?? 0) + local;
       const end = (props.offset ?? 0) + localAt(nextFraction);
       if (end <= start) continue;
-      const window =
-        detail?.wave === wave && start >= detail.value.start && end <= detail.value.end
-          ? detail.value
-          : null;
+      const window = detail && start >= detail.start && end <= detail.end ? detail : null;
       const peaks = window?.peaks ?? wave.peaks;
       const origin = window?.start ?? 0;
       const length = window ? window.end - window.start : wave.duration;
@@ -237,7 +250,7 @@ export function ReviewAudioWaveform(props: {
         text-[color:var(--review-item-foreground,var(--sniptale-color-text-secondary))]"
       style={{ opacity: props.muted ? 0.2 : 'var(--review-waveform-opacity, 0.65)' }}
     >
-      <path d={path} fill="none" stroke="currentColor" strokeWidth={100 / viewport.width} />
+      <path d={path} fill="none" stroke="currentColor" strokeWidth={160 / viewport.width} />
       <BeatTicks positions={beats} />
       {contour && (
         <path

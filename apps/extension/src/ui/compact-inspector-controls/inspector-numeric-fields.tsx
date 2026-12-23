@@ -1,3 +1,4 @@
+import { hasFieldFocus } from '@sniptale/ui/compact-inspector-controls/focus';
 import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
 import { consumeNumericWheelStep, handleNumericEditorKeyDown } from '@sniptale/ui/number-input';
 import { Check, Pencil } from 'lucide-react';
@@ -74,7 +75,7 @@ function useNumericDraft({
         ? Number(text)
         : null);
   const next = parsed ?? value;
-  const initial = formatCompactEditNumber(value, { precision });
+  const initial = formatCompactEditNumber(value === 0 ? 0 : value, { precision });
   const valid = parsed !== null && next >= min && next <= max;
 
   useEffect(() => {
@@ -103,8 +104,9 @@ function useNumericDraft({
       setError(true);
       return;
     }
+    const committed = next === 0 ? 0 : next;
     close(restoreFocus);
-    if (draft?.edited && next !== value) onChange(next);
+    if (draft?.edited && committed !== value) onChange(committed);
   };
   return {
     draft: draft?.text ?? null,
@@ -115,9 +117,14 @@ function useNumericDraft({
     numericValue: valid ? next : value,
     stepHint: copy.numericStepHint,
     step: (direction: 1 | -1) => {
-      const value = clampNumber(Number((next + step * direction).toPrecision(15)), min, max);
-      if (!valid || next === value) return;
-      setDraft({ text: formatCompactEditNumber(value, { precision }), value, edited: true });
+      const clamped = clampNumber(Number((next + step * direction).toPrecision(15)), min, max);
+      const stepped = clamped === 0 ? 0 : clamped;
+      if (!valid || next === stepped) return;
+      setDraft({
+        text: formatCompactEditNumber(stepped, { precision }),
+        value: stepped,
+        edited: true,
+      });
       setError(false);
     },
     input,
@@ -157,7 +164,7 @@ function NumberEditor({
     onClick: () => editor.commit(true),
   });
   const handleWheel = useEffectEvent((event: WheelEvent) => {
-    if (!editor.valid || !inputRef.current?.matches(':focus')) return;
+    if (!editor.valid || !hasFieldFocus(inputRef.current)) return;
     const step = consumeNumericWheelStep(event);
     if (step !== null) editor.step(step);
   });
@@ -277,7 +284,9 @@ export function OpacityField(
   const [preview, setPreview] = useState<number | null>(null);
   const step = props.scrubStep ?? props.step ?? 1;
   const value = preview ?? props.value;
-  const shownValue = formatCompactEditNumber(value, { precision: props.precision });
+  const shownValue = formatCompactEditNumber(value === 0 ? 0 : value, {
+    precision: props.precision,
+  });
   const readout = [shownValue, unit].filter(Boolean).join(unit === '%' ? '' : ' ');
   const propose = (next: number) => {
     if (ignoreInput.current) return;

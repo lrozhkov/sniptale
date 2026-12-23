@@ -64,7 +64,7 @@ export function ReviewSourceCropEditor(props: {
       if (
         target &&
         panel.current?.contains(target) &&
-        (sizePreview !== null || target.closest('.compound-field[data-editing="true"]'))
+        (sizePreview !== null || target.closest('.sniptale-numeric-value input'))
       )
         return;
       event.preventDefault();

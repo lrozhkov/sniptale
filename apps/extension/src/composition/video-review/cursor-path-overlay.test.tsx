@@ -835,3 +835,172 @@ it('keeps the original selected during a tangent drag when an override exists', 
       .outgoing
   ).toEqual({ x: 0.7, y: 0.35 });
 });
+
+function attachSchematicCapture(svg: SVGSVGElement) {
+  let captured = false;
+  const setPointerCapture = vi.fn(() => {
+    captured = true;
+  });
+  const hasPointerCapture = vi.fn(() => captured);
+  const releasePointerCapture = vi.fn(() => {
+    captured = false;
+  });
+  Object.assign(svg, { setPointerCapture, hasPointerCapture, releasePointerCapture });
+  return { setPointerCapture, hasPointerCapture, releasePointerCapture };
+}
+
+function sendSchematicPointer(
+  target: Element,
+  type: string,
+  init: { button?: number; clientX?: number; clientY?: number; pointerId?: number } = {}
+) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    button: init.button ?? 0,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
+  });
+  Object.defineProperty(event, 'pointerId', { value: init.pointerId ?? 1 });
+  act(() => {
+    target.dispatchEvent(event);
+  });
+}
+
+it('point schematic drags preview and commit once, while Escape, cancel, and guards commit nothing', () => {
+  const twoKeys: CursorFocusPath = {
+    ...path,
+    segments: [
+      {
+        ...path.segments[0]!,
+        keys: [
+          { id: 'first', time: 0.5, x: 0.1, y: 0.2, anchor: 'manual', interpolation: 'linear' },
+          ...path.segments[0]!.keys,
+        ],
+      },
+    ],
+  };
+  const onChange = vi.fn();
+  const renderEditor = (disabled = false) =>
+    act(() =>
+      root.render(
+        <ReviewCursorPathEditor
+          path={twoKeys}
+          selectedKeyId="manual"
+          time={1}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      )
+    );
+  renderEditor();
+  const svg = host.querySelector<SVGSVGElement>('svg[data-ui="cursorFocusPath.pointSchematic"]')!;
+  const capture = attachSchematicCapture(svg);
+  const activeCircle = () => [...svg.querySelectorAll('circle')].at(-1)!;
+  const restingCx = activeCircle().getAttribute('cx');
+
+  const rectSpy = vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 0));
+  sendSchematicPointer(svg, 'pointerdown', { clientX: 52, clientY: 22 });
+  expect(capture.setPointerCapture).not.toHaveBeenCalled();
+
+  rectSpy.mockReturnValue(new DOMRect(0, 0, 184, 72));
+  sendSchematicPointer(svg, 'pointerdown', { button: 2, clientX: 52, clientY: 22 });
+  sendSchematicPointer(svg, 'pointermove', { clientX: 108, clientY: 50 });
+  sendSchematicPointer(svg, 'pointerup', { clientX: 108, clientY: 50 });
+  expect(capture.setPointerCapture).not.toHaveBeenCalled();
+  expect(onChange).not.toHaveBeenCalled();
+
+  sendSchematicPointer(svg, 'pointerdown', { clientX: 52, clientY: 22 });
+  expect(capture.setPointerCapture).toHaveBeenCalledTimes(1);
+  sendSchematicPointer(svg, 'pointermove', { clientX: 108, clientY: 50 });
+  expect(activeCircle().getAttribute('cx')).not.toBe(restingCx);
+  expect(onChange).not.toHaveBeenCalled();
+  sendSchematicPointer(svg, 'pointerup', { clientX: 108, clientY: 50 });
+  expect(capture.releasePointerCapture).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange.mock.lastCall![0].segments[0].keys[1]).toMatchObject({ x: 0.6, y: 0.75 });
+
+  onChange.mockClear();
+  sendSchematicPointer(svg, 'pointerdown', { clientX: 52, clientY: 22 });
+  sendSchematicPointer(svg, 'pointerup', { clientX: 52, clientY: 22 });
+  expect(onChange).not.toHaveBeenCalled();
+
+  sendSchematicPointer(svg, 'pointerdown', { clientX: 52, clientY: 22 });
+  sendSchematicPointer(svg, 'pointermove', { clientX: 108, clientY: 50 });
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(activeCircle().getAttribute('cx')).toBe(restingCx);
+  sendSchematicPointer(svg, 'pointerup', { clientX: 108, clientY: 50 });
+  expect(onChange).not.toHaveBeenCalled();
+
+  sendSchematicPointer(svg, 'pointerdown', { clientX: 52, clientY: 22 });
+  sendSchematicPointer(svg, 'pointermove', { clientX: 108, clientY: 50 });
+  sendSchematicPointer(svg, 'pointercancel', { clientX: 108, clientY: 50 });
+  expect(activeCircle().getAttribute('cx')).toBe(restingCx);
+  sendSchematicPointer(svg, 'pointerup', { clientX: 108, clientY: 50 });
+  expect(onChange).not.toHaveBeenCalled();
+
+  renderEditor(true);
+  capture.setPointerCapture.mockClear();
+  sendSchematicPointer(svg, 'pointerdown', { clientX: 108, clientY: 50 });
+  expect(capture.setPointerCapture).not.toHaveBeenCalled();
+});
+
+it('inspector updates Y, switches interpolation curves, and selects keys from nav and list', () => {
+  const twoKeys: CursorFocusPath = {
+    ...path,
+    segments: [
+      {
+        ...path.segments[0]!,
+        keys: [
+          { id: 'first', time: 0.5, x: 0.1, y: 0.2, anchor: 'manual', interpolation: 'linear' },
+          { id: 'second', time: 1.5, x: 0.4, y: 0.3, anchor: 'manual', interpolation: 'hold' },
+        ],
+      },
+    ],
+  };
+  const onChange = vi.fn();
+  const onSelect = vi.fn();
+  const renderEditor = (current: CursorFocusPath, selectedKeyId: string) =>
+    act(() =>
+      root.render(
+        <ReviewCursorPathEditor
+          path={current}
+          selectedKeyId={selectedKeyId}
+          time={1.5}
+          disabled={false}
+          onChange={onChange}
+          onSelect={onSelect}
+        />
+      )
+    );
+  renderEditor(twoKeys, 'second');
+
+  commitCursorNumber('Y', '0.65');
+  expect(onChange.mock.lastCall![0].segments[0].keys[1]).toMatchObject({ y: 0.65 });
+
+  const linearButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent === 'videoEditor.sidebar.cursorFocusLinear'
+  )!;
+  act(() => linearButton.click());
+  const updated = onChange.mock.lastCall![0] as CursorFocusPath;
+  expect(updated.segments[0]!.keys[1]).toMatchObject({ interpolation: 'linear' });
+  renderEditor(updated, 'second');
+
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="videoEditor.sidebar.cursorFocusPrevious"]'
+      )!
+      .click()
+  );
+  expect(onSelect).toHaveBeenLastCalledWith('first', 0.5);
+
+  onSelect.mockClear();
+  const listButtons = host.querySelectorAll<HTMLButtonElement>(
+    '[role="group"][aria-label="videoEditor.sidebar.cursorFocusKey"] button'
+  );
+  act(() => listButtons[0]!.click());
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('first', 0.5);
+});

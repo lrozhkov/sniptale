@@ -20,8 +20,6 @@ type Props = {
   controls: Controls;
   selected: boolean;
   editable: boolean;
-  seamStart: boolean;
-  seamEnd: boolean;
   joinedStart: number | undefined;
   joinedEnd: number | undefined;
   fades: { fadeIn: number; fadeOut: number } | undefined;
@@ -234,15 +232,12 @@ function FadeHandles(props: HandleProps) {
               ? 'gallery.videoReview.clipFadeIn'
               : 'gallery.videoReview.clipFadeOut'
         );
-        const inset = (entering ? video?.seamStart : video?.seamEnd) ? 8 : 0;
-        const opposite = (entering ? video?.seamEnd : video?.seamStart) ? 8 : 0;
-        const nearSide = crossed ? opposite : inset;
-        const farSide = crossed ? inset : opposite;
+        // Reserve the same seam clearance at both ends, even on an isolated clip.
         const center = (entering ? midpoint : 100 - midpoint) + '%';
-        const min = crossed ? `max(${nearSide + 14}px, ${center})` : inset + 'px';
+        const min = crossed ? `max(22px, ${center})` : '8px';
         const max = crossed
-          ? `calc(100% - ${farSide + 14}px)`
-          : `min(calc(${center} - 14px), calc(100% - ${opposite + 28}px))`;
+          ? 'calc(100% - 22px)'
+          : `min(calc(${center} - 14px), calc(100% - 36px))`;
         const side = entering ? 'left' : 'right';
         return (
           <div key={edge} className="contents">

@@ -127,11 +127,11 @@
   color: var(--sniptale-text-muted);
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease,
-    box-shadow 120ms ease,
-    transform 120ms ease;
+    background-color var(--sniptale-control-hover-duration, 120ms) ease,
+    border-color var(--sniptale-control-hover-duration, 120ms) ease,
+    color var(--sniptale-control-hover-duration, 120ms) ease,
+    box-shadow var(--sniptale-control-hover-duration, 120ms) ease,
+    transform var(--sniptale-control-hover-duration, 120ms) ease;
   box-shadow: none;
   outline: none;
 }

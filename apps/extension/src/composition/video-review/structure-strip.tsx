@@ -1,3 +1,5 @@
+import { ReviewButton } from './controls';
+import { useVisibleClipEdges } from './timeline-magnets';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { ContentPopoverAdapter } from '@sniptale/ui/content-popover-adapter';
 import {
@@ -12,7 +14,7 @@ import {
 } from 'react';
 import type { ReviewAnnotation } from '../../features/video/review/types';
 import { useReviewInbox, reviewAgentHint } from './review-inbox';
-import { X, GripVertical, Flag, LayoutGrid, ListTree, Plus, Rows3 } from 'lucide-react';
+import { GripVertical, Flag, Clapperboard, Plus, Rows3 } from 'lucide-react';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { ProjectMarker } from '../../features/video/review/montage/structure';
 import { useStructure, story, stamp, type StoryModel } from './project-structure';
@@ -25,9 +27,11 @@ export function StructureTools() {
   if (!m) return null;
   return (
     <span data-structure-tools="" className="contents">
-      <Tool
+      <ReviewButton
         label={story('title')}
-        pressed={!!m.panel || m.tasksActive}
+        toolbarLabel={story('title')}
+        toolbarPriority={4}
+        aria-pressed={!!m.panel || m.tasksActive}
         onClick={() => m.show(m.panel || m.tasksActive ? null : 'scenes')}
       >
         <span
@@ -36,30 +40,9 @@ export function StructureTools() {
           data-working={jobs?.some((j) => j.state === 'working')}
           data-question={jobs?.some((j) => j.state === 'question') && (!m.tasksActive || !!m.panel)}
         >
-          <ListTree size={16} />
+          <Clapperboard size={16} />
         </span>
-      </Tool>
-      {m.free(m.range) && (
-        <Tool
-          label={story('newScene')}
-          disabled={m.busy}
-          onClick={() => {
-            m.show('scenes');
-            void m.create(m.range!);
-          }}
-        >
-          <Plus size={15} />
-        </Tool>
-      )}
-      {!!m.scenes.length && (
-        <Tool
-          label={story(m.board ? 'timeline' : 'board')}
-          pressed={m.board}
-          onClick={() => m.storyboard(!m.board)}
-        >
-          {m.board ? <Rows3 size={15} /> : <LayoutGrid size={15} />}
-        </Tool>
-      )}
+      </ReviewButton>
     </span>
   );
 }
@@ -83,7 +66,9 @@ export function RailDragOrigin({ origin }: { origin: CSSProperties }) {
   );
 }
 type Gesture = {
+  clipEdges?: number[];
   markerId?: string;
+  boundary?: { left?: string | undefined; right?: string | undefined };
   origin?: CSSProperties;
   x: number;
   time: number;
@@ -97,7 +82,7 @@ type Gesture = {
 };
 export function snapStructureTime(
   m: NonNullable<ReturnType<typeof useStructure>>,
-  g: Pick<Gesture, 'min' | 'max' | 'time' | 'snap' | 'trailing'>,
+  g: Pick<Gesture, 'clipEdges' | 'min' | 'max' | 'time' | 'snap' | 'trailing'>,
   raw: number,
   step: number,
   alt: boolean,
@@ -108,9 +93,9 @@ export function snapStructureTime(
     0,
     duration,
     m.current(),
-    ...m.scenes.flatMap((v) => [v.start, v.end]),
-    ...m.markers.map((p) => p.time),
-    ...m.sequence.tracks.flatMap((t) => t.clips.flatMap((c) => [c.start, clipEnd(c)])),
+    ...(m.hidden ? [] : m.scenes.flatMap((v) => [v.start, v.end])),
+    ...m.railMarkers.map((p) => p.time),
+    ...(g.clipEdges ?? []),
   ];
   const nearest = (span ? targets.flatMap((t) => [t, t - span]) : targets)
     .filter((t) => t !== g.time && t >= g.min && t <= g.max)
@@ -124,7 +109,14 @@ export function snapStructureTime(
   }
   return Math.max(g.min, Math.min(g.max, g.snap ?? raw));
 }
+type RailLayout = {
+  groups: ProjectMarker[][];
+  positions: number[];
+  occupied?: number[];
+  captions?: { offset: number; size: number }[];
+};
 type PointsProps = {
+  layout?: RailLayout;
   duration?: number;
   onSeek?: ((time: number, snap?: boolean) => void) | undefined;
   width: number;
@@ -136,6 +128,7 @@ type PointsProps = {
 export function StructurePointRail({
   duration,
   onSeek,
+  layout,
   width,
   anchors,
   tasks,
@@ -171,7 +164,7 @@ export function StructurePointRail({
           {tasks}
         </div>
       )}
-      <StructureStrip width={width} points anchors={anchors} />
+      <StructureStrip width={width} points anchors={anchors} layout={layout} />
       {children}
     </div>
   );
@@ -218,33 +211,86 @@ function flagPositions(
     return at === ideal ? offset : at - x;
   });
 }
+export function useRailLayout(width: number, anchors: PointsProps['anchors'], enabled = true) {
+  const m = useStructure();
+  const markers = enabled ? m?.railMarkers : undefined;
+  const duration = enabled ? (m?.duration ?? 0) : 0;
+  const scenes = enabled && !m?.hidden ? m?.scenes : undefined;
+  return useMemo(() => {
+    const groups = markerGroups(markers ?? [], (duration * 15) / Math.max(1, width));
+    const positions = duration ? flagPositions(groups, anchors, duration, width) : [];
+    const occupied = groups.map((row, i) => (row[0]!.time * width) / duration + positions[i]!);
+    if (duration) {
+      for (const { anchor } of anchors ?? []) {
+        if (anchor.kind === 'point')
+          occupied.push(Math.max(9, Math.min(width - 9, (anchor.time * width) / duration)));
+      }
+    }
+    const layout: RailLayout = { groups, positions };
+    if (!duration || !scenes?.length || anchors?.some(({ anchor }) => anchor.kind === 'range'))
+      return layout;
+    occupied.sort((a, b) => a - b);
+    let first = 0;
+    const captions = [];
+    for (const scene of scenes) {
+      const start = (scene.start * width) / duration;
+      const px = ((scene.end - scene.start) * width) / duration;
+      while (first < occupied.length && occupied[first]! < start - 11) first++;
+      const space = captionSpace(start, px, occupied, first);
+      // Reserve the whole row if a point would crowd the name or the scene number.
+      if (space.size < Math.min(px, 36 + scene.title.length * 7)) return layout;
+      captions.push(space);
+    }
+    layout.occupied = occupied;
+    layout.captions = captions;
+    return layout;
+  }, [markers, duration, width, anchors, scenes]);
+}
+
+// Keep the first readable gap, or the largest fragment on a short scene.
+// Only the caption moves. Scene hit targets and snap times stay unchanged.
+function captionSpace(start: number, width: number, occupied: number[], first: number) {
+  let left = 0;
+  let best = { offset: 0, size: 0 };
+  for (let i = first; ; i++) {
+    const x = (occupied[i] ?? Infinity) - start;
+    const size = Math.min(width, x - 11) - left;
+    if (size > best.size) best = { offset: left, size };
+    if (size >= 96 || x >= width || left >= width) return best;
+    left = Math.max(left, x + 11);
+  }
+}
+
 export function StructureStrip({
   width,
   points = false,
+  layout,
   anchors,
 }: {
   width: number;
   points?: boolean;
+  layout?: PointsProps['layout'];
   anchors?: PointsProps['anchors'];
 }) {
   const m = useStructure();
+  const visibleClipEdges = useVisibleClipEdges();
   const [guide, preview] = useState<number>();
   const gesture = useRef<Gesture | null>(null);
+  const [landing, setLanding] = useState<{
+    scenes: StoryModel['scenes'];
+    next: StoryModel['scenes'];
+  }>();
+  useLayoutEffect(() => {
+    if (landing && m?.scenes !== landing.scenes) setLanding(undefined);
+  }, [landing, m?.scenes]);
   const commitBoundary = useReviewResizeBoundary(gesture.current, guide ?? null);
   const rail = useRef<HTMLDivElement>(null);
   const [popupAnchor, setPopupAnchor] = useState<HTMLButtonElement | null>(null);
   const suppress = useRef(false);
-  const markers = points ? m?.railMarkers : undefined;
+  const fallback = useRailLayout(width, anchors, points && !layout);
+  const { groups, positions, captions } = layout ?? fallback;
   const duration = m?.duration ?? 0;
-  const groups = useMemo(
-    () => markerGroups(markers ?? [], (duration * 15) / Math.max(1, width)),
-    [markers, duration, width]
-  );
-  const positions = useMemo(
-    () => (duration && points ? flagPositions(groups, anchors, duration, width) : []),
-    [groups, anchors, duration, width, points]
-  );
-  if (!m || !duration || (points ? !markers?.length : !m.scenes.length || m.hidden)) return null;
+  if (!m || !duration || (points ? !groups.length : !m.scenes.length || m.hidden)) return null;
   const scenes = points ? [] : m.scenes;
   const percent = (time: number) => (100 * time) / duration + '%';
   function start(e: PointerEvent<HTMLButtonElement>, details: Omit<Gesture, 'pointer' | 'x'>) {
@@ -253,7 +299,12 @@ export function StructureStrip({
     e.stopPropagation();
     suppress.current = false;
     e.currentTarget.setPointerCapture(e.pointerId);
-    gesture.current = { ...details, x: e.clientX, pointer: e.pointerId };
+    gesture.current = {
+      ...details,
+      clipEdges: visibleClipEdges(),
+      x: e.clientX,
+      pointer: e.pointerId,
+    };
   }
   function move(e: PointerEvent<HTMLDivElement>) {
     const g = gesture.current;
@@ -283,14 +334,18 @@ export function StructureStrip({
     const min = side === 'end' || shared ? left!.start + m!.frame : (left?.end ?? 0);
     const max = side === 'start' || shared ? right!.end - m!.frame : (right?.start ?? duration);
     function resize(t: number) {
-      void m!.save({
-        scenes: scenes.map((scene) =>
-          scene === left && (side === 'end' || shared)
-            ? { ...scene, end: t }
-            : scene === right && (side === 'start' || shared)
-              ? { ...scene, start: t }
-              : scene
-        ),
+      const next = scenes.map((scene) =>
+        scene === left && (side === 'end' || shared)
+          ? { ...scene, end: t }
+          : scene === right && (side === 'start' || shared)
+            ? { ...scene, start: t }
+            : scene
+      );
+      // Keep geometry local until the authoritative structure replaces this revision.
+      const draft = { scenes, next };
+      setLanding(draft);
+      void m!.save({ scenes: next }).then((accepted) => {
+        if (!accepted) setLanding((current) => (current === draft ? undefined : current));
       });
     }
     return (
@@ -300,7 +355,19 @@ export function StructureStrip({
         title={story('resize')}
         aria-label={story('resize') + ' ' + stamp(s[side])}
         disabled={max <= min || m!.busy}
-        onPointerDown={(e) => start(e, { time: s[side], min, max, finish: resize })}
+        data-resizing={(guide !== undefined && gesture.current?.time === s[side]) || undefined}
+        onPointerDown={(e) =>
+          start(e, {
+            time: s[side],
+            min,
+            max,
+            finish: resize,
+            boundary: {
+              left: side === 'end' || shared ? left?.id : undefined,
+              right: side === 'start' || shared ? right?.id : undefined,
+            },
+          })
+        }
         onKeyDown={(e) => {
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault();
@@ -335,10 +402,11 @@ export function StructureStrip({
         if (gesture.current?.pointer === event.pointerId) end(true);
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && gesture.current) {
+        if (event.key === 'Escape' && (gesture.current || (!points && m.chosen.length))) {
           event.preventDefault();
           event.stopPropagation();
-          end(true);
+          if (gesture.current) end(true);
+          else m.clearScenes();
         }
       }}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -347,40 +415,59 @@ export function StructureStrip({
       {!!scenes.length && (
         <div className="story-slots">
           {scenes.map((s, i) => {
-            const px = ((s.end - s.start) * width) / duration;
+            const accepted = landing?.scenes === scenes ? landing.next[i] : undefined;
+            const edge = gesture.current?.boundary;
+            const resizing = guide !== undefined && (edge?.left === s.id || edge?.right === s.id);
+            const start =
+              guide !== undefined && edge?.right === s.id ? guide : (accepted?.start ?? s.start);
+            const end =
+              guide !== undefined && edge?.left === s.id ? guide : (accepted?.end ?? s.end);
+            const px = ((end - start) * width) / duration;
+            const { offset, size } =
+              (resizing || accepted) && layout?.occupied
+                ? captionSpace((start * width) / duration, px, layout.occupied, 0)
+                : (captions?.[i] ?? { offset: 0, size: px });
+            // Keep the captured handle mounted even when the draft shrinks to one frame.
+            const hasHandles = ((s.end - s.start) * width) / duration >= 17;
             return (
               <div
                 key={s.id}
                 className="story-slot"
+                data-resizing={resizing || undefined}
                 data-moving={!!m.drag && m.selected.includes(s.id)}
                 data-review-snap-start={s.start}
                 data-review-snap-end={s.end}
                 data-excluded={s.excluded}
                 data-selected={m.selected.includes(s.id)}
                 data-current={m.activeScene === s}
-                style={{ left: percent(s.start), width: percent(s.end - s.start) }}
+                style={{ left: percent(start), width: percent(end - start) }}
               >
                 <SceneButton
                   model={m}
                   scene={s}
                   type="button"
                   className="story-slot-name"
+                  style={
+                    size < px && size > 22
+                      ? {
+                          paddingInlineStart: offset + 5,
+                          paddingInlineEnd: px - offset - size + 5,
+                        }
+                      : undefined
+                  }
                   title={s.title + ' · ' + stamp(s.end - s.start) + ' · ' + story('reorder')}
                   aria-label={s.title}
-                  aria-pressed={m.selected.includes(s.id)}
-                  onClick={(e) => m.choose(s, e.shiftKey)}
                   onDoubleClick={() => m.fit(s)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     m.inspect(s);
                   }}
                 >
-                  {px <= 76 && px > 22 && <small>{i + 1}</small>}
-                  {px > 76 && <span>{s.title}</span>}
-                  {px > 190 && <time>{stamp(s.end - s.start)}</time>}
+                  {size > 22 && <small aria-hidden="true">{i + 1}</small>}
+                  {size > 48 && <span>{s.title}</span>}
                 </SceneButton>
-                {px >= 17 && handle(i, 'start')}
-                {px >= 17 && handle(i, 'end')}
+                {hasHandles && handle(i, 'start')}
+                {hasHandles && handle(i, 'end')}
               </div>
             );
           })}
@@ -398,7 +485,7 @@ export function StructureStrip({
           </span>
         </div>
       )}
-      {groups.length > 0 && (
+      {points && groups.length > 0 && (
         <div className="story-flags">
           {groups.map((row, index) => {
             const item = row.find((v) => m.marker === v) ?? row[0]!;
@@ -420,7 +507,7 @@ export function StructureStrip({
                 data-ink={item.color}
                 data-review-snap-start={item.time}
                 data-review-snap-end={item.time}
-                aria-pressed={m.marker === item}
+                aria-pressed={m.popup === item.id}
                 aria-label={item.title || story('marker')}
                 data-review-hint={row
                   .map((v) => (v.title || story('marker')) + ' · ' + stamp(v.time))
@@ -446,12 +533,11 @@ export function StructureStrip({
                     },
                   })
                 }
-                onClick={() => {
-                  if (suppress.current) {
-                    suppress.current = false;
-                    return;
-                  }
-                  m.openMarker(item, true, true);
+                onClick={(event) => {
+                  if (suppress.current && event.detail) return;
+                  // Keyboard activation edits directly. The first pointer click already sought.
+                  if (event.detail === 1) m.jump(item.time);
+                  else if (event.detail <= 2) m.openMarker(item, event.detail === 0, true);
                 }}
               >
                 {Math.abs(shift) > 2 && (
@@ -499,49 +585,50 @@ function MarkerPopup({
   anchor: HTMLButtonElement;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const confirm = () => m.finishMarker(item, input.current?.value.trim() ?? item.title);
+  const save = () => m.finishMarker(item, input.current?.value.trim() ?? item.title);
+  const confirm = () => {
+    save();
+    anchor.focus({ preventScroll: true });
+  };
   const cancel = () => m.finishMarker(item);
+  const close = () => {
+    cancel();
+    anchor.focus({ preventScroll: true });
+  };
   return (
     <RailPopover
       anchor={anchor}
       dataUi="gallery.videoReview.markerEditor"
       label={story('marker')}
-      dismiss={confirm}
+      dismiss={save}
       cancel={cancel}
     >
-      <div className="story-line">
-        <Flag size={14} data-ink={item.color} />
+      {group.length > 1 && (
+        <div className="story-group" role="group" aria-label={story('markers')}>
+          {group.map((v) => (
+            <button
+              type="button"
+              className="story-row"
+              key={v.id}
+              aria-pressed={v === item}
+              onClick={() => {
+                if (item === v) return;
+                save();
+                m.openMarker(v, true, true);
+              }}
+            >
+              <Flag size={12} fill="currentColor" data-ink={v.color} />
+              <span>{v.title || story('marker')}</span>
+              <time>{stamp(v.time)}</time>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="story-line story-meta">
+        <Flag size={13} fill="currentColor" data-ink={item.color} />
         <time>{stamp(item.time)}</time>
-        <span className="story-push" />
-        <Tool
-          label={story('close')}
-          onClick={() => {
-            cancel();
-            anchor.focus();
-          }}
-        >
-          <X size={15} />
-        </Tool>
       </div>
-      {group.length > 1 &&
-        group.map((v) => (
-          <button
-            type="button"
-            className="story-row"
-            key={v.id}
-            aria-pressed={v === item}
-            onClick={() => {
-              if (item === v) return;
-              confirm();
-              m.openMarker(v, true, true);
-            }}
-          >
-            <Flag size={12} data-ink={v.color} />
-            <span>{v.title || story('marker')}</span>
-            <time>{stamp(v.time)}</time>
-          </button>
-        ))}
-      <MarkerForm model={m} item={item} input={input} confirm={confirm} />
+      <MarkerForm model={m} item={item} input={input} confirm={confirm} cancel={close} />
     </RailPopover>
   );
 }
@@ -565,8 +652,12 @@ export function RailPopover({
   const onDismiss = useEffectEvent(dismiss);
   useLayoutEffect(() => {
     if (!anchor) return;
-    ref.current?.querySelector<HTMLElement>('input,textarea')?.focus({ preventScroll: true });
-    const dismiss = () => {
+    const field = ref.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input,textarea'
+    );
+    field?.focus({ preventScroll: true });
+    if (field instanceof HTMLInputElement && field.value) field.select();
+    const closeOutside = () => {
       const active = document.activeElement;
       if (active instanceof HTMLInputElement && ref.current?.contains(active)) active.blur();
       onDismiss();
@@ -577,21 +668,37 @@ export function RailPopover({
         !ref.current?.contains(e.target) &&
         !anchor.contains(e.target)
       )
-        dismiss();
+        closeOutside();
     };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('scroll', outside, true);
-    window.addEventListener('resize', dismiss);
+    window.addEventListener('resize', closeOutside);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('scroll', outside, true);
-      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('resize', closeOutside);
     };
   }, [anchor]);
   if (!anchor) return null;
-  const bounds = anchor.getBoundingClientRect(),
-    width = Math.min(284, window.innerWidth - 24),
-    above = bounds.top > window.innerHeight / 2;
+  const margin = 12;
+  const gap = 6;
+  const bounds = anchor.getBoundingClientRect();
+  const width = Math.min(280, Math.max(200, window.innerWidth - margin * 2));
+  const availAbove = bounds.top - margin - gap;
+  const availBelow = window.innerHeight - bounds.bottom - margin - gap;
+  const above = availAbove >= availBelow;
+  const maxHeight = Math.max(
+    96,
+    Math.min(window.innerHeight - margin * 2, Math.floor(above ? availAbove : availBelow))
+  );
+  const top = above
+    ? Math.max(margin + maxHeight, Math.min(bounds.top - gap, window.innerHeight - margin))
+    : Math.max(margin, Math.min(bounds.bottom + gap, window.innerHeight - margin - 96));
+  const clampedMaxHeight = above
+    ? Math.min(maxHeight, Math.max(96, top - margin))
+    : Math.min(maxHeight, Math.max(96, window.innerHeight - top - margin));
+  const center = bounds.left + bounds.width / 2;
+  const left = Math.max(margin, Math.min(center - width / 2, window.innerWidth - width - margin));
   return (
     <ContentPopoverAdapter
       isOpen
@@ -599,15 +706,15 @@ export function RailPopover({
       portalTarget={anchor.closest<HTMLElement>('dialog') ?? document.body}
       popoverRef={ref}
       dataUi={dataUi}
-      className={
-        'story-popover sniptale-content-popover--compact sniptale-parameter-menu ' +
-        '!rounded-[var(--sniptale-radius-sm)] !bg-[var(--sniptale-color-surface-panel)]'
-      }
+      className={[
+        'story-popover sniptale-compact-workspace sniptale-content-popover--compact sniptale-parameter-menu',
+        '!rounded-[var(--sniptale-control-radius)] !bg-[var(--sniptale-color-surface-panel)]',
+      ].join(' ')}
       style={{
         position: 'fixed',
         width,
-        left: Math.max(12, Math.min(bounds.left - width / 2, window.innerWidth - width - 12)),
-        top: above ? bounds.top - 6 : bounds.bottom + 6,
+        left,
+        top,
         transform: above ? 'translateY(-100%)' : undefined,
         zIndex: 2147483647,
       }}
@@ -617,7 +724,7 @@ export function RailPopover({
         aria-label={label}
         style={{
           overflowY: 'auto',
-          maxHeight: (above ? bounds.top : window.innerHeight - bounds.bottom) - 18,
+          maxHeight: clampedMaxHeight,
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -630,7 +737,7 @@ export function RailPopover({
             e.preventDefault();
             e.stopPropagation();
             cancel();
-            anchor.focus();
+            anchor.focus({ preventScroll: true });
           }
         }}
         onPointerDown={(e) => e.stopPropagation()}
@@ -662,7 +769,8 @@ export function StructureOverview() {
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
-          m.storyboard(false);
+          if (m.chosen.length) m.clearScenes();
+          else m.storyboard(false);
         }
       }}
     >
@@ -698,7 +806,6 @@ export function StructureOverview() {
           data-after={m.destination !== undefined && m.drag?.at === s.end}
           data-moving={!!m.drag && m.selected.includes(s.id)}
           data-excluded={s.excluded}
-          onClick={(e) => m.choose(s, e.shiftKey)}
           onDoubleClick={() => m.fit(s)}
         >
           <Poster s={s} model={m} />

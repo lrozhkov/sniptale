@@ -249,23 +249,26 @@ export function projectResources(
           const ids = new Set([...audio.voiceover, ...audio.music].map((clip) => clip.assetId));
           const { listMediaLibrary } = await import('../../composition/persistence/media-library');
           const items = await listMediaLibrary({ includeProjectRetained: true });
-          return {
-            value: items.flatMap((item) => {
-              if (item.source.kind !== 'project-asset') return [];
-              const id = 'project-asset:' + item.source.projectAssetId;
-              return ids.has(id) && owns(id)
-                ? [
-                    [
-                      id,
-                      {
-                        filename: item.filename,
-                        ...(item.duration !== null ? { duration: item.duration } : {}),
-                      },
-                    ],
-                  ]
-                : [];
-            }),
-          };
+          controller.signal.throwIfAborted();
+          const metadata = new Map<string, { filename: string; duration?: number }>();
+          for (const item of items) {
+            if (item.source.kind !== 'project-asset') continue;
+            const id = 'project-asset:' + item.source.projectAssetId;
+            if (ids.has(id) && owns(id))
+              metadata.set(id, {
+                filename: item.filename,
+                ...(item.duration !== null ? { duration: item.duration } : {}),
+              });
+          }
+          const missing = [...ids].filter((id) => !metadata.has(id) && owns(id));
+          if (missing.length) {
+            const { boundAudioNames } =
+              await import('../../composition/persistence/projects/library-audio-source');
+            for (const [id, info] of await boundAudioNames(missing).catch(() => []))
+              metadata.set(id, info);
+          }
+          controller.signal.throwIfAborted();
+          return { value: [...metadata].filter(([id]) => owns(id)) };
         }
         case 'waveform': {
           if (!analyze) return null;

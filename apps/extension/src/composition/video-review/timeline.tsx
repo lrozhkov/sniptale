@@ -277,9 +277,7 @@ function ReviewTimelineSurface(
   const insertMonitor = useContext(InsertMonitorContext);
   const sequence = useContext(SequenceControlsContext);
   const extended = !!sequence && sequence.cuts?.mode !== 'basic';
-  const reserve = extended ? 12 : 0;
-  const { viewport, gutter, width: viewportWidth } = useReviewTimelineGeometry();
-  const width = viewportWidth * (1 - reserve / 100);
+  const { viewport, gutter, width } = useReviewTimelineGeometry();
   const { zoom, navigation, navigate, onZoom, wheelTarget, follow } = useReviewTimelineNavigation(
     { ...props, extended },
     {
@@ -288,6 +286,8 @@ function ReviewTimelineSurface(
       width,
     }
   );
+  // Fit uses the full viewport. An edge drag can still extend the workspace at any scale.
+  const reserve = zoom > 1 ? 12 : 0;
   const { onHistoryRange, duration } = props;
   const reportedHistory = useRef<{
     report: NonNullable<TimelineProps['onHistoryRange']>;
@@ -303,7 +303,7 @@ function ReviewTimelineSurface(
         ((viewport.current?.scrollLeft ?? 0) / Math.max(1, width * zoom)) * duration
       )
     );
-    const span = (duration * viewportWidth) / Math.max(1, width * zoom);
+    const span = duration / zoom;
     const end = Math.max(start, Math.min(duration, start + span));
     if (!Number.isFinite(start) || !Number.isFinite(end)) return;
     const previous = reportedHistory.current;
@@ -311,7 +311,7 @@ function ReviewTimelineSurface(
       return;
     reportedHistory.current = { report: onHistoryRange, start, end };
     onHistoryRange({ start, end });
-  }, [onHistoryRange, duration, width, zoom, viewport, viewportWidth]);
+  }, [onHistoryRange, duration, width, zoom, viewport]);
   useEffect(() => reportHistoryRange(), [reportHistoryRange]);
   const ruler = useReviewRulerRange({
     ...props,
@@ -542,9 +542,10 @@ function ReviewTimelineSurface(
       data-active-tool-lane={activeLane ?? undefined}
       data-review-note-range={noteRangeSelection ? 'true' : undefined}
       className={`@container relative flex min-h-0 ${timelineHeight} min-w-0 max-w-full shrink-0 flex-col
-        overflow-hidden border-t border-[var(--sniptale-color-border-soft)]`}
+        overflow-hidden`}
     >
       <ReviewTimelineHints />
+      <StructureOverview />
       <div
         inert={insertMonitor?.active}
         className="shrink-0"
@@ -566,7 +567,6 @@ function ReviewTimelineSurface(
         />
         {props.speedEditor}
       </div>
-      <StructureOverview />
       <ReviewTimelinePanes
         viewport={viewport}
         busy={props.busy}
@@ -596,7 +596,7 @@ function ReviewTimelineSurface(
               extended
                 ? {
                     boxSizing: 'content-box',
-                    width: (100 - reserve) * zoom + '%',
+                    width: 100 * zoom + '%',
                     paddingRight: `calc(${reserve}% + var(--review-extension, 0px))`,
                   }
                 : undefined
@@ -624,7 +624,7 @@ function ReviewTimelineSurface(
                       ? '100%'
                       : `calc(${zoom * 100}% - ${gutter * (zoom - 1)}px)`,
                   '--review-tail': extended
-                    ? `calc(${(100 * reserve) / ((100 - reserve) * zoom)}% + var(--review-extension, 0px))`
+                    ? `calc(${reserve / zoom}% + var(--review-extension, 0px))`
                     : undefined,
                   '--review-track-gutter': `${gutter}px`,
                 } as CSSProperties

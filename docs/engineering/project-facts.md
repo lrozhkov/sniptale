@@ -253,6 +253,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/workspace-inspector-categories.test.tsx`
 - `apps/extension/src/ui/workspace-inspector-categories.tsx`
 - `apps/extension/src/ui/workspace-inspector-memory.tsx`
+- `apps/extension/src/ui/workspace-panel-dimensions.test.ts`
 - `apps/extension/src/ui/workspace-panel-dimensions.ts`
 - `apps/extension/src/ui/workspace-panel-header.css`
 - `apps/extension/src/ui/workspace-panel-header.tsx`

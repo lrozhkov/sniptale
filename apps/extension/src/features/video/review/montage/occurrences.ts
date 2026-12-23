@@ -9,7 +9,7 @@ import {
   type ReviewAnnotationEffects,
 } from '../annotation-effects/types';
 import { bindingKey, sequenceBindingsFit } from './anchors';
-import { differenceOfSequence } from './history';
+import { differenceOfSequence } from './change';
 import type { ReviewSequence, SequenceBinding, SequenceClip, SequenceIds } from './model';
 
 type Identity = (kind: SequenceBinding['kind'], itemId: string) => string | undefined;

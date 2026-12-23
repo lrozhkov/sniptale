@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { BarChart2, Check, CircleHelp } from 'lucide-react';
 import type { PreviewRendererStatus } from '../../features/video/preview/preferences';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import type { useReviewWorkspaceColor } from './workspace-color';
-import { ColorField, SelectField, ToggleField } from '../../ui/compact-inspector-controls';
+import { ColorField, SegmentedRow, SelectField } from '../../ui/compact-inspector-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
 import {
   QUICK_PREVIEW_RASTER_PRESETS,
@@ -10,7 +11,7 @@ import {
   type QuickPreviewPreferences,
 } from '../../features/video/preview/quick-preferences';
 import type { useReviewPreviewPreferences } from './use-preview-preferences';
-import { ReviewButton, reviewSelectFieldClassName } from './controls';
+import { ReviewButton, reviewSelectFieldClassName, reviewTextButtonClassName } from './controls';
 import {
   createReviewPreviewPerformance,
   type PreviewPerformanceClockObservation,
@@ -35,6 +36,76 @@ type ReviewPreviewInspectorBinding = {
   onRetry(): void;
 };
 
+/** Contextual disclosure for the preview-only notice without crowding controls. */
+function PreviewScopeHelp({ disabled }: { disabled?: boolean | undefined }) {
+  const id = useId();
+  const [mode, setMode] = useState<'' | 'hover' | 'focus' | 'pin'>('');
+  const open = Boolean(mode) && !disabled;
+  return (
+    <div
+      className="relative px-2 py-0.5"
+      data-ui="gallery.videoReview.previewHelp"
+      onPointerLeave={() => setMode((current) => (current === 'hover' ? '' : current))}
+    >
+      <button
+        type="button"
+        disabled={disabled}
+        aria-expanded={open}
+        aria-describedby={open ? id : undefined}
+        className={[
+          'group inline-flex h-7 items-center gap-1.5 rounded-[var(--sniptale-editor-radius,6px)]',
+          'text-[13px] font-semibold leading-4 text-[var(--sniptale-color-text-primary)]',
+          'outline-none disabled:cursor-default disabled:opacity-40',
+        ].join(' ')}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'touch') setMode((current) => current || 'hover');
+        }}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(':focus-visible')) setMode('focus');
+        }}
+        onBlur={() => setMode('')}
+        onClick={() => setMode((current) => (current === 'pin' ? '' : 'pin'))}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && mode) {
+            event.stopPropagation();
+            event.preventDefault();
+            setMode('');
+          }
+        }}
+      >
+        <span>{translate('editor.scene.previewRenderer')}</span>
+        <CircleHelp
+          size={15}
+          aria-hidden="true"
+          className={
+            open
+              ? 'shrink-0 text-[var(--sniptale-color-accent)]'
+              : [
+                  'shrink-0 text-[var(--sniptale-color-text-secondary)]',
+                  'group-hover:text-[var(--sniptale-color-accent)]',
+                  'group-focus-visible:text-[var(--sniptale-color-accent)]',
+                ].join(' ')
+          }
+        />
+      </button>
+      {open ? (
+        <span
+          id={id}
+          role="tooltip"
+          className={[
+            'absolute top-full left-2 z-20 mt-1 max-w-[min(calc(100%-16px),290px)]',
+            'rounded-[var(--sniptale-editor-radius,6px)] border border-[var(--sniptale-color-border-soft)]',
+            'bg-[var(--sniptale-color-surface-panel)] px-3 py-2 text-xs leading-4',
+            'text-[var(--sniptale-color-text-primary)] shadow-[0_3px_14px_rgba(0,0,0,0.14)]',
+          ].join(' ')}
+        >
+          {translate('gallery.videoReview.previewOnly')}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 /** Local workstation preferences remain independent of scene and export settings. */
 export function ReviewPreviewInspector(props: ReviewPreviewInspectorBinding) {
   useAppLocale();
@@ -42,146 +113,200 @@ export function ReviewPreviewInspector(props: ReviewPreviewInspectorBinding) {
     key: 'previewResolution' | 'previewFrameRate' | 'previewPaused' | 'previewShowFrameRate'
   ) => translate(`gallery.videoReview.${key}`);
   return (
-    <div className="min-w-0 sniptale-parameter-stack">
-      <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-muted)]">
-        {translate('gallery.videoReview.previewOnly')}
-      </p>
-      <SelectField
-        className={reviewSelectFieldClassName}
-        label={translate('editor.scene.previewRenderer')}
-        disabled={props.disabled}
-        value={props.preferences.renderer}
-        options={[
-          { value: 'gpu', label: translate('editor.scene.previewRendererGpu') },
-          { value: 'legacy', label: translate('editor.scene.previewRendererLegacy') },
-        ]}
-        onChange={(renderer: QuickPreviewPreferences['renderer']) => props.onChange({ renderer })}
-      />
-      {props.preferences.renderer === 'gpu' && props.rendererStatus?.fallback ? (
-        <p role="status" className="review-inspector-notice">
-          {translate(
-            props.rendererStatus.fallback === 'device-failed'
-              ? 'editor.scene.previewRendererFailed'
-              : 'editor.scene.previewRendererUnavailable'
-          )}
-        </p>
-      ) : null}
-      <SelectField
-        className={reviewSelectFieldClassName}
-        label={label('previewResolution')}
-        disabled={props.disabled}
-        value={props.preferences.rasterPreset}
-        options={QUICK_PREVIEW_RASTER_PRESETS.map((value) => ({
-          value,
-          label: value === 'current' ? translate('gallery.videoReview.previewCurrent') : value,
-        }))}
-        onChange={(rasterPreset: QuickPreviewPreferences['rasterPreset']) =>
-          props.onChange({ rasterPreset })
-        }
-      />
-      <InspectorParameterRow label={translate('gallery.videoReview.previewActualRaster')}>
-        <output
-          className="block w-full whitespace-nowrap text-right text-[13px] font-normal tabular-nums
-          text-[var(--sniptale-color-text-primary)]"
-          aria-label={translate('gallery.videoReview.previewActualRaster')}
-        >
-          {props.actualRaster ? `${props.actualRaster.width} × ${props.actualRaster.height}` : '—'}
-        </output>
-      </InspectorParameterRow>
-
-      <div title={translate('gallery.videoReview.previewFrameRateLimit')}>
+    <div className="sniptale-inspector-columns">
+      <div className="sniptale-parameter-stack">
+        <PreviewScopeHelp disabled={props.disabled} />
+        <SegmentedRow
+          layout="stacked"
+          columns={2}
+          ariaLabel={translate('editor.scene.previewRenderer')}
+          value={props.preferences.renderer}
+          options={[
+            {
+              value: 'gpu',
+              label: translate('editor.scene.previewRendererGpu'),
+              disabled: props.disabled === true,
+            },
+            {
+              value: 'legacy',
+              label: translate('editor.scene.previewRendererLegacy'),
+              disabled: props.disabled === true,
+            },
+          ]}
+          onChange={(renderer: QuickPreviewPreferences['renderer']) => props.onChange({ renderer })}
+        />
+        {props.preferences.renderer === 'gpu' && props.rendererStatus?.fallback ? (
+          <p role="status" className="review-inspector-notice">
+            {translate(
+              props.rendererStatus.fallback === 'device-failed'
+                ? 'editor.scene.previewRendererFailed'
+                : 'editor.scene.previewRendererUnavailable'
+            )}
+          </p>
+        ) : null}
         <SelectField
           className={reviewSelectFieldClassName}
-          label={label('previewFrameRate')}
+          label={label('previewResolution')}
           disabled={props.disabled}
-          value={props.preferences.frameRate}
-          options={QUICK_PREVIEW_FRAME_RATES.map((value) => ({
+          value={props.preferences.rasterPreset}
+          options={QUICK_PREVIEW_RASTER_PRESETS.map((value) => ({
             value,
-            label:
-              value === 'current'
-                ? translate('gallery.videoReview.previewCurrent')
-                : `≤ ${value} FPS`,
+            label: value === 'current' ? translate('gallery.videoReview.previewCurrent') : value,
           }))}
-          onChange={(frameRate: QuickPreviewPreferences['frameRate']) =>
-            props.onChange({ frameRate })
+          onChange={(rasterPreset: QuickPreviewPreferences['rasterPreset']) =>
+            props.onChange({ rasterPreset })
+          }
+        />
+        <InspectorParameterRow label={translate('gallery.videoReview.previewActualRaster')}>
+          <output
+            className="block w-full whitespace-nowrap text-right text-[13px] font-normal tabular-nums
+            text-[var(--sniptale-color-text-primary)]"
+            aria-label={translate('gallery.videoReview.previewActualRaster')}
+          >
+            {props.actualRaster
+              ? `${props.actualRaster.width} × ${props.actualRaster.height}`
+              : '—'}
+          </output>
+        </InspectorParameterRow>
+
+        <div title={translate('gallery.videoReview.previewFrameRateLimit')}>
+          <SelectField
+            className={reviewSelectFieldClassName}
+            label={label('previewFrameRate')}
+            disabled={props.disabled}
+            value={props.preferences.frameRate}
+            options={QUICK_PREVIEW_FRAME_RATES.map((value) => ({
+              value,
+              label:
+                value === 'current'
+                  ? translate('gallery.videoReview.previewCurrent')
+                  : `≤ ${value} FPS`,
+            }))}
+            onChange={(frameRate: QuickPreviewPreferences['frameRate']) =>
+              props.onChange({ frameRate })
+            }
+          />
+        </div>
+        <SegmentedRow
+          layout="stacked"
+          columns={2}
+          label={label('previewPaused')}
+          ariaLabel={label('previewPaused')}
+          value={props.preferences.pausedQuality}
+          options={[
+            {
+              value: 'same',
+              label: translate('gallery.videoReview.previewPausedSame'),
+              disabled: props.disabled === true,
+            },
+            {
+              value: 'detailed',
+              label: translate('gallery.videoReview.previewPausedDetailed'),
+              disabled: props.disabled === true,
+            },
+          ]}
+          onChange={(pausedQuality: QuickPreviewPreferences['pausedQuality']) =>
+            props.onChange({ pausedQuality })
           }
         />
       </div>
-      <SelectField
-        className={reviewSelectFieldClassName}
-        label={label('previewPaused')}
-        disabled={props.disabled}
-        value={props.preferences.pausedQuality}
-        options={[
-          { value: 'same', label: translate('gallery.videoReview.previewPausedSame') },
-          { value: 'detailed', label: translate('gallery.videoReview.previewPausedDetailed') },
-        ]}
-        onChange={(pausedQuality: QuickPreviewPreferences['pausedQuality']) =>
-          props.onChange({ pausedQuality })
-        }
-      />
-      <ToggleField
-        presentation="segments"
-        label={label('previewShowFrameRate')}
-        disabled={props.disabled}
-        value={props.preferences.showFrameRate}
-        onChange={(showFrameRate) => props.onChange({ showFrameRate })}
-      />
-      {props.diagnostics ? (
-        <PreviewDiagnosticRecordingControl
-          diagnostics={props.diagnostics}
-          readPosition={props.readDiagnosticPosition}
+      <div className="sniptale-parameter-stack">
+        <ReviewButton
+          data-ui="gallery.videoReview.previewShowFrameRate"
+          label={label('previewShowFrameRate')}
+          aria-pressed={props.preferences.showFrameRate}
           disabled={props.disabled}
-        />
-      ) : null}
-      {props.workspaceColor?.value ? (
-        <ColorField
-          key={props.workspaceColor.theme}
-          label={translate('gallery.videoReview.workspaceColor')}
-          title={translate('gallery.videoReview.workspaceColor')}
-          value={props.workspaceColor.value}
-          disabled={props.disabled === true}
-          paletteInPicker
-          allowAlpha={false}
-          allowTransparent={false}
-          onChange={props.workspaceColor.change}
-          onPreviewChange={props.workspaceColor.preview}
-          onPreviewReset={props.workspaceColor.cancel}
-        />
-      ) : null}
-      {props.projectFailed ? (
-        <div role="alert" className="space-y-1 text-xs">
-          <span>{translate('gallery.videoReview.saveFailed')}</span>
-          <ReviewButton
-            label={translate('gallery.videoReview.retry')}
-            onClick={() => props.onProjectRetry?.()}
+          className={[
+            'w-full !justify-start !border !border-solid !border-[var(--sniptale-color-border-soft)]',
+            '!bg-[var(--sniptale-color-field)] text-left !text-[var(--sniptale-color-text-secondary)]',
+            'enabled:hover:!border-[var(--sniptale-color-border-strong)]',
+            'enabled:hover:!bg-[var(--sniptale-color-surface-hover)]',
+            'aria-pressed:!text-[var(--sniptale-color-text-primary)]',
+            '[&>.review-command-content]:w-full',
+          ].join(' ')}
+          onClick={() => props.onChange({ showFrameRate: !props.preferences.showFrameRate })}
+        >
+          <BarChart2
+            size={15}
+            aria-hidden="true"
+            className={
+              props.preferences.showFrameRate
+                ? 'shrink-0 text-[var(--sniptale-color-accent)]'
+                : 'shrink-0 text-[var(--sniptale-color-text-secondary)]'
+            }
           />
-        </div>
-      ) : null}
-      <div className="review-recognition-commands" data-ui="gallery.videoReview.previewActions">
-        {props.workspaceColor ? (
-          <ReviewButton
-            label={translate('gallery.videoReview.workspaceColorAutomatic')}
+          <span className="min-w-0 flex-1 truncate">{label('previewShowFrameRate')}</span>
+          <Check
+            size={15}
+            aria-hidden="true"
+            className={
+              props.preferences.showFrameRate
+                ? 'shrink-0 text-[var(--sniptale-color-accent)]'
+                : 'invisible shrink-0'
+            }
+          />
+        </ReviewButton>
+        {props.diagnostics ? (
+          <PreviewDiagnosticRecordingControl
+            diagnostics={props.diagnostics}
+            readPosition={props.readDiagnosticPosition}
             disabled={props.disabled}
-            onClick={props.workspaceColor.reset}
           />
         ) : null}
-        <ReviewButton
-          label={translate('gallery.videoReview.previewReset')}
-          disabled={props.disabled}
-          onClick={props.onReset}
-        />
-      </div>
-      {props.status === 'session-only' ? (
-        <div role="status" className="space-y-1 text-xs text-[var(--sniptale-color-text-muted)]">
-          <span>{translate('gallery.videoReview.previewSessionOnly')}</span>
+        {props.workspaceColor?.value ? (
+          <ColorField
+            key={props.workspaceColor.theme}
+            label={translate('gallery.videoReview.workspaceColor')}
+            title={translate('gallery.videoReview.workspaceColor')}
+            value={props.workspaceColor.value}
+            disabled={props.disabled === true}
+            paletteInPicker
+            allowAlpha={false}
+            allowTransparent={false}
+            onChange={props.workspaceColor.change}
+            onPreviewChange={props.workspaceColor.preview}
+            onPreviewReset={props.workspaceColor.cancel}
+          />
+        ) : null}
+        {props.projectFailed ? (
+          <div role="alert" className="review-inspector-notice flex flex-col items-start gap-2">
+            <span>{translate('gallery.videoReview.saveFailed')}</span>
+            <ReviewButton
+              label={translate('gallery.videoReview.retry')}
+              onClick={() => props.onProjectRetry?.()}
+            />
+          </div>
+        ) : null}
+        <div
+          className="flex flex-wrap items-center justify-end gap-2 pt-1"
+          data-ui="gallery.videoReview.previewActions"
+        >
+          {props.workspaceColor ? (
+            <ReviewButton
+              label={translate('gallery.videoReview.workspaceColorAutomatic')}
+              className={reviewTextButtonClassName}
+              disabled={props.disabled}
+              onClick={props.workspaceColor.reset}
+            />
+          ) : null}
           <ReviewButton
-            label={translate('gallery.videoReview.retry')}
+            label={translate('gallery.videoReview.previewReset')}
+            className={reviewTextButtonClassName}
             disabled={props.disabled}
-            onClick={props.onRetry}
+            onClick={props.onReset}
           />
         </div>
-      ) : null}
+        {props.status === 'session-only' ? (
+          <div role="status" className="review-inspector-notice flex flex-col items-start gap-2">
+            <span>{translate('gallery.videoReview.previewSessionOnly')}</span>
+            <ReviewButton
+              label={translate('gallery.videoReview.retry')}
+              disabled={props.disabled}
+              onClick={props.onRetry}
+            />
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

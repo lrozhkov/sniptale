@@ -48,6 +48,7 @@ type Props = {
   readAsset?: (id: string, signal: AbortSignal) => Promise<Blob | null>;
   setNotice: (value: { message: string; info?: boolean } | null) => void;
   tasksActive: boolean;
+  addTask?: () => void;
   openTasks: () => void;
   leaveTasks: () => void;
   sequence: ReviewSequence | undefined;
@@ -169,6 +170,15 @@ function useModel(props: Active) {
   const [renaming, rename] = useState(false);
   const [details, setDetails] = useState(false);
   const [selected, pick] = useState<string[]>([]);
+  const clearScenes = useCallback(() => {
+    pick((current) => (current.length ? [] : current));
+    rename(false);
+    setDetails(false);
+  }, []);
+  const dismiss = useCallback(() => {
+    clearScenes();
+    show(null);
+  }, [clearScenes]);
   const [popup, pop] = useState<string>();
   const [markerId, edit] = useState<string>();
   const [hidden, hide] = useState(false);
@@ -223,6 +233,10 @@ function useModel(props: Active) {
     !scenes.some((s) => s.start < span.end && s.end > span.start);
   const clip = sequence.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId && !c.cut);
   const clipRange = group ?? (clip ? { start: clip.start, end: clipEnd(clip) } : undefined);
+  // Drag temporarily marks its source even with the inspector closed.
+  useEffect(() => {
+    if (!drag && panel !== 'scenes' && selected.length) clearScenes();
+  }, [drag, panel, selected.length, clearScenes]);
   const chosen = scenes.filter((s) => selected.includes(s.id));
   useEffect(() => {
     if (!chosen.length) setDetails(false);
@@ -305,6 +319,21 @@ function useModel(props: Active) {
     edit(undefined);
     warn('');
   }
+  function selectScene(scene: ProjectScene, extend: boolean) {
+    if (
+      !extend &&
+      panel === 'scenes' &&
+      !details &&
+      selected.length === 1 &&
+      selected[0] === scene.id
+    ) {
+      clearScenes();
+      return;
+    }
+    choose(scene, extend);
+    setDetails(false);
+    show('scenes');
+  }
   function fit(s?: ProjectScene) {
     storyboard(false);
     if (s) {
@@ -372,8 +401,10 @@ function useModel(props: Active) {
     const part = { ...make(t, scene.end, i + 1), excluded: scene.excluded };
     if (
       await save({ scenes: scenes.flatMap((s) => (s === scene ? [{ ...s, end: t }, part] : [s])) })
-    )
+    ) {
       pick([part.id]);
+      show('scenes');
+    }
   }
   function changeScene(scene: ProjectScene, patch: Partial<ProjectScene>) {
     return save({ scenes: scenes.map((s) => (s.id === scene.id ? { ...s, ...patch } : s)) });
@@ -543,10 +574,17 @@ function useModel(props: Active) {
   }, []);
   function drop(at: number) {
     const span = moving.current;
-    stop();
     if (!span) return;
-    if (at >= span.start && at <= span.end) notify(story('stay'));
-    else void operate('move', span, at);
+    if (at >= span.start && at <= span.end) {
+      stop();
+      notify(story('stay'));
+      return;
+    }
+    moving.current = null;
+    setDrag({ range: span, at });
+    void operate('move', span, at).finally(() => {
+      setDrag((current) => (current?.range === span ? undefined : current));
+    });
   }
   const onKey = useEffectEvent((event: KeyboardEvent, target: HTMLElement) => {
     if (busy) return;
@@ -615,7 +653,9 @@ function useModel(props: Active) {
     chosen,
     block,
     panel,
-    dismiss: show,
+    dismiss,
+    clearScenes,
+    selectScene,
     details,
     setDetails: (value: boolean) => {
       rename(false);
@@ -629,6 +669,7 @@ function useModel(props: Active) {
     setSource,
     tasksActive: props.tasksActive,
     show: (next: typeof panel | 'tasks') => {
+      if (next !== 'scenes') clearScenes();
       rename(false);
       setDetails(false);
       if (next === 'tasks') {

@@ -101,13 +101,13 @@ it('navigates available utility commands with arrows and returns focus on Escape
   act(() => root.render(<ReviewKeyboardHelp onNewProject={vi.fn()} onBackup={vi.fn()} />));
   act(() => trigger().focus());
   key('ArrowUp');
-  expect(document.activeElement).toBe(item('gallery.app.selectionBackup'));
+  expect(document.activeElement).toBe(item('gallery.keyboard.title'));
   key('Home');
   expect(document.activeElement).toBe(item('videoEditor.app.newProjectAction'));
   key('ArrowDown');
-  expect(document.activeElement).toBe(item('gallery.keyboard.title'));
-  key('End');
   expect(document.activeElement).toBe(item('gallery.app.selectionBackup'));
+  key('End');
+  expect(document.activeElement).toBe(item('gallery.keyboard.title'));
   key('ArrowDown');
   expect(document.activeElement).toBe(item('videoEditor.app.newProjectAction'));
   key('Escape');

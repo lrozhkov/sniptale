@@ -948,13 +948,16 @@ it('manages the + track menu visibility, keyboard, busy/collapsed guards, and fo
     await render({ mode: 'advanced', compactWidth: true, excluded: ['annotation'] });
     expect(plus()).toBeNull();
 
-    // Visible immediately after trackSettings in advanced full-width when excluded tracks exist.
+    // Visible immediately after trackListWidth in advanced full-width when excluded tracks exist.
     await render({ mode: 'advanced', excluded: ['annotation', 'text'] });
     const addButton = plus()!;
+    const widthToggle = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.trackListWidth"]'
+    )!;
     expect(addButton).not.toBeNull();
     expect(addButton.getAttribute('aria-label')).toBe(translate('gallery.videoReview.enableTrack'));
     expect(addButton.getAttribute('data-local-space-activation')).toBe('true');
-    expect(settings().nextElementSibling?.contains(addButton)).toBe(true);
+    expect(widthToggle.nextElementSibling?.contains(addButton)).toBe(true);
 
     // Keyboard navigation: ArrowDown, End, Home, ArrowUp, Escape, Tab.
     await key(addButton, 'ArrowDown');

@@ -122,6 +122,7 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
   );
   const host = document.createElement('div');
   const root = createRoot(host);
+  const onBack = vi.fn();
   const onSelect = vi.fn();
   const onEdit = vi.fn();
   const onHover = vi.fn();
@@ -184,7 +185,7 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
           onToggleHeight={onToggleHeight}
           busy={false}
           message={null}
-          onBack={vi.fn()}
+          onBack={onBack}
           onAdd={vi.fn()}
           onSelect={onSelect}
           onEdit={onEdit}
@@ -199,13 +200,16 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
     expect(host.querySelector('[aria-label="gallery.videoReview.showOnVideo"]')).toBeNull();
     expect(onEdit).toHaveBeenCalledOnce();
     const headerActions = host.querySelectorAll<HTMLButtonElement>('header button');
+    const close = host.querySelector<HTMLButtonElement>('[aria-label="common.actions.close"]')!;
     const height = host.querySelector<HTMLButtonElement>(
       '[aria-label="videoEditor.app.panelRestoreHeight"]'
     )!;
+    expect(close).not.toBeNull();
     expect(height.getAttribute('aria-label')).toBe('videoEditor.app.panelRestoreHeight');
-    expect(headerActions[headerActions.length - 1]!.getAttribute('aria-label')).toBe(
-      'common.actions.close'
-    );
+    expect(headerActions[headerActions.length - 2]).toBe(close);
+    expect(headerActions[headerActions.length - 1]).toBe(height);
+    act(() => close.click());
+    expect(onBack).toHaveBeenCalledOnce();
     act(() => height.click());
     expect(onToggleHeight).toHaveBeenCalledOnce();
     const remove = host.querySelector<HTMLButtonElement>(
@@ -1698,14 +1702,14 @@ it('keeps selected-item tabs and breadcrumb in sync across inspector views', asy
     await act(async () => render());
     expect(host.querySelector('[role="tablist"]')?.getAttribute('data-variant')).toBe('track');
     expect(crumb()).toBeNull();
-    // 45 characters at 7px, 12px for the row, plus 14px or 34px per tab.
+    // 45 characters at 7px, 12px for the row gaps, plus 24px or 34px per tab.
     for (const [available, layout] of [
       [464, 'labels'],
       [463, 'labels'],
       [462, 'labels-compact'],
-      [384, 'labels-compact'],
-      [383, 'labels-compact'],
-      [382, 'icons'],
+      [424, 'labels-compact'],
+      [423, 'labels-compact'],
+      [422, 'icons'],
     ] as const) {
       width = available;
       await act(async () => resizeCallbacks.forEach((cb) => cb([], {} as ResizeObserver)));
@@ -2038,7 +2042,7 @@ it('distinguishes native Text clips from localized SDK graphic annotations in he
   expect(reviewSelectionIcon({ ...base, annotation: { isTextClip: false } })).toBe(Shapes);
 });
 
-it('shows the lane icon only on track roots and omits heading icons beside Back', async () => {
+it('shows the lane or selected object icon and keeps Back available', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -2089,7 +2093,7 @@ it('shows the lane icon only on track roots and omits heading icons beside Back'
     );
     expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).not.toBeNull();
     expect(host.querySelector('header h2')?.textContent).toBe('Annotation');
-    expect(host.querySelector('header h2 svg')).toBeNull();
+    expect(host.querySelector('header h2 svg.lucide-shapes')).not.toBeNull();
 
     await act(async () =>
       render({

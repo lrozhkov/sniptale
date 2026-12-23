@@ -16,6 +16,7 @@ import {
   type ReviewKeyPatch,
 } from '../../features/video/project/action-feedback/key-animation';
 import { ReviewKeyFields } from './key-animation-fields';
+import { KeyboardShortcutSampleContext } from '../../ui/keyboard-feedback/fields';
 import { isReviewClick } from '../../features/video/review/click-animation';
 import {
   REVIEW_CLICK_DEFAULT,
@@ -160,10 +161,10 @@ export function ReviewActionProperties(props: {
         ]
       : [];
   return (
-    <div className="space-y-3" data-ui="gallery.videoReview.actionProperties">
+    <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.actionProperties">
       {props.onOpenHistory ? (
         <ReviewButton
-          className={reviewTextButtonClassName}
+          className={`${reviewTextButtonClassName} mx-2 justify-start`}
           label={translate('gallery.videoReview.historyBack')}
           onClick={props.onOpenHistory}
         >
@@ -199,35 +200,37 @@ export function ReviewActionProperties(props: {
           onChange={(patch) => props.onClickAnimation?.([marker.ref.id], patch)}
         />
       ) : isReviewKey(marker) ? (
-        <ReviewKeyFields
-          containerRef={keyFieldsRef}
-          disabled={pendingKey}
-          rememberSection={!pendingKey}
-          sectionResetKey={pendingKey ? marker.ref.id : undefined}
-          content={
-            props.interactionEditor ? (
-              <ReviewInteractionProperties
-                part="fields"
-                editor={props.interactionEditor}
-                marker={marker}
-                onKeyboardDraftCommitted={(id, ownedFocus) => {
-                  pendingCommitFocusId.current = ownedFocus ? id : null;
-                }}
-              />
-            ) : null
-          }
-          extraSections={audioSections}
-          information={<RecordedInformation marker={marker} />}
-          values={[
-            pendingKey
-              ? { ...REVIEW_KEY_DEFAULT, enabled: false }
-              : (props.keyAnimations?.find((item) => item.id === marker.ref.id) ??
-                REVIEW_KEY_DEFAULT),
-          ]}
-          onChange={(patch) => {
-            if (!pendingKey) props.onKeyAnimation?.([marker.ref.id], patch);
-          }}
-        />
+        <KeyboardShortcutSampleContext.Provider value={marker.target || undefined}>
+          <ReviewKeyFields
+            containerRef={keyFieldsRef}
+            disabled={pendingKey}
+            rememberSection={!pendingKey}
+            sectionResetKey={pendingKey ? marker.ref.id : undefined}
+            content={
+              props.interactionEditor ? (
+                <ReviewInteractionProperties
+                  part="fields"
+                  editor={props.interactionEditor}
+                  marker={marker}
+                  onKeyboardDraftCommitted={(id, ownedFocus) => {
+                    pendingCommitFocusId.current = ownedFocus ? id : null;
+                  }}
+                />
+              ) : null
+            }
+            extraSections={audioSections}
+            information={<RecordedInformation marker={marker} />}
+            values={[
+              pendingKey
+                ? { ...REVIEW_KEY_DEFAULT, enabled: false }
+                : (props.keyAnimations?.find((item) => item.id === marker.ref.id) ??
+                  REVIEW_KEY_DEFAULT),
+            ]}
+            onChange={(patch) => {
+              if (!pendingKey) props.onKeyAnimation?.([marker.ref.id], patch);
+            }}
+          />
+        </KeyboardShortcutSampleContext.Provider>
       ) : (
         <ReviewInspectorSections
           sections={[
@@ -343,9 +346,9 @@ function ReviewActionShortcuts(props: {
 }) {
   const { plan } = props;
   return (
-    <div className="space-y-2">
+    <div className="sniptale-parameter-stack">
       {plan.contextual ? (
-        <p className="text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+        <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
           {translate('gallery.videoReview.actionContextInterval')}
         </p>
       ) : null}

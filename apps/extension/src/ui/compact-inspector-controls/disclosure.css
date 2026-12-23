@@ -1,15 +1,45 @@
-.sniptale-disclosure > summary,
+.sniptale-disclosure {
+  min-width: 0;
+  border: 0;
+  border-radius: var(--sniptale-control-radius, 6px);
+  background: transparent;
+  transition: background-color var(--sniptale-control-hover-duration, 120ms)
+    cubic-bezier(0.2, 0, 0.2, 1);
+}
+.sniptale-disclosure + .sniptale-disclosure {
+  margin-block-start: var(--sniptale-disclosure-gap, 8px);
+}
+/* Layout containers own the gap. Sibling margins would offset the second column. */
+:is(.sniptale-inspector-columns, .sniptale-parameter-stack)
+  > .sniptale-disclosure
+  + .sniptale-disclosure {
+  margin-block-start: 0;
+}
+.sniptale-disclosure:is([open], :has(> summary:is(:hover, :focus-visible))),
+.sniptale-disclosure-shell:is(
+  [data-open='true'],
+  :has(> .sniptale-disclosure-header > details > summary:is(:hover, :focus-visible))
+) {
+  background: var(--sniptale-disclosure-fill);
+}
+.sniptale-disclosure-header
+  > .sniptale-disclosure:is([open], :has(> summary:is(:hover, :focus-visible))) {
+  background: transparent;
+}
+details.sniptale-disclosure > summary,
 .sniptale-disclosure-trigger {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
-  padding: 0 8px;
-  border-radius: var(--sniptale-radius-sm);
+  min-height: 34px;
+  padding: var(--sniptale-control-gap) 8px var(--sniptale-control-gap) 12px;
+  border-radius: var(--sniptale-control-radius, 6px);
+  background: transparent;
   list-style: none;
   cursor: pointer;
-  font: 500 13px / 18px var(--sniptale-font-sans);
-  color: var(--sniptale-color-text-secondary);
+  font: 600 13px / 20px var(--sniptale-control-font-family);
+  letter-spacing: -0.01em;
+  color: var(--sniptale-color-text-primary);
   user-select: none;
 }
 .sniptale-disclosure > summary::-webkit-details-marker {
@@ -19,30 +49,38 @@
 .sniptale-disclosure-trigger > span {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   margin: 0;
   font: inherit;
+  color: inherit;
   overflow-wrap: anywhere;
 }
 .sniptale-disclosure > summary > svg,
 .sniptale-disclosure-trigger > svg {
   flex: none;
+  color: var(--sniptale-color-text-secondary);
 }
 .sniptale-disclosure > summary > svg:last-child,
 .sniptale-disclosure-trigger > svg:last-child {
-  transition: transform 120ms ease;
+  width: 16px;
+  height: 16px;
+  stroke-width: var(--sniptale-control-icon-stroke, 1.75);
+  transition: transform 160ms cubic-bezier(0.2, 0, 0.2, 1);
 }
 .sniptale-disclosure[open] > summary > svg:last-child,
 .sniptale-disclosure-trigger[aria-expanded='true'] > svg:last-child {
   transform: rotate(180deg);
+  color: var(--sniptale-color-accent);
 }
-.sniptale-disclosure > summary:hover,
+details.sniptale-disclosure > summary:hover,
 .sniptale-disclosure-trigger:hover {
-  color: var(--sniptale-color-text-primary);
+  background: transparent;
+  color: var(--sniptale-color-accent);
 }
 .sniptale-disclosure > summary:focus-visible:not([data-focus-restoration='pointer']),
 .sniptale-disclosure-trigger:focus-visible:not([data-focus-restoration='pointer']) {
   outline: 2px solid var(--sniptale-color-focus-ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 [data-sniptale-input-modality='pointer'] .sniptale-disclosure > summary:focus-visible,
 [data-sniptale-input-modality='pointer'] .sniptale-disclosure-trigger:focus-visible,
@@ -53,8 +91,14 @@
 .sniptale-disclosure[data-variant='information'] > summary {
   gap: 6px;
 }
-.sniptale-information-body {
-  padding: 8px 8px 0 30px;
+.sniptale-disclosure > div:not(.sniptale-disclosure-header) {
+  padding: var(--sniptale-control-gap, 6px) 12px 12px;
+  --sniptale-color-field: var(--sniptale-color-surface-panel);
+  --sniptale-color-surface-hover: var(--sniptale-disclosure-hover);
+}
+.sniptale-information-body,
+.sniptale-disclosure > div.sniptale-information-body {
+  padding: 4px 12px 12px 34px;
   font: 400 13px / 18px var(--sniptale-font-sans);
   color: var(--sniptale-color-text-secondary);
   overflow-wrap: anywhere;
@@ -62,17 +106,10 @@
 .sniptale-information-body > p + p {
   margin-top: 8px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .sniptale-disclosure > summary > svg:last-child,
-  .sniptale-disclosure-trigger > svg:last-child {
-    transition: none;
-  }
-}
 
 .sniptale-disclosure-trigger {
   width: 100%;
   border: 0;
-  background: transparent;
   font: inherit;
   text-align: start;
 }
@@ -86,19 +123,8 @@
   font-weight: 400;
   line-height: 1.4;
 }
-.sniptale-disclosure:has(.sniptale-disclosure-value) > summary {
+.sniptale-disclosure:not([data-summary-layout='inline']):has(.sniptale-disclosure-value) > summary {
   padding-block: 4px;
-}
-
-.sniptale-disclosure[data-summary-layout='inline'] > summary {
-  min-height: 30px;
-  gap: 6px;
-  padding: 2px 8px;
-  font: 500 12px / 16px var(--sniptale-font-interface, var(--sniptale-font-sans));
-}
-
-.sniptale-disclosure[data-summary-layout='inline'] > summary:hover {
-  background: var(--sniptale-color-surface-hover);
 }
 
 .sniptale-disclosure[data-summary-layout='inline'] > summary > :is(h3, h4) {
@@ -116,8 +142,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--sniptale-color-text-primary);
-  font-weight: 500;
+  color: inherit;
+  font-weight: 600;
 }
 
 .sniptale-disclosure[data-summary-layout='inline'] .sniptale-disclosure-value {
@@ -127,7 +153,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
-  font: 400 12px / 16px var(--sniptale-font-interface, var(--sniptale-font-sans));
+  font: 500 12px / 16px var(--sniptale-font-interface, var(--sniptale-font-sans));
+  font-variant-numeric: tabular-nums;
   color: var(--sniptale-color-text-secondary);
 }
 
@@ -140,9 +167,6 @@
 .sniptale-disclosure[data-animated='true'] {
   interpolate-size: allow-keywords;
 }
-.sniptale-disclosure[data-animated='true'] > summary > svg:last-child {
-  transition: transform 160ms ease-out;
-}
 .sniptale-disclosure[data-animated='true']::details-content {
   block-size: 0;
   overflow: clip;
@@ -153,8 +177,75 @@
 .sniptale-disclosure[data-animated='true'][open]::details-content {
   block-size: auto;
 }
+
+.sniptale-disclosure-shell > [hidden] {
+  display: none;
+}
+.sniptale-disclosure-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.sniptale-disclosure-header > details {
+  flex: 1;
+  min-width: 0;
+}
+.sniptale-disclosure-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 4px;
+}
+
+/* Nested disclosures stay on the parent surface without double horizontal inset. */
+.sniptale-disclosure
+  > :not(.sniptale-disclosure-header)
+  .sniptale-disclosure:is(
+    [open],
+    [data-open='true'],
+    :has(> summary:is(:hover, :focus-visible)),
+    :has(> .sniptale-disclosure-header > details > summary:is(:hover, :focus-visible))
+  ) {
+  background: transparent;
+}
+.sniptale-disclosure > :not(.sniptale-disclosure-header) .sniptale-disclosure > summary {
+  min-height: 30px;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+}
+.sniptale-disclosure > :not(.sniptale-disclosure-header) .sniptale-disclosure > summary:hover {
+  background: var(--sniptale-color-surface-hover);
+}
+.sniptale-disclosure
+  > :not(.sniptale-disclosure-header)
+  .sniptale-disclosure
+  > summary
+  > :is(h3, h4, span) {
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.sniptale-disclosure > :not(.sniptale-disclosure-header) .sniptale-disclosure-actions {
+  padding-inline-end: 0;
+}
+.sniptale-disclosure
+  > :not(.sniptale-disclosure-header)
+  .sniptale-disclosure
+  > div:not(.sniptale-disclosure-header) {
+  padding: var(--sniptale-control-gap, 6px) 0 4px;
+}
+.sniptale-disclosure
+  > :not(.sniptale-disclosure-header)
+  .sniptale-disclosure
+  > div.sniptale-information-body {
+  padding: 4px 0 6px 22px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .sniptale-disclosure[data-animated='true'] > summary > svg:last-child,
+  .sniptale-disclosure,
+  .sniptale-disclosure > summary > svg:last-child,
+  .sniptale-disclosure-trigger > svg:last-child,
   .sniptale-disclosure[data-animated='true']::details-content {
     transition: none;
   }

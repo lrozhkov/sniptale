@@ -10,6 +10,7 @@ import {
 
 /** Render admitted metadata; editor adapters own disclosure preferences and all mutations. */
 type TreeProps = {
+  groupColumns?: boolean;
   document: EffectControlSet;
   parentId: string;
   controls: readonly ControlDefinition[];
@@ -42,14 +43,13 @@ function EffectControlBranch(props: TreeProps & { icons: ReadonlyMap<number, Eff
       }
       return false;
     });
+  const directControls = props.controls.filter((control) => parent(control) === props.parentId);
   const entries = [
-    ...props.controls
-      .filter((control) => parent(control) === props.parentId)
-      .map((control) => ({
-        key: `control:${control.id}`,
-        order: control.order ?? 0,
-        content: () => props.renderControl(control),
-      })),
+    ...directControls.map((control) => ({
+      key: `control:${control.id}`,
+      order: control.order ?? 0,
+      content: () => props.renderControl(control),
+    })),
     ...groups
       .filter((group) => group.parentId === props.parentId && contains(group.id))
       .map((group) => ({
@@ -62,13 +62,17 @@ function EffectControlBranch(props: TreeProps & { icons: ReadonlyMap<number, Eff
           if (icon) presented.icon = icon;
           return props.renderGroup(
             presented,
-            <EffectControlBranch {...props} parentId={group.id} />
+            <EffectControlBranch {...props} groupColumns={false} parentId={group.id} />
           );
         },
       })),
   ].sort((left, right) => left.order - right.order);
+  const columns = props.groupColumns && directControls.length === 0 && entries.length > 1;
   return (
-    <div className="min-w-0 space-y-1" data-effect-control-group={props.parentId}>
+    <div
+      className={columns ? 'sniptale-inspector-columns' : 'min-w-0 space-y-1'}
+      data-effect-control-group={props.parentId}
+    >
       {entries.map((entry) => (
         <Fragment key={entry.key}>{entry.content()}</Fragment>
       ))}

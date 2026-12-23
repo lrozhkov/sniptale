@@ -88,7 +88,9 @@ it('starts globally disabled and preserves the configured appearance across disa
   expect(on.getAttribute('aria-checked')).toBe('true');
   expect(off.getAttribute('aria-checked')).toBe('false');
   expect(host.querySelector('fieldset')).not.toBeNull();
-  const size = host.querySelector<HTMLInputElement>('.opacity-field input[type="range"]');
+  const size = host.querySelector<HTMLInputElement>(
+    '[data-ui="shared.ui.compact-inspector.numeric-dial"] input[type="range"]'
+  );
   expect(size?.min).toBe('1.5');
   expect(size?.max).toBe('15');
   const top = host.querySelectorAll<HTMLButtonElement>('fieldset button[aria-pressed]')[1]!;
@@ -176,15 +178,18 @@ it('shows inherited/local style compactly and never stales retained voice by app
   expect(stateChoiceOption(inherit(), 'off').getAttribute('aria-checked')).toBe('true');
   let fragment = JSON.parse(host.querySelector('output')!.textContent!) as ReviewTextFragment;
   expect(fragment.style?.position).toBe('top');
-  const size = host.querySelector('fieldset .opacity-field')!;
+  const size = host.querySelector('fieldset [data-ui="shared.ui.compact-inspector.numeric-dial"]')!;
   expect(size.querySelector<HTMLInputElement>('input[type="range"]')?.value).toBe('4');
-  act(() => size.querySelector<HTMLButtonElement>('button')!.click());
-  const sizeInput = size.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
-  expect(document.activeElement).toBe(sizeInput);
+  const sizeInput = size.querySelector<HTMLInputElement>(
+    `input[type="text"][aria-label="${translate('gallery.videoReview.captionSize')}"]`
+  )!;
+  expect(sizeInput).not.toBeNull();
   act(() => {
+    sizeInput.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(sizeInput, '8');
     sizeInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  expect(document.activeElement).toBe(sizeInput);
   act(() => sizeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
   fragment = JSON.parse(host.querySelector('output')!.textContent!) as ReviewTextFragment;
   expect(fragment.style?.fontSize).toBe(0.08);

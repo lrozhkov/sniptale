@@ -22,7 +22,10 @@ import {
 } from './sequence-editing';
 
 const { read, decode } = vi.hoisted(() => ({ read: vi.fn(), decode: vi.fn() }));
-vi.mock('./use-sequence', () => ({ useSequenceExecution: () => ({ media: { read } }) }));
+vi.mock('./use-sequence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./use-sequence')>()),
+  useSequenceExecution: () => ({ media: { read } }),
+}));
 vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: decode }));
 vi.mock('./zoom-editor', () => ({ useReviewZoomEditor: () => ({}) }));
 vi.mock('../../platform/i18n/catalog-transport', () => ({

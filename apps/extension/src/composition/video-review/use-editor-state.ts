@@ -1,4 +1,4 @@
-import { markerWrites, taskExits } from './use-review-shortcuts';
+import { markerWrites, taskExits, taskKeys } from './use-review-shortcuts';
 import {
   pendingVisualSequence,
   projectSequenceVisuals,
@@ -1668,12 +1668,12 @@ function assembleReviewEditorState(
         });
       }, switchOptions);
     },
-    add: (marker?: ReviewTelemetryMarker) => {
+    add: (marker?: ReviewTelemetryMarker, inline = false) => {
       if (core.busy || wiring.exporter.phase !== 'idle') return;
       const context = core.commands.capture();
       if (!context) return;
       core.beforeNoteSwitch(() => {
-        comments.add(marker, context);
+        comments.add(marker, context, inline ? taskKeys.get(core.commands) : undefined);
       });
     },
     displayRegion: reviewAnnotationDisplayRegion(

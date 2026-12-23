@@ -1061,7 +1061,7 @@ it('focuses the shortcut task card without replacing the selected inspector', as
         '[data-ui="gallery.videoReview.primaryTools"] [aria-label="gallery.videoReview.addComment"]'
       )
     ).toBeNull();
-    await fixture.click('addComment');
+    await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM' })));
     const field = fixture.host.querySelector('textarea');
     expect(field).not.toBeNull();
     expect(document.activeElement).toBe(field);
@@ -4096,7 +4096,7 @@ it('does not rerender ReviewTimelineBinding on a geometry-independent annotation
 
     const stepOpacity = async () => {
       const slider = fixture.host.querySelector<HTMLInputElement>(
-        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity range"]'
       );
       expect(slider).not.toBeNull();
       await act(async () => {
@@ -4323,7 +4323,7 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     };
     const stepOpacity = async () => {
       const slider = fixture.host.querySelector<HTMLInputElement>(
-        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity range"]'
       );
       expect(slider).not.toBeNull();
       await act(async () => {
@@ -4348,7 +4348,7 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     // keydown starts the field gesture; keyup stages content and immediately drains via publishFields().
     // Arm the checkpoint admission gate before keyup so the real release hits pending: 0 -> 1 deterministically.
     const slider = fixture.host.querySelector<HTMLInputElement>(
-      '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+      '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity range"]'
     );
     expect(slider).not.toBeNull();
     await act(async () => {

@@ -118,23 +118,32 @@ export function ReviewTextSubtitlesForm(props: SubtitlesProps) {
     >
       <div className="review-text-form-grid">
         <div className="review-text-form-primary sniptale-parameter-stack min-w-0">
-          {props.wholeDocument || ids.length > 1 ? (
-            <InspectorParameterRow stacked label={translate('gallery.videoReview.subtitlesScope')}>
-              <span className="text-xs">
-                {translate(
-                  props.wholeDocument
-                    ? 'gallery.videoReview.textRewriteAllScope'
-                    : 'gallery.videoReview.textRewriteSelectedScope'
-                ).replace('{count}', String(ids.length))}
-              </span>
-            </InspectorParameterRow>
-          ) : null}
-          <fieldset
-            disabled={props.disabled || download === 'started'}
-            className="sniptale-parameter-stack min-w-0"
+          <ReviewDetails
+            initiallyOpen
+            preferenceId="text-subtitles-settings"
+            label={translate('gallery.videoReview.subtitlesFileTitle')}
           >
-            <SubtitleFileSettings file={file} />
-          </fieldset>
+            {props.wholeDocument || ids.length > 1 ? (
+              <InspectorParameterRow
+                stacked
+                label={translate('gallery.videoReview.subtitlesScope')}
+              >
+                <span className="tabular-nums">
+                  {translate(
+                    props.wholeDocument
+                      ? 'gallery.videoReview.textRewriteAllScope'
+                      : 'gallery.videoReview.textRewriteSelectedScope'
+                  ).replace('{count}', String(ids.length))}
+                </span>
+              </InspectorParameterRow>
+            ) : null}
+            <fieldset
+              disabled={props.disabled || download === 'started'}
+              className="sniptale-parameter-stack min-w-0"
+            >
+              <SubtitleFileSettings file={file} />
+            </fieldset>
+          </ReviewDetails>
           {download === 'failed' && (
             <p role="alert" className="review-text-form-alert">
               {translate('gallery.videoReview.subtitlesDownloadFailed')}
@@ -272,17 +281,26 @@ function SubtitleFilePreview({
             </p>
           )}
           <ReviewDetails
+            initiallyOpen
             preferenceId="text-subtitles-preview"
             label={translate('gallery.videoReview.subtitlesPreview')}
           >
-            <p className="review-text-form-note">
+            <p className="review-text-form-note !px-0">
               {translate('gallery.videoReview.subtitlesClock')}
             </p>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-2 text-xs">
+            <pre
+              className={[
+                'max-h-40 w-full min-w-0 overflow-auto whitespace-pre-wrap break-words',
+                'rounded-[var(--sniptale-editor-radius,6px)] border',
+                'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]',
+                'p-2 font-mono text-xs leading-4 tabular-nums',
+                'text-[var(--sniptale-color-text-primary)]',
+              ].join(' ')}
+            >
               {result.text.slice(0, 4000)}
             </pre>
             {result.text.length > 4000 && (
-              <p className="review-text-form-note">
+              <p className="review-text-form-note !px-0">
                 {translate('gallery.videoReview.subtitlesPreviewLimited')}
               </p>
             )}

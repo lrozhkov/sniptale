@@ -2,6 +2,20 @@
 
 This document owns product UI rules and their routing. Shared components and surface-specific owners implement these rules. Working examples and these rules define one reference. Expert review does not imply user approval.
 
+## Общие компоненты редакторов
+
+[Послойный план и критерии качества инспектора](inspector.md)
+
+Общие контролы во всех приложениях получают оформление и поведение по умолчанию. [Границы ответственности и правила переиспользования](../architecture/shared-controls.md) описывают, где менять контрол и как проверять потребителей. Основное popup-меню расширения сохраняет отдельную компоновку.
+
+- На границе рабочей области выбирайте светлый или тёмный режим. Компонент работает без специального класса редактора. Панель, меню и диалог одной операции должны наследовать одни и те же роли. Для портала проверьте фактического родителя. Значения для обеих тем задаёт [общий файл токенов](../../packages/ui/src/styles/design-tokens.css). Базовая высота поля 32 px, радиус 6 px, внутренний отступ группы 6 px. Не дублируйте палитру в инструменте.
+- Перед заменой запишите владельца компонента, потребителей, источник значения и все способы изменения. Сверьте черновик, предпросмотр, подтверждение, отмену, сброс, историю, наследование, блокировку и поведение при ошибке. Если меняется только оформление, сохраняйте рабочие обработчики. Для каждого удаляемого элемента укажите, где теперь доступно его действие.
+- Разделы инспектора сохраняют иконки. Если подписи не помещаются, оставьте иконки с доступными именами и подсказками. Не повторяйте видимую подпись в подсказке. Управление высотой завершает шапку справа, включая режим задач. Проверяйте узкий и широкий инспектор с прокруткой и без неё. Исключите горизонтальную прокрутку параметров и сдвиг полей.
+- Подсвечивайте область действия. У составного поля одна внешняя рамка. При наведении на процент не закрашивайте часть поля отдельно. Заголовок раскрытой группы и содержимое образуют единую поверхность. При фокусе с клавиатуры сохраняйте видимый контур. При клике мышью не оставляйте его после действия. Используйте прямое начертание для подсказок в полях.
+- Выбор из двух или трёх коротких вариантов показывайте сразу, если они помещаются. Для небольшого точного диапазона используйте шаговый ввод, для непрерывного — шкалу с точным вводом. Сохраняйте доступ к точному значению при работе с графиком. У фона сначала выбирают источник, затем образец, затем параметры применённого фона. Учитывайте незавершённый импорт.
+- На таймлайне выравнивайте Play по центру доступной панели. Время или интервал располагается справа. У выбранной дорожки единый фон заголовка и содержимого. Выделение клипа усиливает контраст текста и тонкой границы. У каждого доступного края одна риска. Сохраняйте отдельные жесты обрезки, растяжения, стыка, появления и затухания.
+- После каждого переноса откройте компонент в приложении вместе с соседями. Сравните с исходным поведением в обеих темах при наведении, уходе указателя, вводе, перетаскивании, смене раздела и отмене. Отдельно укажите непроверенные пути. Удаляйте старый вариант только после проверки всех потребителей.
+
 ## Read only the relevant section
 
 Identify the surface through [Surface-specific patterns](surfaces.md) first. Then read [Foundations](foundations.md) for applicable shared rules. Read [Localization and text fitting](localization.md) whenever an element displays text. Then use the applicable group below. Open its working example and inspect the required state before implementation.
@@ -34,7 +48,7 @@ See the [Scenario editor design](scenario-editor.md) for guide, tour, and output
 - Popup, timeline, canvas, and embedded surfaces retain their specific patterns. Do not apply generic geometry without checking equivalence.
 - Shared controls own their geometry and interaction. Consumers select explicit semantic variants.
 - Parameter names remain secondary. Values and meaningful current states remain primary.
-- Ordinary commands are neutral. Orange identifies the declared active tool or selection accent.
+- Для обычных команд используйте нейтральное оформление. Активный инструмент получает цвет из `--sniptale-color-accent` текущей темы.
 - Preserve commit timing, drafts, Undo, focus, persistence, and specialized mechanics during visual alignment.
 - Identify the actual product owner and consumers before implementation. Sandbox module topology does not prescribe product topology.
 - If a required state lacks a clear rule or example, record the gap. Do not invent a product contract.

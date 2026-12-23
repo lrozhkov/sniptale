@@ -17,7 +17,7 @@ import {
 } from './acquisition';
 import { BackgroundLibraryDrawer, BackgroundLibraryThumbnail } from './library';
 
-export const backgroundActionClassName = [
+const backgroundActionClassName = [
   'flex min-h-8 min-w-0 items-center justify-center gap-2 rounded border px-2 text-xs',
   'border-[var(--sniptale-color-border-subtle)] text-[var(--sniptale-color-text-secondary)]',
   'hover:bg-[var(--sniptale-color-surface-hover)] disabled:opacity-50',

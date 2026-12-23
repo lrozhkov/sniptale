@@ -380,6 +380,7 @@ export function DesignReviewMoveSurface(props: MoveSurfaceProps) {
           key={zTargetBinding.key}
           data-ui="shared.ui.compact-inspector.numeric-value-field"
           data-stepper-placement="sides"
+          data-stepper-density="paired"
           data-focus-appearance="quiet"
           style={{
             width: `calc(${Math.max(3, Math.min(11, zDraft.length || autoLabel.length + 1))}ch + 46px)`,

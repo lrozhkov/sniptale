@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { KeyboardFeedbackFields } from './fields';
 import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
+import { translate } from '../../platform/i18n';
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
   translate: (key: string) => key,
@@ -34,15 +35,19 @@ it('emits one partial display patch and preserves disabled controlled values', (
       )
     );
   render(false);
-  const caption = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(
-    (button) => button.textContent === 'gallery.videoReview.keyCaption'
-  )!;
-  act(() => caption.click());
-  expect(change).toHaveBeenLastCalledWith({ enabled: true });
+  const off = host.querySelector<HTMLButtonElement>('button[role="radio"][data-effect="off"]')!;
+  const fade = host.querySelector<HTMLButtonElement>('button[role="radio"][data-effect="fade"]')!;
+  expect(off.getAttribute('aria-checked')).toBe('true');
+  expect(fade.getAttribute('aria-checked')).toBe('false');
+  expect(fade.querySelector('.sniptale-example-choice-label')?.textContent).toBe(
+    'gallery.videoReview.key_fade'
+  );
+  act(() => fade.click());
+  expect(change).toHaveBeenLastCalledWith({ enabled: true, style: { entrance: 'fade' } });
   expect(REVIEW_KEY_DEFAULT.enabled).toBe(false);
   render(true);
   change.mockClear();
-  act(() => caption.click());
+  act(() => fade.click());
   expect(change).not.toHaveBeenCalled();
 });
 it('retains all three font families and changes only the selected style property', () => {
@@ -69,7 +74,10 @@ it('retains all three font families and changes only the selected style property
     const field = host.querySelector(`input[aria-label="${label}"]`)!;
     const row = field.closest('[data-ui="shared.ui.compact-inspector.numeric-row"]')!;
     expect(row.querySelector('input[type="range"]')).toBeNull();
-    expect(row.querySelector(`button[aria-label="${label} increase"]`)).not.toBeNull();
+    const increaseLabel = translate('shared.ui.numericIncrease').replace('{field}', label);
+    const decreaseLabel = translate('shared.ui.numericDecrease').replace('{field}', label);
+    expect(row.querySelector(`button[aria-label="${increaseLabel}"]`)).not.toBeNull();
+    expect(row.querySelector(`button[aria-label="${decreaseLabel}"]`)).not.toBeNull();
   }
 });
 

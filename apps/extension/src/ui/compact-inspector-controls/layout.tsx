@@ -83,8 +83,30 @@ export function InspectorLayout({ children }: { children: React.ReactNode }) {
 }
 
 /** Opts a surface into canonical inspector geometry and pointer-aware keyboard focus. */
-export function InspectorSurface({
-  children,
+type SurfaceProps<T extends HTMLElement> = React.HTMLAttributes<T> & {
+  children: React.ReactNode;
+  ref?: React.Ref<T>;
+};
+
+export function InspectorSurface(props: SurfaceProps<HTMLDivElement>) {
+  const surface = useInspectorSurface(props);
+  return (
+    <InspectorLayout>
+      <div {...surface} />
+    </InspectorLayout>
+  );
+}
+
+export function InspectorAside(props: SurfaceProps<HTMLElement>) {
+  const surface = useInspectorSurface(props);
+  return (
+    <InspectorLayout>
+      <aside {...surface} />
+    </InspectorLayout>
+  );
+}
+
+function useInspectorSurface<T extends HTMLElement>({
   className,
   onPointerDownCapture,
   onMouseDownCapture,
@@ -92,53 +114,44 @@ export function InspectorSurface({
   onFocusCapture,
   onBlurCapture,
   ...props
-}: React.HTMLAttributes<HTMLDivElement> & {
-  children: React.ReactNode;
-  ref?: React.Ref<HTMLDivElement>;
-}) {
+}: SurfaceProps<T>): SurfaceProps<T> & { 'data-focus-modality': 'keyboard' | 'pointer' } {
   const [modality, setModality] = React.useState<'pointer' | 'keyboard'>('pointer');
   const pointerFocus = React.useRef(false);
   const markPointerInput = () => {
     pointerFocus.current = true;
     setModality('pointer');
   };
-  return (
-    <InspectorLayout>
-      <div
-        {...props}
-        className={cx('sniptale-compact-workspace sniptale-inspector-surface', className)}
-        data-focus-modality={modality}
-        onPointerDownCapture={(event) => {
-          markPointerInput();
-          onPointerDownCapture?.(event);
-        }}
-        onMouseDownCapture={(event) => {
-          markPointerInput();
-          onMouseDownCapture?.(event);
-        }}
-        onKeyDownCapture={(event) => {
-          pointerFocus.current = false;
-          setModality('keyboard');
-          onKeyDownCapture?.(event);
-        }}
-        onFocusCapture={(event) => {
-          if (!pointerFocus.current && event.target.matches(':focus-visible'))
-            setModality('keyboard');
-          onFocusCapture?.(event);
-        }}
-        onBlurCapture={(event) => {
-          if (
-            !(event.relatedTarget instanceof Node) ||
-            !event.currentTarget.contains(event.relatedTarget)
-          )
-            pointerFocus.current = false;
-          onBlurCapture?.(event);
-        }}
-      >
-        {children}
-      </div>
-    </InspectorLayout>
-  );
+  return {
+    ...props,
+    className: cx('sniptale-compact-workspace sniptale-inspector-surface', className),
+    'data-focus-modality': modality,
+    onPointerDownCapture(event) {
+      markPointerInput();
+      onPointerDownCapture?.(event);
+    },
+    onMouseDownCapture(event) {
+      markPointerInput();
+      onMouseDownCapture?.(event);
+    },
+    onKeyDownCapture(event) {
+      pointerFocus.current = false;
+      setModality('keyboard');
+      onKeyDownCapture?.(event);
+    },
+    onFocusCapture(event) {
+      if (!pointerFocus.current && event.target.matches(':focus-visible')) setModality('keyboard');
+      onFocusCapture?.(event);
+    },
+    onBlurCapture(event) {
+      if (
+        !(event.relatedTarget instanceof Node) ||
+        !event.currentTarget.contains(event.relatedTarget)
+      ) {
+        pointerFocus.current = false;
+      }
+      onBlurCapture?.(event);
+    },
+  };
 }
 
 export function useInspectorLayout() {
@@ -268,7 +281,7 @@ export function PanelSection({ children, className, label, value, ...props }: Pa
     <section
       {...props}
       className={cx(
-        'rounded-[10px] border px-3 py-2',
+        'sniptale-panel-section rounded-[10px] border px-3 py-2',
         'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_72%,transparent)]',
         'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_62%,transparent)]',
         className

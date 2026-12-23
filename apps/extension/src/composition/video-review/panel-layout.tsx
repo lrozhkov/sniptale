@@ -7,7 +7,10 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
-import { WORKSPACE_INSPECTOR_MIN_WIDTH } from '../../ui/workspace-panel-dimensions';
+import {
+  WORKSPACE_INSPECTOR_MIN_WIDTH,
+  workspaceInspectorMaxWidth,
+} from '../../ui/workspace-panel-dimensions';
 import { translate } from '../../platform/i18n';
 
 type Panel = 'inspector' | 'timeline';
@@ -94,7 +97,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
   const bounds = {
     inspector: {
       min: WORKSPACE_INSPECTOR_MIN_WIDTH,
-      max: Math.max(WORKSPACE_INSPECTOR_MIN_WIDTH, Math.min(800, frame.width - 512)),
+      max: workspaceInspectorMaxWidth(frame.width, 512),
     },
     timeline: {
       min: Math.min(timelineMax, Math.max(BASE_TIMELINE_MIN + frame.speed, timelineFloor)),
@@ -149,11 +152,13 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         width:
           node.clientWidth -
           parseFloat(style.paddingLeft || '0') -
-          parseFloat(style.paddingRight || '0'),
+          parseFloat(style.paddingRight || '0') -
+          (parseFloat(style.columnGap) || 0),
         height:
           node.clientHeight -
           parseFloat(style.paddingTop || '0') -
-          parseFloat(style.paddingBottom || '0'),
+          parseFloat(style.paddingBottom || '0') -
+          (parseFloat(style.rowGap) || 0),
         timeline: timeline.current?.getBoundingClientRect().height ?? 140,
         toolbar: toolbar ? Math.ceil(toolbar.getBoundingClientRect().height) : 0,
         speed: Math.ceil(
@@ -163,6 +168,10 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
           ? Math.max(0, Math.ceil(viewport.offsetHeight - viewport.clientHeight))
           : 0,
       };
+      // The inspector can stay memoized while the other row changes height.
+      const height = next.height - next.timeline + 'px';
+      if (node.style.getPropertyValue('--review-preview-height') !== height)
+        node.style.setProperty('--review-preview-height', height);
       setFrame((old) =>
         old.width === next.width &&
         old.height === next.height &&
@@ -307,11 +316,9 @@ export function ReviewPanelResizeHandle({ resize }: { resize: PanelResize }) {
       aria-valuenow={Math.round(size)}
       title={translate('gallery.videoReview.resizePanelHint')}
       tabIndex={0}
-      className={`review-panel-resize absolute z-20 touch-none outline-offset-[-2px]
-        focus-visible:outline focus-visible:outline-2
-        focus-visible:outline-[var(--sniptale-color-accent)] ${
-          panel === 'inspector' ? 'inset-y-0 -left-1 w-2' : 'inset-x-0 -top-1 h-2'
-        }`}
-    />
+      className="review-panel-resize absolute touch-none"
+    >
+      <span aria-hidden="true" />
+    </div>
   );
 }

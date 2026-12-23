@@ -144,18 +144,16 @@ it('uses exact shadow text and keeps its draft separate until confirmation', asy
       />
     )
   );
-  act(() =>
-    host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="gallery.videoReview.backgroundShadow"]'
-      )!
-      .click()
-  );
   const field = host.querySelector<HTMLInputElement>(
-    'input[role="spinbutton"][aria-label="gallery.videoReview.backgroundShadow"]'
+    'input[type="text"][aria-label="gallery.videoReview.backgroundShadow"]'
   )!;
   expect(field.closest('[data-stepper-placement="sides"]')).toBeNull();
-  expect(host.querySelector('input[type="range"]')).toBeNull();
+  expect(field.closest('[data-ui="shared.ui.compact-inspector.numeric-dial"]')).not.toBeNull();
+  expect(
+    host.querySelector(
+      'input[type="range"][aria-label="gallery.videoReview.backgroundShadow range"]'
+    )
+  ).not.toBeNull();
   act(() => {
     field.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '50');
@@ -271,22 +269,26 @@ it('uses exact steppers for padding and radius and previews shadow on the scale'
     )
   );
   const shadow = host.querySelector<HTMLInputElement>(
-    'input[type="range"][aria-label="gallery.videoReview.backgroundShadow"]'
+    'input[type="range"][aria-label="gallery.videoReview.backgroundShadow range"]'
   )!;
   expect(shadow.closest('[data-stepper-placement="sides"]')).toBeNull();
+  const padding = host.querySelector<HTMLInputElement>(
+    'input[type="text"][aria-label="gallery.videoReview.backgroundPadding"]'
+  )!;
+  const cornerRadius = host.querySelector<HTMLInputElement>(
+    'input[type="text"][aria-label="gallery.videoReview.backgroundCornerRadius"]'
+  )!;
   await act(async () => {
-    host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="gallery.videoReview.backgroundPadding increase"]'
-      )!
+    padding
+      .closest('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')!
+      .querySelector<HTMLButtonElement>('button[aria-label="shared.ui.numericIncrease"]')!
       .click();
   });
   expect(change).toHaveBeenLastCalledWith({ layout: { ...layout, padding: layout.padding + 1 } });
   await act(async () => {
-    host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="gallery.videoReview.backgroundCornerRadius increase"]'
-      )!
+    cornerRadius
+      .closest('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')!
+      .querySelector<HTMLButtonElement>('button[aria-label="shared.ui.numericIncrease"]')!
       .click();
   });
   expect(change).toHaveBeenLastCalledWith({
@@ -306,9 +308,6 @@ it('uses exact steppers for padding and radius and previews shadow on the scale'
   expect(change).toHaveBeenCalledExactlyOnceWith({
     layout: { ...layout, shadow: { intensity: 40, color: '#475569ff' } },
   });
-  const padding = host.querySelector<HTMLInputElement>(
-    'input[type="text"][aria-label="gallery.videoReview.backgroundPadding"]'
-  )!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(padding, '512');
     padding.dispatchEvent(new Event('input', { bubbles: true }));

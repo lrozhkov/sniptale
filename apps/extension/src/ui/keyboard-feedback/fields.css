@@ -1,0 +1,40 @@
+[data-ui='shared.ui.keyboard-feedback.examples'] .sniptale-example-choice-demo kbd {
+  font: 500 11px / 21px var(--sniptale-font-interface, var(--sniptale-font-sans));
+  padding-inline: 6px;
+  border-radius: calc(var(--sniptale-control-radius, 6px) - 2px);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-ui='shared.ui.keyboard-feedback.examples']
+    .sniptale-example-choice:enabled:is(:hover, :focus-visible)[data-effect='fade']
+    .sniptale-example-choice-demo
+    kbd {
+    animation: sniptale-key-appear 820ms ease-in-out infinite alternate;
+  }
+  [data-ui='shared.ui.keyboard-feedback.examples']
+    .sniptale-example-choice:enabled:is(:hover, :focus-visible)[data-effect='slide']
+    .sniptale-example-choice-demo
+    kbd {
+    animation: sniptale-key-rise 820ms var(--sniptale-ease-standard, cubic-bezier(0.2, 0, 0.2, 1))
+      infinite;
+  }
+  @keyframes sniptale-key-appear {
+    from {
+      opacity: 0.08;
+    }
+  }
+  @keyframes sniptale-key-rise {
+    from {
+      translate: 0 24px;
+      opacity: 0;
+    }
+    55%,
+    100% {
+      translate: 0;
+      opacity: 1;
+    }
+  }
+}

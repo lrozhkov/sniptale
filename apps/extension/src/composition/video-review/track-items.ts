@@ -1,5 +1,5 @@
 import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
-import { graphicName } from './graphic-kind';
+import { graphicName, trackEffectLabel } from './graphic-kind';
 import { removeReviewFocusRegions } from '../../features/video/review/advanced/zoom';
 import { reviewCursorMotionShapeTitleKeys } from '../../ui/cursor-shape-labels';
 import type {
@@ -12,7 +12,6 @@ import type {
   ReviewSource,
 } from '../../features/video/review/types';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
-import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
   anchorReviewWebcam,
@@ -258,9 +257,7 @@ export function reviewTrackItems(args: {
     rows.push(
       ...(content.annotationEffects?.instances ?? []).map((item) => {
         const snapshot = args.snapshots.find((snapshot) => snapshot.id === item.snapshotId);
-        const definition = snapshot
-          ? readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256)
-          : null;
+        const label = snapshot ? trackEffectLabel(snapshot) : undefined;
         const range = item.visualAnchor
           ? reviewVisualAnchorSourceRange(item.visualAnchor)
           : item.timeDomain === 'result'
@@ -270,7 +267,7 @@ export function reviewTrackItems(args: {
           id: item.id,
           start: range.start,
           end: range.end,
-          label: definition?.label[args.locale] ?? definition?.label.en ?? title,
+          label: label?.[args.locale] ?? label?.en ?? title,
           detail: '',
           selection: { kind: 'annotation-effect' as const, id: item.id },
           timelineKey: `annotation:${item.id}`,

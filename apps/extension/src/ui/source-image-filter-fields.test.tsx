@@ -30,6 +30,27 @@ function button(label: string, scope: ParentNode = host) {
   if (!item) throw new Error('Missing button ' + label);
   return item;
 }
+function filterSummary(label: string, scope: ParentNode = host) {
+  const summary = [...scope.querySelectorAll<HTMLElement>('details > summary[aria-controls]')].find(
+    (item) => item.textContent === label
+  );
+  if (!summary) throw new Error('Missing filter disclosure ' + label);
+  return summary;
+}
+
+async function expand(summary: HTMLElement) {
+  const details = summary.closest('details')!;
+  expect(details.open).toBe(false);
+  await act(async () => {
+    const toggled = new Promise<void>((resolve) => {
+      details.addEventListener('toggle', () => resolve(), { once: true });
+    });
+    summary.click();
+    await toggled;
+  });
+  expect(details.open).toBe(true);
+}
+
 const addTrigger = () => button('videoEditor.sidebar.sourceFiltersAdd');
 async function addFilter(kind: string) {
   act(() => addTrigger().click());
@@ -61,11 +82,9 @@ it(
     expect(addTrigger().textContent).toBe('videoEditor.sidebar.sourceFiltersAdd');
     const color = host.querySelector<HTMLElement>('[data-source-filter-id]:last-child');
     if (!color) throw new Error('Missing color');
-    const disclosure = button('videoEditor.sidebar.sourceFiltersColor', color);
-    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    const disclosure = filterSummary('videoEditor.sidebar.sourceFiltersColor', color);
     expect(button('common.actions.delete', color).closest('[hidden]')).toBeNull();
-    act(() => disclosure.click());
-    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    await expand(disclosure);
     const input = color.querySelector<HTMLInputElement>(
       'input[aria-label="videoEditor.sidebar.sourceFiltersBrightness"]'
     );
@@ -116,11 +135,8 @@ it('keeps every mutation control disabled when locked and refuses to exceed the 
   act(() => root.render(<SourceImageFilterFields value={value} onChange={onChange} />));
   expect(addTrigger().disabled).toBe(true);
   act(() => root.render(<SourceImageFilterFields value={value} disabled onChange={onChange} />));
-  const controls = [...host.querySelectorAll('button,input')];
-  const disclosures = controls.filter((item) =>
-    item.matches('button[aria-expanded][aria-controls]:not([aria-haspopup])')
-  );
-  const mutations = controls.filter((item) => !disclosures.includes(item));
+  const disclosures = host.querySelectorAll('details > summary[aria-controls]');
+  const mutations = [...host.querySelectorAll('button,input')];
   expect(disclosures).toHaveLength(16);
   expect(mutations.length).toBeGreaterThan(0);
   expect(mutations.every((item) => item.matches(':disabled'))).toBe(true);
@@ -128,7 +144,7 @@ it('keeps every mutation control disabled when locked and refuses to exceed the 
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it('allows disclosing stored filter values on initial locked mount without enabling mutations', () => {
+it('allows disclosing stored filter values on initial locked mount without enabling mutations', async () => {
   const value: SourceImageFilterStack = {
       version: 1,
       filters: [
@@ -143,16 +159,14 @@ it('allows disclosing stored filter values on initial locked mount without enabl
     },
     onChange = vi.fn();
   act(() => root.render(<SourceImageFilterFields value={value} disabled onChange={onChange} />));
-  const disclosure = button('videoEditor.sidebar.sourceFiltersBlur');
+  const disclosure = filterSummary('videoEditor.sidebar.sourceFiltersBlur');
   const bodyId = disclosure.getAttribute('aria-controls');
   if (!bodyId) throw new Error('Missing disclosure controls');
   const body = document.getElementById(bodyId);
   if (!body) throw new Error('Missing disclosure body');
-  expect(disclosure.getAttribute('aria-expanded')).toBe('false');
   expect(body.hidden).toBe(true);
   expect(disclosure.matches(':disabled')).toBe(false);
-  act(() => disclosure.click());
-  expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+  await expand(disclosure);
   expect(body.hidden).toBe(false);
   const radius = body.querySelector<HTMLInputElement>(
     'input[aria-label="videoEditor.sidebar.sourceFiltersRadius"]'
@@ -164,9 +178,7 @@ it('allows disclosing stored filter values on initial locked mount without enabl
   expect(radius.closest('[hidden]')).toBeNull();
   expect(radius.value).toBe('12.5');
   expect(intensity.value).toBe('40');
-  const mutations = [...host.querySelectorAll('button,input')].filter(
-    (item) => item !== disclosure
-  );
+  const mutations = [...host.querySelectorAll('button,input')];
   expect(mutations.length).toBeGreaterThan(0);
   expect(mutations.every((item) => item.matches(':disabled'))).toBe(true);
   act(() => button('common.actions.delete').click());

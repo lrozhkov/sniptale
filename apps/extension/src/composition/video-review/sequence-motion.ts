@@ -1,7 +1,51 @@
-import type { ClipOverlay } from './sequence-clip';
 import { useCallback, useSyncExternalStore } from 'react';
-import type { ReviewSequence, SequenceClip } from '../../features/video/review/montage/model';
+import type { GroupPlacement } from '../../features/video/review/montage/clip-group';
+import type { planClipPlacement } from '../../features/video/review/montage/clips';
+import type {
+  ReviewSequence,
+  SequenceClip,
+  SequenceRange,
+  SequenceTrack,
+} from '../../features/video/review/montage/model';
+import type { SpeedLayout } from '../../features/video/review/montage/speed-layout';
 import { sameReviewValue } from '../../features/video/review/history-value';
+import type { Landing } from './sequence-move';
+
+export type ClipDropRow = { track: SequenceTrack; offsetY: number };
+
+export type ClipDraft = {
+  offer?: { choice: ClipDraft; rows: Landing[] };
+  limited?: boolean;
+  syncBlocked?: string;
+  solo?: boolean;
+  partner?: SequenceClip;
+  roll?: boolean;
+  followerConflict?: 'locked' | 'start';
+  blockedLinks?: (SequenceRange & {
+    trackId: string;
+    lane: 'music' | 'voiceover' | 'text';
+    itemId: string;
+    delta: number;
+    unavailable?: string | undefined;
+  })[];
+  clip: SequenceClip;
+  conflict: boolean;
+  blocker?: SequenceClip;
+  row?: ClipDropRow;
+  insert?: boolean;
+  copy?: boolean;
+  plan?: ReturnType<typeof planClipPlacement>;
+  groupPlan?: GroupPlacement;
+  snapTime?: number;
+  insideCut?: boolean;
+  stretch?: boolean;
+  speedLayout?: SpeedLayout;
+};
+
+export type ClipOverlay = ClipDraft & {
+  edge: 'start' | 'end' | 'move';
+  plane: HTMLElement | null;
+};
 
 export type ClipFrame = {
   active?: boolean;

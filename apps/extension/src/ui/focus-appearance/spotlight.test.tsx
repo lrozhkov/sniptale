@@ -66,9 +66,13 @@ it('uses diameter for a circle and rectangular geometry for explicit and legacy 
 });
 it('previews diameter, cancels without writing, then commits one centered size change', () => {
   render('circle');
-  const stepper = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="gallery.videoReview.focusLensDiameter increase"]'
-  )!;
+  const fieldLabel = translate('gallery.videoReview.focusLensDiameter');
+  const row = host
+    .querySelector(`input[aria-label="${fieldLabel}"]`)!
+    .closest('[data-ui="shared.ui.compact-inspector.numeric-row"]')!;
+  const increaseLabel = translate('shared.ui.numericIncrease').replace('{field}', fieldLabel);
+  const stepper = row.querySelector<HTMLButtonElement>(`button[aria-label="${increaseLabel}"]`)!;
+  expect(stepper).not.toBeNull();
   const key = (type: string, key: string) =>
     act(() => {
       if (key === 'Escape')

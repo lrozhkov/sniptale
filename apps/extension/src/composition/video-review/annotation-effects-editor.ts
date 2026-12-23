@@ -89,6 +89,7 @@ type Failure =
 type Choice = {
   catalog: EffectBundleCatalogEntry;
   documentId: string;
+  videoTrackId?: string;
   start: number;
   end?: number;
   endMax?: number;

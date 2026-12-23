@@ -70,6 +70,7 @@ export function useAudioLibraryState() {
     query,
     setQuery,
     setComposing,
+    items,
     visible,
     emptyReason,
     retry: () => setAttempt((value) => value + 1),

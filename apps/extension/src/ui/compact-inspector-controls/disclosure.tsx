@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode, type SyntheticEvent } from 'react';
 import './disclosure.css';
 import { ChevronDown, Info } from 'lucide-react';
-import type { InspectorDisclosureProps } from './shared';
+import { type InspectorDisclosureProps } from './shared';
 /** Native disclosure presentation; workspace owners retain preference identity and persistence. */
 export function InspectorDisclosureView(
   props: Omit<InspectorDisclosureProps, 'preferenceId' | 'initiallyOpen'> & {
@@ -12,56 +12,84 @@ export function InspectorDisclosureView(
     animated?: boolean;
     /** Commit mutually exclusive groups together instead of waiting for a native toggle event. */
     atomicToggle?: boolean;
+    localSpaceActivation?: boolean;
+    actions?: ReactNode;
     variant?: 'structural' | 'information';
     bodyClassName: string;
     open: boolean;
     onOpenChange(open: boolean): void;
   }
 ) {
+  const bodyId = useId();
   const level = props.level ?? 'group';
   const Heading = level === 'section' ? 'h3' : 'h4';
   const Icon = props.icon ?? (props.variant === 'information' ? Info : undefined);
-  return (
-    <details
-      data-ui={props.dataUi}
-      className={props.variant ? 'sniptale-disclosure' : undefined}
-      data-variant={props.variant ?? 'structural'}
-      data-level={level}
-      data-summary-layout={props.summaryLayout}
-      data-collapsed-chevron={props.collapsedChevron}
-      data-animated={props.animated ? 'true' : undefined}
-      open={props.open}
-      onToggle={(event) => {
-        if (event.currentTarget.open !== props.open) props.onOpenChange(event.currentTarget.open);
-      }}
+  const summaryNode = (
+    <summary
+      data-local-space-activation={props.localSpaceActivation ? 'true' : undefined}
+      aria-controls={props.actions ? bodyId : undefined}
+      onClick={
+        props.atomicToggle
+          ? (event) => {
+              event.preventDefault();
+              props.onOpenChange(!props.open);
+            }
+          : undefined
+      }
     >
-      <summary
-        onClick={
-          props.atomicToggle
-            ? (event) => {
-                event.preventDefault();
-                props.onOpenChange(!props.open);
-              }
-            : undefined
-        }
+      {Icon ? <Icon size={16} aria-hidden="true" /> : null}
+      {props.variant === 'information' ? (
+        <span>{props.label}</span>
+      ) : (
+        <Heading>
+          {props.summary ? (
+            <>
+              <span className="sniptale-disclosure-label">{props.label}</span>
+              <span className="sniptale-disclosure-value">{props.summary}</span>
+            </>
+          ) : (
+            props.label
+          )}
+        </Heading>
+      )}
+      <ChevronDown size={16} aria-hidden="true" />
+    </summary>
+  );
+  const detailsProps = {
+    'data-ui': props.actions ? undefined : props.dataUi,
+    className: 'sniptale-disclosure',
+    'data-variant': props.variant ?? 'structural',
+    'data-level': level,
+    'data-summary-layout': props.summaryLayout,
+    'data-collapsed-chevron': props.collapsedChevron,
+    'data-animated': props.animated ? 'true' : undefined,
+    open: props.open,
+    onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => {
+      if (event.currentTarget.open !== props.open) props.onOpenChange(event.currentTarget.open);
+    },
+  };
+  if (props.actions) {
+    return (
+      <div
+        data-ui={props.dataUi}
+        className="sniptale-disclosure sniptale-disclosure-shell"
+        data-variant={props.variant ?? 'structural'}
+        data-level={level}
+        data-open={props.open ? 'true' : undefined}
       >
-        {Icon ? <Icon size={16} aria-hidden="true" /> : null}
-        {props.variant === 'information' ? (
-          <span>{props.label}</span>
-        ) : (
-          <Heading>
-            {props.summary ? (
-              <>
-                <span className="sniptale-disclosure-label">{props.label}</span>
-                <span className="sniptale-disclosure-value">{props.summary}</span>
-              </>
-            ) : (
-              props.label
-            )}
-          </Heading>
-        )}
-        <ChevronDown size={level === 'section' ? 16 : 14} aria-hidden="true" />
-      </summary>
+        <div className="sniptale-disclosure-header">
+          <details {...detailsProps}>{summaryNode}</details>
+          <div className="sniptale-disclosure-actions">{props.actions}</div>
+        </div>
+        <div id={bodyId} className={props.bodyClassName} hidden={!props.open}>
+          {props.children}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <details {...detailsProps}>
+      {summaryNode}
       <div className={props.bodyClassName}>{props.children}</div>
     </details>
   );
@@ -93,7 +121,7 @@ export function findVisibleDisclosureControl(
     'input[aria-label], button[aria-label]'
   )) {
     if (node.getAttribute('aria-label') !== label) continue;
-    if (node.closest('details:not([open])')) continue;
+    if (node.closest('details:not([open]), [hidden]')) continue;
     return node;
   }
   return null;

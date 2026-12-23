@@ -95,7 +95,8 @@ it('enables default motion without changing its opening pose and preserves data 
   expect(
     stateChoiceOption('gallery.videoReview.spatialMotion', 'off').getAttribute('aria-checked')
   ).toBe('false');
-  expect(host.querySelectorAll('button[aria-label$=" increase"]')).toHaveLength(3);
+  expect(host.querySelectorAll('input[type="range"]')).toHaveLength(3);
+  expect(host.querySelectorAll('input[type="text"]')).toHaveLength(3);
   act(() => stateChoiceOption('gallery.videoReview.spatialMotion', 'off').click());
   expect(change.mock.lastCall![0]).toEqual({ ...value, enabled: false });
   expect(DEFAULT_CAMERA_PERSPECTIVE.enabled).toBe(false);
@@ -154,17 +155,19 @@ it.each([
     easing: 'linear',
   };
   render(value);
-  const stepper = host.querySelector<HTMLButtonElement>(
-    `button[aria-label="${translate(`gallery.videoReview.${label}`)} increase"]`
+  const fieldLabel = translate(`gallery.videoReview.${label}`);
+  const sliderTemplate = translate('shared.ui.numericSliderLabel');
+  const sliderLabel = (
+    sliderTemplate.includes('{field}') ? sliderTemplate : '{field} range'
+  ).replace('{field}', fieldLabel);
+  const slider = host.querySelector<HTMLInputElement>(
+    `input[type="range"][aria-label="${sliderLabel}"]`
   )!;
-  expect(stepper).not.toBeNull();
+  expect(slider).not.toBeNull();
+  expect(host.querySelector(`input[type="text"][aria-label="${fieldLabel}"]`)).not.toBeNull();
   const key = (type: string, key: string) =>
     act(() => {
-      if (key === 'Escape')
-        window.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
-      else if (type === 'keydown')
-        stepper.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-      else window.dispatchEvent(new MouseEvent('pointerup'));
+      slider.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
     });
   key('keydown', 'ArrowRight');
   expect(change).not.toHaveBeenCalled();

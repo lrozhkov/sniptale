@@ -958,7 +958,8 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   expect(
     marker.closest('[data-annotation-effect-id]')?.getAttribute('data-annotation-effect-id')
   ).toBe('first');
-  expect(marker.className).toContain('top-0');
+  expect(marker.dataset['keyframeBand']).toBe('top');
+  expect(marker.className).toContain('-top-1.5');
   expect(marker.style.left).toContain('33.333');
   expect(marker.getAttribute('aria-label')).toBe('Opacity · 1.0');
   marker.click();
@@ -1171,6 +1172,19 @@ it('lists overlapping graphics at the pointer, restores on Escape and selects by
   expect(onSeekResult).toHaveBeenCalledWith(2);
   const buttons = popup()!.querySelectorAll('button');
   expect(buttons).toHaveLength(4);
+  const moveFocus = (key: string, expected: number) => {
+    act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }));
+    });
+    expect(document.activeElement).toBe(buttons[expected]);
+  };
+  moveFocus('ArrowUp', 2);
+  moveFocus('ArrowDown', 0);
+  moveFocus('End', 2);
+  moveFocus('Home', 0);
+  buttons[1]!.focus();
+  moveFocus('ArrowDown', 2);
+  expect(select).not.toHaveBeenCalled();
   act(() => buttons[1]!.click());
   expect(onSolo).toHaveBeenLastCalledWith('second');
   act(() => {
@@ -2391,35 +2405,47 @@ it(
       return { atStart, atEnd, block };
     };
 
-    let mounted = mount(true);
-    const endEdge = mounted.block.querySelector('[data-annotation-effect-edge="end"]')!;
-    // Drag end edge within 4px of 6s while start edge is already touching 1s (distance 0).
-    pointer(endEdge, 'pointerdown', 400);
-    pointer(mounted.block, 'pointermove', 596);
-    expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
-    expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBe('point');
-    expect(preview.mock.lastCall?.[0]).toMatchObject({ start: 1, end: 6 });
+    const settle = () =>
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
 
-    // Alt bypasses snapping and clears highlight.
-    pointer(mounted.block, 'pointermove', 596, true);
-    expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
-    expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBeUndefined();
-    expect(preview.mock.lastCall?.[0].end).toBeCloseTo(5.96, 4);
-    pointer(mounted.block, 'pointerup', 596, true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let mounted = mount(true);
+      const endEdge = mounted.block.querySelector('[data-annotation-effect-edge="end"]')!;
+      // Drag end edge within 4px of 6s while start edge is already touching 1s (distance 0).
+      pointer(endEdge, 'pointerdown', 400);
+      pointer(mounted.block, 'pointermove', 596);
+      settle();
+      expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
+      expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBe('point');
+      expect(preview.mock.lastCall?.[0]).toMatchObject({ start: 1, end: 6 });
 
-    // Global magnet toggle off disables snapping and highlighting.
-    preview.mockClear();
-    mounted = mount(false);
-    pointer(
-      mounted.block.querySelector('[data-annotation-effect-edge="end"]')!,
-      'pointerdown',
-      400
-    );
-    pointer(mounted.block, 'pointermove', 596);
-    expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
-    expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBeUndefined();
-    expect(preview.mock.lastCall?.[0].end).toBeCloseTo(5.96, 4);
-    pointer(mounted.block, 'pointerup', 596);
+      // Alt bypasses snapping and clears highlight.
+      pointer(mounted.block, 'pointermove', 596, true);
+      expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
+      expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBeUndefined();
+      expect(preview.mock.lastCall?.[0].end).toBeCloseTo(5.96, 4);
+      pointer(mounted.block, 'pointerup', 596, true);
+
+      // Global magnet toggle off disables snapping and highlighting.
+      preview.mockClear();
+      mounted = mount(false);
+      pointer(
+        mounted.block.querySelector('[data-annotation-effect-edge="end"]')!,
+        'pointerdown',
+        400
+      );
+      pointer(mounted.block, 'pointermove', 596);
+      settle();
+      expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
+      expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBeUndefined();
+      expect(preview.mock.lastCall?.[0].end).toBeCloseTo(5.96, 4);
+      pointer(mounted.block, 'pointerup', 596);
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 
@@ -2539,34 +2565,46 @@ it(
       return { keyTarget, interiorBtn };
     };
 
-    // Drag within 4px of display 3.0s (result 4.0s under 0.5x speed): snaps and highlights.
-    let mounted = mount(true);
-    pointer(mounted.interiorBtn, 'pointerdown', 350);
-    pointer(mounted.interiorBtn, 'pointermove', 304, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
-    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBe('point');
-    pointer(mounted.interiorBtn, 'pointerup', 304);
-    expect(commitKey).toHaveBeenCalledTimes(1);
-    expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4, 6);
-    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    const settle = () =>
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
 
-    // Alt bypasses snapping and leaves highlight cleared.
-    commitKey.mockClear();
-    pointer(mounted.interiorBtn, 'pointerdown', 350, true);
-    pointer(mounted.interiorBtn, 'pointermove', 304, true, REVIEW_TIMELINE_DRAG_HOLD_MS);
-    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-    pointer(mounted.interiorBtn, 'pointerup', 304, true);
-    expect(commitKey).toHaveBeenCalledTimes(1);
-    expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4.08, 4);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // Drag within 4px of display 3.0s (result 4.0s under 0.5x speed): snaps and highlights.
+      let mounted = mount(true);
+      pointer(mounted.interiorBtn, 'pointerdown', 350);
+      pointer(mounted.interiorBtn, 'pointermove', 304, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+      settle();
+      expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBe('point');
+      pointer(mounted.interiorBtn, 'pointerup', 304);
+      expect(commitKey).toHaveBeenCalledTimes(1);
+      expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4, 6);
+      expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
 
-    // Global magnet toggle off disables snapping and highlighting.
-    commitKey.mockClear();
-    mounted = mount(false);
-    pointer(mounted.interiorBtn, 'pointerdown', 350);
-    pointer(mounted.interiorBtn, 'pointermove', 304, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
-    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-    pointer(mounted.interiorBtn, 'pointerup', 304);
-    expect(commitKey).toHaveBeenCalledTimes(1);
-    expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4.08, 4);
+      // Alt bypasses snapping and leaves highlight cleared.
+      commitKey.mockClear();
+      pointer(mounted.interiorBtn, 'pointerdown', 350, true);
+      pointer(mounted.interiorBtn, 'pointermove', 304, true, REVIEW_TIMELINE_DRAG_HOLD_MS);
+      expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+      pointer(mounted.interiorBtn, 'pointerup', 304, true);
+      expect(commitKey).toHaveBeenCalledTimes(1);
+      expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4.08, 4);
+
+      // Global magnet toggle off disables snapping and highlighting.
+      commitKey.mockClear();
+      mounted = mount(false);
+      pointer(mounted.interiorBtn, 'pointerdown', 350);
+      pointer(mounted.interiorBtn, 'pointermove', 304, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+      settle();
+      expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+      pointer(mounted.interiorBtn, 'pointerup', 304);
+      expect(commitKey).toHaveBeenCalledTimes(1);
+      expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4.08, 4);
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 

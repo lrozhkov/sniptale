@@ -628,35 +628,50 @@ it.each(['Escape', 'Undo', 'pointercancel', 'blur', 'unmount', 'boundary'])(
     render(value);
     const startLabel = translate('gallery.videoReview.annotationRotation');
     const start = input(startLabel);
-    const step = (label: string, direction: string) => {
-      const button = [...host.querySelectorAll('button')].find(
-        (node) => node.getAttribute('aria-label') === `${label} ${direction}`
+    const step = (label: string, direction: 'increase' | 'decrease') => {
+      const container = input(label).closest(
+        '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+      );
+      const ariaLabel = translate(
+        direction === 'increase' ? 'shared.ui.numericIncrease' : 'shared.ui.numericDecrease'
+      ).replace('{field}', label);
+      const button = container?.querySelector<HTMLButtonElement>(
+        `button[aria-label="${ariaLabel}"]`
       );
       if (!button) throw new Error(`Missing stepper ${label}`);
       act(() => button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+      return button;
     };
     act(() => start.focus());
-    step(startLabel, ending === 'boundary' ? 'decrease' : 'increase');
-    expect(value.editor.beginGesture).toHaveBeenCalledOnce();
-    act(() => {
-      if (ending === 'unmount') root.render(null);
-      else if (ending === 'Escape' || ending === 'Undo')
-        start.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: ending === 'Escape' ? 'Escape' : 'z',
-            ctrlKey: ending === 'Undo',
-            bubbles: true,
-            cancelable: true,
-          })
-        );
-      else if (ending === 'pointercancel')
-        start.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }));
-      else window.dispatchEvent(new MouseEvent(ending === 'boundary' ? 'pointerup' : ending));
-    });
-    expect(value.editor.cancelGesture).toHaveBeenCalledOnce();
-    expect(value.editor.commitGesture).not.toHaveBeenCalled();
-    act(() => window.dispatchEvent(new MouseEvent('pointerup')));
-    if (ending === 'unmount') render(value);
+    const startButton = step(startLabel, ending === 'boundary' ? 'decrease' : 'increase');
+    if (ending === 'boundary') {
+      expect(startButton.disabled).toBe(true);
+      expect(value.editor.beginGesture).not.toHaveBeenCalled();
+      act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+      expect(value.editor.cancelGesture).not.toHaveBeenCalled();
+      expect(value.editor.commitGesture).not.toHaveBeenCalled();
+    } else {
+      expect(value.editor.beginGesture).toHaveBeenCalledOnce();
+      act(() => {
+        if (ending === 'unmount') root.render(null);
+        else if (ending === 'Escape' || ending === 'Undo')
+          start.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: ending === 'Escape' ? 'Escape' : 'z',
+              ctrlKey: ending === 'Undo',
+              bubbles: true,
+              cancelable: true,
+            })
+          );
+        else if (ending === 'pointercancel')
+          start.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }));
+        else window.dispatchEvent(new MouseEvent(ending));
+      });
+      expect(value.editor.cancelGesture).toHaveBeenCalledOnce();
+      expect(value.editor.commitGesture).not.toHaveBeenCalled();
+      act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+      if (ending === 'unmount') render(value);
+    }
     const endLabel = translate('gallery.videoReview.annotationY');
     act(() => input(endLabel).focus());
     step(endLabel, 'decrease');

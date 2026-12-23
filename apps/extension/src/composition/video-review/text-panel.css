@@ -222,7 +222,7 @@
   flex-direction: column;
   min-block-size: 0;
   min-inline-size: 0;
-  padding-inline-start: 12px;
+  padding-inline-start: 6px;
   border-inline-start: 1px solid var(--sniptale-color-border-soft);
 }
 
@@ -232,6 +232,8 @@
   gap: 6px;
   flex: none;
   min-block-size: 32px;
+  overflow: hidden;
+  scrollbar-gutter: stable both-edges;
   padding-block-end: 6px;
   border-block-end: 1px solid var(--sniptale-color-border-soft);
 }
@@ -253,8 +255,8 @@
   flex: 1 1 auto;
   min-block-size: 0;
   min-inline-size: 0;
-  margin-inline: -8px;
   padding-block: 4px 8px;
+  scrollbar-gutter: stable both-edges;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -480,7 +482,6 @@
     [data-ui='gallery.videoReview.textSplitDetail']
   )
   [data-ui='gallery.videoReview.textPhrase'] {
-  --review-inspector-form-width: 100%;
   --sniptale-parameter-value-width: 100%;
   inline-size: 100%;
   max-inline-size: 100%;

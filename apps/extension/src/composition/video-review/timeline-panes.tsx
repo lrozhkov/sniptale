@@ -1,3 +1,4 @@
+import { StructureOpen } from './project-structure';
 import {
   createContext,
   useCallback,
@@ -35,6 +36,7 @@ export function ReviewTimelinePanes(props: {
   compactWidth?: boolean | undefined;
   children: ReactNode;
 }) {
+  const dismissStructure = useContext(StructureOpen);
   const shell = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const pinnedHeaders = useRef<HTMLDivElement>(null);
@@ -116,6 +118,34 @@ export function ReviewTimelinePanes(props: {
       <div
         ref={shell}
         data-ui="gallery.videoReview.timelinePanes"
+        onClickCapture={(event) => {
+          if (!(event.target instanceof Element)) return;
+          // A centred disclosure moves to the first row when roles expand. Synchronise
+          // before the resize observer clamps the labels to the time pane's scroll offset.
+          const disclosure = event.target.closest(
+            '[data-review-header-bar] [data-review-disclosure][aria-expanded="false"]'
+          );
+          const header = disclosure?.closest('[data-review-header-track]');
+          const list = labels.current;
+          if (header && list) {
+            const top =
+              list.getBoundingClientRect().top +
+              (Number.parseFloat(getComputedStyle(list).scrollPaddingBlockStart) || 0);
+            if (header.getBoundingClientRect().top < top) {
+              header.scrollIntoView({ block: 'start', inline: 'nearest' });
+              sync('labels');
+            }
+          }
+          if (!dismissStructure) return;
+          if (
+            event.target.closest(
+              '[data-ui="gallery.videoReview.rulerRow"],[data-review-header-ruler]'
+            )
+          )
+            return;
+          if (event.target.closest('[data-review-track],[data-review-header-track]'))
+            dismissStructure(null);
+        }}
         data-review-track-list-compact={props.compactWidth ? 'true' : undefined}
         className="grid min-h-0 min-w-0 flex-1
           grid-cols-[var(--review-label-width,192px)_minmax(0,1fr)] overflow-hidden"
@@ -165,8 +195,17 @@ function readPinnedOffsets(rows: readonly Row[]) {
 
 function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
   const actions = header.querySelector<HTMLElement>('[data-track-controls]');
-  if (!compactWidth && header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]'))
-    return 129;
+  const structure = header.querySelector('.review-structure-actions');
+  if (structure || header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]')) {
+    const tools = structure?.querySelectorAll('button').length ?? 0;
+    const count = header.querySelectorAll(
+      '[data-ui="gallery.videoReview.trackControls"] button'
+    ).length;
+    // Both rows share the header. Each command needs its hit area and a one-pixel gap.
+    return compactWidth
+      ? Math.max(94, 16 + 25 * tools)
+      : Math.max(129, 16 + 27 * Math.max(count, tools));
+  }
   const settings = header.querySelectorAll<HTMLElement>(
     '[data-review-disclosure],[role=switch], .review-track-reorder, ' +
       '.review-track-pin, [data-review-row-visibility], [data-review-track-locked]'
@@ -176,6 +215,11 @@ function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
     0
   );
   const label = compactWidth ? null : header.querySelector<HTMLElement>('[data-track-label]');
+  // Include the actual disclosure, nesting and icon insets. The slot flexes
+  // with the pane, so the difference stays constant as the pane grows.
+  const slot = label?.parentElement;
+  if (label && slot?.clientWidth && header.offsetWidth)
+    return header.offsetWidth - slot.clientWidth + label.scrollWidth + 1;
   return (
     (header.hasAttribute('data-review-header-detail') ? 24 : 0) +
     (label?.scrollWidth ?? 0) +
@@ -273,12 +317,14 @@ function observeReviewPaneLayout(
     const width = compact
       ? Math.min(maxPaneWidth, Math.ceil(natural + scrollbar + 1))
       : Math.max(labelWidth, controlsFloor);
+    const atStart = right.scrollTop === 0 && left.scrollTop === 0;
     // Read all row geometry before changing any row or pane layout.
     setInlineStyleIfChanged(fixed.style, 'height', `${rulerHeight}px`);
     setInlineStyleIfChanged(pinned.style, 'height', `${stack.height}px`);
     setInlineStyleIfChanged(pinned.style, 'top', `${stickyTop}px`);
     // Keyboard focus must clear the same pinned tracks in both panes.
     const inset = `${Math.max(rulerHeight, stickyTop + stack.height)}px`;
+    setStylePropertyIfChanged(list, '--review-header-inset', inset);
     setInlineStyleIfChanged(left.style, 'scrollPaddingBlockStart', inset);
     setInlineStyleIfChanged(right.style, 'scrollPaddingBlockStart', inset);
     setInlineStyleIfChanged(
@@ -314,6 +360,11 @@ function observeReviewPaneLayout(
     if (!compact && !left.querySelector('[data-review-row-visibility]'))
       normalLabelWidth = labelWidth;
     setStylePropertyIfChanged(root, '--review-label-width', `${width}px`);
+    // Zero is valid for any height. Avoid a second forced layout on expansion.
+    if (atStart) {
+      onClamp({ labels: 0, time: 0 });
+      return;
+    }
     const top = Math.max(
       0,
       Math.min(
@@ -327,7 +378,10 @@ function observeReviewPaneLayout(
   };
   const resize = new ResizeObserver(measure);
   const observed = new Set<Element>();
+  // A commit can register or remove many rows. Read the final DOM once before paint.
+  let pending = false;
   const observe = () => {
+    pending = false;
     measure();
     syncObservedTargets(resize, observed, [
       root,
@@ -338,6 +392,48 @@ function observeReviewPaneLayout(
       ...root.querySelectorAll('[data-track-label], [data-track-controls]'),
     ]);
   };
+  const schedule = () => {
+    if (pending) return;
+    pending = true;
+    queueMicrotask(() => {
+      if (pending) observe();
+    });
+  };
+  // Only drag state affects the whole plane. A :has() on the plane invalidates
+  // every lane even when an unrelated button or label is inserted.
+  const key = '[data-keyframe-dragging]';
+  const drag = [
+    '[data-review-dragging="true"]',
+    '[data-review-drag-projection]:not([data-review-drag-projection="linked"])',
+    '[data-review-placement]',
+  ].join(',');
+  const trigger = key + ',' + drag;
+  const syncDrag = () => {
+    plane.toggleAttribute('data-drag-key', !!plane.querySelector(key));
+    plane.toggleAttribute('data-drag-active', !!plane.querySelector(drag));
+  };
+  const dragObserver = new MutationObserver((records) => {
+    const changed = records.some(
+      (record) =>
+        record.type === 'attributes' ||
+        [...record.addedNodes, ...record.removedNodes].some(
+          (node) =>
+            node instanceof Element && (node.matches(trigger) || node.querySelector(trigger))
+        )
+    );
+    if (changed) syncDrag();
+  });
+  dragObserver.observe(plane, {
+    subtree: true,
+    childList: true,
+    attributeFilter: [
+      'data-keyframe-dragging',
+      'data-review-dragging',
+      'data-review-drag-projection',
+      'data-review-placement',
+    ],
+  });
+  syncDrag();
   const mutation = new MutationObserver((records) => {
     const geometryChanged = records.some((record) => {
       if (record.type === 'attributes' || left.contains(record.target)) return true;
@@ -348,7 +444,7 @@ function observeReviewPaneLayout(
       );
     });
     // Lane size changes are covered by ResizeObserver; playback text does not move headers.
-    if (geometryChanged) observe();
+    if (geometryChanged) schedule();
   });
   for (const node of [fixed, pinned, list])
     mutation.observe(node, { childList: true, subtree: true, characterData: true });
@@ -359,11 +455,13 @@ function observeReviewPaneLayout(
   });
   observe();
   return {
-    refresh: observe,
+    refresh: schedule,
     disconnect() {
+      pending = false;
       observed.clear();
       resize.disconnect();
       mutation.disconnect();
+      dragObserver.disconnect();
     },
   };
 }

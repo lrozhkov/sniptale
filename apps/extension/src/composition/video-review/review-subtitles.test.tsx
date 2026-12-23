@@ -90,7 +90,11 @@ it('exports the actual inspector document on the final video clock without chang
         )!
         .click()
     );
-    await fixture.click('subtitlesTitle');
+    await act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-text-voice-trigger="subtitles:all"]')!
+        .click()
+    );
     expect(fixture.host.textContent).toContain('Hidden authored phrase');
     expect(fixture.button('subtitlesDownload').disabled).toBe(false);
     await fixture.click('subtitlesDownload');

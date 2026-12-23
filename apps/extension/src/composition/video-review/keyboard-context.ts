@@ -68,7 +68,6 @@ const localKeyOwners = [
   '[aria-haspopup][aria-expanded="true"]',
   keyboardChordSelector,
   presetDrawerSelector,
-  pointDrawerSelector,
 ].join(',');
 
 // Sliders, tabs and toggles own navigation, but have no local undo or save command.
@@ -80,6 +79,7 @@ const documentKeyOwners = [
 
 const widgetKeyOwners = [
   localKeyOwners,
+  pointDrawerSelector,
   'input,select,[role="combobox"],[role="separator"]',
   '[role="slider"]:not([data-ui="gallery.videoReview.timePlane"])',
   '[role="tablist"],[role="radiogroup"],[role="tree"]',
@@ -105,6 +105,16 @@ export function reviewDocumentCommand(event: KeyboardEvent): 'undo' | 'redo' | '
   if (key === 's' && !event.shiftKey) return 'save';
   if (key === 'z' || key === 'y') return key === 'y' || event.shiftKey ? 'redo' : 'undo';
   return null;
+}
+
+/** Point edits commit directly to project history. Fields still own their native undo stack. */
+export function bubblePointHistory(event: KeyboardEvent): boolean {
+  const command = reviewDocumentCommand(event);
+  return (
+    (command === 'undo' || command === 'redo') &&
+    event.target instanceof HTMLElement &&
+    !reviewOwnsKeys(event.target, true)
+  );
 }
 
 /** Track tool digits apply only while focus is inside the timeline component. */

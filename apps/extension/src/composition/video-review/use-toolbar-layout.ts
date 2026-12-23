@@ -38,8 +38,7 @@ function getOccupiedBounds(region: HTMLElement): OccupiedBounds | null {
   let count = 0;
 
   for (const item of items) {
-    // Extra selection commands have a bounded scroll area; hidden items are outside layout flow.
-    if (item.hidden || item.closest('[hidden], .review-selection-specific-actions')) continue;
+    if (item.hidden || item.closest('[hidden]')) continue;
     const rect = item.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     if (rect.left < left) left = rect.left;
@@ -75,6 +74,7 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
   useLayoutEffect(() => {
     const toolbar = ref.current;
     if (!toolbar) return;
+    const timeline = toolbar.closest<HTMLElement>('[data-ui="gallery.videoReview.timeline"]');
     let mounted = true;
     let lastReportedFolded: boolean | undefined;
     let lastReportedInlineClockHidden: boolean | undefined;
@@ -190,6 +190,7 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       const hasTrackTools = !!toolbar.querySelector('[data-review-track-tool]');
       const hasTransportNav = !!toolbar.querySelector('[data-transport-nav]');
       const hasTransportClock = !!toolbar.querySelector('[data-transport-clock]');
+      const hasLoop = !!toolbar.querySelector('[data-ui="gallery.videoReview.loopSummary"]');
 
       const resetCaptions = () => {
         buttons.forEach((button) => delete button.dataset['captionHidden']);
@@ -239,24 +240,32 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       setTransportMode('full');
       let fitted = fitLayout();
 
-      // Move the clock out of the row before hiding the endpoint commands.
+      // Keep time beside Play. Give the actions a second row before dropping controls.
+      if (!fitted && (hasTransportClock || hasLoop)) {
+        toolbar.dataset['layout'] = 'two-row';
+        fitted = fitLayout();
+        if (!fitted) toolbar.dataset['layout'] = 'balanced';
+      }
+
       if (!fitted && hasTransportClock) {
         setTransportMode('compact');
         fitted = fitLayout();
       }
-      if (!fitted && hasTransportNav) {
+      if (!fitted && hasTransportNav && !hasLoop) {
         setTransportMode('minimal');
         fitted = fitLayout();
       }
 
       // Relax exact centering only if the balanced row still cannot fit.
-      if (!fitted) {
+      // A loop readout stays beside Play in every mode. A compact transport
+      // would center the pair instead of Play, so keep the full transport.
+      if (!fitted && !hasLoop) {
         toolbar.dataset['layout'] = 'single-row';
         fitted = fitLayout();
       }
 
       // Stage 3: two-row (centered full transport on row 1, leading + trailing on row 2).
-      if (!fitted) {
+      if (!fitted && !hasTransportClock && !hasLoop) {
         toolbar.dataset['layout'] = 'two-row';
         setTransportMode('full');
         fitted = fitLayout();
@@ -271,6 +280,9 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
         updateAutosaveDivider();
       }
 
+      // Publish only the settled mode. Measuring intermediate layouts must not resize the lanes.
+      if (timeline && timeline.dataset['toolbarLayout'] !== toolbar.dataset['layout'])
+        timeline.dataset['toolbarLayout'] = toolbar.dataset['layout'];
       const hidden = buttons.filter(
         (button) => button.dataset['captionHidden'] !== undefined
       ).length;
@@ -352,12 +364,12 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
             change.target instanceof Element ? change.target : change.target.parentElement;
           // Switching in either direction changes the width of the selection area.
           if (change.type === 'attributes') return true;
-          // Only contextual video actions have intrinsic width. Other selections have fixed slots.
-          if (
-            target?.closest('.review-timeline-selection-actions[data-video-context]') &&
-            !target.closest('svg')
-          )
-            return change.type === 'childList' || !!target.closest('[data-review-toolbar-label]');
+          // Contextual commands and the selection count change the intrinsic width.
+          if (target?.closest('.review-timeline-selection-actions') && !target.closest('svg'))
+            return (
+              change.type === 'childList' ||
+              !!target.closest('[data-review-toolbar-label], .review-selection-count')
+            );
           if (
             !target ||
             target.closest(
@@ -408,6 +420,7 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
     void document.fonts?.ready.then(schedule);
     return () => {
       mounted = false;
+      if (timeline) delete timeline.dataset['toolbarLayout'];
       cancelAnimationFrame(frame);
       resize.disconnect();
       content.disconnect();

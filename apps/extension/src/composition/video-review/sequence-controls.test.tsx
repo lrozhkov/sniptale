@@ -1398,3 +1398,159 @@ it('keeps multi-track video rows collapsed on basic to advanced transition', asy
     await test.dispose();
   }
 });
+
+it('awaits async commit for inactive track styles across rejection, mismatch and acceptance', async () => {
+  const base = sequenceFixture(12);
+  const multiTrack = {
+    ...base,
+    tracks: [
+      ...base.tracks,
+      {
+        ...base.tracks[0]!,
+        id: 'other',
+        clips: [{ ...base.tracks[0]!.clips[0]!, id: 'b1', occurrenceId: 'second' }],
+      },
+    ],
+  };
+  const test = fixture(12, { trackId: 'nested', compact: false }, 'advanced', multiTrack);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    await test.render(0);
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'style',
+        trackId: 'other',
+        replace: false,
+        style: { id: 'other-style', start: 3, end: 6, appearance: {} },
+      });
+    });
+
+    await act(async () => {
+      for (const fold of test.host.querySelectorAll<HTMLButtonElement>(
+        '[data-review-disclosure][aria-expanded=false]'
+      ))
+        fold.click();
+    });
+    const block = test.host.querySelector<HTMLDivElement>(
+      '[data-review-removal-key="source-style:other-style"]'
+    )!;
+    expect(block).toBeTruthy();
+    expect(block.style.left).toBe('25%');
+    vi.spyOn(block.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1200, 36)
+    );
+    block.setPointerCapture = vi.fn();
+    block.hasPointerCapture = vi.fn(() => false);
+    block.releasePointerCapture = vi.fn();
+
+    let now = 0;
+    const drag = async (fromX: number, toX: number, pointerId: number) => {
+      const dispatch = (type: string, clientX: number) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          clientX,
+          altKey: true,
+          button: 0,
+        });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        block.dispatchEvent(event);
+      };
+      await act(async () => {
+        clock.mockReturnValue(now);
+        dispatch('pointerdown', fromX);
+        now += 200;
+        clock.mockReturnValue(now);
+        dispatch('pointermove', toX);
+        dispatch('pointerup', toX);
+      });
+    };
+
+    const originalCommit = test.session.commitSequence.bind(test.session);
+    let pending:
+      | {
+          resolve(value: Awaited<ReturnType<typeof originalCommit>>): void;
+          reject(error: unknown): void;
+          run: () => ReturnType<typeof originalCommit>;
+          command: Parameters<typeof originalCommit>[0];
+          admission: Parameters<typeof originalCommit>[1];
+        }
+      | undefined;
+    const commitSpy = vi.spyOn(test.session, 'commitSequence').mockImplementation(
+      (command, admission) =>
+        new Promise((resolve, reject) => {
+          pending = {
+            resolve,
+            reject,
+            run: () => originalCommit(command, admission),
+            command,
+            admission,
+          };
+        })
+    );
+
+    // 1. Rejection holds preview until settled, then releases preview and committing lock.
+    await drag(400, 700, 1);
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(block.style.left).toBe('50%');
+    await drag(700, 500, 2);
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(block.style.left).toBe('50%');
+
+    await act(async () => {
+      pending!.reject(new Error('storage'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(block.style.left).toBe('25%');
+
+    // 2. Accepted commit whose range mismatches requested placement still settles without selecting.
+    await drag(400, 700, 3);
+    expect(commitSpy).toHaveBeenCalledTimes(2);
+    expect(block.style.left).toBe('50%');
+    await act(async () => {
+      const current = pending!;
+      const command = current.command;
+      if (command.kind !== 'style') throw new Error('expected style command');
+      const result = await originalCommit(
+        { ...command, style: { ...command.style, start: 4.5, end: 7.5 } },
+        current.admission
+      );
+      current.resolve(result);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(block.style.left).toBe('37.5%');
+    expect(
+      test.host
+        .querySelector('[data-review-detail="style"]')
+        ?.getAttribute('data-review-track-selected')
+    ).not.toBe('true');
+
+    // 3. Matching acceptance holds preview until commit resolves, then selects the style lane.
+    await drag(550, 700, 4);
+    expect(commitSpy).toHaveBeenCalledTimes(3);
+    expect(block.style.left).toBe('50%');
+    await drag(700, 550, 5);
+    expect(commitSpy).toHaveBeenCalledTimes(3);
+    expect(block.style.left).toBe('50%');
+    await act(async () => {
+      const result = await pending!.run();
+      pending!.resolve(result);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(test.current().tracks[1]?.styles[0]).toMatchObject({
+      id: 'other-style',
+      start: 6,
+      end: 9,
+    });
+    expect(
+      test.host
+        .querySelector('[data-review-detail="style"]')
+        ?.getAttribute('data-review-track-selected')
+    ).toBe('true');
+  } finally {
+    clock.mockRestore();
+    await test.dispose();
+  }
+});

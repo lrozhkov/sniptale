@@ -70,11 +70,11 @@ import { ReviewSequencePositionButton } from './sequence-position';
 import { ReviewSequenceInsertButton, SequenceControlsContext } from './sequence-controls';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import {
-  ChevronsDown,
+  Pin,
   ChevronsDownUp,
-  ChevronsLeft,
-  ChevronsRight,
-  ChevronsUp,
+  PanelLeft,
+  PanelLeftOpen,
+  PinOff,
   ChevronsUpDown,
   Bot,
   CircleCheck,
@@ -85,7 +85,8 @@ import {
   UnfoldVertical,
   RotateCcw,
   AudioLines,
-  Search,
+  ScanSearch,
+  Sparkles,
   RectangleHorizontal,
   PanelsTopLeft,
   Volume2,
@@ -225,14 +226,15 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
     <>
       <div
         ref={editingToolsRef}
-        className="flex min-w-max flex-1 flex-nowrap items-center justify-center gap-0.5 px-2"
+        className="flex min-w-max flex-1 flex-nowrap items-center justify-start gap-0.5"
         data-ui="gallery.videoReview.editingTools"
       >
         {track &&
         track !== 'actions' &&
         (track === 'annotationEffects' && props.canvasGraphics
           ? advanced.annotationEffects?.canvasGraphics?.locked
-          : advanced.ui.lockedTracks?.[track]) ? (
+          : advanced.ui.lockedTracks?.[track] ||
+            (track === 'annotationEffects' && sequence?.track?.locked)) ? (
           <span className="px-1 text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate('gallery.videoReview.trackEditBlocked')}
           </span>
@@ -528,79 +530,71 @@ export function ReviewTrackControls(props: {
   const disclosureLabel = translate(
     collapsed ? 'gallery.videoReview.expandTracks' : 'gallery.videoReview.collapseTracks'
   );
-  const DisclosureIcon = collapsed ? ChevronsUp : ChevronsDown;
+  const DisclosureIcon = collapsed ? PinOff : Pin;
+  const actions = props.settings?.layout;
+  const FoldIcon = actions?.actionsCollapsed ? UnfoldVertical : FoldVertical;
   const HeightIcon = props.density?.compact ? ChevronsUpDown : ChevronsDownUp;
   const compactButton = `${reviewCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`;
+  const widthButton = props.width ? (
+    <ReviewButton
+      data-ui="gallery.videoReview.trackListWidth"
+      label={translate(
+        compactWidth
+          ? 'gallery.videoReview.normalTrackListWidth'
+          : 'gallery.videoReview.compactTrackListWidth'
+      )}
+      aria-expanded={!compactWidth}
+      disabled={!!layout}
+      className={compactButton}
+      onClick={props.width.onToggle}
+    >
+      {compactWidth ? <PanelLeftOpen size={14} aria-hidden /> : <PanelLeft size={14} aria-hidden />}
+    </ReviewButton>
+  ) : null;
   return (
     <fieldset
       ref={controlsRef}
       disabled={props.busy}
       data-ui="gallery.videoReview.trackControls"
-      className="flex w-full items-center gap-1"
+      className="flex w-full min-w-0 items-center gap-px"
     >
-      {props.width ? (
-        <ReviewButton
-          data-ui="gallery.videoReview.trackListWidth"
-          label={translate(
-            compactWidth
-              ? 'gallery.videoReview.normalTrackListWidth'
-              : 'gallery.videoReview.compactTrackListWidth'
-          )}
-          aria-expanded={!compactWidth}
-          className={compactButton}
-          onClick={props.width.onToggle}
-        >
-          {compactWidth ? (
-            <ChevronsRight size={14} aria-hidden />
-          ) : (
-            <ChevronsLeft size={14} aria-hidden />
-          )}
-        </ReviewButton>
-      ) : null}
       {compactWidth ? (
-        <ReviewTrackControlsMenu
-          busy={props.busy}
-          items={[
-            props.disclosure && {
-              label: disclosureLabel,
-              icon: DisclosureIcon,
-              run: props.disclosure.toggle,
-            },
-            props.density && {
-              label: translate(
-                props.density.compact
-                  ? 'gallery.videoReview.normalTrackHeight'
-                  : 'gallery.videoReview.compactTrackHeight'
-              ),
-              icon: HeightIcon,
-              run: props.density.onToggle,
-            },
-            {
-              label: translate('gallery.videoReview.trackSettings'),
-              icon: Settings2,
-              disabled: !props.settings,
-              restoreFocus: false,
-              run: () => {
-                pendingSettingsFocus.current = true;
-                props.settings?.toggle();
+        <>
+          {widthButton}
+          <ReviewTrackControlsMenu
+            busy={props.busy}
+            items={[
+              props.disclosure && {
+                label: disclosureLabel,
+                icon: DisclosureIcon,
+                run: props.disclosure.toggle,
               },
-            },
-          ]}
-        />
+              props.density && {
+                label: translate(
+                  props.density.compact
+                    ? 'gallery.videoReview.normalTrackHeight'
+                    : 'gallery.videoReview.compactTrackHeight'
+                ),
+                icon: HeightIcon,
+                run: props.density.onToggle,
+              },
+              {
+                label: translate('gallery.videoReview.trackSettings'),
+                icon: Settings2,
+                disabled: !props.settings,
+                restoreFocus: false,
+                run: () => {
+                  pendingSettingsFocus.current = true;
+                  props.settings?.toggle();
+                },
+              },
+            ]}
+          />
+        </>
       ) : (
         <>
-          {props.disclosure ? (
-            <ReviewButton
-              label={disclosureLabel}
-              aria-expanded={!collapsed}
-              className={compactButton}
-              onClick={props.disclosure.toggle}
-            >
-              <DisclosureIcon size={14} aria-hidden />
-            </ReviewButton>
-          ) : null}
           {props.density ? (
-            <div className="flex w-7 shrink-0 items-center justify-center">
+            <div className="flex w-[26px] shrink-0 items-center justify-center">
               <ReviewTrackHeightButton {...props.density} />
             </div>
           ) : null}
@@ -613,35 +607,54 @@ export function ReviewTrackControls(props: {
           >
             <Settings2 size={14} aria-hidden />
           </ReviewButton>
+          {props.disclosure ? (
+            <ReviewButton
+              label={disclosureLabel}
+              aria-expanded={!collapsed}
+              aria-pressed={collapsed}
+              className={compactButton}
+              onClick={props.disclosure.toggle}
+            >
+              <DisclosureIcon size={14} aria-hidden />
+            </ReviewButton>
+          ) : null}
+          {widthButton}
+          {actions && (
+            <ReviewButton
+              className={compactButton}
+              label={translate(
+                actions.actionsCollapsed
+                  ? 'gallery.videoReview.expandActions'
+                  : 'gallery.videoReview.foldActions'
+              )}
+              aria-pressed={actions.actionsCollapsed}
+              onClick={actions.toggleActions}
+            >
+              <FoldIcon size={15} aria-hidden />
+            </ReviewButton>
+          )}
           {layout ? (
-            <ReviewTrackControlsMenu
-              busy={props.busy}
-              items={[
-                {
-                  label: translate(
-                    layout.actionsCollapsed
-                      ? 'gallery.videoReview.expandActions'
-                      : 'gallery.videoReview.foldActions'
-                  ),
-                  icon: layout.actionsCollapsed ? UnfoldVertical : FoldVertical,
-                  run: layout.toggleActions,
-                },
-                {
-                  label: translate(
-                    layout.splitMusic
-                      ? 'gallery.videoReview.mergeMusicRoles'
-                      : 'gallery.videoReview.splitMusicRoles'
-                  ),
-                  icon: AudioLines,
-                  run: layout.toggleMusic,
-                },
-                {
-                  label: translate('gallery.videoReview.resetLayout'),
-                  icon: RotateCcw,
-                  run: layout.reset,
-                },
-              ]}
-            />
+            <>
+              <ReviewButton
+                className={compactButton}
+                label={translate(
+                  layout.splitMusic
+                    ? 'gallery.videoReview.mergeMusicRoles'
+                    : 'gallery.videoReview.splitMusicRoles'
+                )}
+                aria-pressed={layout.splitMusic}
+                onClick={layout.toggleMusic}
+              >
+                <AudioLines size={15} aria-hidden />
+              </ReviewButton>
+              <ReviewButton
+                className={compactButton}
+                label={translate('gallery.videoReview.resetLayout')}
+                onClick={layout.reset}
+              >
+                <RotateCcw size={15} aria-hidden />
+              </ReviewButton>
+            </>
           ) : hasExcludedTracks ? (
             <ReviewTrackControlsAddMenu
               busy={props.busy}
@@ -732,7 +745,7 @@ const focusOptions = [
     type: 'lens',
     available: 'lensAvailable',
     label: 'gallery.videoReview.focusLens',
-    icon: Search,
+    icon: ScanSearch,
   },
   { type: '3d', available: 'spatialAvailable', label: 'gallery.videoReview.focus3d', icon: Box },
   {
@@ -826,7 +839,7 @@ function ReviewAnnotationToolControl(props: {
   const hint = annotationTypeHint(tool);
   const label = translate('gallery.videoReview.annotationEffectsAdd');
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-0.5">
       {tool.addText && (
         <ReviewButton
           trackTool
@@ -836,7 +849,7 @@ function ReviewAnnotationToolControl(props: {
           disabled={busy || tool.pending || tool.textAvailable === false}
           onClick={tool.addText}
         >
-          <Type size={14} aria-hidden />
+          <Type size={16} aria-hidden />
         </ReviewButton>
       )}
       {tool.addShape && (
@@ -860,7 +873,7 @@ function ReviewAnnotationToolControl(props: {
               toolbarLabel={translate('gallery.videoReview.shapeType')}
               className={plain}
             >
-              <Square size={16} aria-hidden />
+              <Shapes size={16} aria-hidden />
               <ChevronRight
                 size={12}
                 aria-hidden
@@ -894,7 +907,7 @@ function ReviewAnnotationToolControl(props: {
             toolbarLabel={tool.phase === 'ready' && tool.options.length ? label : hint}
             className={plain}
           >
-            <Shapes size={16} aria-hidden />
+            <Sparkles size={16} aria-hidden />
             <ChevronRight
               size={12}
               aria-hidden
@@ -904,7 +917,7 @@ function ReviewAnnotationToolControl(props: {
         )}
         renderPreview={({ preview }) => (
           <span className="review-preset-sample review-preset-annotation" aria-hidden>
-            <Shapes size={22} />
+            <Sparkles size={22} />
             {preview && <EffectCatalogPreview {...preview} expanded />}
           </span>
         )}
@@ -931,7 +944,7 @@ function ReviewAnnotationToolFeedback(props: {
           disabled={busy || tool.pending}
           onClick={() => tool.onReload()}
         >
-          <RotateCw size={14} aria-hidden />
+          <RotateCw size={16} aria-hidden />
         </ReviewButton>
       ) : null}
       {tool.pending ? (
@@ -949,7 +962,7 @@ function ReviewAnnotationToolFeedback(props: {
               disabled={busy || tool.pending}
               onClick={() => admit(tool.onRetry)}
             >
-              <RotateCw size={14} aria-hidden />
+              <RotateCw size={16} aria-hidden />
             </ReviewButton>
           ) : null}
         </span>

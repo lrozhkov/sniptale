@@ -91,7 +91,7 @@ import { reviewErrorMessage } from './feedback';
 import {
   useId,
   useContext,
-  useDeferredValue,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -100,8 +100,8 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { translate, useAppLocale } from '../../platform/i18n';
-import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { translate, useAppLocale, type TranslationKey } from '../../platform/i18n';
+import { trackEffectLabel } from './graphic-kind';
 import type { LoadedReview, useReviewComposer } from './use-session';
 import type { ReviewAnchor, ReviewSelection } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -324,6 +324,26 @@ type ReviewInspectorBindingProps = {
   onConfirmExit?: (save: () => void) => void;
 };
 
+/** Short existing translation keys for verbose track-workspace tab labels. */
+const TRACK_SECTION_SHORT_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
+  'audio-effects': 'videoEditor.effectsLibrary.objectProcessing',
+  'role-processing': 'videoEditor.effectsLibrary.objectProcessing',
+  'cursor-appearance': 'videoEditor.effectsLibrary.objectAppearance',
+  'cursor-path': 'gallery.videoReview.cursorMotionPathTitle',
+  captions: 'gallery.videoReview.subtitlesTitle',
+  recognition: 'audioProcessing.presets.speech',
+  'webcam-timing': 'videoEditor.sidebar.inspectorGroupTiming',
+};
+
+function withShortTrackSectionLabels(
+  sections: readonly ReviewInspectorSection[]
+): readonly ReviewInspectorSection[] {
+  return sections.map((section) => {
+    const shortKey = TRACK_SECTION_SHORT_LABEL_KEYS[section.id];
+    return shortKey ? { ...section, label: translate(shortKey) } : section;
+  });
+}
+
 /** Keep Focus and Cursor point switches in the same drawer scope while releasing on any other change. */
 function normalizePresetDrawerSelection(selection: ReviewSelection) {
   if (selection.kind === 'zoom' || selection.kind === 'cursor-motion') {
@@ -395,16 +415,6 @@ export function ReviewInspectorBinding({
         (item) => item.id === selectedAnnotationInstance.snapshotId
       )
     : undefined;
-  const selectedAnnotationDocument = useMemo(
-    () =>
-      selectedAnnotationSnapshot?.source
-        ? readReviewAnnotationEffectDocument(
-            selectedAnnotationSnapshot.source,
-            selectedAnnotationSnapshot.sha256
-          )
-        : null,
-    [selectedAnnotationSnapshot?.source, selectedAnnotationSnapshot?.sha256]
-  );
   const selectedAnnotationMeta =
     state.model.activeSelection.kind === 'annotation-effect'
       ? {
@@ -420,7 +430,9 @@ export function ReviewInspectorBinding({
               item.id === state.model.activeSelection.id
           )?.kind,
           isTextClip: Boolean(selectedAnnotationClip),
-          documentLabel: selectedAnnotationDocument?.label,
+          documentLabel: selectedAnnotationSnapshot
+            ? trackEffectLabel(selectedAnnotationSnapshot)
+            : undefined,
           locale,
         }
       : undefined;
@@ -566,43 +578,45 @@ export function ReviewInspectorBinding({
     ) : (
       renderTrackItems(inspectorTrack)
     );
-  const workspace = (sections: readonly ReviewInspectorSection[]) => (
-    <ReviewTrackWorkspace
-      key={styleLane ? 'style:' + sequenceControls?.track?.id : inspectorTrack}
-      id={workspaceId}
-      track={inspectorTrack}
-      view={trackView}
-      list={trackList}
-      trackActions={
-        inspectorTrack === 'source' &&
-        !styleLane &&
-        model.advanced.ui.mode === 'advanced' &&
-        sequenceControls ? (
-          <VideoTrackActions controls={sequenceControls} />
-        ) : null
-      }
-      sections={
-        inspectorTrack === 'annotationEffects' && model.advanced.ui.mode === 'advanced'
-          ? [
-              {
-                id: 'layers',
-                label: translate('gallery.videoReview.graphicsLayers'),
-                icon: Layers2,
-                content: renderTrackItems('layers', true),
-              },
-            ]
-          : styleLane
-            ? sections.filter((section) => section.id === 'style')
-            : inspectorTrack === 'source'
-              ? sections.filter(
-                  (section) =>
-                    section.id === 'track-timing' ||
-                    (section.id === 'style' && !sequenceControls?.track)
-                )
-              : sections
-      }
-    />
-  );
+  const workspace = (sections: readonly ReviewInspectorSection[]) => {
+    const trackSections =
+      inspectorTrack === 'annotationEffects' && model.advanced.ui.mode === 'advanced'
+        ? [
+            {
+              id: 'layers',
+              label: translate('gallery.videoReview.graphicsLayers'),
+              icon: Layers2,
+              content: renderTrackItems('layers', true),
+            },
+          ]
+        : styleLane
+          ? sections.filter((section) => section.id === 'style')
+          : inspectorTrack === 'source'
+            ? sections.filter(
+                (section) =>
+                  section.id === 'track-timing' ||
+                  (section.id === 'style' && !sequenceControls?.track)
+              )
+            : sections;
+    return (
+      <ReviewTrackWorkspace
+        key={styleLane ? 'style:' + sequenceControls?.track?.id : inspectorTrack}
+        id={workspaceId}
+        track={inspectorTrack}
+        view={trackView}
+        list={trackList}
+        trackActions={
+          inspectorTrack === 'source' &&
+          !styleLane &&
+          model.advanced.ui.mode === 'advanced' &&
+          sequenceControls ? (
+            <VideoTrackActions controls={sequenceControls} />
+          ) : null
+        }
+        sections={withShortTrackSectionLabels(trackSections)}
+      />
+    );
+  };
   const projectWorkspace = (sections: readonly ReviewInspectorSection[]) =>
     projectView ? (
       <ReviewTrackWorkspace
@@ -739,6 +753,7 @@ export function ReviewInspectorBinding({
           project={projectInfo}
           textDocument={reviewInspectorTextDocument(state)}
           speech={renderSpeech()}
+          hasProjectSections={!!projectView}
           preview={
             projectView && model.advanced.ui.mode === 'advanced'
               ? renderScene('source', projectWorkspace)
@@ -932,7 +947,7 @@ export function ReviewInspectorBinding({
   );
 }
 
-/** Only a family, source or batch-mode change defers mounting; item changes keep current fields and resources. */
+/** Ready fields commit with selection. Only a genuinely suspended panel needs a fallback. */
 export function ReviewDeferredSelection({
   selectionKey,
   children,
@@ -940,13 +955,13 @@ export function ReviewDeferredSelection({
   selectionKey: string;
   children: ReactNode;
 }) {
-  const readyKey = useDeferredValue(selectionKey);
-  const pending = readyKey !== selectionKey;
-  // A different deferred family must not retain editable fields from the previous selection.
+  // Key the boundary so an old family never remains editable while a new panel loads.
   return (
-    <div aria-busy={pending} className="min-w-0 space-y-3">
-      {pending ? null : children}
-    </div>
+    <Suspense key={selectionKey} fallback={<div aria-busy="true" className="min-w-0" />}>
+      <div aria-busy="false" className="min-w-0 space-y-2">
+        {children}
+      </div>
+    </Suspense>
   );
 }
 
@@ -1421,21 +1436,19 @@ function ReviewSelectionBinding({
     );
     if (shape)
       return (
-        <>
-          {target}
-          <ReviewShapeInspector
-            key={shape.id}
-            advanced={state.model.advanced}
-            layout={liveLayout(resource.source, state.model.scene.canvas)}
-            resource={resource}
-            clip={shape}
-            editor={state.editors.annotationEffects}
-            busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
-            time={position.resultTime}
-            segments={state.model.segments}
-            seek={state.media.seekResult}
-          />
-        </>
+        <ReviewShapeInspector
+          key={shape.id}
+          trackField={target}
+          advanced={state.model.advanced}
+          layout={liveLayout(resource.source, state.model.scene.canvas)}
+          resource={resource}
+          clip={shape}
+          editor={state.editors.annotationEffects}
+          busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
+          time={position.resultTime}
+          segments={state.model.segments}
+          seek={state.media.seekResult}
+        />
       );
     const clip = state.editors.annotationEffects.lane?.textClips?.find(
       (item) => item.id === selection.id

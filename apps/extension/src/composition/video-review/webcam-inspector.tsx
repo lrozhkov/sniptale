@@ -27,11 +27,17 @@ import {
   SegmentedRow,
   ToggleField,
 } from '../../ui/compact-inspector-controls';
+import {
+  AnchorGridField,
+  ANCHOR_GRID_OPTIONS,
+  type AnchorGridValue,
+} from '../../ui/compact-inspector-controls/controls';
 import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import { reviewInspectorActions, ReviewInspectorSections } from './inspector-sections';
 import { DraftNumericRow as ReviewNumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import {
   ReviewButton,
+  ReviewDetails,
   ReviewInterval,
   reviewDeleteButtonClassName,
   reviewSelectFieldClassName,
@@ -43,21 +49,37 @@ import type { SequenceTrack } from '../../features/video/review/montage/model';
 
 type Editor = ReturnType<typeof useReviewWebcamEditor>;
 
-function placementPreset(placement: QuickEditWebcamPlacement) {
-  if (placement.width === 1 && placement.height === 1) return 'full';
-  const near = (a: number, b: number) => Math.abs(a - b) < 0.00001;
-  const horizontal = near(placement.x, Math.min(0.03, 1 - placement.width))
-    ? 'left'
-    : near(placement.x, Math.max(0, 0.97 - placement.width))
-      ? 'right'
-      : null;
-  const vertical = near(placement.y, Math.min(0.03, 1 - placement.height))
-    ? 'top'
-    : near(placement.y, Math.max(0, 0.97 - placement.height))
-      ? 'bottom'
-      : null;
-  return horizontal && vertical ? `${vertical}-${horizontal}` : 'custom';
+function placementForAnchor(
+  placement: QuickEditWebcamPlacement,
+  anchor: AnchorGridValue
+): QuickEditWebcamPlacement {
+  const full = placement.width === 1 && placement.height === 1;
+  const width = full ? 0.24 : placement.width;
+  const height = full ? 0.24 : placement.height;
+  const index = ANCHOR_GRID_OPTIONS.findIndex(([id]) => id === anchor);
+  const position = (slot: number, size: number) => {
+    if (slot === 0) return Math.min(0.03, 1 - size);
+    if (slot === 2) return Math.max(0, 0.97 - size);
+    return (1 - size) / 2;
+  };
+  return {
+    width,
+    height,
+    x: position(index % 3, width),
+    y: position(Math.floor(index / 3), height),
+  };
 }
+
+function placementAnchor(placement: QuickEditWebcamPlacement): AnchorGridValue | null {
+  if (placement.width === 1 && placement.height === 1) return null;
+  for (const [anchor] of ANCHOR_GRID_OPTIONS) {
+    const { x, y } = placementForAnchor(placement, anchor);
+    if (Math.abs(x - placement.x) < 0.00001 && Math.abs(y - placement.y) < 0.00001) return anchor;
+  }
+  return null;
+}
+
+const placementCorners = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
 
 /** Camera settings follow the active authored position; timing remains source-relative. */
 export function ReviewWebcamInspector({
@@ -121,7 +143,7 @@ export function ReviewWebcamInspector({
         onClick={editor.remove}
         className={`${reviewDeleteButtonClassName} !w-full justify-start`}
       >
-        <Trash2 size={15} />
+        <Trash2 size={15} aria-hidden="true" />
         <span>
           {translate(
             editor.selection.kind === 'webcam'
@@ -143,7 +165,7 @@ export function ReviewWebcamInspector({
       data-ui="gallery.videoReview.webcamInspector"
     >
       {editor.candidate && !renderSections ? (
-        <div className="min-w-0 text-xs text-[var(--sniptale-color-text-secondary)]">
+        <div className="min-w-0 px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
           <TextWithOverflowHint className="block truncate" text={editor.candidate.filename} />
         </div>
       ) : null}
@@ -154,12 +176,17 @@ export function ReviewWebcamInspector({
               label: translate('gallery.videoReview.webcamTiming'),
               icon: Clock3,
               content: (
-                <>
+                <ReviewDetails
+                  level="group"
+                  preferenceId="gallery.videoReview.webcamHiddenInterval"
+                  label={translate('gallery.videoReview.interval')}
+                  initiallyOpen
+                >
                   <ReviewInterval start={editor.hidden.start} end={editor.hidden.end} />
                   <p className="review-inspector-notice" role="status">
                     {translate('gallery.videoReview.webcamHidden')}
                   </p>
-                </>
+                </ReviewDetails>
               ),
             },
             actions,
@@ -172,7 +199,7 @@ export function ReviewWebcamInspector({
               content: (
                 <>
                   {editor.candidate && renderSections ? (
-                    <p className="min-w-0 text-xs text-[var(--sniptale-color-text-secondary)]">
+                    <p className="min-w-0 px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
                       <TextWithOverflowHint
                         className="block truncate"
                         text={editor.candidate.filename}
@@ -187,7 +214,19 @@ export function ReviewWebcamInspector({
               id: 'webcam-appearance',
               label: translate('videoEditor.effectsLibrary.objectAppearance'),
               icon: Palette,
-              content: <WebcamAppearance editor={editor} />,
+              content: (
+                <div className="sniptale-parameter-stack">
+                  <WebcamAppearance editor={editor} />
+                  <ReviewDetails
+                    level="group"
+                    preferenceId="gallery.videoReview.webcamCrop"
+                    label={translate('gallery.videoReview.sequenceFrameCrop')}
+                    initiallyOpen
+                  >
+                    <WebcamCrop editor={editor} />
+                  </ReviewDetails>
+                </div>
+              ),
             },
             {
               id: 'webcam-timing',
@@ -383,7 +422,11 @@ export function WebcamTransitionField({
 
 export function WebcamPlacement({
   editor,
+  layoutManaged,
+  columns = false,
 }: {
+  layoutManaged?: boolean;
+  columns?: boolean;
   editor: {
     camera: Pick<NonNullable<Editor['camera']>, 'appearance'> | null | undefined;
     placement: Editor['placement'];
@@ -392,72 +435,85 @@ export function WebcamPlacement({
 }) {
   const camera = editor.camera!;
   const placement = editor.placement!;
-  return (
-    <div className="sniptale-parameter-stack">
-      <SelectField
-        className={reviewSelectFieldClassName}
-        label={translate('gallery.videoReview.webcamPlacement')}
-        value={placementPreset(placement)}
-        options={[
-          { value: 'custom', label: translate('videoEditor.sidebar.cameraLayoutCustom') },
-          ...(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'full'] as const).map(
-            (id) => ({
-              value: id,
-              label: translate(`gallery.videoReview.webcamPlacement_${id}`),
-            })
-          ),
-        ]}
-        onChange={(id) => {
-          if (id === 'full') editor.place({ x: 0, y: 0, width: 1, height: 1 });
-          else if (id !== 'custom') {
-            const width = placement.width === 1 && placement.height === 1 ? 0.24 : placement.width;
-            const height =
-              placement.width === 1 && placement.height === 1 ? 0.24 : placement.height;
-            editor.place({
-              width,
-              height,
-              x: id.endsWith('left') ? Math.min(0.03, 1 - width) : Math.max(0, 0.97 - width),
-              y: id.startsWith('top') ? Math.min(0.03, 1 - height) : Math.max(0, 0.97 - height),
-            });
-          }
+  const selected = placementAnchor(placement);
+  const full = placement.width === 1 && placement.height === 1;
+  const preset = full ? 'full' : (placementCorners.find((id) => id === selected) ?? 'custom');
+  const anchor = (
+    <AnchorGridField
+      label={translate('gallery.videoReview.watermarkAnchor')}
+      value={selected}
+      onChange={(anchor) => editor.place(placementForAnchor(placement, anchor))}
+    />
+  );
+  const coordinates = (['x', 'y', 'width', 'height'] as const)
+    .filter((key) => camera.appearance.shape !== 'circle' || key !== 'height')
+    .map((key) => (
+      <ReviewNumberRow
+        key={key}
+        label={translate(
+          camera.appearance.shape === 'circle' && key === 'width'
+            ? 'gallery.videoReview.webcamDiameter'
+            : `gallery.videoReview.webcam_${key}`
+        )}
+        rangePresentation="field"
+        disabled={(key === 'x' && placement.width === 1) || (key === 'y' && placement.height === 1)}
+        value={placement[key] * 100}
+        min={key === 'width' || key === 'height' ? 1 : 0}
+        max={
+          key === 'x'
+            ? (1 - placement.width) * 100
+            : key === 'y'
+              ? (1 - placement.height) * 100
+              : camera.appearance.shape === 'circle' && key === 'width'
+                ? Math.min(1, placement.width / placement.height) * 100
+                : 100
+        }
+        step={0.1}
+        precision={1}
+        unit="%"
+        onChange={(value) => {
+          const next = { ...placement, [key]: value / 100 };
+          if (camera.appearance.shape === 'circle' && key === 'width')
+            next.height = (next.width * placement.height) / placement.width;
+          editor.place({
+            ...next,
+            x: Math.min(next.x, 1 - next.width),
+            y: Math.min(next.y, 1 - next.height),
+          });
         }}
       />
-      {(['x', 'y', 'width', 'height'] as const)
-        .filter((key) => camera.appearance.shape !== 'circle' || key !== 'height')
-        .map((key) => (
-          <ReviewNumberRow
-            key={key}
-            label={translate(
-              camera.appearance.shape === 'circle' && key === 'width'
-                ? 'gallery.videoReview.webcamDiameter'
-                : `gallery.videoReview.webcam_${key}`
-            )}
-            value={placement[key] * 100}
-            min={key === 'width' || key === 'height' ? 1 : 0}
-            max={
-              key === 'x'
-                ? (1 - placement.width) * 100
-                : key === 'y'
-                  ? (1 - placement.height) * 100
-                  : camera.appearance.shape === 'circle' && key === 'width'
-                    ? Math.min(1, placement.width / placement.height) * 100
-                    : 100
-            }
-            step={0.1}
-            precision={1}
-            unit="%"
-            onChange={(value) => {
-              const next = { ...placement, [key]: value / 100 };
-              if (camera.appearance.shape === 'circle' && key === 'width')
-                next.height = (next.width * placement.height) / placement.width;
-              editor.place({
-                ...next,
-                x: Math.min(next.x, 1 - next.width),
-                y: Math.min(next.y, 1 - next.height),
-              });
-            }}
-          />
-        ))}
+    ));
+  return (
+    <div className="sniptale-parameter-stack">
+      {!layoutManaged && (
+        <SelectField
+          className={reviewSelectFieldClassName}
+          label={translate('gallery.videoReview.webcamPlacement')}
+          value={preset}
+          options={[
+            { value: 'custom', label: translate('videoEditor.sidebar.cameraLayoutCustom') },
+            ...([...placementCorners, 'full'] as const).map((id) => ({
+              value: id,
+              label: translate(`gallery.videoReview.webcamPlacement_${id}`),
+            })),
+          ]}
+          onChange={(id) => {
+            if (id === 'full') editor.place({ x: 0, y: 0, width: 1, height: 1 });
+            else if (id !== 'custom') editor.place(placementForAnchor(placement, id));
+          }}
+        />
+      )}
+      {columns ? (
+        <div className="sniptale-inspector-columns">
+          <div className="sniptale-parameter-stack">{anchor}</div>
+          <div className="sniptale-parameter-stack">{coordinates}</div>
+        </div>
+      ) : (
+        <>
+          {anchor}
+          {coordinates}
+        </>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react';
+import { useContext, useState, type KeyboardEvent } from 'react';
 import {
   ScanLine,
   Timer,
@@ -13,19 +13,19 @@ import {
 } from 'lucide-react';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import type { Controls } from './sequence-controls';
-import { useSourceNames } from './project-sources';
-import { ReviewInspectorSections } from './inspector-sections';
+import { sequenceClipIdentity, useSourceNames } from './project-sources';
+import { ReviewInspectorColumns, ReviewInspectorSections } from './inspector-sections';
 import { ClipFadeField, SequenceJoinInspector, trackSeams } from './sequence-join';
 import { ReviewJoinFields } from './selected-properties';
 import { clipEnd } from '../../features/video/review/montage/clock';
-import { NumericRow } from '../../ui/compact-inspector-controls';
+import { NumericRow, PanelSection } from '../../ui/compact-inspector-controls';
 import { formatNumber, translate } from '../../platform/i18n';
 import { LinkedScope } from './sequence-operation';
 import { ReviewSequenceClipTiming } from './sequence-editing';
 import { SequenceClipSound } from './sequence-audio';
 import { SequenceControlsContext } from './sequence-controls';
 import { clipCommands } from './sequence-clip';
-import { ReviewInterval, reviewTimeLabel } from './controls';
+import { ClipIntervalStrip, ReviewInterval, reviewTimeLabel } from './controls';
 
 /** Selection and its inspector must describe the same item, including after Undo. */
 export function sequenceInspectorItem(
@@ -94,14 +94,10 @@ export function sequenceInspectorItem(
           : 'gallery.videoReview.cutLabel'
       ),
     };
-  const number = track.clips.indexOf(clip) + 1;
   return {
     family: 'sequence-clip',
-    icon: clip.still ? Image : Film,
+    ...sequenceClipIdentity(clip.still, track.clips.indexOf(clip)),
     key: JSON.stringify(['clip', track.id, clip.id]),
-    label: translate(
-      clip.still ? 'gallery.videoReview.sequenceStill' : 'gallery.videoReview.sequenceClip'
-    ).replace('{number}', String(number)),
   };
 }
 
@@ -118,19 +114,33 @@ function ClipSummary({
   const file = sources[index];
   if (!file) return null;
   const title = clip.still ? name(file, index).replace(/\.webm$/i, '') : name(file, index);
+  const Icon = clip.still ? Image : Film;
   return (
-    <div className="flex min-w-0 items-center gap-2 text-xs">
-      <span className="min-w-0 flex-1 truncate font-medium" title={title}>
+    <div
+      className="flex min-h-9 min-w-0 items-center gap-2 rounded-[var(--sniptale-editor-radius,6px)]
+        border border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]
+        px-2.5 py-1.5 text-xs"
+    >
+      <Icon
+        size={15}
+        aria-hidden
+        className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
+      />
+      <span
+        className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--sniptale-color-text-primary)]"
+        title={title}
+      >
         {title}
       </span>
       <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)]">
         {formatNumber(clipEnd(clip) - clip.start, { maximumFractionDigits: 3 })}{' '}
         {translate('gallery.videoReview.sequenceSeconds')}
       </span>
-      <ReviewInterval timeBasis="result" start={clip.start} end={clipEnd(clip)} />
     </div>
   );
 }
+
+const clampValue = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 /** Numeric alternatives address the same clip and use the same commands as the timeline handles. */
 export function ReviewSequenceClipInspector() {
@@ -144,43 +154,70 @@ export function ReviewSequenceClipInspector() {
     const { members, start, end, locked } = actions.group;
     return (
       <div data-ui="gallery.videoReview.sequenceGroup" className="sniptale-parameter-stack">
-        <h3 className="text-xs font-medium">
-          {translate('gallery.videoReview.sequenceGroupCount').replace(
+        <ReviewInterval timeBasis="result" start={start} end={end} />
+        <PanelSection
+          label={translate('gallery.videoReview.sequenceGroupCount').replace(
             '{count}',
             String(members.length)
-          )}{' '}
-          · {reviewTimeLabel(start)}–{reviewTimeLabel(end)}
-        </h3>
-        <LinkedScope clips={members.map((member) => member.clip)} />
-        <div
-          className="flex items-center gap-2 text-xs font-medium text-[var(--sniptale-color-text-secondary)]"
-          title={translate('gallery.videoReview.groupCutScope')}
+          )}
+          value={`${reviewTimeLabel(start)}–${reviewTimeLabel(end)}`}
         >
-          <Scissors size={14} aria-hidden />
-          {translate('gallery.videoReview.groupRippleAmount')}
-        </div>
-        {[...new Set(members.map(({ track }) => track))].map((owner) => {
-          const selected = members.filter((member) => member.track === owner);
-          const length = selected.reduce(
-            (sum, item) => sum + (clipEnd(item.clip) - item.clip.start),
-            0
-          );
-          return (
-            <div key={owner.id} className="flex items-center justify-between gap-2 text-xs">
-              <span className="truncate">
-                {owner.name ??
-                  translate('gallery.videoReview.sequenceTrack').replace(
-                    '{number}',
-                    String(controls.sequence.tracks.indexOf(owner) + 1)
-                  )}
-              </span>
-              <span className="shrink-0 tabular-nums">−{reviewTimeLabel(length)}</span>
-            </div>
-          );
-        })}
-        {locked && <p className="text-xs">{translate('gallery.videoReview.trackEditBlocked')}</p>}
+          <div className="sniptale-parameter-stack">
+            <ClipIntervalStrip
+              start={start}
+              end={end}
+              totalDuration={controls.duration}
+              maxEnd={controls.duration}
+              disabled
+            />
+          </div>
+        </PanelSection>
+        <LinkedScope clips={members.map((member) => member.clip)} />
+        <PanelSection
+          label={
+            <span
+              className="inline-flex items-center gap-2"
+              title={translate('gallery.videoReview.groupCutScope')}
+            >
+              <Scissors size={14} aria-hidden />
+              <span>{translate('gallery.videoReview.groupRippleAmount')}</span>
+            </span>
+          }
+        >
+          <div className="sniptale-parameter-stack">
+            {[...new Set(members.map(({ track }) => track))].map((owner) => {
+              const selected = members.filter((member) => member.track === owner);
+              const length = selected.reduce(
+                (sum, item) => sum + (clipEnd(item.clip) - item.clip.start),
+                0
+              );
+              return (
+                <div
+                  key={owner.id}
+                  className="flex min-h-7 items-center justify-between gap-2 text-xs"
+                >
+                  <span className="truncate text-[var(--sniptale-color-text-primary)]">
+                    {owner.name ??
+                      translate('gallery.videoReview.sequenceTrack').replace(
+                        '{number}',
+                        String(controls.sequence.tracks.indexOf(owner) + 1)
+                      )}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)]">
+                    −{reviewTimeLabel(length)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </PanelSection>
+        {locked && (
+          <p className="review-inspector-notice">
+            {translate('gallery.videoReview.trackEditBlocked')}
+          </p>
+        )}
         {controls.failed && (
-          <p role="alert" className="text-xs">
+          <p role="alert" className="review-inspector-notice">
             {translate('gallery.videoReview.sequenceClipConflict')}
           </p>
         )}
@@ -209,11 +246,38 @@ export function ReviewSequenceClipInspector() {
   if (controls.cuts?.mode === 'basic')
     return (
       <div className="sniptale-parameter-stack">
-        <ClipSummary controls={controls} clip={clip} />
-        {timing}
+        <ReviewInterval timeBasis="result" start={clip.start} end={clipEnd(clip)} />
+        <PanelSection label={translate('gallery.videoReview.interval')}>
+          <div className="sniptale-parameter-stack">
+            <ClipSummary controls={controls} clip={clip} />
+            <ClipIntervalStrip
+              start={clip.start}
+              end={clipEnd(clip)}
+              totalDuration={controls.duration}
+              maxEnd={controls.duration}
+              disabled
+            />
+          </div>
+        </PanelSection>
+        {!clip.still && timing && (
+          <PanelSection label={translate('gallery.videoReview.speedMode')}>
+            <div className="sniptale-parameter-stack">{timing}</div>
+          </PanelSection>
+        )}
         <LinkedScope clips={[clip]} />
       </div>
     );
+  // Source fields are precise to a millisecond. A trim cannot cross a hold,
+  // and a hold adds its full duration regardless of playback speed.
+  let maxSourceStart = Math.max(clip.sourceStart, clip.sourceEnd - 0.001);
+  let minSourceEnd = Math.min(clip.sourceEnd, clip.sourceStart + 0.001);
+  let holdTime = 0;
+  for (const hold of clip.holds) {
+    holdTime += hold.duration;
+    maxSourceStart = Math.min(maxSourceStart, hold.at);
+    minSourceEnd = Math.max(minSourceEnd, hold.at);
+  }
+  const maxSourceEnd = Math.max(clip.sourceEnd, actions.source?.duration ?? clip.sourceEnd);
   const fields = [
     {
       key: 'move',
@@ -226,15 +290,16 @@ export function ReviewSequenceClipInspector() {
       key: 'start',
       label: translate('gallery.videoReview.sequenceTrimStart'),
       value: clip.sourceStart,
-      max: clip.sourceEnd,
-      commit: (at: number) => actions.trim('start', at),
+      max: maxSourceStart,
+      commit: (at: number) => actions.trim('start', Math.min(at, maxSourceStart)),
     },
     {
       key: 'end',
       label: translate('gallery.videoReview.sequenceTrimEnd'),
       value: clip.sourceEnd,
-      max: actions.source?.duration,
-      commit: (at: number) => actions.trim('end', at),
+      min: minSourceEnd,
+      max: maxSourceEnd,
+      commit: (at: number) => actions.trim('end', clampValue(at, minSourceEnd, maxSourceEnd)),
     },
     {
       key: 'sync',
@@ -251,72 +316,152 @@ export function ReviewSequenceClipInspector() {
         }),
     },
   ];
-  const row = (field: (typeof fields)[number]) => (
-    <NumericRow
-      key={field.key}
-      appearance="plain"
-      label={field.label}
-      className="w-full"
-      disabled={actions.blocked}
-      unit="s"
-      min={field.min ?? 0}
-      max={field.max}
-      step={0.01}
-      precision={3}
-      value={draft?.id === clip.id && draft.key === field.key ? draft.value : field.value}
-      onPreviewValue={(value) => setDraft({ id: clip.id, key: field.key, value })}
-      onCancelValue={() => setDraft(null)}
-      onCommitValue={(value) => {
-        setDraft(null);
-        field.commit(value);
-      }}
-    />
-  );
-  const editableSound = actions.source?.hasAudio && !clip.audio?.detached;
-  const timingFields = (
-    <div className="sniptale-parameter-stack">
-      {row(fields[0]!)}
-      {clip.still && (
+  const handleFastStep = (
+    event: KeyboardEvent<HTMLDivElement>,
+    current: number,
+    min: number,
+    max: number | undefined,
+    commit: (next: number) => void
+  ) => {
+    if (
+      actions.blocked ||
+      (event.key !== 'PageUp' && event.key !== 'PageDown') ||
+      !(event.target instanceof HTMLInputElement)
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const upper = max ?? Infinity;
+    const next = clampValue(
+      Math.round((current + (event.key === 'PageUp' ? 1 : -1)) * 1000) / 1000,
+      min,
+      upper
+    );
+    setDraft(null);
+    commit(next);
+  };
+  const row = (field: (typeof fields)[number]) => {
+    const min = field.min ?? 0;
+    const value = draft?.id === clip.id && draft.key === field.key ? draft.value : field.value;
+    return (
+      <div
+        key={field.key}
+        onKeyDownCapture={(event) => handleFastStep(event, value, min, field.max, field.commit)}
+      >
         <NumericRow
           appearance="plain"
-          label={translate('gallery.videoReview.presentationDuration')}
-          unit="s"
+          enterBehavior="blur"
+          stepperPlacement="sides"
+          label={field.label}
+          className="w-full"
           disabled={actions.blocked}
-          min={0.01}
-          max={172800}
-          step={0.1}
+          unit="s"
+          min={min}
+          max={field.max}
+          step={0.01}
           precision={3}
-          value={
-            draft?.id === clip.id && draft.key === 'duration'
-              ? draft.value
-              : clipEnd(clip) - clip.start
-          }
-          onPreviewValue={(value) => setDraft({ id: clip.id, key: 'duration', value })}
+          value={value}
+          onPreviewValue={(next) => setDraft({ id: clip.id, key: field.key, value: next })}
           onCancelValue={() => setDraft(null)}
-          onCommitValue={(value) => {
+          onCommitValue={(next) => {
             setDraft(null);
-            actions.trim('end', clip.start + value);
+            field.commit(next);
           }}
         />
+      </div>
+    );
+  };
+  const editableSound = actions.source?.hasAudio && !clip.audio?.detached;
+  const rate = clip.rate > 0 ? clip.rate : 1;
+  const currentEnd = clipEnd(clip);
+  const currentDuration = Math.max(0, currentEnd - clip.start);
+  const exactMinVideoDuration = holdTime + (minSourceEnd - clip.sourceStart) / rate;
+  const minVideoDuration = Math.min(currentDuration, Math.max(0.01, exactMinVideoDuration));
+  const maxStillEnd = Math.max(controls.duration, currentEnd + 10);
+  const maxVideoEnd = currentEnd + (maxSourceEnd - clip.sourceEnd) / rate;
+  const durationValue =
+    draft?.id === clip.id && draft.key === 'duration' ? draft.value : currentDuration;
+  const timingFields = (
+    <ReviewInspectorColumns>
+      <PanelSection label={translate('gallery.videoReview.interval')}>
+        <div className="sniptale-parameter-stack">
+          {clip.still && <ClipSummary controls={controls} clip={clip} />}
+          <ClipIntervalStrip
+            start={clip.start}
+            end={currentEnd}
+            totalDuration={controls.duration}
+            minDuration={clip.still ? undefined : minVideoDuration}
+            maxEnd={clip.still ? maxStillEnd : maxVideoEnd}
+            disabled={actions.blocked}
+            onMove={(time) => actions.move(time)}
+            onTrimEnd={(nextEnd) => {
+              if (clip.still) {
+                actions.trim('end', nextEnd);
+              } else {
+                const nextSourceEnd = clampValue(
+                  clip.sourceStart + (nextEnd - clip.start - holdTime) * rate,
+                  minSourceEnd,
+                  maxSourceEnd
+                );
+                actions.trim('end', nextSourceEnd);
+              }
+            }}
+          />
+          {row(fields[0]!)}
+          {clip.still && (
+            <div
+              onKeyDownCapture={(event) =>
+                handleFastStep(event, durationValue, 0.01, 172800, (next) =>
+                  actions.trim('end', clip.start + next)
+                )
+              }
+            >
+              <NumericRow
+                appearance="plain"
+                enterBehavior="blur"
+                stepperPlacement="sides"
+                label={translate('gallery.videoReview.presentationDuration')}
+                unit="s"
+                disabled={actions.blocked}
+                min={0.01}
+                max={172800}
+                step={0.1}
+                precision={3}
+                value={durationValue}
+                onPreviewValue={(value) => setDraft({ id: clip.id, key: 'duration', value })}
+                onCancelValue={() => setDraft(null)}
+                onCommitValue={(value) => {
+                  setDraft(null);
+                  actions.trim('end', clip.start + value);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </PanelSection>
+      {!clip.still && timing && (
+        <PanelSection label={translate('gallery.videoReview.speedMode')}>
+          <div className="sniptale-parameter-stack">{timing}</div>
+        </PanelSection>
       )}
-      {timing}
       <LinkedScope clips={[clip]} />
       {!clip.still && !editableSound && (
-        <SequenceClipSound controls={controls} clip={clip} track={track} />
+        <PanelSection label={translate('videoEditor.sidebar.inspectorGroupAudio')}>
+          <SequenceClipSound controls={controls} clip={clip} track={track} />
+        </PanelSection>
       )}
-    </div>
+    </ReviewInspectorColumns>
   );
   return (
     <div data-ui="gallery.videoReview.sequenceProperties" className="min-w-0">
+      <ReviewInterval timeBasis="result" start={clip.start} end={clipEnd(clip)} />
       {controls.failed ? (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="review-inspector-notice">
           {translate('gallery.videoReview.sequenceClipConflict')}
         </p>
       ) : null}
-      <div className="px-2 py-2">
-        <ClipSummary controls={controls} clip={clip} />
-      </div>
       <ReviewInspectorSections
+        secondColumnFrom="audio"
         sections={[
           {
             id: 'timing',
@@ -329,10 +474,10 @@ export function ReviewSequenceClipInspector() {
             label: translate('gallery.videoReview.clipFades'),
             icon: Blend,
             content: (
-              <div className="sniptale-parameter-stack">
+              <ReviewInspectorColumns>
                 <ClipFadeField controls={controls} track={track} clip={clip} edge="start" />
                 <ClipFadeField controls={controls} track={track} clip={clip} edge="end" />
-              </div>
+              </ReviewInspectorColumns>
             ),
           },
           ...(clip.still
@@ -343,11 +488,14 @@ export function ReviewSequenceClipInspector() {
                   label: translate('videoEditor.sidebar.inspectorSourceBounds'),
                   icon: ScanLine,
                   content: (
-                    <div className="sniptale-parameter-stack">
-                      {row(fields[1]!)}
-                      {row(fields[2]!)}
-                      {row(fields[3]!)}
-                    </div>
+                    <ReviewInspectorColumns>
+                      <div className="sniptale-parameter-stack">
+                        {row(fields[1]!)}
+                        {row(fields[2]!)}
+                        {row(fields[3]!)}
+                      </div>
+                      <ClipSummary controls={controls} clip={clip} />
+                    </ReviewInspectorColumns>
                   ),
                 },
               ]),

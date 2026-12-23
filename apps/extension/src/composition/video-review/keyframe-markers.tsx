@@ -348,7 +348,9 @@ function markerSpacing(markers: readonly ReviewKeyframeMarkerItem[]) {
     positions.map((position, index) => {
       const before = positions[index - 1] ?? -Infinity;
       const after = positions[index + 1] ?? Infinity;
-      return [position, Math.min(position - before, after - position)] as const;
+      // Split at the midpoint on each side. A close neighbour must not steal the free side.
+      const half = (gap: number) => (Number.isFinite(gap) ? `min(14px, ${gap / 2}%)` : '14px');
+      return [position, { left: half(position - before), right: half(after - position) }] as const;
     })
   );
 }
@@ -397,8 +399,8 @@ export function ReviewKeyframeMarkers({
         const tone = marker.secondary
           ? SECONDARY_MARKER_TONE_CLASS
           : marker.selected
-            ? 'border-[var(--sniptale-color-accent-emphasis)] bg-[var(--sniptale-color-accent)]'
-            : 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-panel)]';
+            ? 'border-[var(--sniptale-color-surface-panel)] bg-[var(--sniptale-timeline-head)]'
+            : 'border-[var(--sniptale-timeline-head)] bg-[var(--sniptale-color-surface-panel)]';
         const cursor =
           disabled || marker.unreachable
             ? 'default'
@@ -408,13 +410,15 @@ export function ReviewKeyframeMarkers({
           : dataAttr === 'focus-key'
             ? { 'data-focus-key': marker.id }
             : { 'data-motion-point': marker.id };
-        const gap = spacing.get(positionPercent);
+        const hit = spacing.get(positionPercent)!;
         const buttonGeometry = [
-          'flex h-4 w-5 -translate-x-1/2 items-center justify-center bg-transparent p-0',
+          'flex h-5 items-center justify-center bg-transparent p-0',
           isBoundary ? 'z-30' : 'z-20',
-          verticalBand === 'top' ? 'top-0 @max-[20px]/keyframes:h-2.5' : 'top-1/2 -translate-y-1/2',
+          verticalBand === 'top' ? '-top-1.5' : 'top-1/2 -translate-y-1/2',
           // Leave the middle of each trim handle available, including on compact lanes.
-          verticalBand === 'top' && (positionPercent === 0 || isEndEdge) ? 'max-h-[50%]' : '',
+          verticalBand === 'top' && (positionPercent === 0 || isEndEdge)
+            ? 'max-h-[calc(50%+4px)]'
+            : '',
           verticalBand === 'top' && isEndEdge
             ? '@max-[20px]/keyframes:top-auto @max-[20px]/keyframes:bottom-0'
             : '',
@@ -429,6 +433,7 @@ export function ReviewKeyframeMarkers({
             data-keyframe-dragging={cursor === 'grabbing' ? '' : undefined}
             data-focus-boundary-mark={marker.boundary}
             data-focus-boundary-selected={isBoundary && marker.selected ? 'true' : undefined}
+            data-keyframe-band={verticalBand}
             data-keyframe-secondary={marker.secondary ? 'true' : undefined}
             data-keyframe-unreachable={marker.unreachable ? 'true' : undefined}
             title={marker.title}
@@ -443,7 +448,8 @@ export function ReviewKeyframeMarkers({
             ].join(' ')}
             style={{
               cursor,
-              maxWidth: gap && Number.isFinite(gap) ? `max(4px, ${gap}%)` : undefined,
+              width: `calc(${hit.left} + ${hit.right})`,
+              marginLeft: `calc(0px - ${hit.left})`,
               left: `${positionPercent}%`,
             }}
             onPointerDown={(event) => {
@@ -483,7 +489,7 @@ export function ReviewKeyframeMarkers({
             <span
               aria-hidden="true"
               className={[
-                'block shrink-0 rotate-45 border',
+                'block shrink-0 rotate-45 rounded-[2px] border',
                 marker.secondary
                   ? 'size-2 @max-[20px]/keyframes:size-1.5'
                   : verticalBand === 'top' || isBoundary

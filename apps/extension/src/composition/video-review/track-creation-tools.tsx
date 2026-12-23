@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Captions, Mic, Music, Plus } from 'lucide-react';
+import { Captions, Mic, FileAudio } from 'lucide-react';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import type { ReviewAnchor } from '../../features/video/review/types';
 import type { useReviewText } from './use-review-text';
@@ -115,7 +115,7 @@ function ReviewTrackCreationTools(
           }
         }}
       >
-        {lane === 'music' ? <Music size={16} aria-hidden /> : <Plus size={16} aria-hidden />}
+        <FileAudio size={16} aria-hidden />
       </ReviewButton>
     </>
   );

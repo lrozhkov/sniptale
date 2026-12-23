@@ -33,6 +33,7 @@ type Props<T extends ReviewPresetOption> = {
   canApply: boolean;
   applyLabel?: string | undefined;
   backCloses?: boolean | undefined;
+  headerActions?: ReactNode;
   onChoose(value: string): void;
   onApply(value: string | null): void;
   onCancel(): void;
@@ -241,6 +242,7 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
                 .replace('{total}', total.toLocaleString(locale))
             : total.toLocaleString(locale)}
         </span>
+        {props.headerActions}
       </header>
       <div className="review-preset-chrome">
         <div className="review-preset-tools">

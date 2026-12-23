@@ -473,7 +473,11 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   expect(presentation.getAttribute('aria-pressed')).toBe('false');
   expect(observed.renders).toEqual(selected);
   expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).not.toBeNull();
-  expect(host.querySelector('[data-ui="gallery.videoReview.inspector"] header h2 svg')).toBeNull();
+  const headerIcon = host.querySelector(
+    '[data-ui="gallery.videoReview.inspector"] header h2 svg.review-inspector-header-icon'
+  );
+  expect(headerIcon).not.toBeNull();
+  expect(headerIcon?.getAttribute('aria-hidden')).toBe('true');
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -647,9 +651,9 @@ it('routes rare commands into one More menu in Basic and Advanced without perman
       [
         translate('videoEditor.app.newProjectAction'),
         translate('gallery.videoReview.save'),
+        translate('gallery.app.selectionBackup'),
         translate('gallery.videoReview.editHistoryTitle'),
         translate('gallery.keyboard.title'),
-        translate('gallery.app.selectionBackup'),
         ...(mode === 'advanced'
           ? [translate('gallery.videoReview.returnBasicMode'), translate('common.actions.close')]
           : []),

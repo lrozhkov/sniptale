@@ -20,7 +20,7 @@ import { ReviewButton, reviewIconButtonClassName } from './controls';
 import type { Controls } from './use-sequence-controls';
 import { createTrackProjection } from './track-projection';
 import { planeTimeFromBounds } from './timeline-drag';
-import { reviewTrackMetrics } from './track-row';
+import { reviewTrackMetrics } from './track-metrics';
 import { ReviewWebcamPositionMarker } from './webcam-position-marker';
 
 export function trackName(controls: Controls, id: string) {

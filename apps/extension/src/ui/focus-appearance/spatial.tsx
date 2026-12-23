@@ -15,6 +15,7 @@ import {
 
 /** Motion authoring changes only pose data; the consuming editor owns drafts, Undo and persistence. */
 export function SpatialMotionFields(props: {
+  controlledByMode?: boolean;
   perspective?: CameraPerspective | undefined;
   value?: CameraSpatialMotion | undefined;
   onChange(value: CameraSpatialMotion): void;
@@ -28,14 +29,22 @@ export function SpatialMotionFields(props: {
   };
   return (
     <div className="sniptale-parameter-stack" data-ui="focus.spatialMotion">
-      <ToggleField
-        presentation="segments"
-        label={translate('gallery.videoReview.spatialMotion')}
-        value={value.enabled}
-        onChange={(enabled) => props.onChange({ ...value, enabled })}
-      />
+      {!props.controlledByMode && (
+        <ToggleField
+          presentation="segments"
+          label={translate('gallery.videoReview.spatialMotion')}
+          value={value.enabled}
+          onChange={(enabled) => props.onChange({ ...value, enabled })}
+        />
+      )}
       {value.enabled ? (
-        <div className="sniptale-parameter-stack sniptale-parameter-dependents">
+        <div
+          className={
+            props.controlledByMode
+              ? 'sniptale-parameter-stack'
+              : 'sniptale-parameter-stack sniptale-parameter-dependents'
+          }
+        >
           <SegmentedRow<'orbit' | 'rise' | 'roll'>
             columns={3}
             label={translate('gallery.videoReview.spatialMotionPreset')}
@@ -95,6 +104,7 @@ export function SpatialMotionFields(props: {
                     : 'gallery.videoReview.spatialMotionEndZ'
               )}
               value={value.end[key]}
+              rangePresentation="field"
               min={perspectiveFields[key].min}
               max={perspectiveFields[key].max}
               unit="deg"
@@ -176,11 +186,7 @@ export function SpatialNumericField(props: {
       label={translate(label)}
       value={props.value * factor}
       previewValue={props.previewValue === undefined ? undefined : props.previewValue * factor}
-      rangePresentation={
-        props.compactStrength && (field === 'strength' || field === 'softness')
-          ? 'field'
-          : undefined
-      }
+      rangePresentation="field"
       unit={angle ? 'deg' : '%'}
       min={limits.min * factor}
       max={limits.max * factor}

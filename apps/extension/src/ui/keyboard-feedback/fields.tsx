@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Ban, Check } from 'lucide-react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ColorField, NumericRow, type NumericRowProps } from '../compact-inspector-controls';
 import { InspectorParameterRow } from '../compact-inspector-controls/layout';
 import { CompactSegmentedSelector } from '../compact-inspector-controls/control-renderers';
@@ -8,6 +9,10 @@ import type {
   ReviewKeyPatch,
 } from '../../features/video/project/action-feedback/key-animation';
 import type { VideoActionKeyStyle } from '../../features/video/project/types';
+import './fields.css';
+
+/** Optional live keystroke sample supplied by the selected keyboard event owner. */
+export const KeyboardShortcutSampleContext = createContext<string | undefined>(undefined);
 
 interface KeyboardFeedbackFieldsProps {
   values: readonly ReviewKeyStyle[];
@@ -46,20 +51,29 @@ export function KeyboardFeedbackFields(props: KeyboardFeedbackFieldsProps) {
       data-ui={`shared.ui.keyboard-feedback.${props.part}`}
     >
       {props.part === 'display' ? (
-        <>
-          <KeyChoice
-            label={translate('gallery.videoReview.keyDisplay')}
-            value={enabled === undefined ? '' : enabled ? 'on' : 'off'}
-            options={[
-              { value: 'off', label: translate('gallery.videoReview.click_off') },
-              { value: 'on', label: translate('gallery.videoReview.keyCaption') },
-            ]}
-            onChange={(value) => change({ enabled: value === 'on' })}
+        props.values.length === 1 ? (
+          <KeyDisplayExamples
+            entry={props.values[0]!}
+            disabled={props.disabled ?? false}
+            onChange={change}
           />
-          {props.values.some((value) => value.enabled)
-            ? choice('entrance', ['none', 'fade', 'slide'])
-            : null}
-        </>
+        ) : (
+          <>
+            <KeyChoice
+              stacked
+              label={translate('gallery.videoReview.keyDisplay')}
+              value={enabled === undefined ? '' : enabled ? 'on' : 'off'}
+              options={[
+                { value: 'off', label: translate('gallery.videoReview.click_off') },
+                { value: 'on', label: translate('gallery.videoReview.keyCaption') },
+              ]}
+              onChange={(value) => change({ enabled: value === 'on' })}
+            />
+            {props.values.some((value) => value.enabled)
+              ? choice('entrance', ['none', 'fade', 'slide'])
+              : null}
+          </>
+        )
       ) : null}
       {props.part === 'appearance' ? (
         <KeyAppearance
@@ -110,6 +124,90 @@ export function KeyboardFeedbackFields(props: KeyboardFeedbackFieldsProps) {
   );
 }
 
+function KeyDisplayExamples({
+  entry,
+  disabled,
+  onChange,
+}: {
+  entry: ReviewKeyStyle;
+  disabled: boolean;
+  onChange(patch: ReviewKeyPatch): void;
+}) {
+  const shortcut = useContext(KeyboardShortcutSampleContext) || 'Ctrl + K';
+  const label = translate('gallery.videoReview.keyDisplay');
+  const current: VideoActionKeyStyle['entrance'] | 'off' = entry.enabled
+    ? entry.style.entrance
+    : 'off';
+  const options = (['none', 'fade', 'slide', 'off'] as const).map((id) => ({
+    value: id,
+    label: translate(id === 'off' ? 'gallery.videoReview.click_off' : KEY_VALUE_LABELS[id]),
+  }));
+  const select = (id: VideoActionKeyStyle['entrance'] | 'off') => {
+    onChange(id === 'off' ? { enabled: false } : { enabled: true, style: { entrance: id } });
+  };
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      aria-orientation="vertical"
+      className="sniptale-example-choices"
+      data-ui="shared.ui.keyboard-feedback.examples"
+    >
+      {options.map((option, index) => {
+        const selected = option.value === current;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            data-effect={option.value}
+            tabIndex={selected ? 0 : -1}
+            className="sniptale-example-choice"
+            onClick={() => {
+              if (!selected) select(option.value);
+            }}
+            onKeyDown={(event) => {
+              if (disabled) return;
+              const next = {
+                Home: 0,
+                End: options.length - 1,
+                ArrowDown: (index + 1) % options.length,
+                ArrowUp: (index + options.length - 1) % options.length,
+              }[event.key];
+              if (next === undefined) return;
+              event.preventDefault();
+              const target = event.currentTarget.parentElement?.children[next];
+              if (target instanceof HTMLElement) target.focus();
+              const nextOption = options[next];
+              if (nextOption && nextOption.value !== current) select(nextOption.value);
+            }}
+          >
+            <span className="sniptale-example-choice-demo" aria-hidden="true">
+              {option.value === 'off' ? (
+                <Ban size={16} aria-hidden="true" />
+              ) : (
+                <kbd
+                  style={{
+                    fontFamily: entry.style.fontFamily,
+                    background: entry.style.background,
+                    color: entry.style.color,
+                    opacity: entry.style.opacity,
+                  }}
+                >
+                  {shortcut}
+                </kbd>
+              )}
+            </span>
+            <span className="sniptale-example-choice-label">{option.label}</span>
+            <Check size={16} aria-hidden="true" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function KeyAppearance({
   style,
   change,
@@ -148,7 +246,7 @@ function KeyAppearance({
             )}
             value={style(key) ?? '#ffffff'}
             disabled={disabled}
-            onChange={(value) => change({ style: { [key]: value, opacity: 1 } })}
+            onChange={(value) => change({ style: { [key]: value } })}
           />
           {style(key) === undefined ? <KeyMixed /> : null}
         </div>
@@ -158,8 +256,6 @@ function KeyAppearance({
         value={style('opacity') === undefined ? null : style('opacity')! * 100}
         min={0}
         max={100}
-        scrub={style('opacity') === undefined ? undefined : { min: 0, max: 100, step: 1 }}
-        rangePresentation="field"
         unit="%"
         step={1}
         precision={0}
@@ -190,6 +286,7 @@ const KEY_VALUE_LABELS = {
 } as const;
 
 function KeyChoice<T extends string>(props: {
+  stacked?: boolean;
   label: string;
   value: T | '';
   options: { value: T; label: string }[];
@@ -197,7 +294,7 @@ function KeyChoice<T extends string>(props: {
 }) {
   return (
     <>
-      <InspectorParameterRow label={props.label}>
+      <InspectorParameterRow label={props.label} stacked={!!props.stacked}>
         <CompactSegmentedSelector
           ariaLabel={props.label}
           value={props.value}
@@ -216,7 +313,7 @@ function KeyChoice<T extends string>(props: {
 
 function KeyMixed() {
   return (
-    <p className="text-right text-xs italic text-[var(--sniptale-color-text-muted)]">
+    <p className="text-right text-xs text-[var(--sniptale-color-text-muted)]">
       {translate('gallery.videoReview.clickMixed')}
     </p>
   );
@@ -241,7 +338,7 @@ function KeyNumber(props: Omit<NumericRowProps, 'onPreviewValue'>) {
         }}
       />
       {props.value === null ? (
-        <p className="text-right text-xs italic text-[var(--sniptale-color-text-muted)]">
+        <p className="text-right text-xs text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.clickMixed')}
         </p>
       ) : null}

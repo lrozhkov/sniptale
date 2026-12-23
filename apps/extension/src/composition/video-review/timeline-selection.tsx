@@ -34,6 +34,7 @@ import {
 import { snapReviewEditDrag } from './timeline-edit-snap';
 import {
   ReviewSourceStyleBlock,
+  ReviewSourceSnapGuide,
   reviewSourceRangeStyle,
   reviewSourceRowClass,
   visibleSourceRowCount,
@@ -209,15 +210,7 @@ export function ReviewSourceLane(props: SelectionProps) {
       >
         <ReviewSequenceClips />
         {props.intervalHighlight}
-        {guide !== null ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 z-20 w-px
-              bg-[var(--sniptale-color-accent-emphasis)]"
-            data-source-snap-guide=""
-            style={{ left: percent(guide, props.duration) }}
-          />
-        ) : null}
+        <ReviewSourceSnapGuide guide={guide} duration={props.duration} />
         {props.drawingRange ? (
           <div
             data-ui="gallery.videoReview.sourceDrawPreview"

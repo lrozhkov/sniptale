@@ -3,7 +3,6 @@ import type { TranslationDictionary } from '../../platform/i18n/types';
 import { PresentationMediaFields } from '../../ui/presentation-media-fields';
 import { PresentationFadeFields } from '../../ui/presentation-fade-fields';
 import { FolderOpen, Library, LogIn, LogOut, Play, RotateCcw } from 'lucide-react';
-import { backgroundActionClassName } from '../background-resources/picker';
 import { useCallback, useId, useRef, useState } from 'react';
 import {
   parseQuickEditPresentationSettings,
@@ -67,11 +66,11 @@ export function ReviewPresentationInspector(props: ReviewPresentationInspectorPr
     <fieldset
       disabled={props.pending}
       aria-busy={props.pending}
-      className="min-w-0 space-y-3"
+      className="m-0 flex min-w-0 max-w-full flex-col gap-2 border-0 p-0"
       data-ui="gallery.videoReview.presentationInspector"
     >
       {props.error && (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="review-inspector-notice">
           {props.error}
         </p>
       )}
@@ -115,7 +114,7 @@ function Bookend(props: ReviewPresentationInspectorProps & { slot: SlotName }) {
   const patch = (next: PresentationEdgeControl): Settings => ({ ...props.settings, [key]: next });
   const adapted = { ...props, slotModes: { ...props.slotModes, [props.slot]: slot.mode } };
   return (
-    <section aria-label={heading} className="min-w-0 space-y-2">
+    <section aria-label={heading} className="sniptale-parameter-stack">
       <SegmentedRow
         columns={3}
         ariaLabel={heading}
@@ -133,43 +132,67 @@ function Bookend(props: ReviewPresentationInspectorProps & { slot: SlotName }) {
         }
       />
       {control.mode === 'fade' && (
-        <FadeFields {...props} control={control} patch={patch} media={false} />
+        <ReviewDetails
+          label={label(props.slot === 'intro' ? 'presentationFadeIn' : 'presentationFadeOut')}
+          preferenceId={`presentation.${props.slot}.fade`}
+          initiallyOpen
+        >
+          <FadeFields {...props} control={control} patch={patch} media={false} />
+        </ReviewDetails>
       )}
       {control.mode === 'media' && (
         <>
-          <div className="grid grid-cols-2 gap-2 px-2">
-            <button
-              type="button"
-              className={backgroundActionClassName}
-              onClick={() => props.onChoose(props.slot, 'media', 'computer')}
-            >
-              <FolderOpen size={14} aria-hidden="true" />
-              {label('presentationComputer')}
-            </button>
-            <button
-              type="button"
-              className={backgroundActionClassName}
-              onClick={() => props.onChoose(props.slot, 'media', 'library')}
-            >
-              <Library size={14} aria-hidden="true" />
-              {label('presentationLibrary')}
-            </button>
-          </div>
-          {media && slot.mode !== 'none' && props.output && (
-            <ReviewPresentationMediaPreview
-              pending={props.pending}
-              slot={slot}
-              output={props.output}
-              onAudio={onAudio}
-            />
-          )}
+          <ReviewDetails
+            label={label('presentationBookend')}
+            preferenceId={`presentation.${props.slot}.bookend`}
+            initiallyOpen
+          >
+            <div className="sniptale-parameter-stack">
+              <div className="grid grid-cols-2 gap-2">
+                <ReviewButton
+                  label={label('presentationComputer')}
+                  className="w-full"
+                  onClick={() => props.onChoose(props.slot, 'media', 'computer')}
+                >
+                  <FolderOpen size={14} className="shrink-0" aria-hidden="true" />
+                  <span>{label('presentationComputer')}</span>
+                </ReviewButton>
+                <ReviewButton
+                  label={label('presentationLibrary')}
+                  className="w-full"
+                  onClick={() => props.onChoose(props.slot, 'media', 'library')}
+                >
+                  <Library size={14} className="shrink-0" aria-hidden="true" />
+                  <span>{label('presentationLibrary')}</span>
+                </ReviewButton>
+              </div>
+              {media && slot.mode !== 'none' && props.output && (
+                <ReviewPresentationMediaPreview
+                  pending={props.pending}
+                  slot={slot}
+                  output={props.output}
+                  onAudio={onAudio}
+                />
+              )}
+              {media && (
+                <BookendFields
+                  {...adapted}
+                  hasAudio={audio?.assetId === assetId && audio?.available === true}
+                />
+              )}
+            </div>
+          </ReviewDetails>
           {media && (
             <>
-              <BookendFields
-                {...adapted}
-                hasAudio={audio?.assetId === assetId && audio?.available === true}
-              />
-              <JoinFields {...adapted} />
+              <ReviewDetails
+                label={label(
+                  props.slot === 'intro' ? 'presentationJoinIntro' : 'presentationJoinOutro'
+                )}
+                preferenceId={`presentation.${props.slot}.joinCard`}
+                initiallyOpen
+              >
+                <JoinFields {...adapted} />
+              </ReviewDetails>
               <ReviewDetails
                 label={label('presentationAdvanced')}
                 preferenceId={`presentation.${props.slot}.advanced`}
@@ -336,6 +359,7 @@ function JoinFields(props: ReviewPresentationInspectorProps & { slot: SlotName }
           props.slot === 'intro' ? 'presentationPreviewJoinIntro' : 'presentationPreviewJoinOutro'
         )}
         disabled={props.previewDisabled || !props.onJoinPreview}
+        className="review-inspector-parameter-command"
         onClick={() => props.onJoinPreview?.(props.slot, 'join')}
       >
         <Play size={14} aria-hidden="true" />

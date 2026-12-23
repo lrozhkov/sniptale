@@ -4,7 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewEditRangeFields } from './edit-range-fields';
 import type { ReviewEdit } from '../../features/video/review/types';
-vi.mock('../../platform/i18n', () => ({ translate: (key: string) => key }));
+vi.mock('../../platform/i18n', () => ({
+  translate: (key: string) =>
+    ({
+      'shared.ui.numericDecrease': '{field} decrease',
+      'shared.ui.numericIncrease': '{field} increase',
+    })[key] ?? key,
+}));
 
 it('applies completed steps immediately, follows irregular boundaries and skips unchanged edges', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

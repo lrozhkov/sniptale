@@ -130,7 +130,9 @@ it('keeps the background on Canvas and groups Header and Filter in Style in both
 
   await act(async () => root.render(renderScene('all')));
   const disclosures = [
-    ...host.querySelectorAll<HTMLElement>('[data-ui="gallery.videoReview.disclosure"]'),
+    ...host.querySelectorAll<HTMLElement>(
+      '[data-ui="gallery.videoReview.inspectorSections"] > [data-ui="gallery.videoReview.disclosure"]'
+    ),
   ];
   expect(disclosures.map((node) => node.querySelector('summary')?.textContent)).toEqual([
     'gallery.videoReview.canvas',
@@ -344,17 +346,130 @@ it('keeps tabs and filter inspection usable while disabled or pending without mu
   const addButton = findButton(host, 'videoEditor.sidebar.sourceFiltersAdd');
   expect(addButton.disabled).toBe(true);
 
-  const stageTrigger = host.querySelector<HTMLButtonElement>(
-    '[data-source-filter-id="locked-bloom"] .sniptale-disclosure-trigger'
+  const stage = host.querySelector<HTMLElement>(
+    '[data-source-filter-id="locked-bloom"] [data-ui="shared.ui.source-image-filter-stage"]'
   )!;
-  expect(stageTrigger.disabled).toBe(false);
-  expect(stageTrigger.getAttribute('aria-expanded')).toBe('false');
-  await act(async () => stageTrigger.click());
-  expect(stageTrigger.getAttribute('aria-expanded')).toBe('true');
+  const stageDetails = stage.querySelector<HTMLDetailsElement>('details')!;
+  const stageSummary = stageDetails.querySelector<HTMLElement>('summary')!;
+  const stageBody = document.getElementById(stageSummary.getAttribute('aria-controls')!)!;
+  expect(stageDetails.open).toBe(false);
+  expect(stageBody.hidden).toBe(true);
+  await act(async () => stageSummary.click());
+  expect(stageDetails.open).toBe(true);
+  expect(stageBody.hidden).toBe(false);
 
   expect(onBackgroundChange).not.toHaveBeenCalled();
   expect(onWindowHeaderChange).not.toHaveBeenCalled();
   expect(onSourceFiltersChange).not.toHaveBeenCalled();
+});
+
+it('keeps navigation and group disclosures usable while inherited or disabled without allowing edits', async () => {
+  const existing = createSourceImageFilter('bloom', 'inherited-bloom');
+  const background = updateQuickEditBackground(createQuickEditAdvancedState().background, {
+    enabled: true,
+    type: 'solid',
+    color: '#112233ff',
+  });
+  const onBackgroundChange = vi.fn();
+  const onWindowHeaderChange = vi.fn();
+  const onSourceFiltersChange = vi.fn();
+  const onInheritanceChange =
+    vi.fn<(family: QuickEditSourceStyleFamily, inherit: boolean) => void>();
+
+  const renderInspector = (disabled: boolean) => (
+    <ReviewSourceStyleInspector
+      background={background}
+      windowHeader={undefined}
+      sourceFilters={{ version: 1, filters: [existing] }}
+      disabled={disabled}
+      inheritance={{
+        background: true,
+        windowHeader: true,
+        sourceFilters: true,
+        onChange: onInheritanceChange,
+      }}
+      onBackgroundChange={onBackgroundChange}
+      onWindowHeaderChange={onWindowHeaderChange}
+      onSourceFiltersChange={onSourceFiltersChange}
+    />
+  );
+
+  const toggleDetails = async (details: HTMLDetailsElement, open: boolean) => {
+    await act(async () => {
+      details.open = open;
+      details.dispatchEvent(new Event('toggle'));
+    });
+  };
+
+  await act(async () => root.render(renderInspector(false)));
+  const tabs = styleTabs(host);
+  expect(tabs.every((tab) => !tab.disabled)).toBe(true);
+
+  // Inherited background blocks edits while keeping native disclosures toggleable.
+  const backgroundNone = findButton(host, 'gallery.videoReview.backgroundNone');
+  expect(backgroundNone.matches(':disabled')).toBe(true);
+  await act(async () => backgroundNone.click());
+  const backgroundDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="background"] details.sniptale-disclosure'
+  )!;
+  expect(backgroundDetails.open).toBe(true);
+  await toggleDetails(backgroundDetails, false);
+  expect(backgroundDetails.open).toBe(false);
+  await toggleDetails(backgroundDetails, true);
+  expect(backgroundDetails.open).toBe(true);
+
+  // Inherited header keeps its group disclosure outside fieldset:disabled while disabling fields.
+  await act(async () => tabs[1]!.click());
+  const headerDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="header"] details[data-ui="gallery.videoReview.styleGroup"]'
+  )!;
+  const headerSummary = headerDetails.querySelector<HTMLElement>('summary')!;
+  expect(headerSummary.closest('fieldset:disabled')).toBeNull();
+  expect(headerDetails.open).toBe(true);
+  await toggleDetails(headerDetails, false);
+  expect(headerDetails.open).toBe(false);
+  await toggleDetails(headerDetails, true);
+  expect(headerDetails.open).toBe(true);
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
+  ).toBe(true);
+  const headerBrowser = findButton(host, 'windowHeader.browser');
+  expect(headerBrowser.matches(':disabled')).toBe(true);
+  await act(async () => headerBrowser.click());
+
+  // Inherited filter keeps its group disclosure outside fieldset:disabled while disabling edits.
+  await act(async () => tabs[2]!.click());
+  const filterDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="filter"] details[data-ui="gallery.videoReview.styleGroup"]'
+  )!;
+  expect(
+    filterDetails.querySelector<HTMLElement>('summary')!.closest('fieldset:disabled')
+  ).toBeNull();
+  expect(filterDetails.open).toBe(true);
+  await toggleDetails(filterDetails, false);
+  expect(filterDetails.open).toBe(false);
+  await toggleDetails(filterDetails, true);
+  expect(filterDetails.open).toBe(true);
+  expect(findButton(host, 'videoEditor.sidebar.sourceFiltersAdd').disabled).toBe(true);
+
+  // Locked track keeps tabs and header disclosure usable while blocking family mode and field edits.
+  await act(async () => root.render(renderInspector(true)));
+  const lockedTabs = styleTabs(host);
+  expect(lockedTabs.every((tab) => !tab.disabled)).toBe(true);
+  await act(async () => lockedTabs[1]!.click());
+  const lockedHeaderDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="header"] details[data-ui="gallery.videoReview.styleGroup"]'
+  )!;
+  expect(
+    lockedHeaderDetails.querySelector<HTMLElement>('summary')!.closest('fieldset:disabled')
+  ).toBeNull();
+  expect(findButton(host, 'gallery.videoReview.styleModeCustom').matches(':disabled')).toBe(true);
+  expect(findButton(host, 'windowHeader.browser').matches(':disabled')).toBe(true);
+
+  expect(onBackgroundChange).not.toHaveBeenCalled();
+  expect(onWindowHeaderChange).not.toHaveBeenCalled();
+  expect(onSourceFiltersChange).not.toHaveBeenCalled();
+  expect(onInheritanceChange).not.toHaveBeenCalled();
 });
 
 it('exposes family modes and both transitions for selected Style intervals', async () => {

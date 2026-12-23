@@ -1,19 +1,29 @@
+import { hasFieldFocus } from '@sniptale/ui/compact-inspector-controls/focus';
 import {
   memo,
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type RefObject,
 } from 'react';
 import { NumberInput } from '@sniptale/ui/number-input';
 import { translate } from '../../platform/i18n';
 import { COMPACT_INLINE_VALUE_INPUT_CLASS_NAME } from './interactive-control-style';
-import { cx, type CompactInspectorNumericScrub, type CompactInspectorUnit } from './shared';
-import { NumericRangeScrub } from './numeric-range-scrub';
-import { OpacityField } from './inspector-numeric-fields';
+import {
+  clampNumber,
+  cx,
+  formatCompactEditNumber,
+  resolveCompactUnitLabel,
+  type CompactInspectorNumericScrub,
+  type CompactInspectorUnit,
+} from './shared';
+import { NumericRangeScrub, rangeKeyboardValue, snapRangeProposal } from './numeric-range-scrub';
+import './inspector-numeric-fields.css';
 import { NumericStepper, type NumericStepperLabels } from './stepper';
 import { useNumericValueFieldState } from './numeric-value-state';
 import { TextWithOverflowHint } from './overflow-hint';
@@ -31,6 +41,7 @@ export interface NumericValueFieldProps {
   keyboardStep?: boolean | undefined;
   /** Localized accessible names for the decrement and increment buttons. */
   stepperLabels?: NumericStepperLabels | undefined;
+  stepperDensity?: 'compact' | 'paired' | undefined;
   stepperPlacement?: 'sides' | 'none' | undefined;
   label: string;
   max?: number | undefined;
@@ -49,10 +60,25 @@ export interface NumericValueFieldProps {
   value: number | null;
 }
 
-export function NumericValueField(props: NumericValueFieldProps) {
+type ImmediateNumericProps = Omit<
+  NumericValueFieldProps,
+  'onCommitValue' | 'onPreviewValue' | 'onCancelValue'
+> & {
+  /** Apply each valid draft and step once, without an additional release commit. */
+  onChange(value: number): void;
+};
+
+function alreadyApplied() {}
+
+export function NumericValueField(input: NumericValueFieldProps | ImmediateNumericProps) {
+  const props: NumericValueFieldProps =
+    'onChange' in input
+      ? { ...input, onPreviewValue: input.onChange, onCommitValue: alreadyApplied }
+      : input;
   const step = props.step ?? 1;
   const unit = props.unit ?? '';
   const state = useNumericValueFieldState({
+    onDraftValue: 'onChange' in input ? input.onChange : undefined,
     enterBehavior: props.enterBehavior,
     max: props.max,
     min: props.min,
@@ -77,6 +103,7 @@ function NumericValueFieldView({
   props: NumericValueFieldProps;
   state: ReturnType<typeof useNumericValueFieldState>;
 }) {
+  const currentValue = state.editing ? state.draftValue : props.value;
   const [pointerFocus, setPointerFocus] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
   const committedState = useRef(state);
@@ -87,7 +114,7 @@ function NumericValueFieldView({
   const stepWithWheel = useEffectEvent((event: WheelEvent) => {
     if (
       props.disabled ||
-      !state.inputRef.current?.matches(':focus') ||
+      !hasFieldFocus(state.inputRef.current) ||
       event.defaultPrevented ||
       !event.cancelable ||
       !event.altKey ||
@@ -127,6 +154,7 @@ function NumericValueFieldView({
     <div
       ref={frame}
       data-ui="shared.ui.compact-inspector.numeric-value-field"
+      data-stepper-density={props.stepperDensity}
       data-stepper-placement={showStepper ? 'sides' : undefined}
       data-focus-appearance={props.focusAppearance ?? 'accent-box'}
       className={cx(
@@ -158,6 +186,18 @@ function NumericValueFieldView({
           disabled={props.disabled}
           label={props.label}
           labels={props.stepperLabels}
+          disableDecrease={
+            !props.getStepValue &&
+            currentValue !== null &&
+            props.min !== undefined &&
+            currentValue <= props.min
+          }
+          disableIncrease={
+            !props.getStepValue &&
+            currentValue !== null &&
+            props.max !== undefined &&
+            currentValue >= props.max
+          }
           onStep={state.previewStep}
           onFinish={state.finishStep}
           onCancel={state.cancelStep}
@@ -260,27 +300,28 @@ export function NumericRow({
   ...props
 }: NumericRowProps) {
   const inspector = useInspectorLayout();
-  const value = props.value;
-  const inlineRange =
-    appearance === 'plain' &&
-    rangePresentation === 'field' &&
+  const hasExactScrubRange = Boolean(
     requestedScrub &&
     requestedScrub.min < requestedScrub.max &&
     requestedScrub.toValue === undefined &&
     requestedScrub.value === undefined &&
     (props.min === undefined || props.min === requestedScrub.min) &&
     (props.max === undefined || props.max === requestedScrub.max) &&
-    value !== null &&
-    props.getStepValue === undefined;
-  const scrub = inlineRange ? undefined : requestedScrub;
+    props.getStepValue === undefined
+  );
+  const useDial =
+    appearance === 'plain' &&
+    hasExactScrubRange &&
+    (rangePresentation === 'field' || props.stepperPlacement !== 'sides');
+  const scrub = useDial ? undefined : requestedScrub;
   const range = useNumericRowRangeState(scrub, props.disabled, revealScrub);
   const scaleNoteId = useId();
-  const scrubValue = scrub?.value ?? props.value;
+  const scrubValue = requestedScrub?.value ?? props.value;
   const outOfScale = Boolean(
-    scrub &&
+    requestedScrub &&
     scrubValue !== null &&
     scrubValue !== undefined &&
-    (scrubValue < scrub.min || scrubValue > scrub.max)
+    (scrubValue < requestedScrub.min || scrubValue > requestedScrub.max)
   );
   const rangeControl = scrub ? (
     <NumericRangeScrub
@@ -307,16 +348,24 @@ export function NumericRow({
       data-range-visible={range.visible ? 'true' : 'false'}
       data-has-scrub={scrub ? 'true' : undefined}
       data-layout={inspector ? 'inline' : undefined}
-      onPointerMove={range.show}
-      onPointerLeave={range.hide}
-      onFocusCapture={(event) => {
-        if (event.target instanceof HTMLInputElement && event.target.type === 'text')
-          range.setTextFocused(true);
-      }}
-      onBlurCapture={(event) => {
-        if (event.target instanceof HTMLInputElement && event.target.type === 'text')
-          range.setTextFocused(false);
-      }}
+      onPointerMove={scrub ? range.show : undefined}
+      onPointerLeave={scrub ? range.hide : undefined}
+      onFocusCapture={
+        scrub
+          ? (event) => {
+              if (event.target instanceof HTMLInputElement && event.target.type === 'text')
+                range.setTextFocused(true);
+            }
+          : undefined
+      }
+      onBlurCapture={
+        scrub
+          ? (event) => {
+              if (event.target instanceof HTMLInputElement && event.target.type === 'text')
+                range.setTextFocused(false);
+            }
+          : undefined
+      }
       className={cx(
         'group/compact-numeric-row relative min-h-8 items-center gap-2',
         appearance === 'surface' && 'flex justify-between',
@@ -331,34 +380,12 @@ export function NumericRow({
           className={cx(
             'min-w-0 justify-self-end',
             inspector && 'sniptale-parameter-value',
-            inlineRange && !inspector && 'w-full max-w-40',
+            useDial && !inspector && 'w-full',
             !labelVisible && 'col-start-2'
           )}
         >
-          {inlineRange ? (
-            <OpacityField
-              label={label}
-              value={value}
-              unit={props.unit ?? ''}
-              min={requestedScrub.min}
-              max={requestedScrub.max}
-              step={props.step}
-              scrubStep={requestedScrub.step}
-              precision={props.precision}
-              fractional
-              disabled={props.disabled === true}
-              copy={{
-                apply: translate('common.actions.save'),
-                editOpacity: label,
-                invalid: (max, min) => `${label} (${min}–${max})`,
-              }}
-              onChange={(value) => props.onCommitValue(props.normalizeValue?.(value) ?? value)}
-              onPreview={props.onPreviewValue}
-              onCancel={(start) => {
-                if (props.onCancelValue) props.onCancelValue(start);
-                else props.onPreviewValue(start);
-              }}
-            />
+          {useDial && requestedScrub ? (
+            <NumericDialField label={label} {...props} scrub={requestedScrub} />
           ) : (
             <NumericValueField
               label={label}
@@ -380,6 +407,277 @@ export function NumericRow({
           {translate('shared.ui.numericOutsideSliderRange')}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function NumericDialField({
+  scrub,
+  ...props
+}: NumericValueFieldProps & { scrub: CompactInspectorNumericScrub }) {
+  const min = scrub.min;
+  const max = scrub.max;
+  const scrubStep = scrub.step ?? props.step ?? 1;
+  const [preview, setPreview] = useState<number | null>(null);
+  const rangeRef = useRef<HTMLInputElement>(null);
+  const interaction = useRef<{
+    start: number | null;
+    kind: 'pointer' | 'key';
+    pointerId?: number | undefined;
+    proposal?: number;
+  } | null>(null);
+  const cleanupPointer = useRef<(() => void) | null>(null);
+  const ignoreInput = useRef(false);
+
+  // Window listeners outlive the render that starts a drag.
+  const callbacks = useRef(props);
+  useLayoutEffect(() => {
+    callbacks.current = props;
+  });
+
+  const releasePointerTracking = useCallback(() => {
+    cleanupPointer.current?.();
+    cleanupPointer.current = null;
+    const pointerId = interaction.current?.pointerId;
+    const input = rangeRef.current;
+    if (pointerId !== undefined && input?.hasPointerCapture?.(pointerId)) {
+      try {
+        input.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore if capture was already released by the browser.
+      }
+    }
+  }, []);
+
+  const finish = useCallback(() => {
+    const current = interaction.current;
+    releasePointerTracking();
+    interaction.current = null;
+    setPreview(null);
+    if (!current || current.proposal === undefined) return;
+    if (current.proposal !== current.start) callbacks.current.onCommitValue(current.proposal);
+    else callbacks.current.onCancelValue?.(current.start);
+  }, [releasePointerTracking]);
+
+  const cancel = useCallback(
+    (unmount = false) => {
+      const current = interaction.current;
+      releasePointerTracking();
+      interaction.current = null;
+      if (!current) return;
+      if (!unmount) setPreview(null);
+      // Native range input can continue while a canceled pointer is still held.
+      ignoreInput.current = true;
+      if (callbacks.current.onCancelValue) callbacks.current.onCancelValue(current.start);
+      else if (current.start !== null) callbacks.current.onPreviewValue(current.start);
+    },
+    [releasePointerTracking]
+  );
+
+  const bindPointerTracking = (pointerId: number | undefined) => {
+    cleanupPointer.current?.();
+    const matchesPointer = (event: PointerEvent) =>
+      pointerId === undefined || event.pointerId === undefined || event.pointerId === pointerId;
+    const handlePointerUp = (event: PointerEvent) => {
+      if (!matchesPointer(event)) return;
+      finish();
+    };
+    const handlePointerCancel = (event: PointerEvent) => {
+      if (!matchesPointer(event)) return;
+      cancel();
+    };
+    const handleWindowBlur = () => {
+      if (interaction.current?.kind === 'pointer') cancel();
+    };
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (interaction.current?.kind !== 'pointer') return;
+      if (
+        event.key === 'Escape' ||
+        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z')
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }
+    };
+    window.addEventListener('pointerup', handlePointerUp, true);
+    window.addEventListener('pointercancel', handlePointerCancel, true);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('keydown', handleWindowKeyDown, true);
+    cleanupPointer.current = () => {
+      window.removeEventListener('pointerup', handlePointerUp, true);
+      window.removeEventListener('pointercancel', handlePointerCancel, true);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('keydown', handleWindowKeyDown, true);
+    };
+  };
+
+  useEffect(() => {
+    if (!props.disabled) return;
+    cancel();
+    ignoreInput.current = false;
+  }, [props.disabled, cancel]);
+
+  useLayoutEffect(() => () => cancel(true), [cancel]);
+
+  const displayValue = preview ?? props.value;
+  const rangeValue = clampNumber(displayValue ?? min, min, max);
+  const pct =
+    displayValue === null || max <= min
+      ? '0%'
+      : `${clampNumber(((rangeValue - min) / (max - min)) * 100, 0, 100)}%`;
+  const labelTemplate = translate('shared.ui.numericSliderLabel');
+  const sliderLabel = (labelTemplate.includes('{field}') ? labelTemplate : '{field} range').replace(
+    '{field}',
+    props.label
+  );
+  const unitLabel = resolveCompactUnitLabel(props.unit ?? '');
+  const valueText =
+    displayValue === null
+      ? undefined
+      : [
+          formatCompactEditNumber(displayValue === 0 ? 0 : displayValue, {
+            precision: props.precision,
+          }),
+          unitLabel,
+        ]
+          .filter(Boolean)
+          .join(unitLabel === '%' || unitLabel === '°' ? '' : ' ');
+
+  const propose = (raw: number) => {
+    if (ignoreInput.current) return;
+    const snapped = snapRangeProposal(raw, min, max, scrubStep);
+    const normalized = props.normalizeValue ? props.normalizeValue(snapped) : snapped;
+    const next = normalized === 0 ? 0 : normalized;
+    if (!interaction.current) {
+      if (next !== props.value) props.onCommitValue(next);
+      return;
+    }
+    if (interaction.current.proposal === next) return;
+    interaction.current.proposal = next;
+    setPreview(next);
+    if (interaction.current.start !== null || props.onCancelValue) props.onPreviewValue(next);
+  };
+
+  return (
+    <div
+      data-ui="shared.ui.compact-inspector.numeric-dial"
+      data-disabled={props.disabled ? 'true' : undefined}
+      data-invalid={props.invalid ? 'true' : undefined}
+      className="sniptale-inspector-numeric sniptale-numeric-dial"
+      style={{ '--dial-pct': pct } as CSSProperties}
+    >
+      <input
+        ref={rangeRef}
+        type="range"
+        className="sniptale-numeric-dial-range"
+        min={min}
+        max={max}
+        // Native step sanitization must not round controlled values or off-step endpoints.
+        step="any"
+        value={rangeValue}
+        aria-label={sliderLabel}
+        aria-valuetext={valueText}
+        disabled={props.disabled}
+        onChange={(event) => propose(event.currentTarget.valueAsNumber)}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || props.disabled) return;
+          event.stopPropagation();
+          if (interaction.current) {
+            event.preventDefault();
+            return;
+          }
+          ignoreInput.current = false;
+          interaction.current = {
+            start: props.value,
+            kind: 'pointer',
+            pointerId: event.pointerId,
+          };
+          if (event.pointerId !== undefined) {
+            try {
+              event.currentTarget.setPointerCapture?.(event.pointerId);
+            } catch {
+              // Synthetic pointer events in tests do not register active pointers.
+            }
+          }
+          bindPointerTracking(event.pointerId);
+        }}
+        onPointerUp={(event) => {
+          if (
+            interaction.current?.kind !== 'pointer' ||
+            (interaction.current.pointerId !== undefined &&
+              event.pointerId !== undefined &&
+              event.pointerId !== interaction.current.pointerId)
+          ) {
+            return;
+          }
+          event.stopPropagation();
+          finish();
+        }}
+        onPointerCancel={(event) => {
+          if (
+            interaction.current?.kind !== 'pointer' ||
+            (interaction.current.pointerId !== undefined &&
+              event.pointerId !== undefined &&
+              event.pointerId !== interaction.current.pointerId)
+          ) {
+            return;
+          }
+          event.stopPropagation();
+          cancel();
+        }}
+        onLostPointerCapture={(event) => {
+          const active = interaction.current;
+          if (active?.kind !== 'pointer') return;
+          if (active.pointerId === undefined || active.pointerId === event.pointerId) cancel();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && interaction.current) {
+            event.preventDefault();
+            event.stopPropagation();
+            cancel();
+          } else if (/^(Arrow|Page|Home$|End$)/u.test(event.key)) {
+            if (!event.repeat) ignoreInput.current = false;
+            if (ignoreInput.current) {
+              event.preventDefault();
+              return;
+            }
+            const current = interaction.current?.proposal ?? props.value ?? min;
+            const next = rangeKeyboardValue(event, min, max, scrubStep, current);
+            if (next === null) return;
+            event.preventDefault();
+            interaction.current ??= { start: props.value, kind: 'key' };
+            propose(next);
+          }
+        }}
+        onKeyUp={() => {
+          if (interaction.current?.kind === 'key') finish();
+        }}
+        onBlur={() => {
+          if (interaction.current?.kind === 'key') finish();
+          else if (interaction.current) cancel();
+        }}
+      />
+      <NumericValueField
+        {...props}
+        value={displayValue}
+        stepperPlacement="none"
+        className="sniptale-numeric-dial-field"
+        onCommitValue={(next) => {
+          if (
+            interaction.current?.kind === 'pointer' &&
+            interaction.current.proposal === undefined
+          ) {
+            // Clicking the slider can blur a dirty text field before the first slider input.
+            interaction.current.start = next;
+          } else {
+            releasePointerTracking();
+            interaction.current = null;
+            setPreview(null);
+          }
+          props.onCommitValue(next);
+        }}
+      />
     </div>
   );
 }
@@ -408,7 +706,7 @@ function useNumericRowRangeState(
     setActive,
     setTextFocused,
     show,
-    visible: !disabled && (revealScrub || (!textFocused && (hot || active))),
+    visible: Boolean(scrub) && !disabled && (revealScrub || (!textFocused && (hot || active))),
   };
 }
 

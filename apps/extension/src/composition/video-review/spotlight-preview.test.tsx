@@ -384,7 +384,7 @@ it('preserves interaction-only Spotlight controls on the main stage', async () =
 });
 
 it.each([null, 'nw', 'ne', 'sw', 'se'] as const)(
-  'hides stage hover controls from pointerdown through movement (%s)',
+  'keeps stage controls visible and marks active grip from pointerdown through movement (%s)',
   async (corner) => {
     const onChange = vi.fn();
     act(() =>
@@ -403,12 +403,15 @@ it.each([null, 'nw', 'ne', 'sw', 'se'] as const)(
     expect(group.dataset['controlsVisible']).toBe('true');
     const target = corner ? group.querySelector(`[data-resize="${corner}"]`)! : group;
     await pointer(target, 'pointerdown', 60);
-    expect(group.dataset['controlsVisible']).toBe('false');
+    expect(group.dataset['controlsVisible']).toBe('true');
     expect(group.dataset['pointerInteraction']).toBe('true');
+    expect(target.getAttribute('data-active')).toBe(corner ? 'true' : null);
     await pointer(plane, 'pointermove', 70);
-    expect(group.dataset['controlsVisible']).toBe('false');
+    expect(group.dataset['controlsVisible']).toBe('true');
+    expect(target.getAttribute('data-active')).toBe(corner ? 'true' : null);
     await pointer(plane, 'pointerup', 70);
     expect(group.dataset['controlsVisible']).toBe('true');
+    expect(group.querySelector('[data-active]')).toBeNull();
     expect(onChange).toHaveBeenCalledOnce();
   }
 );
@@ -434,7 +437,7 @@ it.each(['pointerup', 'pointercancel', 'lostpointercapture', 'Escape', 'blur'])(
     for (const endX of [70, 1000]) {
       await pointer(group, 'pointerdown', 60);
       await pointer(plane, 'pointermove', endX);
-      expect(group.dataset['controlsVisible']).toBe('false');
+      expect(group.dataset['controlsVisible']).toBe('true');
       if (finish === 'Escape') await key(group, 'Escape');
       else if (finish === 'blur')
         await act(async () => {

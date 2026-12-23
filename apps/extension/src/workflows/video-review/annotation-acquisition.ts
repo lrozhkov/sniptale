@@ -37,6 +37,7 @@ export async function applyReviewAnnotationCatalogDocument(
     /** Captured UI command identity also identifies a locally admitted instance after Save failure. */
     instanceId?: string;
     canvasGraphic?: boolean;
+    videoTrackId?: string;
     start: number;
     end?: number;
     endMax?: number;
@@ -135,6 +136,7 @@ export async function applyReviewAnnotationCatalogDocument(
     values,
     args.plane
   );
+  const graphicTrack = args.canvasGraphic ? null : args.videoTrackId;
   const instance: ReviewAnnotationEffect = {
     id: args.instanceId ?? crypto.randomUUID(),
     snapshotId: snapshot.id,
@@ -142,7 +144,7 @@ export async function applyReviewAnnotationCatalogDocument(
     ...(args.timeDomain === 'result' ? { timeDomain: 'result' as const } : {}),
     start: args.start,
     end,
-    ...(args.canvasGraphic ? { graphicTrack: null } : {}),
+    ...(graphicTrack === undefined ? {} : { graphicTrack }),
     attachment: args.canvasGraphic ? 'viewport' : (args.attachment ?? 'content'),
     transform,
     controls,

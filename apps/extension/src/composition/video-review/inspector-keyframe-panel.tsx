@@ -2,7 +2,12 @@ import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Diamond, DiamondPlus, Trash2 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { SelectField } from '../../ui/compact-inspector-controls';
-import { ReviewButton, reviewIconButtonClassName, reviewSelectFieldClassName } from './controls';
+import {
+  ReviewButton,
+  reviewIconButtonClassName,
+  reviewSelectFieldClassName,
+  reviewTextButtonClassName,
+} from './controls';
 
 interface InspectorKeyframeScopeOption {
   value: string;
@@ -23,6 +28,7 @@ export interface InspectorKeyframeContentItem {
 }
 
 interface InspectorKeyframePanelProps {
+  embedded?: boolean;
   timeText: string;
   primaryDescription?: string | undefined;
   onKey: boolean;
@@ -64,19 +70,22 @@ interface InspectorKeyframePanelProps {
 /** Shared Gallery Keyframes inspector block for 3D camera and graphic shapes. */
 export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
   const keyState = props.onKey ? 'on-key' : props.hasKeys ? 'between' : 'empty';
+  const firstKey = !props.hasKeys && props.scope.kind === 'fixed';
   const hasContents = Boolean(props.contentsItems?.length);
 
   return (
     <section
-      className="review-keyframe-panel"
+      className={props.embedded ? 'sniptale-parameter-stack' : 'review-keyframe-panel'}
       data-ui="gallery.videoReview.keyframePanel"
       aria-label={translate('gallery.videoReview.focusPoints')}
     >
       <div className="review-keyframe-toolbar" data-ui="gallery.videoReview.keyframeToolbar">
         <div className="review-keyframe-title-group">
-          <span className="review-keyframe-title">
-            {translate('gallery.videoReview.focusPoints')}
-          </span>
+          {!props.embedded && (
+            <span className="review-keyframe-title">
+              {translate('gallery.videoReview.focusPoints')}
+            </span>
+          )}
           <span className="review-keyframe-time" data-ui="gallery.videoReview.keyframeTime">
             {props.timeText}
           </span>
@@ -86,20 +95,23 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
           role="group"
           aria-label={translate('gallery.videoReview.focusPoints')}
         >
-          <ReviewButton
-            data-keyframe-nav="prev"
-            className={reviewIconButtonClassName}
-            label={translate('gallery.videoReview.focusKeyPrev')}
-            disabled={!props.canPrevious || !props.onPrevious}
-            onClick={() => props.onPrevious?.()}
-          >
-            <ChevronLeft size={15} aria-hidden="true" />
-          </ReviewButton>
+          {!firstKey && (
+            <ReviewButton
+              data-keyframe-nav="prev"
+              className={reviewIconButtonClassName}
+              label={translate('gallery.videoReview.focusKeyPrev')}
+              disabled={!props.canPrevious || !props.onPrevious}
+              onClick={() => props.onPrevious?.()}
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+            </ReviewButton>
+          )}
           <ReviewButton
             data-ui={props.primaryDataUi}
             data-keyframe-action="primary"
             data-keyframe-state={keyState}
-            className={reviewIconButtonClassName}
+            className={firstKey ? reviewTextButtonClassName : reviewIconButtonClassName}
+            title={firstKey ? '' : undefined}
             label={translate('gallery.videoReview.focusAddKey')}
             aria-pressed={props.onKey}
             aria-description={props.primaryDescription}
@@ -108,21 +120,22 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
           >
             {props.onKey ? (
               <Diamond size={14} fill="currentColor" aria-hidden="true" />
-            ) : props.hasKeys ? (
-              <DiamondPlus size={14} aria-hidden="true" />
             ) : (
-              <Diamond size={14} aria-hidden="true" />
+              <DiamondPlus size={14} aria-hidden="true" />
             )}
+            {firstKey && <span>{translate('gallery.videoReview.focusAddKey')}</span>}
           </ReviewButton>
-          <ReviewButton
-            data-keyframe-nav="next"
-            className={reviewIconButtonClassName}
-            label={translate('gallery.videoReview.focusKeyNext')}
-            disabled={!props.canNext || !props.onNext}
-            onClick={() => props.onNext?.()}
-          >
-            <ChevronRight size={15} aria-hidden="true" />
-          </ReviewButton>
+          {!firstKey && (
+            <ReviewButton
+              data-keyframe-nav="next"
+              className={reviewIconButtonClassName}
+              label={translate('gallery.videoReview.focusKeyNext')}
+              disabled={!props.canNext || !props.onNext}
+              onClick={() => props.onNext?.()}
+            >
+              <ChevronRight size={15} aria-hidden="true" />
+            </ReviewButton>
+          )}
           {props.showDelete ? (
             <ReviewButton
               data-ui={props.deleteDataUi}
@@ -162,65 +175,67 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
         </div>
       )}
 
-      <div
-        className="review-keyframe-contents"
-        data-keyframe-contents=""
-        data-ui={props.contentsDataUi}
-        data-first-key={
-          props.contentsFirstKey === undefined
-            ? undefined
-            : props.contentsFirstKey
-              ? 'true'
-              : 'false'
-        }
-      >
-        <span className="review-keyframe-meta-label">{props.contentsLabel}</span>
-        {hasContents ? (
-          <div className="review-keyframe-chips" role="group" aria-label={props.contentsLabel}>
-            {props.contentsItems!.map((item) =>
-              item.onSelect ? (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="review-keyframe-chip"
-                  aria-pressed={item.active}
-                  title={item.title ?? item.label}
-                  data-ui={item.dataUi}
-                  data-camera-field={item.dataCameraField}
-                  data-shape-curve-option={item.dataShapeField}
-                  onClick={item.onSelect}
-                >
-                  <span className="review-keyframe-chip-label">{item.label}</span>
-                  {item.valueText ? (
-                    <span className="review-keyframe-chip-value">{item.valueText}</span>
-                  ) : null}
-                </button>
-              ) : (
-                <span
-                  key={item.id}
-                  className="review-keyframe-chip"
-                  title={item.title ?? item.label}
-                  data-ui={item.dataUi}
-                  data-camera-field={item.dataCameraField}
-                  data-shape-curve-option={item.dataShapeField}
-                >
-                  <span className="review-keyframe-chip-label">{item.label}</span>
-                  {item.valueText ? (
-                    <span className="review-keyframe-chip-value">{item.valueText}</span>
-                  ) : null}
-                </span>
-              )
-            )}
-          </div>
-        ) : props.contentsEmptyText ? (
-          <span className="review-keyframe-meta-empty">{props.contentsEmptyText}</span>
-        ) : null}
-        {props.contentsHint ? (
-          <span className="review-keyframe-meta-empty" data-keyframe-hint="">
-            {props.contentsHint}
-          </span>
-        ) : null}
-      </div>
+      {hasContents || props.contentsEmptyText || props.contentsHint ? (
+        <div
+          className="review-keyframe-contents"
+          data-keyframe-contents=""
+          data-ui={props.contentsDataUi}
+          data-first-key={
+            props.contentsFirstKey === undefined
+              ? undefined
+              : props.contentsFirstKey
+                ? 'true'
+                : 'false'
+          }
+        >
+          <span className="review-keyframe-meta-label">{props.contentsLabel}</span>
+          {hasContents ? (
+            <div className="review-keyframe-chips" role="group" aria-label={props.contentsLabel}>
+              {props.contentsItems!.map((item) =>
+                item.onSelect ? (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="review-keyframe-chip"
+                    aria-pressed={item.active}
+                    title={item.title ?? item.label}
+                    data-ui={item.dataUi}
+                    data-camera-field={item.dataCameraField}
+                    data-shape-curve-option={item.dataShapeField}
+                    onClick={item.onSelect}
+                  >
+                    <span className="review-keyframe-chip-label">{item.label}</span>
+                    {item.valueText ? (
+                      <span className="review-keyframe-chip-value">{item.valueText}</span>
+                    ) : null}
+                  </button>
+                ) : (
+                  <span
+                    key={item.id}
+                    className="review-keyframe-chip"
+                    title={item.title ?? item.label}
+                    data-ui={item.dataUi}
+                    data-camera-field={item.dataCameraField}
+                    data-shape-curve-option={item.dataShapeField}
+                  >
+                    <span className="review-keyframe-chip-label">{item.label}</span>
+                    {item.valueText ? (
+                      <span className="review-keyframe-chip-value">{item.valueText}</span>
+                    ) : null}
+                  </span>
+                )
+              )}
+            </div>
+          ) : props.contentsEmptyText ? (
+            <span className="review-keyframe-meta-empty">{props.contentsEmptyText}</span>
+          ) : null}
+          {props.contentsHint ? (
+            <span className="review-keyframe-meta-empty" data-keyframe-hint="">
+              {props.contentsHint}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {props.children ? (
         <div className="review-keyframe-extras sniptale-parameter-stack">{props.children}</div>

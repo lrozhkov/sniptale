@@ -6,20 +6,25 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { createSequenceAudioPlan } from '../../features/video/review/montage/audio';
-import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { clipEnd, sequenceDuration } from '../../features/video/review/montage/clock';
 import { editSequence } from '../../features/video/review/montage/commands';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
+import { importedAudioClip } from '../../workflows/video-review/audio-import';
 import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { SequenceControlsContext, useReviewSequenceControls } from './sequence-controls';
 import {
+  LaneFadeFields,
   laneFadeItems,
   SequenceClipSound,
   SequenceSoundBlock,
   SequenceSoundInspector,
   SequenceSoundSelection,
 } from './sequence-audio';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
+import { ReviewTimelineMagnets } from './timeline-magnets';
 import { useReviewAdvanced } from './use-advanced';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
 import { useReviewAudio } from './use-review-audio';
@@ -36,9 +41,26 @@ vi.mock('../../platform/i18n', async (original) => ({
 
 let release: (() => Promise<void>) | undefined;
 
-async function fixture(silent = true, time = 3, mute = false) {
+async function fixture(
+  silent = true,
+  time = 3,
+  mute = false,
+  options: {
+    sourceDuration?: number;
+    clipHasAudio?: boolean;
+    display?: ReturnType<typeof createReviewDisplayMap>;
+    magnetTargets?: ReadonlyArray<{ id: string; start: number; end: number }>;
+  } = {}
+) {
   const a = sequenceFixture();
-  const b = { ...a.sources[0]!, id: 'B', mediaId: 'media-B', assetId: 'bytes-B', duration: 4 };
+  const b = {
+    ...a.sources[0]!,
+    id: 'B',
+    mediaId: 'media-B',
+    assetId: 'bytes-B',
+    duration: options.sourceDuration ?? 4,
+    ...(options.clipHasAudio === false ? { hasAudio: false } : {}),
+  };
   const sequence = editSequence(
     { ...a, sources: [{ ...a.sources[0]!, hasAudio: !silent }] },
     {
@@ -104,6 +126,7 @@ async function fixture(silent = true, time = 3, mute = false) {
     const controls = useReviewSequenceControls({
       resource: { session },
       commands,
+      ...(options.display ? { display: options.display } : {}),
       duration,
       time,
       sequence,
@@ -144,9 +167,24 @@ async function fixture(silent = true, time = 3, mute = false) {
           >
             <SequenceClipSound controls={controls} track={second} clip={second.clips[0]!} />
             <ReviewOriginalAudioInspector audio={actions} duration={duration} speedMuted={false} />
-            {sequence.sounds.map((sound) => (
-              <SequenceSoundBlock key={sound.id} sound={sound} row={0} muted={false} />
-            ))}
+            <ReviewTimelineMagnets display={options.display} enabled={true}>
+              <div data-ui="gallery.videoReview.timePlane">
+                {options.magnetTargets?.map((target) => (
+                  <div
+                    key={target.id}
+                    data-review-removal-key={`other:${target.id}`}
+                    data-review-snap-domain="display"
+                    data-review-snap-start={target.start}
+                    data-review-snap-end={target.end}
+                  />
+                ))}
+                <div data-ui="gallery.videoReview.audioLane">
+                  {sequence.sounds.map((sound) => (
+                    <SequenceSoundBlock key={sound.id} sound={sound} row={0} muted={false} />
+                  ))}
+                </div>
+              </div>
+            </ReviewTimelineMagnets>
             <SequenceSoundInspector lane="music" />
           </SequenceSoundSelection.Provider>
         </SequenceControlsContext.Provider>
@@ -178,6 +216,8 @@ beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true));
 afterEach(async () => {
   await release?.();
   release = undefined;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -290,7 +330,9 @@ it('previews the clip, restores inherited volume and limits the delay to this vi
   await test.click('[aria-label="' + translate('gallery.videoReview.sequenceSoundInherit') + '"]');
   expect(clip().audio?.volume).toBeUndefined();
   expect(clip().audio?.offset).toBe(0.2);
-  await test.click('[role=radio][aria-label="' + translate('shared.ui.stateChoice.off') + '"]');
+  await test.click(
+    `[data-ui="gallery.videoReview.sequenceClipSound"] button[aria-label="${translate('gallery.preview.player.mute')}"]`
+  );
   expect(clip().audio?.muted).toBe(true);
   expect(test.current().tracks[0]).toEqual(original);
 });
@@ -304,7 +346,9 @@ it('edits independent sound boundaries, selects a split part and removes just th
   expect(test.toggle).toHaveBeenCalledWith({ mode: 'sound', id: sound().id, start: 2, end: 6 });
   await number(test, translate('gallery.videoReview.sequenceSoundLevel'), 65);
   expect(sound().audio.volume).toBe(0.65);
-  await test.click('[role=radio][aria-label="' + translate('shared.ui.stateChoice.off') + '"]');
+  await test.click(
+    `[data-ui="gallery.videoReview.independentSound"] button[aria-label="${translate('gallery.preview.player.mute')}"]`
+  );
   expect(sound().audio.muted).toBe(true);
   await number(test, translate('gallery.videoReview.sequenceMove'), 3);
   await number(test, translate('gallery.videoReview.sequenceSoundTrimStart'), 3.5);
@@ -375,4 +419,529 @@ it('routes original fades to the audible track and respects its lock', () => {
   });
   sequence.tracks[0]!.locked = true;
   expect(items()[0]!.disabled).toBe(true);
+});
+
+function pointerEvent(
+  type: string,
+  options: {
+    clientX: number;
+    clientY?: number;
+    altKey?: boolean;
+    pointerId?: number;
+    button?: number;
+  }
+) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    clientX: options.clientX,
+    clientY: options.clientY ?? 56,
+    button: options.button ?? 0,
+    altKey: options.altKey ?? false,
+  });
+  Object.defineProperty(event, 'pointerId', { value: options.pointerId ?? 1 });
+  return event;
+}
+
+it('snaps detached sound move and trim across a speed change and honors Alt', async () => {
+  const display = createReviewDisplayMap(8, [
+    {
+      id: 'speed-1',
+      kind: 'speed',
+      start: 0,
+      end: 4,
+      requestedStart: 0,
+      requestedEnd: 4,
+      rate: 2,
+      audio: 'speed',
+    },
+  ]);
+  const test = await fixture(true, 3, false, {
+    display,
+    magnetTargets: [
+      { id: 'move-target', start: 2, end: 2 },
+      { id: 'trim-target', start: 6, end: 6 },
+    ],
+  });
+  await test.click('[data-review-detach="music"]');
+
+  const plane = test.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const lane = test.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.audioLane"]')!;
+  const moveTarget = test.host.querySelector<HTMLElement>(
+    '[data-review-removal-key="other:move-target"]'
+  )!;
+  const trimTarget = test.host.querySelector<HTMLElement>(
+    '[data-review-removal-key="other:trim-target"]'
+  )!;
+  const soundId = test.current().sounds[0]!.id;
+  const block = test.host.querySelector<HTMLDivElement>(
+    `[data-review-removal-key="sound:${soundId}"]`
+  )!;
+
+  expect(block).toBeTruthy();
+  expect(block.dataset['reviewSnapDomain']).toBe('display');
+  expect(block.dataset['reviewSnapStart']).toBe('4');
+  expect(block.dataset['reviewSnapEnd']).toBe('8');
+
+  vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 120));
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 800, 32));
+  vi.spyOn(moveTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 10, 2, 24));
+  vi.spyOn(trimTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 10, 2, 24));
+  vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(400, 40, 400, 32));
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+
+  let now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+  // Move sound from display 4 (result 2) near display 2 (result 1).
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointerdown', { clientX: 450 }));
+  });
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointermove', { clientX: 254 }));
+  });
+  await act(async () => vi.advanceTimersByTime(120));
+
+  expect(moveTarget.dataset['reviewMagnetEdge']).toBe('point');
+  expect(block.style.left).toBe('25%');
+
+  // Alt temporarily bypasses magnet and clears highlight; releasing Alt re-snaps.
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' }));
+  });
+  expect(moveTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+  expect(block.style.left).toBe('25.5%');
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' }));
+  });
+  expect(moveTarget.dataset['reviewMagnetEdge']).toBe('point');
+  expect(block.style.left).toBe('25%');
+
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointerup', { clientX: 254 }));
+  });
+  await act(async () => vi.advanceTimersByTime(10));
+  expect(test.current().sounds[0]!.start).toBe(1);
+  expect(moveTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+  expect(block.dataset['reviewSnapStart']).toBe('2');
+  expect(block.dataset['reviewSnapEnd']).toBe('7');
+
+  // Trim end from display 7 (result 5) near display 6 (result 4).
+  const endHandle = block.querySelector<HTMLElement>('[data-edge="end"]')!;
+  await act(async () => {
+    endHandle.dispatchEvent(pointerEvent('pointerdown', { clientX: 700 }));
+  });
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointermove', { clientX: 604 }));
+  });
+  await act(async () => vi.advanceTimersByTime(120));
+  expect(trimTarget.dataset['reviewMagnetEdge']).toBe('point');
+
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointerup', { clientX: 604 }));
+  });
+  await act(async () => vi.advanceTimersByTime(10));
+  expect(clipEnd(test.current().sounds[0]!)).toBe(4);
+  expect(trimTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+});
+
+it('allows trimming detached sounds in (min, 2 * min] while hiding split until > 2 * min', async () => {
+  const test = await fixture(true, 2, false, { sourceDuration: 0.002 });
+  await test.click('[data-review-detach="music"]');
+
+  const soundId = test.current().sounds[0]!.id;
+  const block = test.host.querySelector<HTMLDivElement>(
+    `[data-review-removal-key="sound:${soundId}"]`
+  )!;
+  expect(block.querySelector('[data-edge="start"]')).toBeTruthy();
+  expect(block.querySelector('[data-edge="end"]')).toBeTruthy();
+  expect(
+    test.host.querySelector(
+      `input[aria-label="${translate('gallery.videoReview.sequenceSoundTrimStart')}"]`
+    )
+  ).toBeTruthy();
+  expect(
+    test.host.querySelector(
+      `input[aria-label="${translate('gallery.videoReview.sequenceSoundTrimEnd')}"]`
+    )
+  ).toBeTruthy();
+  expect(test.host.querySelector('[data-ui="gallery.videoReview.sequenceSoundSplit"]')).toBeNull();
+  expect(
+    test.host.querySelector(
+      `input[aria-label="${translate('gallery.videoReview.sequenceSoundSplit')}"]`
+    )
+  ).toBeNull();
+
+  await number(test, translate('gallery.videoReview.sequenceSoundTrimStart'), 2.001);
+  expect(test.current().sounds[0]!.start).toBeCloseTo(2.001, 6);
+  expect(clipEnd(test.current().sounds[0]!)).toBeCloseTo(2.002, 6);
+  expect(block.querySelector('[data-edge="start"]')).toBeNull();
+  expect(block.querySelector('[data-edge="end"]')).toBeNull();
+  expect(
+    test.host.querySelector(
+      `input[aria-label="${translate('gallery.videoReview.sequenceSoundTrimStart')}"]`
+    )
+  ).toBeNull();
+});
+
+it('ignores pointer drags when the detached sound container width is zero', async () => {
+  const test = await fixture();
+  await test.click('[data-review-detach="music"]');
+
+  const lane = test.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.audioLane"]')!;
+  const soundId = test.current().sounds[0]!.id;
+  const block = test.host.querySelector<HTMLDivElement>(
+    `[data-review-removal-key="sound:${soundId}"]`
+  )!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 0, 32));
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+
+  let now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointerdown', { clientX: 50 }));
+  });
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointermove', { clientX: 120 }));
+    block.dispatchEvent(pointerEvent('pointerup', { clientX: 120 }));
+  });
+
+  expect(Number.isFinite(test.current().sounds[0]!.start)).toBe(true);
+  expect(test.current().sounds[0]!.start).toBe(2);
+  expect(clipEnd(test.current().sounds[0]!)).toBe(6);
+  expect(block.style.left).not.toContain('NaN');
+});
+
+function mockCapture(node: HTMLElement) {
+  let captured: number | null = null;
+  const setPointerCapture = vi.fn((id: number) => {
+    captured = id;
+  });
+  const hasPointerCapture = vi.fn((id: number) => captured === id);
+  const releasePointerCapture = vi.fn((id: number) => {
+    if (captured === id) captured = null;
+  });
+  Object.assign(node, { setPointerCapture, hasPointerCapture, releasePointerCapture });
+  return { setPointerCapture, hasPointerCapture, releasePointerCapture };
+}
+
+it('drags and cancels fade envelope handles and adjusts clip fades via keyboard and fields', async () => {
+  const test = await fixture(false);
+  const clip = () => test.current().tracks[1]!.clips[0]!;
+  const envelope = test.host.querySelector<HTMLDivElement>(
+    '[data-ui="gallery.videoReview.sequenceClipSound"] [data-ui="gallery.videoReview.audioFadeEnvelope"]'
+  )!;
+  const fadeIn = envelope.querySelector<HTMLButtonElement>('[data-envelope-edge="fadeIn"]')!;
+  const fadeOut = envelope.querySelector<HTMLButtonElement>('[data-envelope-edge="fadeOut"]')!;
+  const inCapture = mockCapture(fadeIn);
+  const outCapture = mockCapture(fadeOut);
+
+  const rectSpy = vi
+    .spyOn(envelope, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 0, 44));
+  await act(async () => {
+    fadeIn.dispatchEvent(pointerEvent('pointerdown', { clientX: 0 }));
+    fadeIn.dispatchEvent(pointerEvent('pointermove', { clientX: 25 }));
+    fadeIn.dispatchEvent(pointerEvent('pointerup', { clientX: 25 }));
+  });
+  expect(clip().audio?.fadeIn).toBeUndefined();
+
+  rectSpy.mockReturnValue(new DOMRect(0, 0, 224, 44));
+  await act(async () => {
+    fadeIn.dispatchEvent(pointerEvent('pointerdown', { clientX: 0, button: 2 }));
+  });
+  expect(inCapture.setPointerCapture).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    fadeIn.dispatchEvent(pointerEvent('pointerdown', { clientX: 0 }));
+  });
+  await act(async () => {
+    fadeIn.dispatchEvent(pointerEvent('pointermove', { clientX: 25 }));
+  });
+  expect(fadeIn.getAttribute('aria-valuenow')).toBe('1');
+  await act(async () => {
+    fadeIn.dispatchEvent(pointerEvent('pointerup', { clientX: 25 }));
+  });
+  expect(clip().audio?.fadeIn).toBe(1);
+
+  // Escape during drag cancels preview and releases capture without committing.
+  await act(async () => {
+    fadeOut.dispatchEvent(pointerEvent('pointerdown', { clientX: 224 }));
+  });
+  await act(async () => {
+    fadeOut.dispatchEvent(pointerEvent('pointermove', { clientX: 199 }));
+  });
+  expect(fadeOut.getAttribute('aria-valuenow')).toBe('1');
+  await act(async () => {
+    fadeOut.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(outCapture.releasePointerCapture).toHaveBeenCalled();
+  expect(fadeOut.getAttribute('aria-valuenow')).toBe('0');
+  expect(clip().audio?.fadeOut).toBeUndefined();
+
+  // pointercancel and blur cancel an active drag; mismatched pointerId is ignored.
+  await act(async () => {
+    fadeOut.dispatchEvent(pointerEvent('pointerdown', { clientX: 224, pointerId: 1 }));
+    fadeOut.dispatchEvent(pointerEvent('pointermove', { clientX: 199, pointerId: 2 }));
+    fadeOut.dispatchEvent(pointerEvent('pointercancel', { clientX: 199, pointerId: 2 }));
+    fadeOut.dispatchEvent(pointerEvent('pointercancel', { clientX: 199, pointerId: 1 }));
+  });
+  expect(clip().audio?.fadeOut).toBeUndefined();
+
+  await act(async () => {
+    fadeOut.dispatchEvent(pointerEvent('pointerdown', { clientX: 224, pointerId: 1 }));
+    fadeOut.dispatchEvent(pointerEvent('pointermove', { clientX: 199, pointerId: 1 }));
+    fadeOut.blur();
+  });
+  expect(clip().audio?.fadeOut).toBeUndefined();
+
+  // Keyboard navigation across step, shift, page, home, end, and both fade edges.
+  const key = (el: HTMLElement, k: string, shiftKey = false) =>
+    act(async () => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true }));
+    });
+  await key(fadeIn, 'ArrowRight');
+  expect(clip().audio?.fadeIn).toBe(1.05);
+  await key(fadeIn, 'ArrowLeft', true);
+  expect(clip().audio?.fadeIn).toBe(0.8);
+  await key(fadeIn, 'ArrowUp');
+  expect(clip().audio?.fadeIn).toBe(0.85);
+  await key(fadeIn, 'ArrowDown');
+  expect(clip().audio?.fadeIn).toBe(0.8);
+  await key(fadeIn, 'PageUp');
+  expect(clip().audio?.fadeIn).toBe(1.3);
+  await key(fadeIn, 'PageDown');
+  expect(clip().audio?.fadeIn).toBe(0.8);
+  await key(fadeIn, 'Home');
+  expect(clip().audio?.fadeIn).toBeUndefined();
+  await key(fadeIn, 'End');
+  expect(clip().audio?.fadeIn).toBe(4);
+  await key(fadeIn, 'a');
+  expect(clip().audio?.fadeIn).toBe(4);
+
+  await key(fadeOut, 'ArrowLeft');
+  expect(clip().audio?.fadeOut).toBe(0.05);
+  await key(fadeOut, 'ArrowRight');
+  expect(clip().audio?.fadeOut).toBeUndefined();
+
+  await number(test, translate('gallery.videoReview.audioFadeIn'), 0.4);
+  await number(test, translate('gallery.videoReview.audioFadeOut'), 0.3);
+  expect(clip().audio).toMatchObject({ fadeIn: 0.4, fadeOut: 0.3 });
+});
+
+it('toggles mute, restores previous volume, edits gain fades and removes an original range', async () => {
+  const test = await fixture();
+  await act(async () => {
+    test.audio().addOriginal({ kind: 'range', start: 3, end: 5 });
+  });
+  const gains = () => test.current().tracks[1]!.gains;
+  await number(test, translate('gallery.videoReview.volume'), 75);
+  expect(gains()[0]!.volume).toBe(0.75);
+
+  const volumeInput = test.host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.volume')}"]`
+  )!;
+  const mixerStack = volumeInput.closest('.sniptale-parameter-stack')!;
+  const muteButton = () => mixerStack.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
+  await act(async () => muteButton().click());
+  expect(gains()[0]!.volume).toBe(0);
+  expect(muteButton().getAttribute('aria-pressed')).toBe('true');
+
+  await act(async () => muteButton().click());
+  expect(gains()[0]!.volume).toBe(0.75);
+  expect(muteButton().getAttribute('aria-pressed')).toBe('false');
+
+  await number(test, translate('gallery.videoReview.sequenceGainIn'), 0.25);
+  const gainIn = test.host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.sequenceGainIn')}"]`
+  )!;
+  const gainEnvelopeOut = gainIn
+    .closest('.sniptale-parameter-stack')!
+    .querySelector<HTMLButtonElement>('[data-envelope-edge="fadeOut"]')!;
+  await act(async () => {
+    gainEnvelopeOut.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  });
+  expect(gains()[0]).toMatchObject({ fadeIn: 0.25, fadeOut: 0.05 });
+
+  await test.click(`[aria-label="${translate('gallery.videoReview.muteAudioRange')}"]`);
+  expect(gains()[0]!.volume).toBe(0);
+  await test.click(`[aria-label="${translate('gallery.videoReview.removeEdit')}"]`);
+  expect(gains()).toEqual([]);
+});
+
+it('trims detached sound from start via pointer and keyboard, cancels drag and switches sounds', async () => {
+  const test = await fixture(true, 3, false, {
+    display: createReviewDisplayMap(12, []),
+    magnetTargets: [{ id: 'start-target', start: 3, end: 3 }],
+  });
+  await test.click('[data-review-detach="music"]');
+
+  const plane = test.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const lane = test.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.audioLane"]')!;
+  const startTarget = test.host.querySelector<HTMLElement>(
+    '[data-review-removal-key="other:start-target"]'
+  )!;
+  const soundId = test.current().sounds[0]!.id;
+  const block = test.host.querySelector<HTMLDivElement>(
+    `[data-review-removal-key="sound:${soundId}"]`
+  )!;
+  const startHandle = () => block.querySelector<HTMLButtonElement>('[data-edge="start"]')!;
+  const endHandle = () => block.querySelector<HTMLButtonElement>('[data-edge="end"]')!;
+
+  vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 120));
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 1200, 32));
+  vi.spyOn(startTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 10, 2, 24));
+  vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 40, 400, 32));
+  mockCapture(block);
+
+  // Non-primary button is ignored.
+  await act(async () => {
+    startHandle().dispatchEvent(pointerEvent('pointerdown', { clientX: 200, button: 2 }));
+  });
+  expect(block.dataset['dragEdge']).toBeUndefined();
+
+  // Alt bypasses nearby targets and uses the final clientX on release.
+  await act(async () => {
+    startHandle().dispatchEvent(pointerEvent('pointerdown', { clientX: 200 }));
+  });
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointermove', { clientX: 302 }));
+  });
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointerup', { clientX: 300, altKey: true }));
+  });
+  expect(test.current().sounds[0]!.start).toBe(3);
+
+  // Pointer cancel discards pending trim.
+  await act(async () => {
+    endHandle().dispatchEvent(pointerEvent('pointerdown', { clientX: 600 }));
+  });
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointermove', { clientX: 500 }));
+  });
+  await act(async () => {
+    block.dispatchEvent(pointerEvent('pointercancel', { clientX: 500 }));
+  });
+  expect(clipEnd(test.current().sounds[0]!)).toBe(6);
+
+  // Keyboard trim on start and end handles, ignoring non-arrow keys.
+  await act(async () => startHandle().click());
+  await act(async () => {
+    startHandle().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    startHandle().dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })
+    );
+  });
+  await act(async () => {
+    endHandle().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  });
+  expect(test.current().sounds[0]!.start).toBeCloseTo(3.1, 6);
+  expect(clipEnd(test.current().sounds[0]!)).toBeCloseTo(5.99, 6);
+
+  // Inspector fade envelope and numeric fade field update detached sound fades.
+  const inspectorFadeIn = test.host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.independentSound"] [data-envelope-edge="fadeIn"]'
+  )!;
+  await act(async () => {
+    inspectorFadeIn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  });
+  await number(test, translate('gallery.videoReview.audioFadeOut'), 0.2);
+  expect(test.current().sounds[0]).toMatchObject({ fadeIn: 0.05, fadeOut: 0.2 });
+
+  // Split and switch active detached sound via the inspector SelectField.
+  await test.click('[data-ui="gallery.videoReview.sequenceSoundSplit"]');
+  expect(test.current().sounds).toHaveLength(2);
+  const secondId = test.current().sounds[1]!.id;
+  const musicLabel = translate('gallery.videoReview.audioMusic');
+  await test.click(
+    `[data-ui="gallery.videoReview.independentSound"] button[aria-label="${musicLabel}"]`
+  );
+  const options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+  expect(options).toHaveLength(2);
+  await act(async () => options[1]!.click());
+  expect(
+    test.host.querySelector(`[data-review-sound="${secondId}"]`)?.getAttribute('aria-pressed')
+  ).toBe('true');
+});
+
+it('shows no-audio notice and routes lane fade controls across takes and detached sounds', async () => {
+  const test = await fixture(true, 3, false, { clipHasAudio: false });
+  expect(test.host.textContent).toContain(translate('gallery.videoReview.sequenceNoAudio'));
+
+  const sequence = sequenceFixture();
+  const advanced = createQuickEditAdvancedState();
+  const take = importedAudioClip('asset-take', 2, 1, 10);
+  advanced.audio.music = [take];
+  const apply = vi.fn();
+  const patchClip = vi.fn();
+  const controls = {
+    sequence,
+    apply,
+    blocked: false,
+    time: 4,
+    focus: { trackId: 'screen', clipId: undefined },
+    resource: { session: { getSnapshot: () => ({ snapshot: { workspace: { advanced } } }) } },
+  } as unknown as Parameters<typeof laneFadeItems>[0];
+  const sound = {
+    id: 'snd-1',
+    lane: 'music' as const,
+    sourceId: 'A',
+    start: 3,
+    sourceStart: 0,
+    sourceEnd: 3,
+    rate: 1,
+    holds: [],
+    offset: 0,
+    audio: { volume: 1, muted: false },
+    gains: [],
+    fadeIn: 0.1,
+    fadeOut: 0.2,
+  };
+
+  expect(laneFadeItems(controls, 'text', advanced.audio, [sound], patchClip)).toEqual([]);
+  const items = laneFadeItems(controls, 'music', advanced.audio, [sound], patchClip);
+  expect(items.map((entry) => entry.id)).toEqual([`take:${take.id}`, 'sound:snd-1']);
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<LaneFadeFields items={items} disabled={false} />));
+    const trigger = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('videoEditor.sidebar.audioClipLabel')}"]`
+    )!;
+    await act(async () => trigger.click());
+    const options = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')
+    );
+    await act(async () => options[1]!.click());
+
+    const fadeIn = host.querySelector<HTMLButtonElement>('[data-envelope-edge="fadeIn"]')!;
+    await act(async () => {
+      fadeIn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(apply).toHaveBeenCalledWith({
+      kind: 'sound',
+      soundId: 'snd-1',
+      edit: { kind: 'fade', edge: 'fadeIn', seconds: 0.15 },
+    });
+
+    items[0]!.change('fadeOut', 0.3);
+    expect(patchClip).toHaveBeenCalledWith('music', take.id, { fadeOut: 0.3 });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../platform/i18n';
-import { useReviewDetailDrawerBackDisabled } from './preset-drawer';
+import { PresetDrawerHeaderActions, useReviewDetailDrawerBackDisabled } from './preset-drawer';
 import '../../ui/preset-drawer/preset-drawer.css';
 import './voiceover-inspector.css';
 
@@ -21,7 +21,8 @@ export function ReviewTextInspectorForm(props: {
   return (
     <section
       data-ui={props.dataUi}
-      className="review-text-form sniptale-parameter-stack min-w-0"
+      aria-label={props.embeddedHeader ? props.title : undefined}
+      className="review-text-form sniptale-inspector-fields sniptale-parameter-stack min-w-0"
       onKeyDown={(event) => {
         if (props.embeddedHeader) {
           // The enclosing detail drawer owns Escape, Back guards and focus restoration.
@@ -67,6 +68,7 @@ export function ReviewTextInspectorForm(props: {
               </span>
             </h2>
           </div>
+          <PresetDrawerHeaderActions />
         </header>
       )}
       {props.children}

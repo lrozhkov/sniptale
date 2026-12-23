@@ -293,32 +293,43 @@ it('groups Gallery camera controls and places the preview near lens focus', () =
     );
   render(null, 'pose');
   expect(host.querySelector('[data-camera-group="pose"] details')?.hasAttribute('open')).toBe(true);
-  expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(
-    false
+  expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(true);
+  expect(host.querySelector('[data-camera-group="focus"] details')?.hasAttribute('open')).toBe(
+    true
   );
+  expect(host.querySelector('[data-camera-group="eye"] details')?.hasAttribute('open')).toBe(true);
   expect(host.querySelector('[data-camera-group="motion"] details')?.hasAttribute('open')).toBe(
     true
   );
   expect(host.querySelector('[data-test-orientation]')).not.toBeNull();
-  expect(host.querySelector('[data-test-optics]')).toBeNull();
-  expect(host.querySelector('[data-test-depth]')).toBeNull();
+  expect(host.querySelector('[data-camera-group="lens"] [data-test-optics]')).not.toBeNull();
+  expect(host.querySelector('[data-camera-group="focus"] [data-test-depth]')).not.toBeNull();
   expect(host.querySelector('[data-test-motion]')).not.toBeNull();
   expect(host.querySelector('[data-test-binding]')).not.toBeNull();
-  expect(host.querySelector('[data-camera-group="lens"] [data-test-preview]')).toBeNull();
+  expect(host.querySelector('[data-camera-group="pose"] [data-test-preview]')).not.toBeNull();
+  expect(host.querySelector('[data-camera-group="focus"] [data-test-preview]')).toBeNull();
   expect(onChange).not.toHaveBeenCalled();
+
+  act(() => host.querySelector<HTMLElement>('[data-camera-group="eye"] summary')!.click());
+  expect(host.querySelector('[data-camera-group="eye"] details')?.hasAttribute('open')).toBe(false);
+  expect(
+    host.querySelector(`input[aria-label="${translate('gallery.videoReview.camera_x')}"]`)
+  ).toBeNull();
 
   render({ field: 'x', seq: 1 }, 'lens');
   const xInput = host.querySelector<HTMLInputElement>(
     `input[aria-label="${translate('gallery.videoReview.camera_x')}"]`
   )!;
+  expect(host.querySelector('[data-camera-group="eye"] details')?.hasAttribute('open')).toBe(true);
   expect(xInput).not.toBeNull();
   expect(document.activeElement).toBe(xInput);
   expect(host.querySelector('[data-camera-group="lens"] [data-test-optics]')).not.toBeNull();
-  expect(host.querySelector('[data-camera-group="lens"] [data-test-preview]')).not.toBeNull();
+  expect(host.querySelector('[data-camera-group="focus"] [data-test-preview]')).not.toBeNull();
+  expect(host.querySelector('[data-camera-group="pose"] [data-test-preview]')).toBeNull();
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it('opens Lens for precise depth without stealing focus and focuses direct depth fields', () => {
+it('opens Focus for precise depth without stealing focus and focuses direct depth fields', () => {
   const pose: CameraPerspective = {
     ...DEFAULT_CAMERA_PERSPECTIVE,
     enabled: true,
@@ -353,12 +364,19 @@ it('opens Lens for precise depth without stealing focus and focuses direct depth
       )
     );
   render(null, false);
-  expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(
+  expect(host.querySelector('[data-camera-group="focus"] details')?.hasAttribute('open')).toBe(
+    true
+  );
+  act(() => host.querySelector<HTMLElement>('[data-camera-group="focus"] summary')!.click());
+  expect(host.querySelector('[data-camera-group="focus"] details')?.hasAttribute('open')).toBe(
     false
   );
+  expect(host.querySelector(`input[aria-label="${depthXLabel}"]`)).toBeNull();
   render({ field: 'depthX', seq: 1 }, true);
   const depthXInput = host.querySelector<HTMLInputElement>(`input[aria-label="${depthXLabel}"]`)!;
-  expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(true);
+  expect(host.querySelector('[data-camera-group="focus"] details')?.hasAttribute('open')).toBe(
+    true
+  );
   expect(depthXInput).not.toBeNull();
   expect(document.activeElement).not.toBe(depthXInput);
 
@@ -459,3 +477,59 @@ it(
     }
   }
 );
+
+it('notifies onRevealHandled once for matching gallery section requests and ignores other sections', () => {
+  const onRevealHandled = vi.fn();
+  const pose: CameraPerspective = {
+    ...DEFAULT_CAMERA_PERSPECTIVE,
+    enabled: true,
+    camera: defaultVirtualCamera(),
+  };
+  const render = (
+    section: 'camera' | 'position',
+    revealRequest: { field: 'rotateX' | 'targetX' | 'targetY' | 'depthX'; seq: number } | null
+  ) =>
+    act(() =>
+      root.render(
+        <CameraFields
+          layout="gallery"
+          section={section}
+          value={pose}
+          preview={undefined}
+          keyed
+          revealRequest={revealRequest}
+          onRevealHandled={onRevealHandled}
+          onChange={vi.fn()}
+          onPreview={vi.fn()}
+        />
+      )
+    );
+
+  // A camera-section field request is ignored by the position section.
+  render('position', { field: 'rotateX', seq: 1 });
+  expect(onRevealHandled).not.toHaveBeenCalled();
+
+  // A matching position-section request focuses the field and reports handled once.
+  render('position', { field: 'targetX', seq: 2 });
+  const targetX = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.camera_targetX')}"]`
+  )!;
+  expect(document.activeElement).toBe(targetX);
+  expect(onRevealHandled).toHaveBeenCalledExactlyOnceWith(2);
+
+  // Clearing and sending a new request handles the next field cleanly.
+  render('position', null);
+  render('position', { field: 'targetY', seq: 3 });
+  const targetY = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.camera_targetY')}"]`
+  )!;
+  expect(document.activeElement).toBe(targetY);
+  expect(onRevealHandled).toHaveBeenLastCalledWith(3);
+
+  // Precise depth reveal in gallery camera section opens Focus and marks handled without stealing focus.
+  render('camera', { field: 'depthX', seq: 4 });
+  expect(host.querySelector('[data-camera-group="focus"] details')?.hasAttribute('open')).toBe(
+    true
+  );
+  expect(onRevealHandled).toHaveBeenLastCalledWith(4);
+});

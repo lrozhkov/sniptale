@@ -1,3 +1,4 @@
+import { Link2 } from 'lucide-react';
 import { previewSync } from './sequence-sync';
 import { closingSteps, type RippleStep } from '../../features/video/review/montage/sequence-sync';
 import type { SpeedLayout } from '../../features/video/review/montage/speed-layout';
@@ -99,12 +100,16 @@ function readRows(plane: HTMLElement) {
         if (rect.height > 0) levels.set(id, { top: rect.top - top, height: rect.height });
       }
     }
-    if (lane === 'annotationEffects') {
+    if (lane === 'annotationEffects' || lane === 'zoom') {
       let top: number | undefined;
-      for (const part of node.querySelectorAll<HTMLElement>('[data-annotation-effect-id]')) {
+      const selector =
+        lane === 'zoom' ? '[data-review-removal-key^="focus:"]' : '[data-annotation-effect-id]';
+      for (const part of node.querySelectorAll<HTMLElement>(selector)) {
+        const id = part.dataset['annotationEffectId'] ?? part.dataset['reviewRemovalKey']?.slice(6);
+        if (!id) continue;
         top ??= node.getBoundingClientRect().top;
         const rect = part.getBoundingClientRect();
-        levels.set(part.dataset['annotationEffectId']!, {
+        levels.set(id, {
           top: rect.top - top,
           height: rect.height,
         });
@@ -325,7 +330,8 @@ export function SequenceDragPreview({
     const refresh = () => setLayout(readRows(plane));
     refresh();
     if (!intent) return;
-    const selector = '[data-review-track-content],[data-event-clip],[data-annotation-effect-id]';
+    const selector =
+      '[data-review-track-content],[data-event-clip],[data-annotation-effect-id],[data-review-removal-key^="focus:"]';
     const observer = new MutationObserver((records) => {
       if (
         records.some((r) =>
@@ -821,6 +827,7 @@ export function SequenceDragPreview({
                     ...(level && { top: level.top, height: level.height }),
                   }}
                 >
+                  {mark.state === 'linked' && <Link2 size={12} aria-hidden="true" />}
                   {name && <span>{name}</span>}
                 </span>
               );

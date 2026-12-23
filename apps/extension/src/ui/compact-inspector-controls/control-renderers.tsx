@@ -62,6 +62,7 @@ function InspectorSegments<T extends string>(
     const element = host.current;
     if (!element) return;
     const token = ++lifetime.current;
+    let context: CanvasRenderingContext2D | null | undefined;
     let disposed = false;
     const current = () => token === lifetime.current && !disposed && element.isConnected;
     const measure = () => {
@@ -75,7 +76,8 @@ function InspectorSegments<T extends string>(
       if (!iconOnly) {
         const available = element.clientWidth;
         if (!available) return null;
-        const context = element.ownerDocument.createElement('canvas').getContext('2d');
+        if (context === undefined)
+          context = element.ownerDocument.createElement('canvas').getContext('2d');
         if (!context) return null;
         const style = getComputedStyle(element);
         context.font = style.font;
@@ -103,7 +105,8 @@ function InspectorSegments<T extends string>(
     element
       .querySelectorAll('.sniptale-property-segments > button')
       .forEach((button) => observer?.observe(button));
-    void document.fonts?.ready.then(fit);
+    const fonts = element.ownerDocument.fonts;
+    if (fonts && fonts.status !== 'loaded') void fonts.ready.then(fit);
     const afterBlur = () => queueMicrotask(fit);
     element.addEventListener('focusout', afterBlur);
     return () => {
@@ -132,7 +135,9 @@ function InspectorSegments<T extends string>(
           data-ui="shared.ui.compact-inspector.segmented-row"
           data-property-segments=""
           data-icon-only={iconOnly ? 'true' : undefined}
-          data-visible-icons={props.showOptionLabels ? '' : undefined}
+          data-visible-icons={
+            props.showOptionLabels && props.options.some((option) => option.icon) ? '' : undefined
+          }
           className={'sniptale-property-segments sniptale-framed-segments'}
           style={{
             gridTemplateColumns: `repeat(${props.options.length}, minmax(${iconOnly ? '0' : 'max-content'}, 1fr))`,

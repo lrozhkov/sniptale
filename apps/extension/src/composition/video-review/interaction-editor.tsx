@@ -623,6 +623,11 @@ export function ReviewInteractionProperties({
         max={100}
         step={1}
         unit="%"
+        enterBehavior="blur"
+        rangePresentation="field"
+        scrubMin={0}
+        scrubMax={100}
+        scrubStep={1}
         onChange={(v) => editor.changePress(p.id, { [key]: v / 100 })}
       />
     ) : null;
@@ -645,7 +650,7 @@ export function ReviewInteractionProperties({
     />
   ) : p ? (
     <>
-      <ClipOwnerField kind="press" itemId={p.id} />{' '}
+      <ClipOwnerField kind="press" itemId={p.id} />
       {p.family === 'keyboard' ? (
         <ReviewKeyboardChord
           key={p.id}
@@ -656,6 +661,7 @@ export function ReviewInteractionProperties({
       ) : (
         <>
           <SegmentedRow
+            columns={3}
             ariaLabel={translate('gallery.videoReview.historyButton')}
             label={translate('gallery.videoReview.historyButton')}
             value={String(p.button)}
@@ -695,19 +701,19 @@ export function ReviewInteractionProperties({
               <>
                 <ReviewButton
                   selectionAction="duplicate"
-                  className={reviewTextButtonClassName}
+                  className={`${reviewTextButtonClassName} !w-full justify-start`}
                   label={translate('gallery.videoReview.createCopy')}
                   disabled={!!draft}
                   onClick={() => {
                     if (!draft) editor.copy(marker);
                   }}
                 >
-                  <Copy size={14} />
+                  <Copy size={14} aria-hidden="true" />
                   {translate('gallery.videoReview.createCopy')}
                 </ReviewButton>
                 <ReviewButton
                   selectionAction="delete"
-                  className={`${reviewTextButtonClassName} ${reviewDeleteButtonClassName}`}
+                  className={`${reviewDeleteButtonClassName} !w-full justify-start`}
                   label={translate('common.actions.delete')}
                   onClick={(event) => {
                     if (!draft) {
@@ -720,7 +726,7 @@ export function ReviewInteractionProperties({
                     if (focused) restoreFocusAfterKeyboardDraftCancel(origin);
                   }}
                 >
-                  <Trash2 size={14} />
+                  <Trash2 size={14} aria-hidden="true" />
                   {translate('common.actions.delete')}
                 </ReviewButton>
               </>

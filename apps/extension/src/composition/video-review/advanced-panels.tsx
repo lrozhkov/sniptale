@@ -5,9 +5,15 @@ import { type ReviewOriginal } from '../../workflows/video-review/original-sourc
 import {
   resolveQuickEditActiveFocusRegions,
   resolveQuickEditFocusLink,
+  reviewFocusTrack,
 } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
-import { ReviewButton, ReviewDetails, reviewTextButtonClassName } from './controls';
+import {
+  ReviewButton,
+  ReviewDetails,
+  reviewIconButtonClassName,
+  reviewTextButtonClassName,
+} from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
 import { useContext, useState, type ComponentProps } from 'react';
@@ -81,13 +87,16 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
   const zoom = useReviewZoomPreview(input.zoom, 'inspector');
   const args = { ...input, zoom };
   const pendingOwners = useContext(PendingFocusOwners);
-  const sequence = useContext(SequenceControlsContext)?.sequence;
+  const sequenceControls = useContext(SequenceControlsContext);
+  const sequence = sequenceControls?.sequence;
   if (args.advanced.ui.mode !== 'advanced') return null;
   const zoomRegion = args.zoom.selected(args.advanced.zoom);
   const trackId =
     sequence && zoomRegion
       ? videoItemOwner(sequence, 'focus', zoomRegion.id, pendingOwners)
       : undefined;
+  const ownerTrack =
+    sequence && trackId ? sequence.tracks.find((item) => item.id === trackId) : undefined;
   const regions =
     sequence && trackId
       ? args.advanced.zoom.regions.filter(
@@ -178,6 +187,16 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           onReset={resetZoomRegion.bind(null, args, zoomRegion.id)}
           onDuplicate={() => args.zoom.duplicate(zoomRegion.id)}
           onDelete={removeZoomRegion.bind(null, args, zoomRegion.id)}
+          timingLocked={Boolean(
+            args.busy ||
+            args.advanced.ui.lockedTracks?.[reviewFocusTrack(zoomRegion)] ||
+            ownerTrack?.locked ||
+            sequenceControls?.blocked
+          )}
+          timingDuration={sequenceControls?.duration}
+          timingGaps={ownerTrack?.gaps}
+          timingMap={args.zoom.linkTimeMap}
+          onCommitTiming={(range, edge) => args.zoom.commitTiming(zoomRegion, range, edge)}
         />
       ) : null}
     </>
@@ -247,11 +266,15 @@ export function ReviewSceneProperties(props: {
       <fieldset
         disabled={props.busy}
         className={
-          props.renderSections ? 'm-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0' : 'min-w-0'
+          props.renderSections
+            ? 'm-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0'
+            : 'm-0 min-w-0 border-0 p-0'
         }
       >
         {props.failed ? (
-          <p role="alert">{translate('gallery.videoReview.backgroundImportFailed')}</p>
+          <p role="alert" className="review-inspector-notice">
+            {translate('gallery.videoReview.backgroundImportFailed')}
+          </p>
         ) : null}
         {renderSections(
           [
@@ -274,7 +297,9 @@ export function ReviewSceneProperties(props: {
                       <ReviewButton
                         label={translate('gallery.videoReview.sequenceClearCanvasFilters')}
                         disabled={props.busy || props.pending || sequence.blocked}
-                        className={reviewTextButtonClassName}
+                        className={
+                          reviewTextButtonClassName + ' review-inspector-parameter-command'
+                        }
                         onClick={() => props.onSourceFilters?.(undefined)}
                       >
                         {translate('gallery.videoReview.sequenceClearCanvasFilters')}
@@ -326,7 +351,7 @@ export function ReviewSceneProperties(props: {
                     content: (
                       <fieldset
                         disabled={sequence.blocked || track.locked}
-                        className="sniptale-parameter-stack min-w-0"
+                        className="sniptale-parameter-stack m-0 min-w-0 border-0 p-0"
                       >
                         <DraftNumericRow
                           key={track.id}
@@ -335,6 +360,7 @@ export function ReviewSceneProperties(props: {
                           min={-sequence.duration}
                           max={86400}
                           step={0.01}
+                          stepperPlacement="sides"
                           unit="s"
                           precision={3}
                           onChange={(seconds) =>
@@ -517,7 +543,7 @@ export function TrackVisibility({
     <div className="sniptale-parameter-stack">
       <ReviewButton
         label={hide}
-        className={reviewTextButtonClassName + ' !w-full justify-start'}
+        className={reviewTextButtonClassName + ' review-inspector-parameter-command justify-start'}
         disabled={disable}
         onClick={() => {
           setFailed(blocked);
@@ -534,21 +560,33 @@ export function TrackVisibility({
         {hide}
       </ReviewButton>
       {failed && blocked && (
-        <span role="alert" className="text-xs">
+        <p role="alert" className="review-inspector-notice">
           {translate('gallery.videoReview.sequenceHiddenOverlap')}
-        </span>
+        </p>
       )}
       {track.hidden.map((hidden) => (
-        <div key={hidden.start} className="flex items-center justify-between gap-1">
+        <div
+          key={hidden.start}
+          className={[
+            'flex min-h-8 items-center justify-between gap-2',
+            'rounded-[var(--sniptale-editor-radius,6px)] px-2',
+            'hover:bg-[var(--sniptale-color-surface-hover)]',
+          ].join(' ')}
+        >
           <button
             type="button"
-            className="min-w-0 truncate text-xs tabular-nums"
+            className={[
+              'min-w-0 truncate rounded-[var(--sniptale-radius-sm)] text-xs tabular-nums',
+              'text-[var(--sniptale-color-text-secondary)]',
+              'hover:text-[var(--sniptale-color-text-primary)]',
+            ].join(' ')}
             onClick={() => controls.seek(hidden.start)}
           >
             {formatPreciseTime(hidden.start)}–{formatPreciseTime(hidden.end)}
           </button>
           <ReviewButton
             label={translate('gallery.videoReview.sequenceShowVideo')}
+            className={reviewIconButtonClassName}
             onClick={() => controls.apply({ kind: 'hidden', trackId, before: hidden, after: null })}
           >
             <Eye size={16} aria-hidden />

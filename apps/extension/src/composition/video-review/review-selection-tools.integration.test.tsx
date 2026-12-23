@@ -5,6 +5,8 @@ import { VideoReview } from './index';
 import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import * as audioPlaybackEngine from '../../workflows/video-review/audio-playback-engine';
 import { FakeEngine } from './review-audio-runtime.test-support';
+import * as projectInfo from './project-info';
+import { ReviewBackupContext } from './review-resources';
 import {
   createEditorFixture,
   committedEditorFixtureProjection,
@@ -663,5 +665,245 @@ it('coalesces mixed edits to one idle save with distinct Undo steps', async () =
   } finally {
     await fixture.cleanup();
     vi.useRealTimers();
+  }
+});
+
+it('creates, edits, moves, and removes a task marker directly from the timeline rail', async () => {
+  const fixture = createEditorFixture(integration);
+  const setTextarea = async (field: HTMLTextAreaElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        field,
+        value
+      );
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await act(async () =>
+      fixture.key(
+        new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true, cancelable: true })
+      )
+    );
+    const createField = document.querySelector<HTMLTextAreaElement>(
+      '[data-ui="gallery.videoReview.taskEditor"] textarea'
+    )!;
+    expect(createField).not.toBeNull();
+    await setTextarea(createField, 'First note');
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-ui="gallery.videoReview.taskEditor"] button[aria-label="gallery.videoReview.save"]'
+        )!
+        .click()
+    );
+    await act(async () =>
+      vi.waitFor(() => {
+        expect(fixture.liveSession.getSnapshot().document.annotations).toHaveLength(1);
+        expect(
+          fixture.host.querySelector('[data-review-task-rail] button[data-marker-kind="point"]')
+        ).not.toBeNull();
+      })
+    );
+
+    const rail = fixture.host.querySelector<HTMLElement>('[data-review-task-rail]')!;
+    const marker = () => rail.querySelector<HTMLButtonElement>('button[data-marker-kind="point"]')!;
+    await act(async () => marker().click());
+    const editField = document.querySelector<HTMLTextAreaElement>(
+      '[data-ui="gallery.videoReview.taskEditor"] textarea'
+    )!;
+    expect(editField.value).toBe('First note');
+    await setTextarea(editField, 'Updated note');
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-ui="gallery.videoReview.taskEditor"] button[aria-label="gallery.videoReview.save"]'
+        )!
+        .click()
+    );
+    await act(async () =>
+      vi.waitFor(() =>
+        expect(fixture.liveSession.getSnapshot().document.annotations[0]?.text).toBe('Updated note')
+      )
+    );
+
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 24));
+    const draggable = marker();
+    Object.assign(draggable, { setPointerCapture: vi.fn() });
+    for (const [type, x] of [
+      ['pointerdown', 0],
+      ['pointermove', 100],
+      ['pointerup', 100],
+    ] as const) {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      await act(async () => {
+        draggable.dispatchEvent(event);
+      });
+    }
+    await act(async () =>
+      vi.waitFor(() =>
+        expect(fixture.liveSession.getSnapshot().document.annotations[0]?.anchor).toEqual({
+          kind: 'point',
+          time: 1,
+        })
+      )
+    );
+
+    await act(async () => marker().click());
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-ui="gallery.videoReview.taskEditor"] ' +
+            'button[aria-label="gallery.videoReview.deleteComment"]'
+        )!
+        .click()
+    );
+    await act(async () =>
+      vi.waitFor(() => {
+        expect(fixture.liveSession.getSnapshot().document.annotations).toHaveLength(0);
+      })
+    );
+    expect(
+      fixture.host.querySelector('[data-review-task-rail] button[data-marker-kind="point"]')
+    ).toBeNull();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('opens from mode choice, updates project cover, locks a track, and runs utility menu actions', async () => {
+  const fixture = createEditorFixture(integration);
+  const baseLoad = integration.load.getMockImplementation()!;
+  integration.load.mockImplementation(async (...args: unknown[]) => {
+    const loaded = await baseLoad(...args);
+    loaded.snapshot.workspace.advanced.ui.modeSelectionPending = true;
+    return loaded;
+  });
+  const downloadBackup = vi.fn(async () => undefined);
+  const onClose = vi.fn();
+  const clickMenuItem = async (label: string) => {
+    await fixture.click('moreActions');
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (node) => node.textContent === label
+    );
+    expect(item, `Missing menu item ${label}`).not.toBeUndefined();
+    await act(async () => item!.click());
+  };
+  try {
+    await act(async () =>
+      fixture.root.render(
+        <ReviewBackupContext.Provider value={downloadBackup}>
+          <VideoReview aggregateId="recording:r" onBack={fixture.back} onClose={onClose} />
+        </ReviewBackupContext.Provider>
+      )
+    );
+    const chooseAdvanced = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.modeChoice.advanced"]'
+    );
+    expect(chooseAdvanced).not.toBeNull();
+    await act(async () => chooseAdvanced!.click());
+    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.modeChoice"]')).toBeNull();
+
+    const cover = new Blob(['cover'], { type: 'image/png' });
+    vi.spyOn(projectInfo, 'captureProjectCover').mockResolvedValue(cover);
+    vi.spyOn(fixture.liveSession, 'readProjectCover').mockResolvedValue(undefined);
+    const setCover = vi
+      .spyOn(fixture.liveSession, 'setProjectCover')
+      .mockResolvedValue(fixture.snapshot);
+    await act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.previewSettings"]')!
+        .click()
+    );
+    await fixture.section('information');
+    const coverButton = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.projectCover"] button'
+    )!;
+    expect(coverButton).not.toBeNull();
+    await act(async () => coverButton.click());
+    await act(async () =>
+      vi.waitFor(() => {
+        expect(setCover).toHaveBeenCalledWith(cover);
+        expect(fixture.host.textContent).toContain('videoEditor.app.projectCoverSaved');
+      })
+    );
+
+    await fixture.click('trackSettings');
+    const lockSource = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="source"] [data-review-track-locked="false"]'
+    )!;
+    expect(lockSource).not.toBeNull();
+    await act(async () => lockSource.click());
+    expect(
+      fixture.host.querySelector(
+        '[data-review-header-track="source"] [data-review-track-locked="true"]'
+      )
+    ).not.toBeNull();
+
+    await act(async () => fixture.liveSession.setAutosaveEnabled(false));
+    await clickMenuItem('gallery.videoReview.save');
+    await clickMenuItem('gallery.app.selectionBackup');
+    await act(async () => vi.waitFor(() => expect(downloadBackup).toHaveBeenCalledTimes(1)));
+    await clickMenuItem('gallery.videoReview.back');
+    await act(async () => vi.waitFor(() => expect(fixture.back).toHaveBeenCalledTimes(1)));
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('interrupts playback on inspector parameter interaction and stops when media ends', async () => {
+  const fixture = createEditorFixture(integration);
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: 'opus',
+    processedAudioCodec: 'opus',
+    container: 'webm',
+    rotation: 0,
+  });
+  const engine = new FakeEngine();
+  vi.spyOn(audioPlaybackEngine, 'createReviewAudioEngine').mockReturnValue(engine);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.click('scene');
+    const inspector = fixture.host.querySelector('[data-ui="gallery.videoReview.inspector"]')!;
+    const parameterControl = inspector.querySelector<HTMLElement>(
+      'input,select,[role="combobox"],[role="slider"],[role="spinbutton"]'
+    )!;
+    expect(parameterControl).not.toBeNull();
+
+    await fixture.click('play');
+    const video = fixture.host.querySelector('video')!;
+    expect(video.paused).toBe(false);
+    await act(async () => {
+      parameterControl.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      parameterControl.focus();
+    });
+    expect(video.paused).toBe(true);
+
+    await fixture.click('play');
+    expect(video.paused).toBe(false);
+    await act(async () => {
+      video.currentTime = 4;
+      Object.defineProperty(video, 'ended', { configurable: true, value: true });
+      video.dispatchEvent(new Event('ended'));
+      // Native EOF can precede the audio output. Finish the same four seconds on its clock.
+      engine.currentTime += 4;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(
+      fixture.host.querySelector('button[aria-label="gallery.videoReview.play"]')
+    ).not.toBeNull();
+  } finally {
+    await fixture.cleanup();
   }
 });

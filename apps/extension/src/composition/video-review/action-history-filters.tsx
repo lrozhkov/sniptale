@@ -116,7 +116,12 @@ export function HistoryFilters({
     normalized.button !== 'all';
   return (
     <>
-      <div className="flex items-center gap-1">
+      <div
+        className={[
+          'flex min-w-0 items-center gap-1.5',
+          '[&>.sniptale-inspector-search]:min-w-0 [&>.sniptale-inspector-search]:flex-1',
+        ].join(' ')}
+      >
         <ReviewSearchField
           label={translate('gallery.videoReview.historySearch')}
           query={query}
@@ -133,7 +138,7 @@ export function HistoryFilters({
           aria-description={
             active ? translate('gallery.videoReview.historyFiltersActive') : undefined
           }
-          className="review-history-filter-toggle"
+          className="review-history-filter-toggle shrink-0"
           onClick={onToggle}
         >
           <SlidersHorizontal size={16} aria-hidden="true" />

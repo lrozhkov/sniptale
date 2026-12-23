@@ -48,6 +48,36 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
     );
   try {
     render();
+    const help = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.previewHelp"] button'
+    )!;
+    const expanded = (visible: boolean) => {
+      expect(help.getAttribute('aria-expanded')).toBe(String(visible));
+      const id = help.getAttribute('aria-describedby');
+      expect(Boolean(id && document.getElementById(id))).toBe(visible);
+    };
+    const hover = (type: string, pointerType = 'mouse') => {
+      act(() => {
+        help.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerType }));
+      });
+    };
+    hover('pointerover', 'touch');
+    expanded(false);
+    hover('pointerover');
+    expanded(true);
+    hover('pointerout');
+    expanded(false);
+    act(() => help.click());
+    hover('pointerout');
+    expanded(true);
+    act(() => {
+      help.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expanded(false);
+    act(() => help.focus());
+    expanded(true);
+    act(() => help.blur());
+    expanded(false);
     expect(host.querySelector('[role="status"].review-inspector-notice')?.textContent).toBe(
       'editor.scene.previewRendererUnavailable'
     );
@@ -63,7 +93,9 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
     expect(actual.closest('.sniptale-parameter-row')?.querySelector('[aria-haspopup]')).toBeNull();
     expect(host.textContent?.match(/gallery.videoReview.previewCurrent/g)).toHaveLength(1);
     expect(host.textContent).toContain('≤ 30 FPS');
-    const select = host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')[1]!;
+    const select = host.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="listbox"][aria-label="gallery.videoReview.previewResolution"]'
+    )!;
     act(() => select.click());
     const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
       node.textContent?.includes('720p')
@@ -74,9 +106,13 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
       await Promise.resolve();
     });
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ rasterPreset: '720p' });
-    const choose = async (index: number, label: string) => {
+    const chooseSelect = async (ariaLabel: string, label: string) => {
       act(() =>
-        host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')[index]!.click()
+        host
+          .querySelector<HTMLButtonElement>(
+            `button[aria-haspopup="listbox"][aria-label="${ariaLabel}"]`
+          )!
+          .click()
       );
       const choice = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
         (node) => node.textContent === label
@@ -87,33 +123,28 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
         await Promise.resolve();
       });
     };
-    await choose(0, 'editor.scene.previewRendererLegacy');
+    const chooseSegment = (groupLabel: string, optionLabel: string) => {
+      const group = host.querySelector<HTMLElement>(`[role="group"][aria-label="${groupLabel}"]`)!;
+      expect(group).not.toBeNull();
+      const choice = group.querySelector<HTMLButtonElement>(`button[aria-label="${optionLabel}"]`)!;
+      expect(choice).not.toBeNull();
+      act(() => choice.click());
+    };
+    chooseSegment('editor.scene.previewRenderer', 'editor.scene.previewRendererLegacy');
     expect(onChange).toHaveBeenLastCalledWith({ renderer: 'legacy' });
-    await choose(2, '≤ 15 FPS');
+    await chooseSelect('gallery.videoReview.previewFrameRate', '≤ 15 FPS');
     expect(onChange).toHaveBeenLastCalledWith({ frameRate: '15' });
-    await choose(3, 'gallery.videoReview.previewPausedDetailed');
+    chooseSegment('gallery.videoReview.previewPaused', 'gallery.videoReview.previewPausedDetailed');
     expect(onChange).toHaveBeenLastCalledWith({ pausedQuality: 'detailed' });
-    const showFrameRate = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
-      (group) => {
-        const labelledBy = group.getAttribute('aria-labelledby');
-        return (
-          (labelledBy
-            ? document.getElementById(labelledBy)?.textContent?.trim()
-            : group.getAttribute('aria-label')?.trim()) ===
-          'gallery.videoReview.previewShowFrameRate'
-        );
-      }
+    const showFrameRate = host.querySelector<HTMLButtonElement>(
+      'button[data-ui="gallery.videoReview.previewShowFrameRate"]'
+    )!;
+    expect(showFrameRate).not.toBeNull();
+    expect(showFrameRate.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.previewShowFrameRate'
     );
-    expect(showFrameRate).toBeDefined();
-    const showFrameRateOff = showFrameRate!.querySelector<HTMLButtonElement>(
-      '[role="radio"][aria-label="shared.ui.stateChoice.off"]'
-    )!;
-    const showFrameRateOn = showFrameRate!.querySelector<HTMLButtonElement>(
-      '[role="radio"][aria-label="shared.ui.stateChoice.on"]'
-    )!;
-    expect(showFrameRateOff.getAttribute('aria-checked')).toBe('true');
-    expect(showFrameRateOn.getAttribute('aria-checked')).toBe('false');
-    act(() => showFrameRateOn.click());
+    expect(showFrameRate.getAttribute('aria-pressed')).toBe('false');
+    act(() => showFrameRate.click());
     expect(onChange).toHaveBeenLastCalledWith({ showFrameRate: true });
 
     const button = (key: string) =>

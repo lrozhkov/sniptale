@@ -15,12 +15,12 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function renderNumberField(onChange: (value: number) => void, inspector = false) {
+function renderNumberField(onChange: (value: number) => void, inspector = false, value = 16) {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
   act(() => {
-    const field = <NumberField label="Size" value={16} min={10} max={20} onChange={onChange} />;
+    const field = <NumberField label="Size" value={value} min={10} max={20} onChange={onChange} />;
     root?.render(inspector ? <InspectorLayout>{field}</InspectorLayout> : field);
   });
 }
@@ -107,22 +107,24 @@ it('covers number field invalid draft recovery and stepper keyboard controls', (
   if (!increase || !decrease) {
     throw new Error('Missing number field stepper buttons');
   }
-  act(() => increase.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
-  act(() => decrease.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ' ' })));
+  // Native button keyboard activation dispatches a click with detail zero.
+  act(() => increase.click());
+  act(() => decrease.click());
 
   expect(onChange).toHaveBeenNthCalledWith(1, 17);
   expect(onChange).toHaveBeenNthCalledWith(2, 16);
   expect(input().value).toBe('16');
 });
 
-it('selects the complete numeric draft on focus for replacement typing', () => {
+it('selects the complete numeric draft on focus for replacement typing', async () => {
   renderNumberField(vi.fn());
   act(() => input().focus());
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   expect(input().selectionStart).toBe(0);
   expect(input().selectionEnd).toBe(input().value.length);
 });
 
-it('keeps the inspector name passive while direct numeric editing and stepping remain available', () => {
+it('keeps the inspector name passive while direct numeric editing and stepping remain available', async () => {
   const onChange = vi.fn();
   renderNumberField(onChange, true);
   const name = [...container!.querySelectorAll('span')].find(
@@ -133,6 +135,7 @@ it('keeps the inspector name passive while direct numeric editing and stepping r
   expect(onChange).not.toHaveBeenCalled();
   act(() => input().focus());
   expect(document.activeElement).toBe(input());
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   expect(input().selectionStart).toBe(0);
   expect(input().selectionEnd).toBe(input().value.length);
   act(() => change('18'));
@@ -148,4 +151,11 @@ it('keeps the inspector name passive while direct numeric editing and stepping r
   act(() => increase.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })));
   expect(input().value).toBe('19');
   expect(onChange).toHaveBeenLastCalledWith(19);
+});
+
+it('renders a finite fallback without committing malformed source data on mount', () => {
+  const change = vi.fn();
+  renderNumberField(change, true, Number.NaN);
+  expect(input().value).toBe('0');
+  expect(change).not.toHaveBeenCalled();
 });

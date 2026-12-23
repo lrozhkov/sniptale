@@ -35,6 +35,8 @@ import {
   EyeOff,
   Film,
   LayoutDashboard,
+  Move,
+  AudioWaveform,
   Palette,
   SplitSquareHorizontal,
   Video,
@@ -80,9 +82,10 @@ import { useSourceNames } from './project-sources';
 import { compositionOf, compositionTrack } from '../../features/video/review/montage/composition';
 import { webcamTrack, screenSequence } from '../../features/video/review/montage/webcam';
 import { pointAt, ReviewSequencePositionLane } from './sequence-position';
-import { ReviewTimelineLabel } from './timeline-label';
-import { reviewTimelineHint } from './timeline-hints';
-import { reviewTimelineItemTone } from './controls';
+import { ReviewSourceSnapGuide, ReviewSourceStyleBlock } from './source-style-timeline';
+import { styleItems } from './sequence-styles';
+import { planSourceStyleDisplayEdit, sourceStyleDisplayRange } from './use-source-styles';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { ReviewSequenceEditMarkers } from './sequence-editing';
 import { ReviewAudioWaveform } from './audio-waveform';
 import type { SequenceWaveform } from './sequence-waveform';
@@ -185,22 +188,18 @@ function useVideoWave(controls: Controls | null, track?: SequenceTrack) {
 function VideoWave({
   controls,
   track,
-  detail = false,
+  waveform,
 }: {
   controls: Controls;
   track: SequenceTrack;
-  detail?: boolean;
+  waveform: SequenceWaveform | undefined;
 }) {
-  const waveform = useVideoWave(controls, track);
   if (!waveform) return null;
   return (
     <div
       data-review-video-waveform=""
       aria-hidden="true"
-      className={
-        'pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden ' +
-        (detail ? 'h-full' : 'h-2')
-      }
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-full overflow-hidden"
     >
       <ReviewAudioWaveform
         waveform={waveform}
@@ -210,6 +209,93 @@ function VideoWave({
         muted={track.audio.muted || track.audio.volume === 0}
       />
     </div>
+  );
+}
+
+function OtherTrackStyles({ controls, track }: { controls: Controls; track: SequenceTrack }) {
+  const display = useMemo(
+    () => controls.display ?? createReviewDisplayMap(controls.duration, []),
+    [controls.display, controls.duration]
+  );
+  const styles = useMemo(() => styleItems(track), [track]);
+  const items = useMemo(
+    () =>
+      styles.flatMap((style) => {
+        const range = sourceStyleDisplayRange(style, display);
+        return range ? [{ style, ...range }] : [];
+      }),
+    [styles, display]
+  );
+  const editable = !track.locked && !controls.styleLocked && !controls.blocked;
+  const [guide, setGuide] = useState<number | null>(null);
+  return (
+    <>
+      {items.map((item) => (
+        <ReviewSourceStyleBlock
+          key={item.style.id}
+          item={item}
+          styles={styles}
+          peerRanges={items.filter((other) => other !== item)}
+          display={display}
+          duration={display.duration}
+          time={controls.time}
+          separateLane
+          selected={false}
+          rangeEnabled={editable}
+          onSelect={(styleId) =>
+            controls.select({ trackId: track.id, styleLane: true, styleId }, item.style.start)
+          }
+          onChange={(id, requestedRange, edge) => {
+            if (!edge || !editable) return false;
+            const latest = controls.resource.session
+              .getSnapshot()
+              .document.sequence?.tracks.find((entry) => entry.id === track.id);
+            if (!latest || latest.locked || !sameReviewValue(latest.styles, track.styles))
+              return false;
+            const original = latest.styles.find((entry) => entry.id === id);
+            if (!original) return false;
+            const planned = planSourceStyleDisplayEdit({
+              style: item.style,
+              styles,
+              display,
+              edge,
+              currentRange: item,
+              requestedRange,
+            });
+            if (!planned) return false;
+            const { start, end } = planned.placement;
+            return new Promise<boolean>((resolve) => {
+              controls.apply(
+                {
+                  kind: 'style',
+                  trackId: track.id,
+                  replace: false,
+                  style: { ...original, start, end },
+                },
+                () => {
+                  const accepted = controls.commands
+                    .capture()
+                    ?.document.sequence?.tracks.find((entry) => entry.id === track.id)
+                    ?.styles.find((style) => style.id === id);
+                  if (!accepted || accepted.start !== start || accepted.end !== end) {
+                    resolve(false);
+                    return;
+                  }
+                  controls.selectTrack();
+                  controls.focus.selectStyleLane(track.id);
+                  controls.selectStyle?.(id, undefined, { kind: 'preserve' });
+                  resolve(true);
+                },
+                undefined,
+                () => resolve(false)
+              );
+            });
+          }}
+          onSnap={setGuide}
+        />
+      ))}
+      <ReviewSourceSnapGuide guide={guide} duration={display.duration} />
+    </>
   );
 }
 
@@ -225,6 +311,8 @@ function VideoGroup({
 }: RowProps & { controls: Controls; track: SequenceTrack; single: boolean; index: number }) {
   const nested = useContext(VideoRowsContext);
   const current = controls.track?.id === track.id;
+  // The inactive strip and its expanded audio row share a single window reader.
+  const wave = useVideoWave(controls, current ? undefined : track);
   const currentControls = useRef(controls);
   useLayoutEffect(() => {
     currentControls.current = controls;
@@ -366,7 +454,11 @@ function VideoGroup({
       'style',
       <ReviewTrackRow
         track="source"
-        label={translate('gallery.videoReview.overlayStyle')}
+        label={
+          nested?.slot === 'style' && !single
+            ? translate('gallery.videoReview.overlayStyle') + ' · ' + label
+            : translate('gallery.videoReview.overlayStyle')
+        }
         icon={Palette}
         videoTrack={{
           selected: styleLane,
@@ -386,7 +478,7 @@ function VideoGroup({
               ' · ' +
               label
             }
-            aria-pressed={!!track.styleHidden}
+            aria-pressed={!track.styleHidden}
             disabled={styleToggle.disabled}
             className={reviewTrackStatusButtonClassName}
             onClick={styleToggle.toggle}
@@ -397,42 +489,10 @@ function VideoGroup({
       >
         <div
           data-review-style-lane=""
-          className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
+          className="relative rounded-[var(--sniptale-radius-sm)] bg-[var(--sniptale-color-surface-hover)]"
           style={{ height: reviewTrackMetrics(compact).step }}
         >
-          {current
-            ? styles
-            : track.styles.map((style) => (
-                <button
-                  key={style.id}
-                  type="button"
-                  className={
-                    'absolute inset-y-0.5 flex items-center justify-center ' +
-                    'rounded border text-xs overflow-hidden ' +
-                    reviewTimelineItemTone(false, 'style')
-                  }
-                  data-review-hint={reviewTimelineHint(
-                    translate('gallery.videoReview.overlayStyle'),
-                    style.start,
-                    style.end
-                  )}
-                  style={{
-                    left: (100 * style.start) / controls.duration + '%',
-                    width: (100 * (style.end - style.start)) / controls.duration + '%',
-                  }}
-                  onClick={() =>
-                    controls.select(
-                      { trackId: track.id, styleLane: true, styleId: style.id },
-                      style.start
-                    )
-                  }
-                >
-                  <ReviewTimelineLabel
-                    icon={<Palette size={12} />}
-                    name={translate('gallery.videoReview.overlayStyle')}
-                  />
-                </button>
-              ))}
+          {current ? styles : <OtherTrackStyles controls={controls} track={track} />}
         </div>
       </ReviewTrackRow>
     );
@@ -512,11 +572,11 @@ function VideoGroup({
               data-review-clip-row=""
               data-ui="gallery.videoReview.sourceLane"
               className={
-                'relative rounded bg-[var(--sniptale-color-surface-hover)] ' +
+                'relative rounded-[var(--sniptale-radius-sm)] bg-[var(--sniptale-color-surface-hover)] ' +
                 (compact ? 'h-8' : 'h-12')
               }
             >
-              <ReviewSequenceClips track={track} />
+              <ReviewSequenceClips track={track} waveform={wave} />
             </div>
           )}
         </ReviewTrackRow>
@@ -529,7 +589,7 @@ function VideoGroup({
             track="source"
             muted={!track.visible}
             label={translate('gallery.videoReview.webcamPosition')}
-            icon={LayoutDashboard}
+            icon={Move}
             videoTrack={{
               selected: position,
               select: () =>
@@ -560,14 +620,14 @@ function VideoGroup({
                 <ReviewTrackRow
                   track="originalAudio"
                   label={translate('gallery.videoReview.audioOriginal')}
-                  icon={Volume2}
+                  icon={AudioWaveform}
                 >
                   <div
-                    className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
+                    className="relative rounded-[var(--sniptale-radius-sm)] bg-[var(--sniptale-color-surface-hover)]"
                     data-audio-fade-owner
                     style={{ height: reviewTrackMetrics(compact).step }}
                   >
-                    <VideoWave track={track} controls={controls} detail />
+                    <VideoWave track={track} controls={controls} waveform={wave} />
                     <OriginalClipFades track={track} />
                   </div>
                 </ReviewTrackRow>
@@ -583,13 +643,17 @@ function VideoGroup({
 const noSources: ReviewSequence['sources'] = [];
 
 /** Clip coordinates live on the result plane. The drawing tool retains the entire hit surface. */
-export function ReviewSequenceClips(props: { track?: SequenceTrack }) {
+export function ReviewSequenceClips(props: {
+  track?: SequenceTrack;
+  waveform?: SequenceWaveform | undefined;
+}) {
   const controls = useContext(SequenceControlsContext);
   const tracks = (controls?.cuts?.sequence ?? controls?.sequence)?.tracks;
   const track =
     props.track ?? tracks?.find((item) => item.id === controls?.track?.id) ?? tracks?.[0];
   const name = useSourceNames(controls?.sequence.sources ?? noSources);
-  const wave = useVideoWave(controls, track);
+  const local = useVideoWave(controls, props.waveform ? undefined : track);
+  const wave = props.waveform ?? local;
   const fades = useMemo(() => track && prepareClipFades(track), [track]);
 
   if (!controls || !track) return null;
@@ -656,7 +720,11 @@ function splitAt(controls: Controls, time: number): SequenceClip | undefined {
 function Failure() {
   const label = translate('gallery.videoReview.sequenceFailed');
   return (
-    <span role="alert" title={label} className="max-w-40 truncate px-1 text-xs">
+    <span
+      role="alert"
+      title={label}
+      className="max-w-40 truncate px-1 text-xs text-[var(--sniptale-color-danger)]"
+    >
       {label}
     </span>
   );
@@ -891,7 +959,7 @@ function InsertionConfirmation(props: {
           }
         />
         {(position.select || !props.still || position.limit !== undefined) && (
-          <div className="review-insert-summary">
+          <div className="review-insert-summary tabular-nums">
             {position.select && (
               <>
                 <span>{translate('gallery.videoReview.insertWhere')}</span>
@@ -1246,12 +1314,26 @@ export function ReviewSequenceInsertButton({
                         }
                       />
                     ) : (
-                      <div className="space-y-4 p-5 text-sm">
-                        <h3>{item.filename}</h3>
+                      <div className="review-insert-settings min-h-0 flex-1 overflow-y-auto text-sm">
+                        <h3
+                          className="review-insert-title shrink-0 truncate font-medium"
+                          title={item.filename}
+                        >
+                          {item.filename}
+                        </h3>
                         {failed ? (
-                          <>
-                            <p role="alert">{translate('gallery.videoReview.sequenceFailed')}</p>
+                          <p role="alert" className="review-inspector-notice">
+                            {translate('gallery.videoReview.sequenceFailed')}
+                          </p>
+                        ) : (
+                          <p role="status" className="review-inspector-notice">
+                            {translate('common.states.loading')}
+                          </p>
+                        )}
+                        <div className="flex items-center gap-2">
+                          {failed ? (
                             <ProductActionButton
+                              compact
                               onClick={() =>
                                 void insert(
                                   picker,
@@ -1264,13 +1346,11 @@ export function ReviewSequenceInsertButton({
                             >
                               {translate('settings.editor.backgrounds.retry')}
                             </ProductActionButton>
-                          </>
-                        ) : (
-                          <p role="status">{translate('common.states.loading')}</p>
-                        )}
-                        <ProductActionButton tone="secondary" onClick={close}>
-                          {translate('common.actions.cancel')}
-                        </ProductActionButton>
+                          ) : null}
+                          <ProductActionButton compact tone="secondary" onClick={close}>
+                            {translate('common.actions.cancel')}
+                          </ProductActionButton>
+                        </div>
                       </div>
                     ),
                 }

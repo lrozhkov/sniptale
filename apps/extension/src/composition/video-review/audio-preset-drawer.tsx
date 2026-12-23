@@ -277,6 +277,7 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
       disabled={props.disabled}
       value={props.value}
       options={props.options}
+      layout="list"
       action={props.action ?? false}
       reapply={props.reapply ?? false}
       onChange={props.choose}
@@ -308,14 +309,27 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
         footerStart: (
           <button
             type="button"
-            className="review-preset-audio-reference"
+            className={[
+              'review-preset-audio-reference',
+              active === '' && ready
+                ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
             aria-label={referenceLabel}
             data-popup-hint={referenceLabel}
             aria-busy={active === '' && !ready}
             onClick={() => listen()}
             data-audio-preview={active === '' ? (ready ? 'playing' : 'loading') : undefined}
           >
-            <Play size={13} aria-hidden />
+            {active === '' && !ready ? (
+              <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
+            ) : active === '' ? (
+              <Pause size={13} aria-hidden />
+            ) : (
+              <Play size={13} aria-hidden />
+            )}
             <span className="review-preset-audio-reference-label">{referenceLabel}</span>
           </button>
         ),
@@ -336,7 +350,14 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
               aria-label={label}
               title={label}
               type="button"
-              className="review-preset-listen"
+              className={[
+                'review-preset-listen',
+                playing && ready
+                  ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
               data-audio-preview={playing ? (ready ? 'playing' : 'loading') : undefined}
               aria-busy={playing && !ready}
               onClick={() => listen(option)}

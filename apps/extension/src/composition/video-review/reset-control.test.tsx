@@ -168,6 +168,13 @@ it('keeps failed actions retryable, traps focus and discloses local reset', asyn
     await render(2);
     const trigger = host.querySelector('button')!;
     await act(async () => trigger.click());
+    const choice = host.querySelector<HTMLButtonElement>('[data-history-start]')!;
+    await act(async () => {
+      choice.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(choice.isConnected).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    await act(async () => trigger.click());
     const first = host.querySelector<HTMLButtonElement>('[data-history-start]')!;
     const last = host.querySelector<HTMLButtonElement>('[data-history-original]')!;
     expect(document.activeElement).toBe(first);
@@ -182,6 +189,15 @@ it('keeps failed actions retryable, traps focus and discloses local reset', asyn
       )
     );
     expect(document.activeElement).toBe(last);
+    await act(async () => {
+      last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(first);
+    await act(async () => {
+      first.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      trigger.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(first.isConnected).toBe(true);
     await act(async () => {
       first.click();
       first.click();

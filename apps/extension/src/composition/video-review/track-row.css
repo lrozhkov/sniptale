@@ -1,3 +1,148 @@
+/* Only the grid consumes this size. Changing it must not restyle every timeline item. */
+@property --review-label-width {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 192px;
+}
+
+/* Track rows share one calm bed and assign hue only to their plates. */
+[data-review-track] {
+  --review-track-tone: var(--sniptale-timeline-tone-event);
+  --review-track-bed: var(--sniptale-timeline-bed);
+}
+[data-review-track='source']:not([data-review-detail='style']),
+[data-review-track='webcam'] {
+  --review-track-tone: var(--sniptale-timeline-tone-video);
+}
+[data-review-track='voiceover'],
+[data-review-track='originalAudio'],
+[data-review-track='music'] {
+  --review-track-tone: var(--sniptale-timeline-tone-audio);
+}
+[data-review-track='annotationEffects'],
+[data-review-track='canvasGraphics'],
+[data-review-track='style'],
+[data-review-detail='style'] {
+  --review-track-tone: var(--sniptale-timeline-tone-graphic);
+}
+[data-review-track='zoom'] {
+  --review-track-tone: var(--sniptale-timeline-tone-focus);
+}
+[data-review-track='text'] {
+  --review-track-tone: var(--sniptale-timeline-tone-text);
+}
+[data-review-track-selected='true']:not([data-review-track-muted='true']) {
+  --review-track-bed: var(--sniptale-timeline-focus);
+}
+
+.review-timeline-item {
+  --review-item-tone: var(--review-track-tone, var(--sniptale-timeline-tone-event));
+  --review-item-mix: var(--sniptale-timeline-clip-mix);
+  --review-item-surface: color-mix(
+    in srgb,
+    var(--review-item-tone) var(--review-item-mix),
+    var(--sniptale-timeline-plate)
+  );
+  --review-item-border: color-mix(
+    in srgb,
+    var(--review-item-surface) 90%,
+    var(--sniptale-color-text-secondary)
+  );
+  --review-item-foreground: var(--sniptale-timeline-item-label);
+  --review-item-icon: color-mix(
+    in srgb,
+    var(--review-item-tone) 57%,
+    var(--sniptale-color-text-primary)
+  );
+  --review-label-weight: 400;
+}
+.review-timeline-item-focus {
+  --review-item-tone: var(--sniptale-timeline-tone-focus);
+}
+.review-timeline-item-style {
+  --review-item-tone: var(--sniptale-timeline-tone-graphic);
+}
+.review-timeline-item-speed,
+.review-timeline-item-transition {
+  --review-item-tone: var(--sniptale-timeline-tone-video);
+}
+.review-timeline-item-cut {
+  --review-item-tone: var(--sniptale-color-danger);
+}
+[data-ui='gallery.videoReview.originalAudioRange'].review-timeline-item-cut {
+  --review-item-tone: var(--sniptale-timeline-tone-event);
+}
+.review-timeline-item:not(:has(.review-timeline-item)) {
+  background-color: var(--review-item-surface);
+  background-image: none;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--review-item-border);
+  border-radius: 4px;
+  color: var(--review-item-foreground);
+  font-size: 11px;
+  transition:
+    background-color 120ms var(--sniptale-ease-standard),
+    border-color 120ms var(--sniptale-ease-standard),
+    color 120ms var(--sniptale-ease-standard);
+}
+.review-timeline-item[data-review-clip-target][data-joined-start] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.review-timeline-item[data-review-clip-target][data-joined-end] {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.review-timeline-item [data-ui='gallery.videoReview.timelineLabel'] {
+  font-size: 11px;
+  column-gap: 6px;
+}
+.review-timeline-item [data-label-part='icon'] svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: var(--sniptale-control-icon-stroke);
+}
+:is(
+    .review-timeline-item-style,
+    .review-timeline-item-focus,
+    [data-review-track='annotationEffects'],
+    [data-review-track='canvasGraphics']
+  )
+  [data-ui='gallery.videoReview.timelineLabel'][data-mode='full'] {
+  justify-content: flex-start;
+}
+.review-timeline-item-style {
+  padding-inline: min(10px, 2%);
+}
+.review-timeline-item
+  :is(
+    [data-label-part='icon'] svg,
+    > svg:not([data-ui='gallery.videoReview.waveform']),
+    > span > svg:not([data-ui='gallery.videoReview.waveform'])
+  ) {
+  color: var(--review-item-icon);
+}
+.review-timeline-item:not(:has(.review-timeline-item)):not(.review-timeline-item-selected):not(
+    [data-review-multi-selected='true']
+  ):not(:disabled):not([aria-disabled='true']):hover {
+  --review-item-mix: var(--sniptale-timeline-clip-hover);
+  --review-item-border: color-mix(
+    in srgb,
+    var(--sniptale-color-text-secondary) 55%,
+    var(--sniptale-timeline-plate)
+  );
+  --review-item-foreground: var(--sniptale-timeline-head);
+}
+.review-timeline-item:not(:has(.review-timeline-item)):is(:disabled, [aria-disabled='true']) {
+  opacity: 0.65;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-timeline-item:not(:has(.review-timeline-item)) {
+    transition: none;
+  }
+}
+
 /* Lane actions use icon feedback while preserving their hit area and keyboard focus. */
 @layer utilities {
   :is(
@@ -122,6 +267,7 @@
 [data-review-track-muted='true'] [data-review-track-content] {
   --review-interaction-item-background: var(--review-muted-plate-surface);
   --review-item-foreground: var(--review-muted-foreground);
+  --review-item-icon: var(--review-muted-foreground);
   --review-waveform-opacity: 0.45;
 }
 [data-review-track-muted='true'] [data-review-track-content] .review-interaction-item {
@@ -202,65 +348,23 @@
 }
 
 /* Track selection belongs to the whole header, independently from its mini actions. */
-[data-ui='gallery.videoReview.trackHeader']:not([data-review-header-selected='true']):has(
-    .review-track-select:enabled
-  ):hover {
-  background-color: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-hover) 55%,
-    var(--sniptale-color-surface-panel)
-  );
+[data-review-header-track]:not([data-review-header-selected='true']):not(
+    [data-review-header-muted='true']
+  ) {
+  background-color: var(--sniptale-timeline-bed);
 }
-[data-ui='gallery.videoReview.trackHeader'][data-review-header-selected='true'] {
-  background-color: var(--sniptale-color-surface-hover);
-}
-[data-review-header-selected='true']::before {
-  content: '';
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-start: 2px;
-  transform: translateY(-50%);
-  width: 2px;
-  height: min(16px, 60%);
-  border-radius: 999px;
-  background: var(--sniptale-color-accent);
-  pointer-events: none;
-}
-[data-review-header-selected='true'] .review-track-select {
-  color: var(--sniptale-color-text-primary);
+[data-review-header-selected='true'] .review-track-select,
+[data-review-header-selected='true'] .review-track-select svg {
+  color: var(--sniptale-timeline-head);
 }
 
-/* Lane switches share mini-action pitch, independent from inspector parameter switches. */
-.sniptale-compact-workspace [data-ui='gallery.videoReview.trackHeader'] button.review-track-switch {
-  width: 28px;
-  height: 24px;
-  min-height: 24px;
+[data-ui='gallery.videoReview.trackHeader'] .review-track-switch[aria-checked='true'] svg {
+  color: var(--sniptale-color-accent);
+  stroke-width: 2.25;
 }
-.sniptale-compact-workspace
-  [data-ui='gallery.videoReview.trackHeader']
-  button.review-track-switch::before {
-  inset-inline: 8px;
-}
-.sniptale-compact-workspace
-  [data-ui='gallery.videoReview.trackHeader']
-  button.review-track-switch
-  .sniptale-glass-switch-thumb {
-  top: calc(50% - 6px);
-  inset-inline-start: 2px;
-  width: 12px;
-  height: 12px;
-}
-.sniptale-compact-workspace
-  [data-ui='gallery.videoReview.trackHeader']
-  button.review-track-switch.sniptale-glass-switch--on
-  .sniptale-glass-switch-thumb {
-  transform: translateX(12px);
-}
-.sniptale-compact-workspace
-  [data-ui='gallery.videoReview.trackHeader']
-  button.review-track-switch:enabled:hover
-  .sniptale-glass-switch-thumb {
-  border-color: var(--sniptale-color-text-primary);
+[data-ui='gallery.videoReview.trackHeader'] .review-track-switch[aria-checked='false'] svg {
+  color: var(--sniptale-color-text-muted);
+  stroke-dasharray: 3 2;
 }
 .review-track-reorder {
   touch-action: none;
@@ -286,8 +390,8 @@
 .review-track-reordering * {
   cursor: grabbing !important;
 }
-[data-ui='gallery.videoReview.timePlane']:has([data-keyframe-dragging]),
-[data-ui='gallery.videoReview.timePlane']:has([data-keyframe-dragging]) * {
+[data-ui='gallery.videoReview.timePlane'][data-drag-key],
+[data-ui='gallery.videoReview.timePlane'][data-drag-key] * {
   cursor: grabbing !important;
 }
 
@@ -296,9 +400,15 @@
   border-radius: var(--sniptale-radius-sm);
   color: var(--sniptale-color-text-secondary);
 }
-.review-track-select:enabled:hover,
-.review-track-select[aria-pressed='true'] {
+.review-track-select svg {
+  color: var(--sniptale-color-text-secondary);
+}
+.review-track-select:enabled:hover {
   color: var(--sniptale-color-text-primary);
+}
+.review-track-select[aria-pressed='true'],
+.review-track-select[aria-pressed='true'] svg {
+  color: var(--sniptale-timeline-head);
 }
 .review-track-select:focus-visible {
   outline: 1px solid var(--sniptale-color-border-strong);
@@ -312,20 +422,34 @@
     pointer-events: none;
     padding: 0;
     border: 0;
+    background: transparent;
+    color: var(--sniptale-color-text-primary);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .review-timeline-resize-handle {
+      transition:
+        opacity var(--sniptale-control-hover-duration),
+        background-color var(--sniptale-control-hover-duration);
+    }
+  }
+
+  .review-timeline-resize-handle:disabled {
+    visibility: hidden;
   }
 
   .review-timeline-resize-handle::after {
     content: '';
     position: absolute;
-    width: 1px;
-    height: 16px;
-    max-height: calc(100% - 4px);
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
+    width: 2px;
+    height: 50%;
+    border-radius: 1px;
     background: currentColor;
-    opacity: 0.6;
     pointer-events: none;
+  }
+
+  .review-timeline-resize-handle:is(:hover, :active) {
+    background-color: color-mix(in srgb, currentColor 14%, transparent);
   }
 
   .review-timeline-item-selected .review-timeline-resize-handle,
@@ -344,18 +468,14 @@
   }
 }
 
-/* Paint selection once on the visible lane, not also on a wrapper behind its translucent fill. */
-[data-ui='gallery.videoReview.timelinePanes'] {
-  --review-selected-track-surface: color-mix(
-    in srgb,
-    var(--sniptale-color-text-primary) 5%,
-    var(--sniptale-color-surface-hover)
-  );
-}
+/* Paint track bed and selection once on the visible lane and matching header. */
 [data-ui='gallery.videoReview.trackHeader'][data-review-header-selected='true']:not(
     [data-review-header-muted='true']
-  ),
-[data-review-track-selected='true']:not([data-review-track-muted='true'])
+  ) {
+  background-color: var(--sniptale-timeline-focus);
+}
+[data-review-track]:not([data-review-track-muted='true']) > [data-review-track-content],
+[data-review-track]:not([data-review-track-muted='true'])
   [data-review-track-content]
   > :first-child:not(
     :has(
@@ -368,7 +488,7 @@
       [data-ui='gallery.videoReview.webcamTrack']
     )
   ),
-[data-review-track-selected='true']:not([data-review-track-muted='true'])
+[data-review-track]:not([data-review-track-muted='true'])
   [data-review-track-content]
   :is(
     [data-ui='gallery.videoReview.sourceLane'],
@@ -379,9 +499,8 @@
     [data-ui='gallery.videoReview.textTrack'],
     [data-ui='gallery.videoReview.webcamTrack']
   ) {
-  background-color: var(--review-selected-track-surface);
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
+  background-color: var(--review-track-bed);
+  border-radius: 0;
 }
 [data-ui='gallery.videoReview.trackHeader'][data-review-header-selected='true'][data-review-header-muted='true'] {
   background-color: var(--review-muted-surface);
@@ -389,8 +508,14 @@
 .review-timeline-item-selected,
 [data-review-multi-selected='true']:not(:has(.review-timeline-item)),
 [data-review-multi-selected='true'] .review-timeline-item {
-  border: 1px solid var(--sniptale-color-field-focus);
+  --review-item-mix: var(--sniptale-timeline-clip-active);
+  --review-item-border: color-mix(
+    in srgb,
+    var(--review-item-tone) 66%,
+    var(--sniptale-color-text-primary)
+  );
   --review-item-foreground: var(--sniptale-color-text-primary);
+  --review-waveform-opacity: 1;
   --review-label-weight: 600;
 }
 [data-review-multi-selected='true'] .review-timeline-resize-handle {
@@ -407,6 +532,15 @@
 /* The diamond and its hit area share the same cursor. */
 .review-keyframe-marker * {
   cursor: inherit;
+}
+
+.review-keyframe-marker[data-keyframe-band='top']:enabled:not(
+    [data-keyframe-unreachable],
+    [data-keyframe-secondary]
+  ):is(:hover, :focus-visible, [data-keyframe-dragging])
+  > span {
+  background: var(--sniptale-timeline-head);
+  border-color: var(--sniptale-color-surface-panel);
 }
 
 /* Keep the timestamp and pointer target fixed while the diamond grows. */
@@ -427,6 +561,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .review-keyframe-marker,
   .review-keyframe-marker > :is(span, svg) {
     transition: none;
   }
@@ -494,7 +629,6 @@
   }
 }
 
-/* The destination endpoint is visible as long as the current gesture is snapped to it. */
 /* A single display-clock guide spans the rows, independent of borders and rounded corners. */
 [data-review-magnet-guide] {
   display: none;
@@ -503,16 +637,27 @@
   z-index: 40;
   width: 1px;
   pointer-events: none;
-  background: var(--sniptale-color-info);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sniptale-color-surface-panel) 45%, transparent);
+  background: var(--sniptale-timeline-head);
+}
+[data-review-magnet-guide]::after {
+  content: '';
+  position: absolute;
+  top: var(--snap-row, -100px);
+  left: -4px;
+  width: 9px;
+  height: 1px;
+  background: var(--sniptale-timeline-head);
+  box-shadow: 0 0 0 1px var(--sniptale-color-surface-panel);
 }
 [data-review-magnet-guide][data-active] {
   display: block;
 }
-/* Resize already owns the full-height white line and its time label. */
+/* Resize already owns the full-height guide and its time label. */
 [data-review-magnet-guide][data-active]:has(
     ~ [data-ui='gallery.videoReview.hoverTime'][data-resizing='true']
-  ),
+  ) {
+  background: transparent;
+}
 [data-review-magnet-guide][data-active]
   ~ *
   :is(
@@ -527,11 +672,7 @@
 
 /* Cursor motion and authored/recorded presses share a quiet, theme-aware plate. */
 .review-interaction-item {
-  --review-interaction-item-background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-panel) 94%,
-    var(--sniptale-color-text-secondary)
-  );
+  --review-interaction-item-background: var(--review-item-surface, var(--sniptale-timeline-plate));
   background: var(--review-interaction-item-background);
 }
 
@@ -565,6 +706,27 @@
   background: inherit;
   content: '';
   pointer-events: none;
+}
+
+[data-review-roles-expanded] {
+  --review-role-header-height: 30px;
+}
+[data-review-header-bar] {
+  height: var(--review-role-header-height, 30px);
+}
+/* Centre the collapsed controls within the lane, but keep them in reach on a short timeline. */
+[data-review-header-track]:not([data-review-roles-expanded]) > [data-review-header-bar] {
+  position: sticky;
+  top: var(--review-header-inset, 0px);
+  bottom: 0;
+  margin-block: auto;
+  max-height: 100%;
+}
+[data-review-track-list-compact='true'] [data-review-role-row] {
+  padding-inline-start: 4px;
+}
+[data-audio-lane][data-review-roles-expanded] {
+  margin-top: var(--review-role-header-height);
 }
 
 /* Compact track list hides visible labels while preserving accessible names, tooltips and targets. */
@@ -606,6 +768,23 @@
 
 [data-review-track-list-compact='true'] [data-ui='gallery.videoReview.trackControls'] {
   justify-content: space-between;
+}
+
+/* Only the outside edges mark the extent. The clip seam stays at its actual time. */
+.review-join-window {
+  position: absolute;
+  inset-block: 4px;
+  pointer-events: none;
+  z-index: 7;
+  background: color-mix(in srgb, var(--sniptale-color-accent) 15%, transparent);
+  border-inline: 1px solid var(--sniptale-timeline-head);
+  mask-image: linear-gradient(black 15%, rgb(0 0 0 / 32%) 35% 55%, black 80%);
+}
+[data-ui='gallery.videoReview.sequenceJoin'][aria-pressed='true'] {
+  z-index: 25;
+  background: var(--sniptale-color-surface-panel);
+  border-color: var(--sniptale-color-accent);
+  color: var(--sniptale-color-accent);
 }
 
 .review-transition-split {
@@ -705,7 +884,7 @@
 /* Separate the action strip once, independently of video grouping and pinning. */
 @layer utilities {
   [data-ui='gallery.videoReview.trackHeader'][data-review-header-detail] {
-    padding-inline-start: 34px !important;
+    padding-inline-start: 42px !important;
   }
   [data-review-header-owner]:not([data-review-header-detail])
     .review-track-select[data-video-sortable] {
@@ -718,8 +897,21 @@
   [data-review-header-owner][data-video-drop='below'] {
     box-shadow: inset 0 -2px var(--sniptale-color-accent);
   }
-  [data-review-header-owner]:not([data-review-header-detail]) [data-track-label] {
+  [data-review-header-track] .review-track-label-slot {
+    font-size: 12px;
+    font-weight: 500;
+  }
+  [data-review-header-track]:not([data-review-header-detail]) [data-track-label] {
     font-weight: 600;
+    color: var(--sniptale-timeline-head);
+  }
+  [data-review-header-track] .review-track-select {
+    gap: 6px;
+  }
+  [data-review-header-track] .review-track-select > svg {
+    width: 15px;
+    height: 15px;
+    stroke-width: var(--sniptale-control-icon-stroke);
   }
   [data-review-header-ruler] {
     box-shadow: inset 0 -1px var(--sniptale-color-border-soft);
@@ -727,16 +919,115 @@
 }
 
 [data-review-video-waveform] {
-  --review-waveform-opacity: 0.85;
+  --review-waveform-opacity: 0.48;
   --review-item-foreground: color-mix(
     in srgb,
-    var(--sniptale-color-info) 42%,
-    var(--sniptale-color-text-secondary)
+    var(--sniptale-timeline-tone-video) 57%,
+    var(--sniptale-color-text-primary)
   );
-  background: color-mix(in srgb, var(--sniptale-color-surface-canvas) 28%, transparent);
+  /* Clip, rather than stretch, the waveform to preserve its time coordinates. */
+  clip-path: inset(0 min(10px, 5%));
+  bottom: 2px;
+  height: 26%;
 }
-[data-review-clip-target]:hover:not(.review-timeline-item-selected) {
+:is([data-audio-id], [data-review-track='originalAudio']) [data-ui='gallery.videoReview.waveform'] {
+  color: color-mix(
+    in srgb,
+    var(--sniptale-timeline-tone-audio) 68%,
+    var(--sniptale-color-text-primary)
+  );
+}
+[data-audio-id] {
+  --review-waveform-opacity: 0.78;
+}
+[data-audio-id]:hover {
+  --review-waveform-opacity: 0.94;
+}
+
+/* Keep the action groups aligned to their respective rows in the sticky pane. */
+[data-review-header-ruler] .review-ruler-actions {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 100%;
+}
+.review-ruler-actions > [data-ui='gallery.videoReview.trackControls'],
+.review-structure-actions {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  min-width: 0;
+  gap: 1px;
+}
+/* The anonymous fieldset content box shrink-wraps its children. */
+.review-ruler-actions > fieldset[data-ui='gallery.videoReview.trackControls'] {
+  height: auto;
+  margin-block: 3px;
+  min-height: 26px;
+}
+.review-structure-actions {
+  flex: 1;
+}
+@layer utilities {
+  [data-review-header-ruler] .review-ruler-actions button.review-command {
+    --sniptale-command-selected-foreground: var(--sniptale-color-accent);
+    width: 26px !important;
+    min-width: 0 !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 !important;
+    border-width: 0 !important;
+    border-radius: var(--sniptale-radius-sm) !important;
+  }
+  [data-review-track-list-compact='true'] .review-structure-actions button.review-command {
+    width: 24px !important;
+  }
+  [data-review-header-ruler] .review-ruler-actions button.review-command:enabled:hover {
+    background: var(--sniptale-color-surface-hover) !important;
+    color: var(--sniptale-color-text-primary) !important;
+  }
+  [data-review-header-ruler] .review-ruler-actions button.review-command[aria-pressed='true'] {
+    background: var(--sniptale-color-field-selected) !important;
+  }
+  [data-review-header-ruler] .review-ruler-actions button.review-command svg {
+    width: 16px;
+    height: 16px;
+    stroke-width: var(--sniptale-control-icon-stroke);
+  }
+}
+[data-structure='true'] .review-structure-rail {
+  position: relative;
+  min-height: 33px;
+}
+.review-structure-rail[data-overlay-points] > [data-review-task-rail] {
+  position: absolute;
+  inset: auto 0 0;
+  pointer-events: none;
+}
+.review-structure-rail .review-task-marker {
+  pointer-events: auto;
+}
+.review-structure-rail
+  .review-task-marker[data-marker-kind='point']:not(
+    :hover,
+    [data-selected='true'],
+    [data-hovered='true']
+  ) {
+  background: var(--sniptale-color-surface-panel);
+}
+.review-structure-rail .review-task-marker[data-marker-kind='point']::after {
+  display: none;
+}
+[data-ruler-tick] {
+  border-color: var(--sniptale-color-border-soft);
+}
+[data-ruler-tick='major'] {
   border-color: var(--sniptale-color-border-strong);
+  font: 500 11px / 14px var(--sniptale-font-interface);
+  font-variant-numeric: tabular-nums;
+  color: var(--sniptale-color-text-secondary);
 }
 
 /* Timed tasks share the sticky ruler above all tracks. */
@@ -766,9 +1057,9 @@
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color var(--sniptale-control-hover-duration) ease,
+    border-color var(--sniptale-control-hover-duration) ease,
+    color var(--sniptale-control-hover-duration) ease;
 }
 
 .review-task-marker[data-marker-kind='point'] {
@@ -792,8 +1083,12 @@
   pointer-events: none;
 }
 
-.review-task-marker:is(:hover, [data-selected='true'], [data-hovered='true']) svg {
-  transform: scale(1.12);
+.review-task-marker[data-marker-kind='point']:is(
+    :hover,
+    [data-selected='true'],
+    [data-hovered='true']
+  ) {
+  background: var(--review-task-marker-bg);
 }
 .review-task-marker[data-marker-kind='range'] {
   height: 17px;
@@ -919,6 +1214,7 @@
 [data-ui='gallery.videoReview.timeline'][data-review-note-range='true']
   :is(
     [data-ui='gallery.videoReview.playbackRangeOverlay'],
+    [data-ui='gallery.videoReview.taskRangeOverlay'],
     [data-ui='gallery.videoReview.rulerRangeOverlay']
   ) {
   border-color: var(--sniptale-color-field-focus);
@@ -1067,8 +1363,8 @@
     transform: translateX(-50%);
     z-index: 14;
     border-radius: 3px;
-    background: var(--sniptale-color-info);
-    box-shadow: 0 0 0 1px var(--sniptale-color-surface-panel);
+    background: var(--review-item-surface);
+    box-shadow: 0 0 0 1px var(--review-item-border);
   }
   [data-review-video-clip] > * {
     visibility: hidden;
@@ -1168,15 +1464,27 @@
   border-bottom: 2px dashed var(--sniptale-color-text-secondary);
 }
 [data-review-drag-mark='linked'] {
-  box-shadow: inset 0 -2px color-mix(in srgb, var(--sniptale-color-field-focus) 70%, transparent);
-  background: color-mix(in srgb, var(--sniptale-color-field-focus) 8%, transparent);
+  container-type: inline-size;
+  background: color-mix(in srgb, var(--sniptale-color-accent) 14%, transparent);
+  color: var(--sniptale-color-text-primary);
 }
-[data-ui='gallery.videoReview.timePlane']:has(
-    [data-review-dragging='true'],
-    [data-review-drag-projection]:not([data-review-drag-projection='linked']),
-    [data-review-placement]
-  )
-  [data-review-drag-projection='linked'] {
+[data-review-drag-mark='linked'] > svg {
+  display: none;
+}
+@container (min-width: 84px) {
+  [data-review-drag-mark='linked'] > svg {
+    display: block;
+    position: absolute;
+    top: 50%;
+    right: 12px;
+    transform: translateY(-50%);
+    border-radius: 50%;
+    background: var(--sniptale-color-surface-panel);
+    box-sizing: content-box;
+    padding: 2px;
+  }
+}
+[data-ui='gallery.videoReview.timePlane'][data-drag-active] [data-review-drag-projection='linked'] {
   display: none;
 }
 [data-review-drag-mark='origin'] {
@@ -1276,17 +1584,22 @@
   touch-action: none;
   cursor: ew-resize !important;
   opacity: 0;
-  transition: opacity 100ms;
 }
 .review-clip-fade-handle::before {
   content: '';
   width: 8px;
   height: 8px;
-  border: 1px solid var(--sniptale-color-surface-panel);
+  border: 1.5px solid var(--sniptale-color-text-primary);
   border-radius: 50%;
-  background: var(--sniptale-color-text-primary);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
-  transition: transform 100ms;
+  background: var(--sniptale-color-surface-panel);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .review-clip-fade-handle {
+    transition: opacity 100ms;
+  }
+  .review-clip-fade-handle::before {
+    transition: background-color var(--sniptale-control-hover-duration);
+  }
 }
 [data-audio-fades] {
   container: clip / inline-size;
@@ -1328,8 +1641,7 @@
   opacity: 1;
 }
 .review-clip-fade-handle:is(:hover, :focus-visible, [data-active])::before {
-  transform: scale(1.3);
-  background: var(--sniptale-color-info);
+  background: var(--sniptale-color-text-primary);
 }
 @container clip (width < 44px) {
   .review-clip-fade-handle {

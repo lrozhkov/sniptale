@@ -69,24 +69,24 @@ export function SequenceStyleActions({
       <ReviewButton
         label={split}
         disabled={blocked || !inside(controls.time)}
-        className={reviewTextButtonClassName}
+        className={`${reviewTextButtonClassName} !w-full justify-start`}
         onClick={() => {
           const time = controls.commands.capture()?.position.resultTime;
           if (time != null && inside(time))
             controls.apply({ kind: 'split-style', trackId: track.id, styleId: id, time });
         }}
       >
-        <SplitSquareHorizontal size={16} aria-hidden />
-        {split}
+        <SplitSquareHorizontal size={16} aria-hidden="true" />
+        <span>{split}</span>
       </ReviewButton>
       <ReviewButton
         label={replace}
         disabled={blocked || (!inside(controls.time) && !controls.range)}
-        className={reviewTextButtonClassName}
+        className={`${reviewTextButtonClassName} !w-full justify-start`}
         onClick={(event) => open(event.currentTarget)}
       >
-        <SquareDashed size={15} aria-hidden />
-        {replace}
+        <SquareDashed size={16} aria-hidden="true" />
+        <span>{replace}</span>
       </ReviewButton>
       {dialog ? (
         <ProductModal

@@ -464,3 +464,23 @@ it.each([
     }
   }
 );
+
+it.each([false, true])(
+  'assigns the graphic destination for canvasGraphic=%s',
+  async (canvasGraphic) => {
+    const fixture = setup();
+    const catalog = await builtins.load();
+    await applyReviewAnnotationCatalogDocument(
+      {
+        ...fixture.args,
+        catalog,
+        documentId: 'sniptale-title',
+        videoTrackId: 'video-2',
+        canvasGraphic,
+      },
+      fixture.deps
+    );
+    const { annotationEffects } = fixture.session.getSnapshot().document.advancedContent;
+    expect(annotationEffects?.instances[0]?.graphicTrack).toBe(canvasGraphic ? null : 'video-2');
+  }
+);

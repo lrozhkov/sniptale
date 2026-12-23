@@ -586,10 +586,12 @@ export function ReviewFragmentAction(props: {
   const hint = translate(
     preview
       ? 'gallery.videoReview.quickPreviewSelectionHint'
-      : 'gallery.videoReview.downloadSelectionHint'
+      : props.snapToKeyframes === false
+        ? 'gallery.videoReview.downloadExactSelectionHint'
+        : 'gallery.videoReview.downloadSelectionHint'
   );
   const rangeLabel = fragment
-    ? `${reviewTimeLabel(fragment.start)} – ${reviewTimeLabel(fragment.end)}. `
+    ? `${formatPreciseTime(fragment.start)} – ${formatPreciseTime(fragment.end)}`
     : '';
   const label = translate(
     preview
@@ -606,7 +608,7 @@ export function ReviewFragmentAction(props: {
           ? undefined
           : translate('gallery.videoReview.toolbarFragment')
       }
-      title={rangeLabel + hint}
+      title={rangeLabel && !props.showLabel ? `${rangeLabel}. ${hint}` : hint}
       disabled={!fragment || props.busy || audioUnavailable}
       className={props.showLabel ? exportActionButtonClassName : plain}
       onClick={(event) => {
@@ -619,7 +621,16 @@ export function ReviewFragmentAction(props: {
       }}
     >
       {preview ? <MonitorPlay size={16} aria-hidden="true" /> : <Download size={16} />}
-      {props.showLabel ? <span>{label}</span> : null}
+      {props.showLabel ? (
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span>{label}</span>
+          {rangeLabel && (
+            <span className="text-[var(--sniptale-color-text-secondary)] tabular-nums">
+              {rangeLabel}
+            </span>
+          )}
+        </span>
+      ) : null}
     </ReviewButton>
   );
 }

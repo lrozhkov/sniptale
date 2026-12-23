@@ -46,7 +46,12 @@ it('offers a fragment only for a retained range and blocks it during pending edi
     );
     expect(host.querySelector('button')).toBeNull();
     act(() => root.render(<ReviewFragmentAction {...props} showLabel />));
-    expect(host.textContent).toBe(translate('gallery.videoReview.exportSelection'));
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe(
+      translate('gallery.videoReview.exportSelection')
+    );
+    expect(host.textContent).toBe(
+      `${translate('gallery.videoReview.exportSelection')}0:02.000 – 0:04.000`
+    );
     act(() => host.querySelector('button')!.click());
     expect(onDownload).toHaveBeenCalledWith(selection, host.querySelector('button'), {
       start: 2,

@@ -482,7 +482,7 @@ export function ReviewSequenceIntervalActions({
     <>
       <ReviewButton
         label={cut}
-        className={reviewIconButtonClassName}
+        className={reviewIconButtonClassName + ' review-inspector-danger'}
         data-ui="gallery.videoReview.sequenceCut"
         {...events('ripple')}
         aria-keyshortcuts="C"

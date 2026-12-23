@@ -114,7 +114,7 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
   return (
     <fieldset
       disabled={props.busy}
-      className="review-history-root"
+      className="review-history-root m-0 border-0 p-0"
       data-ui="gallery.videoReview.actionHistory"
     >
       {editing ? (
@@ -204,7 +204,7 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
             </ol>
             {count < filtered.length ? (
               <ReviewButton
-                className={`${reviewTextButtonClassName} review-history-more`}
+                className={`${reviewTextButtonClassName} review-history-more mt-1`}
                 label={translate('gallery.videoReview.historyMore')}
                 onClick={() => setCount((value) => value + 50)}
               />
@@ -258,12 +258,12 @@ function HistoryBatchHeader({
           <ArrowLeft size={14} aria-hidden="true" />
           {translate('gallery.videoReview.historyBack')}
         </ReviewButton>
-        <span className="text-xs text-[var(--sniptale-color-text-secondary)]">
+        <span className="px-2 text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]">
           {translate('gallery.videoReview.historySelected')}: {formatNumber(count, {}, locale)}
         </span>
       </div>
       {hidden > 0 ? (
-        <p className="text-xs text-[var(--sniptale-color-text-muted)]">
+        <p className="px-2 text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]">
           {formatNumber(hidden, {}, locale)}{' '}
           {translate('gallery.videoReview.historyHiddenSelected')}
         </p>
@@ -397,11 +397,14 @@ function HistoryEmptyState(props: {
   capabilities: RecordingTelemetryCapabilities | null | undefined;
 }) {
   return (
-    <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+    <p
+      role="status"
+      className="px-2 py-1 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+    >
       {props.searched ? (
         translate('gallery.videoReview.historyEmpty')
       ) : (
-        <span className="flex flex-col" data-ui="gallery.videoReview.historyCoverage">
+        <span className="flex flex-col gap-1" data-ui="gallery.videoReview.historyCoverage">
           {(['keyboard', 'mouse', 'cursor'] as const).map((family) => {
             const status = reviewHistoryCaptureStatus(props.capabilities, family);
             const label =

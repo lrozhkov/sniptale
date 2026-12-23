@@ -49,10 +49,10 @@
   justify-content: center;
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease,
-    box-shadow 0.15s ease,
+    background-color var(--sniptale-duration-fast, 150ms) ease,
+    border-color var(--sniptale-duration-fast, 150ms) ease,
+    color var(--sniptale-duration-fast, 150ms) ease,
+    box-shadow var(--sniptale-duration-fast, 150ms) ease,
     transform 0.08s ease;
 }
 
@@ -171,4 +171,10 @@
   bottom: 0;
   border-inline-width: 2px;
   border-top-width: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-glass-toolbar-button {
+    transition-duration: 0ms;
+  }
 }

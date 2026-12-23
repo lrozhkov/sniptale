@@ -1,11 +1,13 @@
-import { useClipFrame, type ClipFrame, type ClipLanding } from './sequence-motion';
+import { timelineMediaName } from './timeline-label';
 import {
-  movingGeometry,
-  nearestOffsets,
-  freeBoundaries,
-  landingRows,
-  type Landing,
-} from './sequence-move';
+  useClipFrame,
+  type ClipDraft as Draft,
+  type ClipDropRow as DropRow,
+  type ClipFrame,
+  type ClipLanding,
+  type ClipOverlay,
+} from './sequence-motion';
+import { movingGeometry, nearestOffsets, freeBoundaries, landingRows } from './sequence-move';
 import { RippleSyncButton, previewSync, syncMessage } from './sequence-sync';
 import {
   followerItems,
@@ -23,6 +25,8 @@ import { reviewTimelineHint } from './timeline-hints';
 import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
 import {
   memo,
+  useCallback,
+  useSyncExternalStore,
   useContext,
   useEffect,
   useEffectEvent,
@@ -54,7 +58,7 @@ import {
   LockKeyholeOpen,
   SplitSquareHorizontal,
   Trash2,
-  Trash,
+  FoldHorizontal,
   Video,
   Volume2,
   VolumeX,
@@ -69,7 +73,7 @@ import {
   useReviewTimelineMagnet,
   useReviewTimelineMagnetModifier,
 } from './timeline-magnets';
-import { planClipGroup, type GroupPlacement } from '../../features/video/review/montage/clip-group';
+import { planClipGroup } from '../../features/video/review/montage/clip-group';
 import {
   type LinkConflict,
   LinkedConflictHint,
@@ -302,14 +306,14 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
         },
         {
           label: translate('gallery.videoReview.sequenceGap'),
-          icon: Trash,
+          icon: Trash2,
           disabled: blocked,
           preview: preview('remove').onFocus,
           run: () => remove(false),
         },
         {
           label: translate('gallery.videoReview.sequenceRipple'),
-          icon: Trash2,
+          icon: FoldHorizontal,
           disabled: blocked,
           preview: preview('ripple').onFocus,
           run: () => remove(true),
@@ -343,14 +347,14 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
         audioAction,
         {
           label: translate('gallery.videoReview.sequenceGap'),
-          icon: Trash,
+          icon: Trash2,
           disabled: blocked,
           preview: preview('remove').onFocus,
           run: () => remove(false),
         },
         {
           label: translate('gallery.videoReview.sequenceRipple'),
-          icon: Trash2,
+          icon: FoldHorizontal,
           disabled: blocked,
           preview: preview('ripple').onFocus,
           run: () => remove(true),
@@ -658,30 +662,6 @@ type Drag = {
   copy?: boolean;
   box?: { clientX: number; clientY: number };
 };
-type DropRow = { track: SequenceTrack; offsetY: number };
-type Draft = {
-  offer?: { choice: Draft; rows: Landing[] };
-  limited?: boolean;
-
-  syncBlocked?: string;
-  solo?: boolean;
-  partner?: SequenceClip;
-  roll?: boolean;
-  followerConflict?: 'locked' | 'start';
-  blockedLinks?: LinkConflict[];
-  clip: SequenceClip;
-  conflict: boolean;
-  blocker?: SequenceClip;
-  row?: DropRow;
-  insert?: boolean;
-  copy?: boolean;
-  plan?: ReturnType<typeof planClipPlacement>;
-  groupPlan?: GroupPlacement;
-  snapTime?: number;
-  insideCut?: boolean;
-  stretch?: boolean;
-  speedLayout?: import('../../features/video/review/montage/speed-layout').SpeedLayout;
-};
 
 /** Read the video rows, including empty ones, without activating a new track mid-gesture. */
 function dropRow(target: Target, node: HTMLElement, y: number): DropRow | undefined {
@@ -981,7 +961,6 @@ const ClipWave = memo(function ClipWave({
   );
 });
 
-export type ClipOverlay = Draft & { edge: Drag['edge']; plane: HTMLElement | null };
 function singleLanding(clip: SequenceClip, partner?: SequenceClip): ClipLanding {
   const frames = new Map<string, ClipFrame>([[clip.id, { clip }]]);
   if (partner) frames.set(partner.id, { clip: partner });
@@ -1087,7 +1066,7 @@ export function ReviewSequenceClip(
     [advanced, controls.editing, controls.blocked, actions, selected]
   );
   const sourceName = target.name;
-  const { source, filename, partners } = useMemo(() => {
+  const { source, filename, partners, previous, next } = useMemo(() => {
     const number = target.track.clips.indexOf(clip) + 1;
     const source = controls.sequence.sources.find((source) => source.id === clip.sourceId);
     const fallback = translate('gallery.videoReview.sequenceClip').replace(
@@ -1100,12 +1079,43 @@ export function ReviewSequenceClip(
     return {
       source,
       filename,
+      previous: target.track.clips[number - 2],
+      next: target.track.clips[number],
       partners: {
         start: rollPartner(target.track, clip, 'start'),
         end: rollPartner(target.track, clip, 'end'),
       },
     };
   }, [target.track, sourceName, clip, controls.sequence.sources]);
+  // Observe only the join state. A drag on a neighbour should not repaint this
+  // clip on each pointer move once the two edges have separated.
+  const subscribeEdges = useCallback(
+    (listener: () => void) => {
+      const left = previous && motion.subscribe(previous.id, listener);
+      const right = next && motion.subscribe(next.id, listener);
+      return () => {
+        left?.();
+        right?.();
+      };
+    },
+    [motion, previous, next]
+  );
+  function readEdges() {
+    const neighbour = (item: SequenceClip | undefined) => {
+      if (!item || item.cut) return;
+      const frame = motion.read(controls.sequence, item.id);
+      if (frame?.copy) return offsetY ? undefined : item;
+      if ((frame?.offsetY ?? frame?.overlay?.row?.offsetY ?? 0) !== (offsetY ?? 0)) return;
+      return frame?.clip ?? item;
+    };
+    const left = neighbour(previous);
+    const right = neighbour(next);
+    return (
+      (left && endsAt(left, display.start) ? 1 : 0) |
+      (right && endsAt(display, right.start) ? 2 : 0)
+    );
+  }
+  const joins = useSyncExternalStore(subscribeEdges, readEdges, readEdges);
   const wave = source?.hasAudio && !clip.audio?.detached ? target.waveform : undefined;
   const silent = !!(
     target.track.audio.muted ||
@@ -1113,8 +1123,13 @@ export function ReviewSequenceClip(
     clip.audio?.muted ||
     clip.audio?.volume === 0
   );
-  const formatEdge = spanDuration(display) < 0.1 ? formatPreciseTime : reviewTimeLabel;
+  const duration = spanDuration(display);
+  const formatEdge = duration < 0.1 ? formatPreciseTime : reviewTimeLabel;
   const range = formatEdge(display.start) + '–' + formatEdge(end);
+  const durationLabel =
+    duration >= 60
+      ? reviewTimeLabel(duration)
+      : translate('gallery.videoReview.intervalSeconds').replace('{value}', duration.toFixed(2));
   const rate = Number(display.rate.toFixed(4)) + '×';
   const label = filename + (display.rate !== 1 ? ' · ' + rate : '') + ' · ' + range;
   useReviewDragEscape(drag, () => {
@@ -1898,8 +1913,10 @@ export function ReviewSequenceClip(
         <div
           aria-hidden="true"
           className={[
-            'pointer-events-none absolute inset-y-1 flex items-center gap-1 overflow-hidden',
-            'rounded border px-2 text-xs',
+            '@container/clip pointer-events-none absolute inset-y-1 flex items-center gap-1.5 overflow-hidden',
+            'rounded border px-3.5 text-[11px] @max-[114px]/clip:gap-1',
+            '@max-[64px]/clip:justify-center @max-[64px]/clip:px-0',
+            wave ? 'pb-[min(12px,10cqw)]' : '',
             reviewTimelineItemTone(false, clip.rate === 1 ? 'neutral' : 'speed'),
           ].join(' ')}
           style={{
@@ -1908,7 +1925,9 @@ export function ReviewSequenceClip(
           }}
         >
           <SequencePoster clip={clip} />
-          <span className="truncate">{filename}</span>
+          <span data-clip-name className="min-w-0 truncate @max-[64px]/clip:hidden">
+            {timelineMediaName(filename)}
+          </span>
           {wave && (
             <ClipWave clip={clip} wave={wave} muted={silent} level={target.track.audio.volume} />
           )}
@@ -1921,6 +1940,8 @@ export function ReviewSequenceClip(
           reviewTimelineItemTone(selected, clip.rate === 1 ? 'neutral' : 'speed'),
         ].join(' ')}
         data-review-clip-target=""
+        data-joined-start={!!(joins & 1) || undefined}
+        data-joined-end={!!(joins & 2) || undefined}
         data-review-moving={preview?.edge === 'move' || groupDrag ? '' : undefined}
         data-review-inserting={projection?.insert && !projection.conflict ? 'true' : undefined}
         data-review-drop-conflict={preview?.conflict || groupDrag?.conflict ? 'true' : undefined}
@@ -1970,10 +1991,10 @@ export function ReviewSequenceClip(
           aria-pressed={selected}
           disabled={controls.blocked || controls.editing}
           className={[
-            'absolute inset-0 flex min-w-0 items-center gap-1 overflow-hidden ' +
-              'rounded text-[11px] disabled:pointer-events-none',
-            'px-3 @max-[28px]/clip:px-0',
-            wave ? 'pb-[min(10px,8cqw)]' : '',
+            'absolute inset-0 flex min-w-0 items-center gap-1.5 overflow-hidden ' +
+              'rounded-[inherit] text-[11px] disabled:pointer-events-none',
+            'px-3.5 @max-[114px]/clip:gap-1 @max-[64px]/clip:justify-center @max-[64px]/clip:px-0',
+            wave ? 'pb-[min(12px,10cqw)]' : '',
           ].join(' ')}
           onPointerDown={(event) => begin(event, 'move')}
           onKeyDown={(event) => {
@@ -2026,11 +2047,31 @@ export function ReviewSequenceClip(
         >
           {copying && <Copy size={13} className="shrink-0" aria-hidden />}
           <SequencePoster clip={clip} />
-          {clip.still && <Image size={13} className="shrink-0" aria-hidden />}
-          {display.rate !== 1 && <span className="shrink-0 font-medium tabular-nums">{rate}</span>}
-          <span className="min-w-0 truncate">{filename}</span>
-          <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)] @max-[240px]/clip:hidden">
-            {range}
+          {clip.still ? (
+            <Image size={13} className="shrink-0 @max-[36px]/clip:hidden" aria-hidden />
+          ) : (
+            <Film
+              size={13}
+              className="hidden shrink-0 @min-[36px]/clip:@max-[128px]/clip:block"
+              aria-hidden
+            />
+          )}
+          {display.rate !== 1 && (
+            <span className="shrink-0 font-medium tabular-nums @max-[64px]/clip:hidden">
+              {rate}
+            </span>
+          )}
+          <span data-clip-name className="min-w-0 truncate @max-[64px]/clip:hidden">
+            {timelineMediaName(filename)}
+          </span>
+          <span
+            data-clip-duration
+            className={[
+              'ml-auto shrink-0 whitespace-nowrap tabular-nums',
+              'text-[var(--sniptale-color-text-secondary)] @max-[175px]/clip:hidden',
+            ].join(' ')}
+          >
+            {durationLabel}
           </span>
         </button>
         {wave && (
@@ -2049,8 +2090,6 @@ export function ReviewSequenceClip(
             fades={pending?.fades ?? target.fades}
             joinedStart={target.joinedStart}
             joinedEnd={target.joinedEnd}
-            seamStart={!!partners.start}
-            seamEnd={!!partners.end}
             selected={selected}
             editable={
               !controls.editing &&

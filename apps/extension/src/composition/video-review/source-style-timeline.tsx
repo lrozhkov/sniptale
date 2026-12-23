@@ -55,6 +55,24 @@ export function reviewSourceRowClass(row: number | undefined, unstacked: string)
 
 const percent = (time: number, duration: number) => `${(time / duration) * 100}%`;
 
+export function ReviewSourceSnapGuide({
+  guide,
+  duration,
+}: {
+  guide: number | null;
+  duration: number;
+}) {
+  if (guide === null) return null;
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[var(--sniptale-color-accent-emphasis)]"
+      data-source-snap-guide=""
+      style={{ left: percent(guide, duration) }}
+    />
+  );
+}
+
 export function reviewSourceRangeStyle(
   range: { start: number; end: number },
   duration: number,
@@ -346,13 +364,13 @@ export function ReviewSourceStyleBlock(props: {
       <button
         type="button"
         aria-label={caption}
-        disabled={props.rangeEnabled === false}
+        disabled={props.rangeEnabled === false && !props.onSelect}
         aria-pressed={props.selected}
         data-review-draggable={props.rangeEnabled !== false ? 'true' : undefined}
-        className="absolute inset-0 flex cursor-grab items-center justify-center gap-1
-          overflow-hidden px-3 active:cursor-grabbing disabled:cursor-default"
+        className="absolute inset-0 flex items-center justify-center gap-1
+          overflow-hidden px-3 disabled:cursor-default"
         onClick={(event) => {
-          if (event.detail === 0)
+          if (event.detail === 0 || props.rangeEnabled === false)
             (props.beforeAction ?? ((action) => action()))(() => props.onSelect?.(item.style.id));
         }}
       >

@@ -113,12 +113,10 @@ it('shows lens controls with fractional magnification and no repeated pulses', (
   );
   expect(field('clickMagnification').value).toBe('1.6');
   expect(field('clickMagnification', 'range').min).toBe('1');
-  expect(field('clickMagnification', 'range').max).toBe('2.5');
+  expect(field('clickMagnification', 'range').max).toBe('3');
   expect(field('clickPulses')).toBeNull();
   openSection('appearance');
-  const shadow = host.querySelector<HTMLInputElement>(
-    'input[type="range"][aria-label="gallery.videoReview.clickLensShadow"]'
-  );
+  const shadow = field('clickLensShadow', 'range');
   expect(shadow?.value).toBe('20');
   expect(host.textContent).toContain('gallery.videoReview.clickLensOptics_optical');
   expect(field('clickStroke')).not.toBeNull();

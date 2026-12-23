@@ -133,9 +133,9 @@ it('edits stroke style and clamped source area without changing unrelated appear
     area: { x: 0.1, y: 0.2, width: 0.6, height: 0.7 },
   });
   expect(host.querySelector('[aria-label="gallery.videoReview.focusRoundness range"]')).toBeNull();
-  const increaseRoundness = host.querySelector<HTMLButtonElement>(
-    '[aria-label="gallery.videoReview.focusRoundness increase"]'
-  )!;
+  const increaseRoundness = field('focusRoundness')
+    .closest('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')!
+    .querySelector<HTMLButtonElement>('[aria-label="shared.ui.numericIncrease"]')!;
   act(() => increaseRoundness.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
   expect(preview).toHaveBeenLastCalledWith({ roundness: 0.21 });
   act(() => window.dispatchEvent(new MouseEvent('pointercancel')));
@@ -202,10 +202,9 @@ it('uses source-time coupled duration budgets and exposes rotation speed only wh
   await editExact('borderSegmentPercent', '50', true);
   expect(region.border.segmentPercent).toBe(35);
   expect(preview).toHaveBeenLastCalledWith(null);
-  await editExact('borderSegmentPercent', '200');
-  expect(field('borderSegmentPercent').getAttribute('aria-invalid')).toBe('true');
+  await editExact('borderSegmentPercent', 'abc');
   expect(region.border.segmentPercent).toBe(35);
-  await editExact('borderSegmentPercent', '100');
+  await editExact('borderSegmentPercent', '200');
   expect(region.border.segmentPercent).toBe(100);
   await editExact('borderSegmentPercent', '1');
   expect(region.border.segmentPercent).toBe(1);
@@ -213,8 +212,11 @@ it('uses source-time coupled duration budgets and exposes rotation speed only wh
   expect(region.border.period).toBe(0.5);
   await editExact('borderSpeed', '1', true);
   expect(region.border.period).toBe(0.5);
+  await editExact('borderSpeed', 'abc');
+  expect(region.border.period).toBe(0.5);
   await editExact('borderSpeed', '0');
-  expect(field('borderSpeed').getAttribute('aria-invalid')).toBe('true');
+  expect(region.border.period).toBe(20);
+  await editExact('borderSpeed', '4');
   expect(region.border.period).toBe(0.5);
   await editExact('borderSpeed', '0.1');
   expect(region.border.period).toBe(20);
@@ -334,7 +336,7 @@ it.each(['pulse', 'ripple'] as const)(
     );
     expect(field('borderSpeed').value).toBe('1');
     expect(field('borderSegmentPercent')).toBeNull();
-    const slider = field('borderSpeed');
+    const slider = field('borderSpeed range');
     expect(slider.type).toBe('range');
     act(() =>
       slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))

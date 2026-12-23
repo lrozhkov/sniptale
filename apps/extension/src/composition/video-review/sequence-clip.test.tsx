@@ -27,7 +27,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { createReviewDisplayMap } from '../../features/video/review/timeline';
-import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { clipEnd, sequenceDuration } from '../../features/video/review/montage/clock';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
@@ -659,6 +659,7 @@ it('moves partially past a snapped project end and extends only on release', asy
 
 it('snaps a trim to a visible guide and toggles Alt without requiring pointer movement', async () => {
   const test = await mount();
+  vi.useFakeTimers();
   try {
     await test.click('[data-review-video-clip]');
     const lane = test.host.querySelector<HTMLElement>('[data-lane]')!;
@@ -677,6 +678,9 @@ it('snaps a trim to a visible guide and toggles Alt without requiring pointer mo
       });
     await point('pointerdown', 1200);
     await point('pointermove', 794);
+    await act(async () => {
+      vi.advanceTimersByTime(120);
+    });
     expect(guide.dataset['reviewMagnetEdge']).toBe('start');
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' }));
@@ -693,6 +697,7 @@ it('snaps a trim to a visible guide and toggles Alt without requiring pointer mo
       test.host.querySelector('[data-review-clip-target]')?.getAttribute('data-review-snap-end')
     ).toBe('8');
   } finally {
+    vi.useRealTimers();
     await test.dispose();
   }
 });
@@ -779,7 +784,9 @@ it('separates timing, source bounds and sound in one tab row without nested disc
     expect(panel.querySelectorAll('details')).toHaveLength(0);
     await act(async () => tabs[3]!.click());
     expect(panel.querySelector('[data-ui="gallery.videoReview.sequenceClipSound"]')).not.toBeNull();
-    expect(panel.querySelectorAll('details')).toHaveLength(0);
+    expect(panel.querySelectorAll('details')).toHaveLength(3);
+    expect(panel.querySelectorAll('details[data-level=group][open]')).toHaveLength(3);
+    expect(panel.querySelector('details details')).toBeNull();
     expect(panel.querySelector('[data-section=timing]')).toBeNull();
     expect(view.history()).toHaveLength(0);
   } finally {
@@ -1407,5 +1414,179 @@ it('rejects placement writes during erasure without replaying them after the bar
     expect(readPlacement('clipPlacement')).toBe('overwrite');
   } finally {
     window.localStorage.clear();
+  }
+});
+
+it('edits clip timing, source bounds, strip handles, fast steps and stepper cancellation', async () => {
+  const view = await mount();
+  try {
+    await view.click('[data-review-video-clip]');
+    const panel = view.host.querySelector('[data-ui="gallery.videoReview.sequenceProperties"]')!;
+    const slider = (key: Parameters<typeof translate>[0]) =>
+      panel.querySelector<HTMLButtonElement>(`[role=slider][aria-label="${translate(key)}"]`)!;
+    const field = (key: Parameters<typeof translate>[0]) =>
+      panel.querySelector<HTMLInputElement>(`input[aria-label="${translate(key)}"]`)!;
+    const key = (target: HTMLElement, value: string, shiftKey = false) =>
+      act(async () => {
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', { key: value, shiftKey, bubbles: true, cancelable: true })
+        );
+      });
+
+    await key(slider('gallery.videoReview.sequenceMove'), 'ArrowRight', true);
+    expect(view.clips()[0]!.start).toBe(1);
+    await key(slider('gallery.videoReview.rangeEnd'), 'ArrowLeft', true);
+    expect(view.clips()[0]!.sourceEnd).toBe(11);
+
+    const moveInput = field('gallery.videoReview.sequenceMove');
+    const moveInc = panel.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('shared.ui.numericIncrease').replace(
+        '{field}',
+        translate('gallery.videoReview.sequenceMove')
+      )}"]`
+    )!;
+    await key(moveInput, 'ArrowRight');
+    await key(moveInc, 'PageUp');
+    expect(view.clips()[0]!.start).toBe(1);
+    await key(moveInput, 'PageUp');
+    expect(view.clips()[0]!.start).toBe(2);
+    await key(moveInput, 'PageDown');
+    expect(view.clips()[0]!.start).toBe(1);
+
+    await act(async () => {
+      const down = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+      Object.defineProperty(down, 'pointerId', { value: 1 });
+      moveInc.dispatchEvent(down);
+    });
+    expect(moveInput.value).toBe('1.01');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(moveInput.value).toBe('1');
+    expect(view.clips()[0]!.start).toBe(1);
+
+    const tabs = panel.querySelectorAll<HTMLButtonElement>('[role=tab]');
+    await act(async () => tabs[2]!.click());
+    await key(field('gallery.videoReview.sequenceTrimStart'), 'PageUp');
+    expect(view.clips()[0]!.sourceStart).toBe(1);
+    await key(field('gallery.videoReview.sequenceTrimEnd'), 'PageDown');
+    expect(view.clips()[0]!.sourceEnd).toBe(10);
+    await key(field('gallery.videoReview.sequenceSync'), 'PageUp');
+    expect(view.clips()[0]!.syncOffset).toBe(1);
+
+    await act(async () => tabs[0]!.click());
+    const beforeLock = view.clips()[0]!.start;
+    await act(async () => {
+      await view.session.commitSequence({ kind: 'lock', trackId: 'screen', locked: true });
+    });
+    await key(field('gallery.videoReview.sequenceMove'), 'PageUp');
+    expect(view.clips()[0]!.start).toBe(beforeLock);
+  } finally {
+    await view.dispose();
+  }
+});
+
+it('trims a still via strip handle and PageUp and cancels duration stepper preview', async () => {
+  const view = await mount(true);
+  try {
+    await view.click('[data-review-video-clip]');
+    const panel = view.host.querySelector('[data-ui="gallery.videoReview.sequenceProperties"]')!;
+    const endSlider = panel.querySelector<HTMLButtonElement>(
+      `[role=slider][aria-label="${translate('gallery.videoReview.rangeEnd')}"]`
+    )!;
+    await act(async () => {
+      endSlider.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowLeft',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(view.clips()[0]?.holds[0]?.duration).toBe(11);
+
+    const durationLabel = translate('gallery.videoReview.presentationDuration');
+    const durationInput = panel.querySelector<HTMLInputElement>(
+      `input[aria-label="${durationLabel}"]`
+    )!;
+    await act(async () => {
+      durationInput.focus();
+      durationInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true, cancelable: true })
+      );
+    });
+    expect(clipEnd(view.clips()[0]!)).toBe(12);
+
+    const durationInc = panel.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('shared.ui.numericIncrease').replace('{field}', durationLabel)}"]`
+    )!;
+    await act(async () => {
+      const down = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+      Object.defineProperty(down, 'pointerId', { value: 1 });
+      durationInc.dispatchEvent(down);
+    });
+    expect(durationInput.value).toBe('12.1');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(durationInput.value).toBe('12');
+    expect(clipEnd(view.clips()[0]!)).toBe(12);
+  } finally {
+    await view.dispose();
+  }
+});
+
+it('renders basic mode summary and group lock or conflict notices in clip inspector', async () => {
+  const v = await linkedTimeline();
+  try {
+    const { controls, track, clip, scene, host, render } = v;
+    const cuts = {
+      mode: 'basic',
+      track,
+      sequence: scene,
+      spacing: 'free',
+      blocked: false,
+      pending: false,
+      duration: 12,
+      changeSpeed: vi.fn(),
+      changeSpeedAudio: vi.fn(),
+      updateHold: vi.fn(),
+    } as unknown as NonNullable<Controls['cuts']>;
+
+    await render(<ReviewSequenceClipInspector />, { ...controls, cuts });
+    expect(host.querySelector('[role=slider]')).toBeNull();
+    expect(host.textContent).toContain(translate('gallery.videoReview.speedMode'));
+
+    await render(<ReviewSequenceClipInspector />, {
+      ...controls,
+      cuts,
+      clip: { ...clip, still: true, sourceEnd: 0 },
+    });
+    expect(host.textContent).not.toContain(translate('gallery.videoReview.speedMode'));
+
+    await render(<ReviewSequenceClipInspector />, {
+      ...controls,
+      cuts: { ...cuts, mode: 'advanced' },
+    });
+    expect(host.textContent).toContain(translate('gallery.videoReview.speedMode'));
+
+    const lockedTrack = { ...track, locked: true };
+    const lockedScene = { ...scene, tracks: [lockedTrack, scene.tracks[1]!] };
+    const group = resolveGroup(lockedScene, { ids: ['a1', 'a2'], anchor: 'a1' })!;
+    await render(<ReviewSequenceClipInspector />, {
+      ...controls,
+      sequence: lockedScene,
+      track: lockedTrack,
+      focus: { ...controls.focus, group },
+      failed: true,
+    });
+    const groupEl = host.querySelector('[data-ui="gallery.videoReview.sequenceGroup"]')!;
+    expect(groupEl.textContent).toContain(translate('gallery.videoReview.trackEditBlocked'));
+    expect(groupEl.querySelector('[role=alert]')?.textContent).toBe(
+      translate('gallery.videoReview.sequenceClipConflict')
+    );
+  } finally {
+    await v.dispose();
   }
 });

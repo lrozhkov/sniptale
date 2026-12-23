@@ -124,7 +124,7 @@ it('provides local numeric drafts, larger typed values, and per-property batch p
   }
   section('appearance');
   for (const name of ['keyColor', 'keyBackground']) act(() => edit(input(name), '#aabbcc80'));
-  expect(change).toHaveBeenLastCalledWith({ style: { background: '#aabbcc80', opacity: 1 } });
+  expect(change).toHaveBeenLastCalledWith({ style: { background: '#aabbcc80' } });
   for (const [name, value] of [
     ['keyPosition', 'top-right'],
     ['keyEntrance', 'slide'],

@@ -1,6 +1,6 @@
-import { translate } from '../../../platform/i18n';
-import { ProductToggle } from '@sniptale/ui/product-form-controls';
 import { useId } from 'react';
+import { translate } from '../../../platform/i18n';
+import { CompactStateButton } from '../../../ui/compact-inspector-controls';
 
 /** Capture-only setting; preview sound stays silent while the microphone is live. */
 export function RecordingPlaybackChoice(props: {
@@ -11,13 +11,12 @@ export function RecordingPlaybackChoice(props: {
   const labelId = useId();
   return (
     <span className="inline-flex min-h-10 items-center gap-2 self-start text-xs">
-      <ProductToggle
-        size="sm"
-        checked={props.checked}
+      <CompactStateButton
         data-ui="audio-recording.play-video"
+        value={props.checked}
         aria-labelledby={labelId}
         disabled={props.disabled}
-        onClick={() => props.onChange(!props.checked)}
+        onChange={props.onChange}
       />
       <span id={labelId}>{translate('videoEditor.app.recordAudioPlayVideo')}</span>
     </span>

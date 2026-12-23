@@ -42,9 +42,22 @@ export function SequenceJoinMarkers({ controls, track }: Props) {
   const leftId = controls.focus.leftId;
   const rightId = leftId ? controls.clip?.id : undefined;
   const seams = useMemo(() => trackSeams(track), [track]);
+  const selected = leftId
+    ? seams.find(({ left, right }) => leftId === left.id && rightId === right.id)
+    : undefined;
   return useMemo(
     () => (
       <>
+        {selected?.settings && duration > 0 && (
+          <span
+            className="review-join-window"
+            aria-hidden
+            style={{
+              left: ((selected.right.start - selected.settings.before) * 100) / duration + '%',
+              width: ((selected.settings.before + selected.settings.after) * 100) / duration + '%',
+            }}
+          />
+        )}
         {seams.map(({ left, right, settings }) => {
           const active = leftId === left.id && rightId === right.id;
           return (
@@ -81,7 +94,7 @@ export function SequenceJoinMarkers({ controls, track }: Props) {
         })}
       </>
     ),
-    [seams, leftId, rightId, blocked, duration, track.id]
+    [seams, selected, leftId, rightId, blocked, duration, track.id]
   );
 }
 

@@ -2,11 +2,21 @@ import { isReviewKey } from '../../features/video/review/key-animation';
 import { historySelectableKey } from './action-history-filters';
 import type { ReviewKeyAnimation } from '../../features/video/project/action-feedback/key-animation';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { Check, ChevronRight, Minus, Clock3, Sparkles, X } from 'lucide-react';
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import {
+  ChevronRight,
+  Clock3,
+  Keyboard,
+  Mouse,
+  MousePointer2,
+  MousePointerClick,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { RefObject } from 'react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { ReviewClickAnimation } from '../../features/video/review/advanced/click-animation';
+import { CheckboxField } from '../../ui/compact-inspector-controls';
 import {
   ReviewButton,
   reviewTextButtonClassName,
@@ -14,7 +24,7 @@ import {
   reviewTimeLabel,
 } from './controls';
 
-/** Neutral selection matches Library facets, including the native mixed state. */
+/** Neutral selection reuses the shared native checkbox in standalone mode. */
 export function HistoryCheckbox(props: {
   label: string;
   checked: boolean;
@@ -23,30 +33,34 @@ export function HistoryCheckbox(props: {
   className?: string;
   onChange(checked: boolean): void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    if (input.current) input.current.indeterminate = !!props.mixed;
-  }, [props.mixed]);
   return (
-    <label
+    <CheckboxField
+      standalone
+      label={props.label}
+      title={props.label}
+      value={props.checked}
+      indeterminate={props.mixed}
+      disabled={props.disabled}
       className={
         props.className ? `review-history-checkbox ${props.className}` : 'review-history-checkbox'
       }
-      title={props.label}
-    >
-      <input
-        ref={input}
-        type="checkbox"
-        aria-label={props.label}
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={(event) => props.onChange(event.target.checked)}
-      />
-      <span aria-hidden="true">
-        {props.mixed ? <Minus size={12} /> : props.checked ? <Check size={12} /> : null}
-      </span>
-    </label>
+      onChange={props.onChange}
+    />
   );
+}
+
+function historyRowIcon(marker: ReviewTelemetryMarker) {
+  if (isReviewKey(marker) || marker.eventType === 'typing') return Keyboard;
+  if (marker.eventType === 'WHEEL' || marker.eventType === 'SCROLL') return Mouse;
+  if (
+    marker.eventType === 'CLICK' ||
+    marker.eventType === 'DOUBLE_CLICK' ||
+    marker.eventType === 'HOLD' ||
+    marker.mouseButton !== undefined
+  ) {
+    return MousePointerClick;
+  }
+  return MousePointer2;
 }
 
 /** Recorded metadata leads; event type and source timing stay secondary. */
@@ -62,6 +76,8 @@ export function ReviewHistoryRow(props: {
   const { marker, style } = props;
   const locale = useAppLocale();
   const duration = marker.end - marker.start;
+  const selectable = historySelectableKey(marker) !== null;
+  const RowIcon = historyRowIcon(marker);
   return (
     <li
       className="review-history-row"
@@ -69,15 +85,20 @@ export function ReviewHistoryRow(props: {
       data-selected={props.selected || undefined}
       data-active={props.active || undefined}
     >
-      {historySelectableKey(marker) !== null ? (
-        <HistoryCheckbox
-          label={`${translate('gallery.videoReview.historySelect')} ${reviewTimeLabel(marker.start)}`}
-          checked={props.selected}
-          onChange={props.onCheck}
-        />
-      ) : (
-        <span className="w-4 shrink-0" aria-hidden="true" />
-      )}
+      <span
+        className="review-list-row-lead"
+        data-selectable={selectable || undefined}
+        aria-hidden={!selectable || undefined}
+      >
+        <RowIcon size={16} aria-hidden="true" className="review-list-row-icon" />
+        {selectable ? (
+          <HistoryCheckbox
+            label={`${translate('gallery.videoReview.historySelect')} ${reviewTimeLabel(marker.start)}`}
+            checked={props.selected}
+            onChange={props.onCheck}
+          />
+        ) : null}
+      </span>
       <button
         type="button"
         className="review-history-open"
@@ -88,13 +109,18 @@ export function ReviewHistoryRow(props: {
             <span
               className={
                 marker.target
-                  ? 'truncate text-xs text-[var(--sniptale-color-text-secondary)]'
+                  ? 'truncate text-xs leading-4 text-[var(--sniptale-color-text-secondary)]'
                   : 'review-history-target truncate'
               }
             >
               {reviewEventLabel(marker.eventType)}
             </span>
-            <span className="ml-auto shrink-0 text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
+            <span
+              className={[
+                'ml-auto shrink-0 text-xs leading-4 tabular-nums',
+                'text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
+            >
               {reviewTimeLabel(marker.start)}
             </span>
           </span>
@@ -116,7 +142,7 @@ export function ReviewHistoryRow(props: {
             </span>
           ) : null}
           {props.keyStyle?.enabled ? (
-            <span className="review-history-meta-line text-[var(--sniptale-color-text-secondary)]">
+            <span className="review-history-meta-line tabular-nums text-[var(--sniptale-color-text-secondary)]">
               {translate('gallery.videoReview.keyCaption')} ·{' '}
               {formatNumber(
                 Math.round((props.keyStyle.before + props.keyStyle.after) * 1000),
@@ -127,7 +153,7 @@ export function ReviewHistoryRow(props: {
             </span>
           ) : null}
           {style && style.effect !== 'off' ? (
-            <span className="review-history-meta-line text-[var(--sniptale-color-text-secondary)]">
+            <span className="review-history-meta-line tabular-nums text-[var(--sniptale-color-text-secondary)]">
               <Sparkles size={12} aria-hidden="true" />
               {translate(`gallery.videoReview.click_${style.effect}`)} ·{' '}
               {formatNumber(Math.round((style.before + style.after) * 1000), {}, locale)}{' '}
@@ -154,8 +180,13 @@ export function HistorySelection(props: {
 }) {
   const locale = useAppLocale();
   return (
-    <div className="review-history-selection">
-      <div className="flex items-center gap-2 text-xs text-[var(--sniptale-color-text-secondary)]">
+    <div className="review-history-selection" data-empty={!props.count || undefined}>
+      <div
+        className={[
+          'flex min-w-0 flex-1 items-center gap-2 text-xs leading-4 tabular-nums',
+          'text-[var(--sniptale-color-text-secondary)]',
+        ].join(' ')}
+      >
         <HistoryCheckbox
           label={translate('gallery.videoReview.historySelectAll')}
           checked={props.matching > 0 && props.checked === props.matching}
@@ -163,7 +194,7 @@ export function HistorySelection(props: {
           disabled={!props.matching}
           onChange={props.onToggle}
         />
-        <span>
+        <span className="min-w-0">
           {translate('gallery.videoReview.historySelected')}:{' '}
           {formatNumber(props.count, {}, locale)}
           {props.hidden
@@ -175,7 +206,7 @@ export function HistorySelection(props: {
             type="button"
             tone="utility"
             size="compact"
-            className="ml-auto"
+            className="ml-auto shrink-0"
             aria-label={translate('gallery.videoReview.historyClear')}
             title={translate('gallery.videoReview.historyClear')}
             onClick={props.onClear}

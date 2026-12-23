@@ -36,7 +36,14 @@ function PresentationLibraryThumbnail({
 }) {
   const { anchor, url } = usePresentationLibraryThumbnail(mediaId, sequence);
   return (
-    <span ref={anchor} className="relative block h-full w-full">
+    <span
+      ref={anchor}
+      className={[
+        'relative block h-full w-full overflow-hidden',
+        'rounded-[calc(var(--sniptale-editor-radius,6px)-2px)]',
+        'bg-[var(--sniptale-color-surface-canvas)]',
+      ].join(' ')}
+    >
       {url ? (
         <img
           src={url}
@@ -50,7 +57,7 @@ function PresentationLibraryThumbnail({
             'text-[var(--sniptale-color-text-secondary)]'
           }
         >
-          {microphone ? <Mic size={24} aria-hidden /> : <Film size={24} aria-hidden />}
+          {microphone ? <Mic size={22} aria-hidden /> : <Film size={22} aria-hidden />}
         </span>
       ) : null}
       <MediaDuration seconds={duration} />
@@ -99,7 +106,7 @@ export function ReviewImageLibrary(props: BackgroundLibraryProps) {
       inspectorTitle={translate('gallery.videoReview.presentationLibraryImages')}
       notice={
         props.failed && (
-          <p role="alert" className="px-3 py-1 text-xs">
+          <p role="alert" className="review-inspector-notice">
             {translate('settings.editor.backgrounds.failed')}
           </p>
         )
@@ -191,6 +198,7 @@ function LibraryContent(props: LibraryProps) {
   return (
     <ReviewSequenceLibrary
       anchor={props.anchor}
+      count={browser.rows.length}
       title={
         props.prepareInsert && selection ? translate('gallery.videoReview.prepareInsert') : title
       }
@@ -253,20 +261,17 @@ function LibraryContent(props: LibraryProps) {
             }}
           />
           {importer.busy && (
-            <p
-              className="px-3 py-1 text-xs text-[var(--sniptale-color-text-secondary)]"
-              role="status"
-            >
+            <p className="review-inspector-notice" role="status">
               {translate('common.states.loading')}
             </p>
           )}
           {importer.failed && (
-            <p className="px-3 py-1 text-xs" role="alert">
+            <p className="review-inspector-notice" role="alert">
               {translate('gallery.videoReview.mediaImportFailed')}
             </p>
           )}
           {importer.duplicate && (
-            <div className="space-y-1.5 px-3 py-1.5 text-xs" role="alert">
+            <div className="review-inspector-notice space-y-2" role="alert">
               <p>{translate('gallery.videoReview.startDuplicate')}</p>
               <ProductActionButton
                 compact

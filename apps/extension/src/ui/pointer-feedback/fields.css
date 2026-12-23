@@ -1,0 +1,104 @@
+[data-ui='shared.ui.pointer-feedback.examples'] .sniptale-example-choice-demo:has(i) {
+  background: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 8%,
+    var(--sniptale-color-surface-panel)
+  );
+}
+[data-ui='shared.ui.pointer-feedback.examples'] .sniptale-example-choice-demo i {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--sample-color);
+}
+[data-ui='shared.ui.pointer-feedback.examples'] .sniptale-example-choice-demo i + svg {
+  fill: var(--sniptale-color-text-primary);
+  stroke: var(--sniptale-color-surface-panel);
+  position: absolute;
+  left: 46%;
+  top: 43%;
+}
+[data-ui='shared.ui.pointer-feedback.examples']
+  .sniptale-example-choice[data-effect='glow']
+  .sniptale-example-choice-demo
+  i {
+  background: var(--sample-color);
+  border: 0;
+  filter: blur(5px);
+  opacity: 0.85;
+}
+[data-ui='shared.ui.pointer-feedback.examples']
+  .sniptale-example-choice[data-effect='press']
+  .sniptale-example-choice-demo
+  i {
+  width: 14px;
+  height: 14px;
+  background: var(--sample-color);
+}
+[data-ui='shared.ui.pointer-feedback.examples']
+  .sniptale-example-choice[data-effect='magnify']
+  .sniptale-example-choice-demo
+  i {
+  background: var(--sniptale-color-surface-panel);
+  transform: scale(1.2);
+}
+[data-ui='shared.ui.pointer-feedback.examples']
+  .sniptale-example-choice[data-effect='magnify']
+  .sniptale-example-choice-demo
+  i
+  + svg {
+  transform: translate(-5px, -6px) scale(1.45);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-ui='shared.ui.pointer-feedback.examples']
+    .sniptale-example-choice:enabled:is(:hover, :focus-visible)[data-effect='ripple']
+    .sniptale-example-choice-demo
+    i {
+    animation: sniptale-effect-rings 820ms ease-out infinite;
+  }
+  [data-ui='shared.ui.pointer-feedback.examples']
+    .sniptale-example-choice:enabled:is(:hover, :focus-visible)[data-effect='press']
+    :is(.sniptale-example-choice-demo i, .sniptale-example-choice-demo svg) {
+    animation: sniptale-effect-press 820ms infinite;
+  }
+  [data-ui='shared.ui.pointer-feedback.examples']
+    .sniptale-example-choice:enabled:is(:hover, :focus-visible)[data-effect='glow']
+    .sniptale-example-choice-demo
+    i {
+    animation: sniptale-effect-appear 820ms ease-in-out infinite alternate;
+  }
+  [data-ui='shared.ui.pointer-feedback.examples']
+    .sniptale-example-choice:enabled:is(:hover, :focus-visible)[data-effect='magnify']
+    .sniptale-example-choice-demo
+    i {
+    animation: sniptale-effect-lens-in 820ms ease-in-out infinite alternate;
+  }
+  @keyframes sniptale-effect-rings {
+    from {
+      scale: 0.2;
+    }
+    to {
+      scale: 1.55;
+      opacity: 0;
+    }
+  }
+  @keyframes sniptale-effect-press {
+    35% {
+      scale: 0.72;
+    }
+    65% {
+      scale: 1.08;
+    }
+  }
+  @keyframes sniptale-effect-appear {
+    from {
+      opacity: 0.08;
+    }
+  }
+  @keyframes sniptale-effect-lens-in {
+    from {
+      scale: 0.68;
+    }
+  }
+}

@@ -15,7 +15,13 @@ import { ReviewIntervalMap } from './interval-timing';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
-  translate: (key: string) => (key === 'gallery.videoReview.intervalSeconds' ? '{value} s' : key),
+  translate: (key: string) =>
+    ({
+      'gallery.videoReview.intervalSeconds': '{value} s',
+      'shared.ui.numericDecrease': '{field} decrease',
+      'shared.ui.numericIncrease': '{field} increase',
+      'shared.ui.numericSliderLabel': '{field} range',
+    })[key] ?? key,
 }));
 
 let root: Root;
@@ -253,7 +259,7 @@ it('keeps long fades available through the exact time fields', () => {
   const fade = host.querySelector<HTMLInputElement>(
     '[aria-label="gallery.videoReview.audioFadeOut"]'
   )!;
-  setValue(fade, '20');
+  act(() => setValue(fade, '20'));
   act(() => fade.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(onPatch).toHaveBeenLastCalledWith({ fadeOut: 20 });
 });
@@ -428,9 +434,19 @@ it.each(['voiceover', 'music'] as const)(
         />
       )
     );
-    const slider = host.querySelector<HTMLInputElement>('.opacity-field input[type="range"]');
+    const label =
+      lane === 'voiceover'
+        ? 'gallery.videoReview.audioVoiceover'
+        : 'gallery.videoReview.audioMusic';
+    const dial = host.querySelector('[data-ui="shared.ui.compact-inspector.numeric-dial"]')!;
+    const slider = dial.querySelector<HTMLInputElement>(
+      `input[type="range"][aria-label="${label} range"]`
+    );
+    const exact = dial.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"]`);
     expect(slider?.value).toBe('100');
+    expect(slider?.min).toBe('0');
     expect(slider?.max).toBe('200');
+    expect(exact?.value).toBe('100');
   }
 );
 

@@ -14,7 +14,14 @@ import {
 import { useSequenceExecution, useSequenceValue } from './use-sequence';
 
 type FileReader = ReviewSequenceAudio['media'];
-export type SequenceWaveform = ReviewWaveform & { levelAt?(time: number): number };
+export type SequenceWaveform = ReviewWaveform & {
+  levelAt?(time: number): number;
+  cachedWindow?(start: number, end: number, buckets: number): ReviewWaveformWindow | undefined;
+};
+
+// Switching the active row remounts its sound lane. Keep only completed peak windows
+// within the same bound media session. Gain and fades are applied by the SVG renderer.
+const recentWindows = new WeakMap<FileReader, Map<string, ReviewWaveformWindow>>();
 
 /** Overview and detail share the same bounded decoder. An absent piece leaves only its own gap. */
 export function sequenceWaveform(
@@ -31,9 +38,23 @@ export function sequenceWaveform(
     sounds: 'lane' in row ? [{ ...row, audio }] : [],
   });
   const entries = at.entries();
+  const geometry = JSON.stringify(
+    entries.map((entry) => [
+      entry.source.kind === 'sequence' ? entry.source.sourceId : null,
+      entry.timelineStart - offset,
+      entry.duration,
+      entry.sourceOffset,
+      entry.playbackRate ?? 1,
+    ])
+  );
+  const key = (start: number, end: number, buckets: number) =>
+    geometry + '/' + start + '/' + end + '/' + buckets;
   return {
     duration,
     peaks: [],
+    cachedWindow(start, end, buckets) {
+      return recentWindows.get(media)?.get(key(start, end, buckets));
+    },
     levelAt(time) {
       return at(time + offset)[0]?.volume ?? 0;
     },
@@ -43,6 +64,7 @@ export function sequenceWaveform(
       const peaks = new Array<number>(Math.min(8192, Math.ceil(buckets))).fill(0);
       const scale = peaks.length / (end - start);
       let decoded = false;
+      let complete = true;
       for (const entry of entries) {
         const { source, sourceOffset, playbackRate = 1 } = entry;
         const origin = entry.timelineStart - offset;
@@ -62,15 +84,28 @@ export function sequenceWaveform(
             signal
           );
           signal.throwIfAborted();
-          if (!window) continue;
+          if (!window) {
+            complete = false;
+            continue;
+          }
           decoded = true;
           for (let i = first; i < last; i++)
             peaks[i] = Math.max(peaks[i]!, window.peaks[i - first] ?? 0);
         } catch {
+          complete = false;
           signal.throwIfAborted();
         }
       }
-      return decoded ? { start, end, peaks } : null;
+      if (!decoded) return null;
+      const result = { start, end, peaks };
+      if (complete) {
+        const cache = recentWindows.get(media) ?? new Map<string, ReviewWaveformWindow>();
+        recentWindows.set(media, cache);
+        cache.set(key(start, end, buckets), result);
+        // At most 64 windows of 8192 numbers per media session.
+        if (cache.size > 64) cache.delete(cache.keys().next().value!);
+      }
+      return result;
     },
   };
 }
@@ -162,7 +197,13 @@ export function useSequenceWaveform(
     const audio = { ...row.audio, muted: false, volume: row.audio.volume || 1 };
     if ('lane' in row) return { ...row, audio };
     const { id, clips, gains } = row;
-    return { id, clips, gains, audio };
+    // Video opacity does not affect the sound plan.
+    return {
+      id,
+      clips: clips.map(({ fadeIn: _fadeIn, fadeOut: _fadeOut, ...clip }) => clip),
+      gains,
+      audio,
+    };
   }, [row]);
   const stable = useSequenceValue(input);
   return useMemo(() => {

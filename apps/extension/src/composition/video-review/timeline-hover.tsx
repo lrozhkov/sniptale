@@ -434,11 +434,12 @@ export function ReviewTimelineHoverGuide(props: {
       aria-hidden="true"
       data-snapped={active && hover?.snapped ? 'true' : undefined}
       className="pointer-events-none absolute bottom-2 top-0 z-[41] w-px
-        bg-[color:color-mix(in_srgb,var(--sniptale-color-text-primary)_60%,transparent)]"
+        bg-[var(--sniptale-color-text-primary)]"
       style={{
         left: current.left,
         visibility: active ? undefined : 'hidden',
-        backgroundColor: props.resizing ? 'white' : undefined,
+        boxShadow:
+          '0 0 0 1px color-mix(in srgb, var(--sniptale-color-surface-panel) 35%, transparent)',
       }}
     >
       <span

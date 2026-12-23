@@ -455,3 +455,12 @@
   + .sniptale-select-option {
   margin-block-start: 0;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-select,
+  .sniptale-select-search,
+  .sniptale-select-option,
+  .sniptale-select-chevron {
+    transition-duration: 0ms;
+  }
+}

@@ -10,7 +10,7 @@ import {
   type GraphicFocusPreview,
   type GraphicLaneLayoutContextValue,
 } from './graphic-lane-layout';
-import { graphicName } from './graphic-kind';
+import { graphicName, trackEffectLabel } from './graphic-kind';
 import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import {
@@ -57,7 +57,6 @@ import type {
   ReviewShapeClip,
   ReviewAnnotationTextClip,
 } from '../../features/video/review/annotation-effects/types';
-import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import {
   reviewTimeLabel,
@@ -603,12 +602,10 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
         props.snapshots
           .filter((snapshot) => neededSnapshots.has(snapshot.id))
           .map((snapshot) => {
-            const document = readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256);
+            const label = trackEffectLabel(snapshot);
             return [
               snapshot.id,
-              document?.label[locale] ??
-                document?.label.en ??
-                translate('gallery.videoReview.annotationEffects'),
+              label?.[locale] ?? label?.en ?? translate('gallery.videoReview.annotationEffects'),
             ];
           })
       ),

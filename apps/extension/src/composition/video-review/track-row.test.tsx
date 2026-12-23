@@ -998,7 +998,7 @@ it('receives changed authored visibility labels through the real caller locale s
 });
 
 it(
-  'hides the music role split button in compact width without resetting split state' +
+  'keeps the music role disclosure button available in compact width without resetting split state' +
     ' or disturbing other lane controls',
   async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -1054,14 +1054,18 @@ it(
       await act(async () => root.render(<Fixture />));
       const header = () => host.querySelector('[data-review-header-track="music"]')!;
       const splitButton = () =>
-        header().querySelector<HTMLButtonElement>('[data-track-controls] button[aria-expanded]');
+        header().querySelector<HTMLButtonElement>(
+          '[data-review-header-bar] button[data-review-disclosure][aria-expanded]'
+        );
       const probe = () => host.querySelector('[data-music-split]')!;
 
       expect(splitButton()).not.toBeNull();
+      expect(header().querySelector('[data-track-controls] button[aria-expanded]')).toBeNull();
       expect(splitButton()!.getAttribute('aria-label')).toBe(
         i18n.translate('gallery.videoReview.splitMusicRoles')
       );
       expect(splitButton()!.getAttribute('aria-expanded')).toBe('false');
+      expect(splitButton()!.querySelector('.lucide-chevron-right')).not.toBeNull();
       expect(probe().getAttribute('data-music-split')).toBe('false');
 
       await act(async () => splitButton()!.click());
@@ -1070,14 +1074,21 @@ it(
         i18n.translate('gallery.videoReview.mergeMusicRoles')
       );
       expect(splitButton()!.getAttribute('aria-expanded')).toBe('true');
+      expect(splitButton()!.querySelector('.lucide-chevron-down')).not.toBeNull();
 
       unrelatedCommits.mockClear();
       await act(async () => setCompactWidth(true));
-      expect(splitButton()).toBeNull();
+      expect(splitButton()).not.toBeNull();
+      expect(splitButton()!.getAttribute('aria-label')).toBe(
+        i18n.translate('gallery.videoReview.mergeMusicRoles')
+      );
+      expect(splitButton()!.getAttribute('aria-expanded')).toBe('true');
       expect(probe().getAttribute('data-music-split')).toBe('true');
       expect(unrelatedCommits).not.toHaveBeenCalled();
 
-      const trailing = header().querySelector<HTMLButtonElement>('[data-music-mute]')!;
+      const trailing = header().querySelector<HTMLButtonElement>(
+        '[data-track-controls] [data-music-mute]'
+      )!;
       expect(trailing).not.toBeNull();
       await act(async () => trailing.click());
       expect(trailingAction).toHaveBeenCalledOnce();
@@ -1093,6 +1104,10 @@ it(
 
       await act(async () => splitButton()!.click());
       expect(probe().getAttribute('data-music-split')).toBe('false');
+      expect(splitButton()!.getAttribute('aria-label')).toBe(
+        i18n.translate('gallery.videoReview.splitMusicRoles')
+      );
+      expect(splitButton()!.getAttribute('aria-expanded')).toBe('false');
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -1419,12 +1434,15 @@ it(
       const reorder = header.querySelector<HTMLButtonElement>('.review-track-reorder')!;
       const content = reorder.querySelector<HTMLElement>('.review-command-content')!;
       const icon = reorder.querySelector<SVGSVGElement>('svg')!;
-      const glyph = icon.querySelector('circle, path')!;
+      const glyph = icon.querySelector<SVGUseElement>('use')!;
+      const spriteId = glyph.getAttribute('href')?.slice(1);
 
       expect(reorder.tagName).toBe('BUTTON');
       expect(reorder.type).toBe('button');
       expect(reorder.disabled).toBe(false);
       expect(reorder.getAttribute('aria-label')).toContain('Zoom');
+      expect(spriteId).toBeTruthy();
+      expect(document.getElementById(spriteId!)?.closest('defs')).not.toBeNull();
       expect(content.closest('.review-track-reorder')).toBe(reorder);
       expect(icon.closest('.review-track-reorder')).toBe(reorder);
       expect(glyph.closest('.review-track-reorder')).toBe(reorder);

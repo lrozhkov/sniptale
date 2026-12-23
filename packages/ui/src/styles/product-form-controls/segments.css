@@ -1,34 +1,43 @@
 [data-property-segments] {
   --sniptale-segment-hover-transition: none;
-  --sniptale-segment-selected-color: var(--sniptale-color-text-primary);
-  --sniptale-segment-selected-border: var(--sniptale-color-field-border);
-  --sniptale-segment-selected-bg: var(--sniptale-color-field);
+  --sniptale-segment-hover-bg: var(--sniptale-color-surface-panel);
+  --sniptale-segment-selected-color: var(--sniptale-color-accent);
+  --sniptale-segment-selected-bg: var(--sniptale-color-surface-panel);
+  --sniptale-segment-selected-shadow: 0 1px 3px
+    color-mix(in srgb, var(--sniptale-color-text-primary) 15%, transparent);
   --sniptale-segment-selected-forced-color-adjust: auto;
+  min-height: var(--sniptale-control-height);
   gap: 2px;
-  padding: 0;
-  background: transparent;
+  padding: 2px;
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-control-radius);
+  background: var(--sniptale-color-field);
+}
+
+:is(.sniptale-disclosure, .sniptale-disclosure-shell, .sniptale-panel-section)
+  [data-property-segments] {
+  --sniptale-segment-hover-bg: var(--sniptale-color-surface-hover);
+  --sniptale-segment-selected-bg: var(--sniptale-control-tint);
+  --sniptale-segment-selected-shadow: none;
+  background: var(--sniptale-color-surface-panel);
 }
 
 [data-property-segments] [data-segment-face] {
   position: relative;
-  isolation: isolate;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  min-height: calc(var(--sniptale-control-height) - 6px);
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--sniptale-control-inner-radius);
   background-color: transparent;
   color: var(--sniptale-color-text-secondary);
-  font-weight: var(--sniptale-font-weight-interface, 400);
-  transition: none;
+  font: var(--sniptale-control-value-font);
+  font-size: 12px;
   white-space: nowrap;
 }
 
-[data-property-segments] [data-segment-face]::before {
-  position: absolute;
-  z-index: -1;
-  inset: 2px 1px;
-  border: 1px solid transparent;
-  border-radius: inherit;
-  pointer-events: none;
-  content: '';
+[data-property-segments] [data-segment-face] .sniptale-interface-label {
+  color: inherit;
+  font-size: inherit;
 }
 
 [data-property-segments] button[data-segment-face]:focus-visible,
@@ -44,8 +53,9 @@
         [role='radio'][aria-checked='false']
       ):enabled:hover,
     label:hover > input:not(:checked, :disabled) + [data-segment-face]
-  )::before {
-  background-color: var(--sniptale-color-field-hover);
+  ) {
+  color: var(--sniptale-color-text-primary);
+  background-color: var(--sniptale-segment-hover-bg);
   transition: var(--sniptale-segment-hover-transition);
 }
 
@@ -56,28 +66,22 @@
   ) {
   color: var(--sniptale-segment-selected-color);
   forced-color-adjust: var(--sniptale-segment-selected-forced-color-adjust);
-}
-
-[data-property-segments]
-  :is(
-    button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
-    input:checked + [data-segment-face]
-  )::before {
-  border-color: var(--sniptale-segment-selected-border);
+  box-shadow: var(--sniptale-segment-selected-shadow);
   background-color: var(--sniptale-segment-selected-bg);
 }
 
 /* Paint the accepted option immediately. Animate hover only on idle options. */
 @media (prefers-reduced-motion: no-preference) {
   [data-property-segments] {
-    --sniptale-segment-hover-transition: background-color 110ms ease-out;
+    --sniptale-segment-hover-transition: background-color var(--sniptale-control-hover-duration)
+      ease-out;
   }
 }
 
 @media (forced-colors: active) {
-  [data-property-segments] {
+  [data-property-segments] [data-segment-face] {
     --sniptale-segment-selected-color: HighlightText;
-    --sniptale-segment-selected-border: Highlight;
+    --sniptale-segment-selected-shadow: none;
     --sniptale-segment-selected-bg: Highlight;
     --sniptale-segment-selected-forced-color-adjust: none;
   }

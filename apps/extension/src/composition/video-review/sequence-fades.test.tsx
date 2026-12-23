@@ -75,8 +75,6 @@ it.each(['start', 'end'])('previews the %s ramp and commits only a released drag
             trackId="screen"
             editable
             selected
-            seamStart
-            seamEnd
             joinedStart={undefined}
             joinedEnd={undefined}
             fades={{ fadeIn: 1, fadeOut: 1 }}

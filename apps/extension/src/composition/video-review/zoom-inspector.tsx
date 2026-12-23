@@ -41,15 +41,20 @@ import {
 import { ReviewSpatialToolContext } from './spatial-controls';
 import type { SpatialTool } from './spatial-gesture';
 import { ReviewIntervalMap } from './interval-timing';
+import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import {
   ReviewPlaybackPresentationClockContext,
   type ReviewPlaybackPresentationClock,
 } from './playback-presentation-clock';
-import { reviewFocusSourceRange } from '../../features/video/review/focus-edits';
+import {
+  projectReviewFocus,
+  reviewFocusSourceRange,
+} from '../../features/video/review/focus-edits';
 import {
   reviewInspectorActions,
   ReviewInspectorSections,
   ReviewInspectorColumns,
+  useAllInspectorSections,
 } from './inspector-sections';
 import { quickEditFocusType } from '../../features/video/review/advanced/focus-layout';
 import { ReviewBorderAnimation, type BorderAnimationPhase } from './border-inspector';
@@ -75,15 +80,19 @@ import {
   type QuickEditZoomRegionPatch,
 } from '../../features/video/review/advanced/zoom';
 import {
+  Camera,
+  Clock3,
   Link2,
   ChevronLeft,
   ChevronRight,
   Diamond,
+  Move,
   Trash2,
   Copy,
   CornerDownRight,
   RotateCcw,
   Scan,
+  TrendingUp,
   Waves,
   Waypoints,
 } from 'lucide-react';
@@ -103,8 +112,10 @@ import {
 import { InspectorKeyframePanel } from './inspector-keyframe-panel';
 import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import { focusKeyBoundaryKind, resolveFocusKeyLabel } from './keyframe-markers';
+import { bubblePointHistory } from './keyboard-context';
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import {
+  ClipIntervalStrip,
   ReviewButton,
   ReviewInterval,
   ReviewDetails,
@@ -148,6 +159,7 @@ function ReviewCameraOverviewKeyframePanel(props: {
   const timeText = currentResultTime === null ? '—' : reviewTimeLabel(currentResultTime);
   return (
     <InspectorKeyframePanel
+      embedded
       timeText={timeText}
       primaryDataUi="gallery.videoReview.cameraPoseKey"
       deleteDataUi="gallery.videoReview.focusInspectorDeleteKey"
@@ -167,7 +179,6 @@ function ReviewCameraOverviewKeyframePanel(props: {
         value: translate('gallery.videoReview.keyframeWholePose'),
       }}
       contentsLabel={translate('gallery.videoReview.keyframeContents')}
-      contentsEmptyText={translate('gallery.videoReview.keyframeNoKeys')}
     />
   );
 }
@@ -236,6 +247,102 @@ function ZoomTransitionSection(props: {
   );
 }
 
+/** Show the result clock. The timeline commit owns anchoring, conflict checks and history. */
+function CameraTiming(
+  props: Pick<
+    Parameters<typeof ReviewZoomInspector>[0],
+    'region' | 'timingMap' | 'timingLocked' | 'timingDuration' | 'timingGaps' | 'onCommitTiming'
+  >
+) {
+  const { region, timingMap: map, timingGaps, onCommitTiming } = props;
+  const slices = useMemo(() => projectReviewFocus([region], map), [region, map]);
+  const start = slices[0]?.start ?? region.start;
+  const end = slices.at(-1)?.end ?? region.end;
+  const duration = end - start;
+  const totalDuration = props.timingDuration ?? map?.at(-1)?.resultEnd ?? 0;
+  let minStart = 0;
+  let maxEnd = Math.min(totalDuration, map?.at(-1)?.resultEnd ?? totalDuration);
+  // Trimming a linked clip can split its visual anchor without adding a track gap.
+  let crossesGap = slices.some((slice, i) => i > 0 && slice.start > slices[i - 1]!.end + 1e-6);
+  for (const gap of timingGaps ?? []) {
+    if (gap.end <= start) minStart = Math.max(minStart, gap.end);
+    else if (gap.start >= end) maxEnd = Math.min(maxEnd, gap.start);
+    else crossesGap = true;
+  }
+  const blocked = Boolean(
+    props.timingLocked ||
+    region.dormant ||
+    !onCommitTiming ||
+    (!map?.length && (region.sourceAnchor || region.visualAnchor)) ||
+    !slices.length ||
+    duration <= 0 ||
+    crossesGap ||
+    start < minStart ||
+    end > maxEnd
+  );
+  const minDuration = Math.min(0.01, duration);
+  const commit = (from: number, to: number, edge: 'start' | 'end' | 'move') => {
+    if (blocked || !(from >= minStart && to <= maxEnd && to > from)) return;
+    if (start === from && end === to) return;
+    onCommitTiming?.({ start: from, end: to }, edge);
+  };
+  return (
+    <ReviewDetails
+      label={translate('gallery.videoReview.interval')}
+      level="group"
+      preferenceId="gallery.videoReview.cameraTime"
+      initiallyOpen
+    >
+      <div className="sniptale-parameter-stack">
+        {crossesGap && (
+          <p role="status" className="review-inspector-notice">
+            {translate('gallery.videoReview.focusTimingGap')}
+          </p>
+        )}
+        <ClipIntervalStrip
+          start={start}
+          end={end}
+          totalDuration={Math.max(end, totalDuration)}
+          minStart={minStart}
+          maxEnd={maxEnd}
+          minDuration={minDuration}
+          disabled={blocked}
+          onTrimStart={(next) => commit(next, end, 'start')}
+          onTrimEnd={(next) => commit(start, next, 'end')}
+        />
+        <ReviewInspectorColumns>
+          <ReviewNumberRow
+            enterBehavior="blur"
+            stepperPlacement="sides"
+            label={translate('gallery.videoReview.rangeStart')}
+            disabled={blocked}
+            unit="s"
+            min={minStart}
+            max={Math.max(minStart, maxEnd - duration)}
+            step={0.01}
+            precision={3}
+            value={start}
+            onChange={(next) => commit(next, Math.min(next + duration, maxEnd), 'move')}
+          />
+          <ReviewNumberRow
+            enterBehavior="blur"
+            stepperPlacement="sides"
+            label={translate('gallery.videoReview.zoomTransitionDuration')}
+            disabled={blocked}
+            unit="s"
+            min={minDuration}
+            max={Math.max(minDuration, maxEnd - start)}
+            step={0.1}
+            precision={3}
+            value={duration}
+            onChange={(next) => commit(start, Math.min(start + next, maxEnd), 'end')}
+          />
+        </ReviewInspectorColumns>
+      </div>
+    </ReviewDetails>
+  );
+}
+
 /** Inspector form for the selected zoom region; edits clamp into the persisted contract. */
 export function ReviewZoomInspector(props: {
   connections?: PhaseLinks;
@@ -267,6 +374,13 @@ export function ReviewZoomInspector(props: {
   onDelete(): void;
   onDuplicate?: (() => void) | undefined;
   preview?: ReactNode;
+  timingLocked?: boolean | undefined;
+  timingDuration?: number | undefined;
+  timingGaps?: readonly { start: number; end: number }[] | undefined;
+  timingMap?: readonly ReviewTimeSegment[] | undefined;
+  onCommitTiming?:
+    | ((range: Pick<QuickEditZoomRegion, 'start' | 'end'>, edge: 'start' | 'end' | 'move') => void)
+    | undefined;
 }) {
   const { region, onChange } = props;
   const zoom = !region.border && !region.spotlight && region.effect !== '3d';
@@ -285,11 +399,24 @@ export function ReviewZoomInspector(props: {
     field: CameraPoseFieldId;
     seq: number;
   } | null>(null);
+  const cameraRevealSeqRef = useRef(0);
+  const handleCameraRevealHandled = useCallback((seq: number) => {
+    setCameraRevealRequest((current) => (current?.seq === seq ? null : current));
+  }, []);
   const tool = props.spatialTool ?? localTool;
   const onTool = props.onSpatialToolChange ?? setLocalTool;
+  const [keySection, setKeySection] = useState('framing');
+  const handleKeySectionChange = useCallback((next: string) => {
+    setKeySection(next);
+    setCameraRevealRequest(null);
+  }, []);
   const handleRevealCameraField = useCallback(
     (field: CameraPoseFieldId) => {
-      setCameraRevealRequest((current) => ({ field, seq: (current?.seq ?? 0) + 1 }));
+      setKeySection(
+        ['targetX', 'targetY', 'distance', 'x', 'y', 'z'].includes(field) ? 'position' : 'framing'
+      );
+      const seq = ++cameraRevealSeqRef.current;
+      setCameraRevealRequest({ field, seq });
       if (field === 'rotateX' || field === 'rotateY') {
         if (tool !== 'tilt') onTool('tilt');
         return;
@@ -312,7 +439,7 @@ export function ReviewZoomInspector(props: {
   const settingsHeadingId = `${overviewHeadingId}-properties`;
   const trajectoryHeadingId = `${overviewHeadingId}-trajectory`;
   const animationHeadingId = `${overviewHeadingId}-animation`;
-  const map = useContext(ReviewIntervalMap);
+  const map = useContext(ReviewIntervalMap) ?? props.timingMap;
   const target = resolveEditableFocusTarget(region, props.selectedKeyId, map ?? undefined);
   if (target.selectedKey) lastSelectedKeyIdRef.current = target.selectedKey.id;
   const restorePointFocus = useCallback(() => {
@@ -557,7 +684,10 @@ export function ReviewZoomInspector(props: {
   const selectedKeyTimeText = selectedKey
     ? target.unreachable || target.presentedTime === null
       ? translate('gallery.videoReview.focusKeyHidden')
-      : reviewTimeLabel(target.presentedTime)
+      : translate('gallery.videoReview.intervalSeconds').replace(
+          '{value}',
+          reviewTimeLabel(target.presentedTime)
+        )
     : '—';
   const cameraKeyframePanel =
     region.effect === '3d' ? (
@@ -581,7 +711,7 @@ export function ReviewZoomInspector(props: {
       >
         <div className="review-keyframe-toolbar" data-ui="gallery.videoReview.keyframeToolbar">
           <div className="review-keyframe-title-group">
-            <span className="review-keyframe-title">{selectedKeyLabel}</span>
+            <span className="sr-only">{selectedKeyLabel}</span>
             <span className="review-keyframe-time" data-ui="gallery.videoReview.keyframeTime">
               {selectedKeyTimeText}
             </span>
@@ -708,6 +838,7 @@ export function ReviewZoomInspector(props: {
           data-ui="gallery.videoReview.cameraAnimation"
         >
           <SpatialMotionFields
+            controlledByMode
             perspective={region.perspective}
             value={region.spatialMotion}
             onChange={(spatialMotion) => onChange({ spatialMotion })}
@@ -882,22 +1013,121 @@ export function ReviewZoomInspector(props: {
         </fieldset>
       </ReviewDetails>
     ) : null;
+  const cameraTimeContent =
+    region.effect === '3d' ? (
+      <CameraTiming
+        key={region.id}
+        region={region}
+        timingMap={map}
+        timingLocked={props.busy || props.timingLocked}
+        timingDuration={props.timingDuration}
+        timingGaps={props.timingGaps}
+        onCommitTiming={props.onCommitTiming}
+      />
+    ) : null;
+  const keyAnimation =
+    drawerBoundaryAnimation || drawerSegmentAnimation ? (
+      <ReviewInspectorColumns>
+        {drawerBoundaryAnimation}
+        {drawerSegmentAnimation}
+      </ReviewInspectorColumns>
+    ) : null;
+  const showAll = useAllInspectorSections();
+  const autoFraming = followingComposition && !hasKeys;
+  const cameraMotionSectionContent =
+    region.effect === '3d' ? (
+      <ReviewInspectorColumns>
+        <div className="sniptale-parameter-stack">
+          {!(autoFraming && showAll) && (
+            <ReviewDetails
+              label={translate('gallery.videoReview.cameraMotionGroup')}
+              level="group"
+              preferenceId="gallery.videoReview.cameraMotion"
+              initiallyOpen
+            >
+              <div className="sniptale-parameter-stack" data-camera-group="motion">
+                {cameraControlModeRow}
+                {cameraMotionControls}
+                {bindingField}
+              </div>
+            </ReviewDetails>
+          )}
+          {props.onSelectKey || props.onAddKey ? (
+            <ReviewDetails
+              label={translate('gallery.videoReview.focusPoints')}
+              level="group"
+              preferenceId="gallery.videoReview.cameraKeys"
+              initiallyOpen
+            >
+              {cameraKeyframePanel}
+            </ReviewDetails>
+          ) : null}
+        </div>
+        {animationContent}
+      </ReviewInspectorColumns>
+    ) : null;
+  // Key editing and the base pose share the same fields and section order.
+  const cameraFields = (section: 'camera' | 'position') => (
+    <ReviewFocusFraming>
+      <ReviewFocusParameters
+        region={target.editableRegion}
+        previewRegion={previewTarget.editableRegion}
+        tool={tool}
+        onTool={onTool}
+        followCursor={following}
+        cursorAvailable={cursorAvailable}
+        cursorComposition={cursorCompositionControls}
+        cursorModeSummary={cursorModeSummary}
+        cameraControlModeRow={cameraControlModeRow}
+        cameraMotionControls={cameraMotionControls}
+        cameraMotionSummary={cameraMotionSummary}
+        depthModeSummary={depthModeSummary}
+        bindingControl={bindingField}
+        focusPreview={props.preview}
+        cameraSection={section}
+        cameraRevealRequest={cameraRevealRequest}
+        onCameraRevealHandled={handleCameraRevealHandled}
+        depthPreciseReveal={depthPreciseReveal}
+        onDepthPreciseRevealHandled={handleDepthPreciseRevealHandled}
+        onRevealCameraField={handleRevealCameraField}
+        onChange={changeTarget}
+        onPreview={previewTargetPatch}
+        onGlobalChange={onChange}
+        hasKeys={hasKeys}
+      />
+    </ReviewFocusFraming>
+  );
+  const cameraSections =
+    region.effect === '3d'
+      ? (
+          [
+            ['framing', translate('gallery.videoReview.cameraTab'), Camera, 'camera'],
+            ['position', translate('videoEditor.sidebar.cameraPosition'), Move, 'position'],
+          ] as const
+        )
+          .filter(([id]) => !autoFraming || id !== 'position')
+          .map(([id, label, icon, section]) => {
+            const content = cameraFields(section);
+            return { id, label, icon, content, allContent: content };
+          })
+      : [];
   return (
     <ReviewSpatialToolContext.Provider
       value={{ tool, onTool, resetTarget: null, contextualToolbar: region.effect === '3d' }}
     >
       <div data-ui="gallery.videoReview.zoomInspector" className="min-w-0 space-y-3">
-        <ReviewInterval
-          start={sourceRange?.start ?? region.start}
-          end={sourceRange?.end ?? region.end}
-          timeBasis={sourceRange ? 'source' : 'result'}
-        />
+        {region.effect !== '3d' ? (
+          <ReviewInterval
+            start={sourceRange?.start ?? region.start}
+            end={sourceRange?.end ?? region.end}
+            timeBasis={sourceRange ? 'source' : 'result'}
+          />
+        ) : null}
         {props.conflictSuppressed ? (
           <p
             role="status"
             data-ui="gallery.videoReview.focusConflict"
-            className="rounded border border-[var(--sniptale-color-border-soft)]
-              bg-[var(--sniptale-color-surface-hover)] p-2 text-xs text-[var(--sniptale-color-text-secondary)]"
+            className="review-inspector-notice"
           >
             {translate(
               region.effect === '3d'
@@ -915,9 +1145,9 @@ export function ReviewZoomInspector(props: {
                   label: translate('gallery.videoReview.focusPoints'),
                   icon: Waypoints,
                   content: (
-                    <div className="sniptale-parameter-stack">
+                    <ReviewInspectorColumns>
                       <section
-                        className="review-focus-overview-group sniptale-parameter-stack"
+                        className="review-focus-overview-group sniptale-panel-section sniptale-parameter-stack"
                         aria-labelledby={settingsHeadingId}
                       >
                         <h3 id={settingsHeadingId} className="review-focus-overview-heading">
@@ -926,7 +1156,7 @@ export function ReviewZoomInspector(props: {
                         {settingsContent}
                       </section>
                       <section
-                        className="review-focus-overview-group sniptale-parameter-stack"
+                        className="review-focus-overview-group sniptale-panel-section sniptale-parameter-stack"
                         aria-labelledby={trajectoryHeadingId}
                       >
                         <h3 id={trajectoryHeadingId} className="review-focus-overview-heading">
@@ -953,7 +1183,7 @@ export function ReviewZoomInspector(props: {
                       {keyedOverviewAnimation ? (
                         <section
                           data-ui="gallery.videoReview.focusOverviewAnimation"
-                          className="review-focus-overview-group sniptale-parameter-stack"
+                          className="review-focus-overview-group sniptale-panel-section sniptale-parameter-stack"
                           aria-labelledby={animationHeadingId}
                         >
                           <h3 id={animationHeadingId} className="review-focus-overview-heading">
@@ -962,9 +1192,19 @@ export function ReviewZoomInspector(props: {
                           {keyedOverviewAnimation}
                         </section>
                       ) : null}
-                    </div>
+                    </ReviewInspectorColumns>
                   ),
                 },
+                ...(region.effect === '3d'
+                  ? [
+                      {
+                        id: 'time',
+                        label: translate('videoEditor.sidebar.inspectorGroupTiming'),
+                        icon: Clock3,
+                        content: cameraTimeContent,
+                      },
+                    ]
+                  : []),
                 reviewInspectorActions(
                   <ReviewFocusActions
                     region={region}
@@ -978,7 +1218,9 @@ export function ReviewZoomInspector(props: {
             />
             {target.selectedKey ? (
               <ReviewInspectorDetailDrawer
+                bubbleShortcut={bubblePointHistory}
                 key={region.id}
+                hasSections={region.effect === '3d'}
                 title={resolveFocusKeyLabel(region, target.selectedKey, target.selectedIndex)}
                 onBack={() => props.onClearKey?.()}
                 {...(region.effect !== '3d' && prevKey && props.onSelectKey
@@ -1013,8 +1255,29 @@ export function ReviewZoomInspector(props: {
                       ) : null}
                     </div>
                   ) : null}
-                  {region.effect === '3d' ? cameraSelectedKeyHeader : null}
-                  {zoom ? (
+                  {region.effect === '3d' ? (
+                    <>
+                      {cameraSelectedKeyHeader}
+                      <ReviewInspectorSections
+                        secondColumnFrom="position"
+                        selection={{ id: keySection, onChange: handleKeySectionChange }}
+                        sections={[
+                          ...cameraSections,
+                          ...(keyAnimation
+                            ? [
+                                {
+                                  id: 'motion',
+                                  label: animationLabel,
+                                  icon: TrendingUp,
+                                  content: keyAnimation,
+                                  allContent: keyAnimation,
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    </>
+                  ) : zoom ? (
                     <ReviewFocusFraming preview={props.preview}>
                       <ReviewZoomPositionFields
                         region={target.editableRegion}
@@ -1027,13 +1290,7 @@ export function ReviewZoomInspector(props: {
                       />
                     </ReviewFocusFraming>
                   ) : (
-                    <ReviewFocusFraming
-                      preview={
-                        region.spotlight || region.border || region.effect === '3d'
-                          ? undefined
-                          : props.preview
-                      }
-                    >
+                    <ReviewFocusFraming preview={props.preview}>
                       <ReviewFocusParameters
                         region={target.editableRegion}
                         previewRegion={previewTarget.editableRegion}
@@ -1041,9 +1298,9 @@ export function ReviewZoomInspector(props: {
                         onTool={onTool}
                         followCursor={following}
                         cursorAvailable={cursorAvailable}
-                        focusPreview={props.preview}
                         depthModeSummary={depthModeSummary}
                         cameraRevealRequest={cameraRevealRequest}
+                        onCameraRevealHandled={handleCameraRevealHandled}
                         depthPreciseReveal={depthPreciseReveal}
                         onDepthPreciseRevealHandled={handleDepthPreciseRevealHandled}
                         onRevealCameraField={handleRevealCameraField}
@@ -1054,8 +1311,8 @@ export function ReviewZoomInspector(props: {
                       />
                     </ReviewFocusFraming>
                   )}
-                  {drawerBoundaryAnimation}
-                  {drawerSegmentAnimation}
+                  {region.effect !== '3d' && drawerBoundaryAnimation}
+                  {region.effect !== '3d' && drawerSegmentAnimation}
                   <div className="sniptale-parameter-stack">
                     <ReviewButton
                       label={translate('gallery.videoReview.zoomResetPosition')}
@@ -1081,16 +1338,38 @@ export function ReviewZoomInspector(props: {
               </ReviewInspectorDetailDrawer>
             ) : null}
           </>
+        ) : region.effect === '3d' ? (
+          <ReviewInspectorSections
+            sections={[
+              ...cameraSections,
+              {
+                id: 'motion',
+                label: translate('videoEditor.sidebar.inspectorGroupMotion'),
+                icon: TrendingUp,
+                content: cameraMotionSectionContent,
+              },
+              {
+                id: 'time',
+                label: translate('videoEditor.sidebar.inspectorGroupTiming'),
+                icon: Clock3,
+                content: cameraTimeContent,
+              },
+              reviewInspectorActions(
+                <ReviewFocusActions
+                  region={region}
+                  onReset={props.onReset}
+                  onDelete={props.onDelete}
+                  onDuplicate={props.onDuplicate}
+                />
+              ),
+            ]}
+          />
         ) : (
           <ReviewInspectorSections
             sections={[
               {
                 id: 'framing',
-                label: translate(
-                  region.effect === '3d'
-                    ? 'gallery.videoReview.cameraTab'
-                    : 'gallery.videoReview.zoomPreview'
-                ),
+                label: translate('gallery.videoReview.zoomPreview'),
                 icon: Scan,
                 content: zoom ? (
                   <ReviewFocusFraming preview={props.preview}>
@@ -1108,13 +1387,7 @@ export function ReviewZoomInspector(props: {
                     {bindingField}
                   </ReviewFocusFraming>
                 ) : (
-                  <ReviewFocusFraming
-                    preview={
-                      region.spotlight || region.border || region.effect === '3d'
-                        ? undefined
-                        : props.preview
-                    }
-                  >
+                  <ReviewFocusFraming preview={props.preview}>
                     <ReviewFocusParameters
                       region={target.editableRegion}
                       previewRegion={previewTarget.editableRegion}
@@ -1128,9 +1401,8 @@ export function ReviewZoomInspector(props: {
                       cameraMotionControls={cameraMotionControls}
                       cameraMotionSummary={cameraMotionSummary}
                       depthModeSummary={depthModeSummary}
-                      bindingControl={region.effect === '3d' ? bindingField : undefined}
-                      focusPreview={props.preview}
                       cameraRevealRequest={cameraRevealRequest}
+                      onCameraRevealHandled={handleCameraRevealHandled}
                       depthPreciseReveal={depthPreciseReveal}
                       onDepthPreciseRevealHandled={handleDepthPreciseRevealHandled}
                       onChange={changeTarget}
@@ -1138,43 +1410,32 @@ export function ReviewZoomInspector(props: {
                       onGlobalChange={onChange}
                       hasKeys={false}
                     />
-                    {region.effect !== '3d' ? bindingField : null}
+                    {bindingField}
                   </ReviewFocusFraming>
                 ),
               },
-              ...(region.effect === '3d'
-                ? props.onSelectKey || props.onAddKey
-                  ? [
-                      {
-                        id: 'points',
-                        label: translate('gallery.videoReview.focusPoints'),
-                        icon: Waypoints,
-                        content: cameraKeyframePanel,
-                      },
-                    ]
-                  : []
-                : props.onSelectKey
-                  ? [
-                      {
-                        id: 'points',
-                        label: translate('gallery.videoReview.focusPoints'),
-                        icon: Waypoints,
-                        content: (
-                          <ReviewFocusPointsSection
-                            region={region}
-                            selectedKeyId={props.selectedKeyId}
-                            segments={map ?? undefined}
-                            canAddKey={props.canAddKey ?? false}
-                            onSelectKey={props.onSelectKey}
-                            onAddKey={() => props.onAddKey?.()}
-                            onAddKeyAtPhase={props.onAddKeyAtPhase}
-                            onDeleteKey={(keyId) => props.onDeleteKey?.(keyId)}
-                            onRecoverKey={(keyId) => props.onRecoverKey?.(keyId)}
-                          />
-                        ),
-                      },
-                    ]
-                  : []),
+              ...(props.onSelectKey
+                ? [
+                    {
+                      id: 'points',
+                      label: translate('gallery.videoReview.focusPoints'),
+                      icon: Waypoints,
+                      content: (
+                        <ReviewFocusPointsSection
+                          region={region}
+                          selectedKeyId={props.selectedKeyId}
+                          segments={map ?? undefined}
+                          canAddKey={props.canAddKey ?? false}
+                          onSelectKey={props.onSelectKey}
+                          onAddKey={() => props.onAddKey?.()}
+                          onAddKeyAtPhase={props.onAddKeyAtPhase}
+                          onDeleteKey={(keyId) => props.onDeleteKey?.(keyId)}
+                          onRecoverKey={(keyId) => props.onRecoverKey?.(keyId)}
+                        />
+                      ),
+                    },
+                  ]
+                : []),
               {
                 id: 'animation',
                 label: animationLabel,
@@ -1199,12 +1460,15 @@ export function ReviewZoomInspector(props: {
 }
 
 function ReviewFocusFraming(props: { preview?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="review-focus-framing sniptale-parameter-stack">
-      {props.preview ? <div className="review-focus-preview-group">{props.preview}</div> : null}
-      {props.children}
-    </div>
-  );
+  if (props.preview) {
+    return (
+      <div className="review-focus-framing sniptale-inspector-columns">
+        <div className="review-focus-preview-group min-w-0">{props.preview}</div>
+        <div className="sniptale-parameter-stack min-w-0">{props.children}</div>
+      </div>
+    );
+  }
+  return <div className="review-focus-framing sniptale-parameter-stack">{props.children}</div>;
 }
 
 type FocusParameterProps = {
@@ -1222,7 +1486,9 @@ type FocusParameterProps = {
   depthModeSummary?: string | undefined;
   bindingControl?: ReactNode;
   focusPreview?: ReactNode;
+  cameraSection?: 'all' | 'camera' | 'position' | undefined;
   cameraRevealRequest?: { field: CameraPoseFieldId; seq: number } | null | undefined;
+  onCameraRevealHandled?: ((seq: number) => void) | undefined;
   depthPreciseReveal?: ReviewSpatialPreciseReveal | null | undefined;
   onDepthPreciseRevealHandled?: ((seq: number) => void) | undefined;
   onRevealCameraField?: ((field: CameraPoseFieldId) => void) | undefined;
@@ -1246,7 +1512,7 @@ function ReviewFocusParameters(props: FocusParameterProps) {
         {props.focusPreview}
       </div>
     ) : null;
-    if (followingComposition && !props.hasKeys)
+    if (followingComposition && !props.hasKeys && props.cameraSection !== 'position')
       return (
         <div
           className="sniptale-parameter-stack"
@@ -1261,18 +1527,22 @@ function ReviewFocusParameters(props: FocusParameterProps) {
         </div>
       );
     const activeTool = props.tool === 'position' ? 'tilt' : props.tool;
+    const cameraSection = props.cameraSection ?? 'all';
+    const inlineMotion = cameraSection === 'all' && !props.hasKeys;
     return (
       <CameraFields
         layout="gallery"
+        section={cameraSection}
         value={region.perspective}
         preview={props.previewRegion?.perspective}
         keyed={!!props.hasKeys}
         manualFocus={region.depthOfField?.enabled}
-        previewSurface={previewSurface}
-        previewGroup={activeTool === 'focus' ? 'lens' : 'pose'}
+        previewSurface={cameraSection === 'position' ? undefined : previewSurface}
+        previewGroup={activeTool === 'focus' ? 'focus' : 'pose'}
         showRowMarks={false}
         showPoseSummary={false}
         revealRequest={props.cameraRevealRequest}
+        onRevealHandled={props.onCameraRevealHandled}
         onRevealField={props.onRevealCameraField}
         onChange={(perspective) => onChange({ perspective })}
         onPreview={(perspective) => props.onPreview?.(perspective ? { perspective } : null)}
@@ -1311,11 +1581,11 @@ function ReviewFocusParameters(props: FocusParameterProps) {
           />
         }
         lensSummary={props.depthModeSummary}
-        cursor={props.hasKeys ? null : props.cameraControlModeRow}
-        cursorSummary={props.hasKeys ? undefined : props.cursorModeSummary}
-        motionControls={props.hasKeys ? null : props.cameraMotionControls}
-        motionSummary={props.hasKeys ? undefined : props.cameraMotionSummary}
-        bindingControl={props.hasKeys ? null : props.bindingControl}
+        cursor={inlineMotion ? props.cameraControlModeRow : null}
+        cursorSummary={inlineMotion ? props.cursorModeSummary : undefined}
+        motionControls={inlineMotion ? props.cameraMotionControls : null}
+        motionSummary={inlineMotion ? props.cameraMotionSummary : undefined}
+        bindingControl={inlineMotion ? props.bindingControl : null}
       />
     );
   }
@@ -1325,12 +1595,7 @@ function ReviewFocusParameters(props: FocusParameterProps) {
         value={region.border}
         Details={ReviewDetails}
         preferenceId="gallery.videoReview.borderPreciseArea"
-        renderStroke={(choice) => (
-          <div className="review-focus-preview-group">
-            {props.focusPreview}
-            {choice}
-          </div>
-        )}
+        renderStroke={(choice) => choice}
         onChange={(patch) =>
           onChange({
             border: {
@@ -1399,18 +1664,12 @@ function ReviewFocusParameters(props: FocusParameterProps) {
           props.onPreview?.(patch ? reviewSpotlightPatch(spotlight, patch) : null)
         }
         framing={{
-          renderChoice: (choice) => (
-            <div
-              className={
-                spotlight.effect === 'magnify'
-                  ? 'review-focus-preview-group review-lens-shape'
-                  : 'review-focus-preview-group'
-              }
-            >
-              {props.focusPreview}
-              {choice}
-            </div>
-          ),
+          renderChoice: (choice) =>
+            spotlight.effect === 'magnify' ? (
+              <div className="review-lens-shape">{choice}</div>
+            ) : (
+              choice
+            ),
           lensPlacement,
         }}
       />
@@ -1568,9 +1827,7 @@ function ReviewZoomPhaseSection(props: {
     const caption = translate(
       phase === 'enter' ? 'gallery.videoReview.incomingLink' : 'gallery.videoReview.outgoingLink'
     );
-    const duration =
-      reviewTimeLabel(connection.duration) +
-      (connection.duration < 60 ? ' ' + translate('common.units.seconds') : '');
+    const duration = focusLinkDurationLabel(connection.duration);
     return (
       <ReviewButton
         data-ui="gallery.videoReview.openTransition"
@@ -1578,10 +1835,10 @@ function ReviewZoomPhaseSection(props: {
         className={reviewTextButtonClassName + ' !w-full min-w-0 justify-start [&>span]:w-full'}
         onClick={connection.open}
       >
-        <Link2 size={15} />
+        <Link2 size={15} aria-hidden="true" />
         <span className="truncate">{caption}</span>
         <span className="ml-auto tabular-nums">{duration}</span>
-        <ChevronRight size={14} />
+        <ChevronRight size={14} aria-hidden="true" />
       </ReviewButton>
     );
   }
@@ -1671,6 +1928,13 @@ function ReviewZoomAnimation(props: {
   );
 }
 
+function focusLinkDurationLabel(duration: number) {
+  const value = reviewTimeLabel(duration);
+  return value.includes(':')
+    ? value
+    : translate('gallery.videoReview.intervalSeconds').replace('{value}', value);
+}
+
 /**
  * Selected gap link: easing on the outgoing region, the derived gap duration, and the
  * explicit remove control — selecting a connected gap never silently unlinks it.
@@ -1710,7 +1974,7 @@ export function ReviewZoomLinkInspector(props: {
           label={translate('gallery.videoReview.zoomLinkDuration')}
         >
           <span className="text-right text-xs tabular-nums text-[var(--sniptale-color-text-primary)]">
-            {reviewTimeLabel(gap)}
+            {focusLinkDurationLabel(gap)}
           </span>
         </InspectorParameterRow>
         {quickEditFocusType(props.link.source) === 'zoom' ? (

@@ -185,6 +185,28 @@ vi.mock('../../ui/compact-inspector-controls', () => ({
   ColorField: (p: { label: string; value: string; onChange(value: string): void }) => (
     <input aria-label={p.label} value={p.value} onChange={(e) => p.onChange(e.target.value)} />
   ),
+  CheckboxField: (p: {
+    label: string;
+    value: boolean;
+    indeterminate?: boolean;
+    disabled?: boolean;
+    title?: string;
+    className?: string;
+    onChange(value: boolean): void;
+  }) => (
+    <input
+      type="checkbox"
+      aria-label={p.label}
+      title={p.title}
+      className={p.className}
+      checked={p.value}
+      disabled={p.disabled}
+      ref={(node) => {
+        if (node) node.indeterminate = p.indeterminate ?? false;
+      }}
+      onChange={(e) => p.onChange(e.target.checked)}
+    />
+  ),
 }));
 
 it('keeps batch edits explicit across filters, mixed fields and event navigation', () => {
@@ -588,11 +610,16 @@ it('configures recorded keys without pointer locations, separately from selected
     expect(sectionTab('key:actions')).toBeNull();
     expect(host.querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
     act(() => sectionTab('key:display').click());
-    const display = host.querySelector('[aria-label="gallery.videoReview.keyDisplay"]')!;
+    const display = host.querySelector(
+      '[role="radiogroup"][aria-label="gallery.videoReview.keyDisplay"]'
+    )!;
     act(() =>
-      display.querySelector<HTMLButtonElement>('[title="gallery.videoReview.keyCaption"]')!.click()
+      display.querySelector<HTMLButtonElement>('[role="radio"][data-effect="slide"]')!.click()
     );
-    expect(onKeyChange).toHaveBeenCalledExactlyOnceWith(['key'], { enabled: true });
+    expect(onKeyChange).toHaveBeenCalledExactlyOnceWith(['key'], {
+      enabled: true,
+      style: { entrance: 'slide' },
+    });
     expect(onChange).not.toHaveBeenCalled();
     act(() =>
       host

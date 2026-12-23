@@ -235,6 +235,10 @@ it.each(['presetDrawer', 'pointDrawer'])(
     inspector.append(drawer, outside);
     drawer.append(card);
     expect(reviewOwnsKeys(card)).toBe(true);
+    expect(reviewOwnsKeys(card, true)).toBe(drawerType === 'presetDrawer');
+    const field = document.createElement('input');
+    drawer.append(field);
+    expect(reviewOwnsKeys(field, true)).toBe(true);
     expect(reviewOwnsPlaybackKeys(card)).toBe(true);
     expect(reviewOwnsKeys(outside)).toBe(false);
     expect(reviewOwnsPlaybackKeys(outside)).toBe(false);

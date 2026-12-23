@@ -1,7 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ProductDropdownMenu, ProductDropdownItem } from '@sniptale/ui/product-menus/dropdown';
+import {
+  ProductDropdownMenu,
+  ProductDropdownItem,
+  ProductDropdownDivider,
+} from '@sniptale/ui/product-menus/dropdown';
 import { useGlassSelectLayout } from '@sniptale/ui/glass-select/layout';
 import {
   resolveThemeSafePortalTarget,
@@ -13,6 +17,7 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Share,
   FilePlus2,
   History,
   Keyboard,
@@ -26,6 +31,7 @@ import { translate } from '../../platform/i18n';
 import { formatHotkey } from '../../features/keyboard-shortcuts/hotkey-format';
 import { formatReviewAriaKeyshortcuts, reviewPrimaryModifierAriaKey } from './keyboard-context';
 import { reviewIconButtonClassName } from './controls';
+import { StructureOpen } from './project-structure';
 
 function shortcutColumns(withStructure: boolean) {
   const primary = (key: string) => formatReviewAriaKeyshortcuts(reviewPrimaryModifierAriaKey(key));
@@ -342,6 +348,12 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
   );
 }
 
+// The timeline owns export admission even when the editor supplies its own utility menu.
+export const ExportMenuContext = createContext<{
+  open: (() => void) | undefined;
+  active: boolean;
+}>({ open: undefined, active: false });
+
 /** Rare project commands share one menu; help retains its native modal and return target. */
 export function ReviewKeyboardHelp(props: {
   busy?: boolean | undefined;
@@ -355,6 +367,8 @@ export function ReviewKeyboardHelp(props: {
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
+  const dismissStructure = useContext(StructureOpen);
+  const exportMenu = useContext(ExportMenuContext);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -462,12 +476,46 @@ export function ReviewKeyboardHelp(props: {
                     {translate('gallery.videoReview.save')}
                   </ProductDropdownItem>
                 ) : null}
+                {props.onBackup ? (
+                  <ProductDropdownItem
+                    role="menuitem"
+                    disabled={Boolean(props.busy)}
+                    onClick={() => {
+                      close();
+                      props.onBackup?.();
+                    }}
+                  >
+                    <Archive size={16} aria-hidden="true" />
+                    {translate('gallery.app.selectionBackup')}
+                  </ProductDropdownItem>
+                ) : null}
+                {exportMenu.open && (
+                  <ProductDropdownItem
+                    role="menuitem"
+                    className="review-export-command"
+                    selected={exportMenu.active && !dismissStructure}
+                    onClick={() => {
+                      close();
+                      dismissStructure?.(null);
+                      exportMenu.open?.();
+                    }}
+                  >
+                    <Share size={16} aria-hidden />
+                    <span data-ui="gallery.videoReview.openExport">
+                      {translate('gallery.videoReview.exportSection')}
+                    </span>
+                  </ProductDropdownItem>
+                )}
+                {(props.onNewProject || props.onSave || props.onBackup || exportMenu.open) && (
+                  <ProductDropdownDivider />
+                )}
                 {props.onOpenEditHistory ? (
                   <ProductDropdownItem
                     role="menuitem"
                     disabled={Boolean(props.busy)}
                     onClick={() => {
                       close();
+                      dismissStructure?.(null);
                       props.onOpenEditHistory?.();
                     }}
                   >
@@ -485,19 +533,9 @@ export function ReviewKeyboardHelp(props: {
                   <Keyboard size={16} aria-hidden="true" />
                   {translate('gallery.keyboard.title')}
                 </ProductDropdownItem>
-                {props.onBackup ? (
-                  <ProductDropdownItem
-                    role="menuitem"
-                    disabled={Boolean(props.busy)}
-                    onClick={() => {
-                      close();
-                      props.onBackup?.();
-                    }}
-                  >
-                    <Archive size={16} aria-hidden="true" />
-                    {translate('gallery.app.selectionBackup')}
-                  </ProductDropdownItem>
-                ) : null}
+                {(props.onBasicMode || props.onBackToPreview || props.onClose) && (
+                  <ProductDropdownDivider />
+                )}
                 {props.onBasicMode ? (
                   <ProductDropdownItem
                     role="menuitem"

@@ -439,6 +439,7 @@ it.each([
   const speedEnd = adjacentEdits ? 49 / 30 : 92 / 30;
   const editStart = adjacentEdits ? speedEnd : speed ? 1 : cutStart;
   const editEnd = adjacentEdits ? 74 / 30 : speed ? speedEnd : 5;
+  vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -566,7 +567,11 @@ it.each([
       if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 12, altKey });
       Object.defineProperty(event, 'pointerId', { value: 1 });
-      act(() => marker.dispatchEvent(event));
+      act(() => {
+        marker.dispatchEvent(event);
+        if (type === 'pointermove') vi.advanceTimersByTime(120);
+        if (type === 'pointerup') vi.runOnlyPendingTimers();
+      });
     }
     const initial = Number(marker.dataset['reviewSnapStart']);
     const result = freeze ? 8 : cut ? cutStart : 7;
@@ -686,6 +691,7 @@ it.each([
       expect(savedTime()).toBe(7.999);
     }
   } finally {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     act(() => root.unmount());
     host.remove();
@@ -772,6 +778,7 @@ it('uses pure range magnet and post-clamp/collision highlight for source edits a
     });
   let now = 1000;
   try {
+    vi.useFakeTimers();
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     HTMLElement.prototype.setPointerCapture = vi.fn();
     HTMLElement.prototype.hasPointerCapture = vi.fn(() => true);
@@ -793,6 +800,8 @@ it('uses pure range magnet and post-clamp/collision highlight for source edits a
       Object.defineProperty(event, 'pointerId', { value: 1 });
       await act(async () => {
         node.dispatchEvent(event);
+        if (type === 'pointermove') vi.advanceTimersByTime(120);
+        if (type === 'pointerup') vi.runOnlyPendingTimers();
       });
     };
 
@@ -890,6 +899,7 @@ it('uses pure range magnet and post-clamp/collision highlight for source edits a
     await pointer(disabledStyleEnd, 'pointerup', 447, true);
     expect(onChangeSourceStyle).toHaveBeenCalledWith('style-1', { start: 1, end: 4.5 }, 'end');
   } finally {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     await act(async () => root.unmount());
     host.remove();

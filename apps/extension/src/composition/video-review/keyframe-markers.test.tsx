@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('ReviewKeyframeMarkers', () => {
-  it('aligns boundary, interior, and secondary markers on one top-0 rail without top overhang', () => {
+  it('aligns boundary, interior, and secondary markers on one top rail with symmetric narrow-end split', () => {
     const onSelect = vi.fn();
     const container = mount(
       <ReviewKeyframeMarkers
@@ -96,17 +96,20 @@ describe('ReviewKeyframeMarkers', () => {
 
     for (const button of buttons) {
       const tokens = button.className.split(/\s+/);
-      expect(tokens).toContain('top-0');
-      expect(tokens).toContain('h-4');
-      expect(tokens).toContain('w-5');
+      expect(tokens).toContain('-top-1.5');
+      expect(tokens).toContain('h-5');
       expect(tokens).not.toContain('-translate-y-1/2');
       expect(tokens).not.toContain('bottom-0');
       expect(tokens).not.toContain('translate-y-1/2');
+      expect(button.dataset['keyframeBand']).toBe('top');
     }
 
     expect(interiorBtn.querySelector('span')?.classList.contains('size-2.5')).toBe(true);
     expect(secondaryBtn.querySelector('span')?.classList.contains('size-2')).toBe(true);
-    expect(startBtn.classList.contains('max-h-[50%]')).toBe(true);
+    expect(startBtn.classList.contains('max-h-[calc(50%+4px)]')).toBe(true);
+    expect(endBtn.classList.contains('max-h-[calc(50%+4px)]')).toBe(true);
+    expect(secondaryBtn.classList.contains('max-h-[calc(50%+4px)]')).toBe(false);
+    expect(interiorBtn.classList.contains('max-h-[calc(50%+4px)]')).toBe(false);
     expect(startBtn.style.left).toBe('0%');
     expect(secondaryBtn.style.left).toBe('40%');
     expect(interiorBtn.style.left).toBe('85%');
@@ -171,13 +174,19 @@ describe('ReviewKeyframeMarkers', () => {
       container.querySelectorAll<HTMLButtonElement>('[data-property-key]')
     ) as [HTMLButtonElement, HTMLButtonElement];
 
-    expect(hoverStart.className.split(/\s+/)).toContain('top-0');
+    expect(hoverStart.className.split(/\s+/)).toContain('-top-1.5');
+    expect(hoverStart.className.split(/\s+/)).toContain('h-5');
+    expect(hoverStart.className.split(/\s+/)).toContain('max-h-[calc(50%+4px)]');
     expect(hoverStart.className.split(/\s+/)).toContain('group-hover/pill:opacity-100');
+    expect(hoverStart.dataset['keyframeBand']).toBe('top');
     expect(hoverStart.className).not.toContain('@max-[20px]/keyframes:bottom-0');
 
-    expect(hoverEnd.className.split(/\s+/)).toContain('top-0');
+    expect(hoverEnd.className.split(/\s+/)).toContain('-top-1.5');
+    expect(hoverEnd.className.split(/\s+/)).toContain('h-5');
+    expect(hoverEnd.className.split(/\s+/)).toContain('max-h-[calc(50%+4px)]');
     expect(hoverEnd.className.split(/\s+/)).toContain('@max-[20px]/keyframes:top-auto');
     expect(hoverEnd.className.split(/\s+/)).toContain('@max-[20px]/keyframes:bottom-0');
+    expect(hoverEnd.dataset['keyframeBand']).toBe('top');
   });
 
   it('preserves pointerdown drag isolation, click suppression, and keyboard navigation', () => {

@@ -125,12 +125,15 @@ it('commits one bounded crop after pointer and keyboard editing and discards can
       height: expect.closeTo(0.75, 10),
     });
     const label = translate('gallery.videoReview.sourceCropSize');
-    const pencil = ui.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-    act(() => pencil.click());
-    const input = ui.host.querySelector('input[role="spinbutton"]')!;
+    const input = ui.host.querySelector<HTMLInputElement>(
+      `input[type="text"][aria-label="${label}"]`
+    )!;
     act(() => {
+      input.focus();
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '50');
       input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     ui.button('gallery.videoReview.sourceCropApply');
@@ -186,13 +189,18 @@ it('previews the size without changing the accepted crop on Escape', () => {
     press(slider, 'Escape');
     expect(ui.cancel).not.toHaveBeenCalled();
     expect(frameWidth()).toBe(originalWidth);
-    const pencil = ui.host.querySelector<HTMLButtonElement>(
-      `button[aria-label="${translate('gallery.videoReview.sourceCropSize')}"]`
+    const number = ui.host.querySelector<HTMLInputElement>(
+      `input[type="text"][aria-label="${translate('gallery.videoReview.sourceCropSize')}"]`
     )!;
-    act(() => pencil.click());
-    const number = ui.host.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+    act(() => {
+      number.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(number, '75');
+      number.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(number.value).toBe('75');
     press(number, 'Escape');
     expect(ui.cancel).not.toHaveBeenCalled();
+    expect(number.value).toBe('50');
     expect(ui.host.querySelector('input[type="range"]')).not.toBeNull();
     press(ui.canvas, 'Escape');
     expect(ui.cancel).toHaveBeenCalledOnce();

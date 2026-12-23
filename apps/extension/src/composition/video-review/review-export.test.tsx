@@ -56,6 +56,24 @@ vi.mock('../persistence/review-workspaces/store', async (original) => ({
   readVideoWorkspace: integration.read,
 }));
 
+async function openExportMenuItem(fixture: ReturnType<typeof createEditorFixture>) {
+  expect(fixture.button('moreActions').disabled).toBe(false);
+  await act(async () => fixture.button('moreActions').click());
+  const item = document
+    .querySelector('[data-ui="gallery.videoReview.openExport"]')
+    ?.closest<HTMLButtonElement>('[role="menuitem"]');
+  expect(item).not.toBeNull();
+  return item!;
+}
+
+async function isExportMenuItemActive(fixture: ReturnType<typeof createEditorFixture>) {
+  const item = await openExportMenuItem(fixture);
+  const active = item.classList.contains('sniptale-popover-item-selected');
+  await act(async () => fixture.button('moreActions').click());
+  expect(document.querySelector('[data-ui="gallery.videoReview.utilityMenu"]')).toBeNull();
+  return active;
+}
+
 async function dragTimePlane(host: HTMLElement, start: number, end?: number) {
   const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
   const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter'));
@@ -148,8 +166,10 @@ it('blocks history and destructive shortcuts while the export controls are disab
       fixture.host.querySelector('[data-ui="gallery.videoReview.exportSection"]')
     ).not.toBeNull();
     expect(target()).toBeNull();
-    expect(fixture.button('exportSection').disabled).toBe(false);
-    await fixture.click('exportSection');
+    const exportItem = await openExportMenuItem(fixture);
+    expect(exportItem.disabled).toBe(false);
+    expect(exportItem.classList.contains('sniptale-popover-item-selected')).toBe(true);
+    await act(async () => exportItem.click());
     expect(fixture.button('cancelExport').disabled).toBe(false);
     expect(fixture.button('undo').disabled).toBe(true);
     for (const label of ['trackSettings'])
@@ -183,11 +203,10 @@ it('marks the export opener active only while its inspector panel is shown', asy
     await act(async () => vi.advanceTimersByTimeAsync(300));
     vi.useRealTimers();
     await fixture.click('exportSection');
-    const opener = fixture.host.querySelector('[data-ui="gallery.videoReview.openExport"]')!;
     expect(
       fixture.host.querySelector('[data-ui="gallery.videoReview.exportSection"]')
     ).not.toBeNull();
-    expect(opener.getAttribute('aria-pressed')).toBe('true');
+    expect(await isExportMenuItemActive(fixture)).toBe(true);
     expect(
       fixture.host.querySelector('[data-ui="gallery.videoReview.inspectorNavigation"]')
     ).toBeNull();
@@ -197,19 +216,18 @@ it('marks the export opener active only while its inspector panel is shown', asy
     const history = fixture.snapshot.workspace.history;
     for (const section of ['scene', 'comments', 'exportSection']) {
       await fixture.click(section);
-      expect(opener.getAttribute('aria-pressed')).toBe(
-        section === 'exportSection' ? 'true' : 'false'
-      );
+      expect(await isExportMenuItemActive(fixture)).toBe(section === 'exportSection');
     }
     expect(fixture.snapshot.workspace.history).toEqual(history);
     await fixture.addFocus();
-    expect(opener.getAttribute('aria-pressed')).toBe('false');
     expect(
       fixture.host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')
     ).not.toBeNull();
     expect(fixture.host.querySelector('[data-ui="gallery.videoReview.exportSection"]')).toBeNull();
-    await act(async () => opener.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(opener.getAttribute('aria-pressed')).toBe('true');
+    const opener = await openExportMenuItem(fixture);
+    expect(opener.classList.contains('sniptale-popover-item-selected')).toBe(false);
+    await act(async () => opener.click());
+    expect(await isExportMenuItemActive(fixture)).toBe(true);
     expect(
       fixture.host.querySelector('[data-ui="gallery.videoReview.exportSection"]')
     ).not.toBeNull();

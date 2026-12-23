@@ -89,7 +89,7 @@ export type ReviewTimelineMagnet = {
   range(request: ReviewTimelineRangeSnapRequest): ReviewTimelineRangeSnapMatch;
   /** Apply or clear the DOM highlight for the accepted post-clamp match. */
   highlight(target: ReviewMagnetHighlight | null): void;
-  /** Subscribe to real modifier/toggle transitions while a timeline drag is active. */
+  /** Re-evaluate the current gesture on modifier, toggle or settling changes. */
   subscribe(listener: (bypass: boolean) => void): () => void;
 };
 
@@ -112,7 +112,23 @@ type ReviewMagnetTarget = {
 
 type RankedTarget = ReviewMagnetTarget & { distance: number };
 
+// Screen-space speed keeps the gesture independent of timeline zoom. Two
+// thresholds prevent alternating in and out of snap on small speed changes.
+const PASS_SPEED = 100; // CSS pixels per second
+const AIM_SPEED = 55;
+const SETTLE_MS = 110;
+const LANE_SWITCH_MARGIN = 8; // require 4px past the midpoint of two rows
+
 type Snapshot = {
+  viewport: Element | null;
+  planeTop: number;
+  motion: {
+    x: number;
+    time: number;
+    passing: boolean;
+    started: boolean;
+    timer?: ReturnType<typeof setTimeout>;
+  };
   guide: HTMLElement | null;
   duration: number;
   targets: readonly ReviewMagnetTarget[];
@@ -251,6 +267,9 @@ function showTarget(snapshot: Snapshot, target?: ReviewMagnetHighlight | null) {
   const ratio = target.displayTime / duration;
   const gutter = 'var(--review-track-gutter, 0px)';
   guide.style.left = `min(100% - 1px, ${gutter} + (100% - ${gutter}) * ${ratio})`;
+  const row = snapshot.targets.find((candidate) => candidate.element === target.element);
+  if (row) guide.style.setProperty('--snap-row', row.y - snapshot.planeTop + 'px');
+  else guide.style.removeProperty('--snap-row');
   guide.dataset['active'] = 'true';
 }
 
@@ -308,7 +327,8 @@ function evaluatePointSnap(
   const snapshot = owner?.snapshot ?? null;
   const enabled = owner ? owner.enabled : true;
   const invertModifier = bypass ?? snapshot?.bypass ?? false;
-  if (!isReviewTimelineMagnetActive(enabled, invertModifier)) return empty;
+  if (snapshot?.motion.passing || !isReviewTimelineMagnetActive(enabled, invertModifier))
+    return empty;
 
   if (!snapshot) {
     const activeThreshold = threshold ?? 0;
@@ -401,8 +421,13 @@ function evaluatePointSnap(
       (item) =>
         item.element === snapshot.highlighted?.element && item.edge === snapshot.highlighted?.edge
     );
+  const preferPointer =
+    held &&
+    nearest &&
+    Math.abs(nearest.y - snapshot.y) + LANE_SWITCH_MARGIN < Math.abs(held.y - snapshot.y);
   const picked =
     held &&
+    !preferPointer &&
     held.distance <= activeThreshold + margin &&
     (!nearest || held.distance <= nearest.distance + margin)
       ? held
@@ -421,6 +446,17 @@ function evaluatePointSnap(
           }
         : null,
   };
+}
+
+/** Structure gestures use the same visible video endpoints as the timeline solver. */
+export function useVisibleClipEdges() {
+  const owner = useContext(Context);
+  return () =>
+    (owner?.current.snapshot?.targets ?? []).flatMap((target) =>
+      target.element?.hasAttribute('data-review-clip-target')
+        ? [target.displayTime ?? target.time]
+        : []
+    );
 }
 
 /** Snapshot authored endpoint attributes once per gesture; drag updates do not traverse the scene. */
@@ -447,6 +483,8 @@ export function ReviewTimelineMagnets({
   useEffect(() => {
     const snapshot = owner.current.snapshot;
     if (!snapshot) return;
+    clearTimeout(snapshot.motion.timer);
+    snapshot.motion.passing = false;
     if (!isReviewTimelineMagnetActive(enabled, snapshot.bypass)) {
       showTarget(snapshot, null);
     }
@@ -460,12 +498,15 @@ export function ReviewTimelineMagnets({
       const nextBypass = event.type === 'keydown';
       if (snapshot.bypass === nextBypass) return;
       snapshot.bypass = nextBypass;
+      clearTimeout(snapshot.motion.timer);
+      snapshot.motion.passing = false;
       if (!isReviewTimelineMagnetActive(owner.current.enabled, snapshot.bypass)) {
         showTarget(snapshot, null);
       }
       for (const listener of owner.current.listeners) listener(snapshot.bypass);
     };
     const cancel = () => {
+      clearTimeout(owner.current.snapshot?.motion.timer);
       if (owner.current.snapshot) showTarget(owner.current.snapshot, null);
       owner.current.snapshot = null;
     };
@@ -483,6 +524,7 @@ export function ReviewTimelineMagnets({
   const toSource = display?.displayToSource ?? sourceTime;
 
   const begin = (event: PointerEvent<HTMLDivElement>) => {
+    clearTimeout(owner.current.snapshot?.motion.timer);
     if (owner.current.snapshot) showTarget(owner.current.snapshot, null);
     owner.current.snapshot = null;
     if (event.button !== 0 || !(event.target instanceof Element)) return;
@@ -492,7 +534,8 @@ export function ReviewTimelineMagnets({
     const plane = event.target.closest<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]');
     if (!plane) return;
     const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
-    const planeWidth = plane.getBoundingClientRect().width - gutter;
+    const planeRect = plane.getBoundingClientRect();
+    const planeWidth = planeRect.width - gutter;
     const pxPerDisplaySec =
       display && display.duration > 0 && planeWidth > 0 ? planeWidth / display.duration : null;
 
@@ -512,7 +555,12 @@ export function ReviewTimelineMagnets({
           ? laneRect.top + laneRect.height / 2
           : event.clientY;
 
+    const viewport = plane.closest('[data-ui="gallery.videoReview.timelineViewport"]');
     const readTargets = () => {
+      const scroll = viewport?.scrollTop ?? 0;
+      const bounds = viewport?.getBoundingClientRect();
+      const ruler = plane.querySelector('[data-ui="gallery.videoReview.rulerRow"]');
+      const top = ruler?.getBoundingClientRect().bottom ?? bounds?.top ?? 0;
       const targets: ReviewMagnetTarget[] = [];
       const movingGroup = own?.hasAttribute('data-review-clip-group');
       for (const node of plane.querySelectorAll<HTMLElement>('[data-review-snap-start]')) {
@@ -523,7 +571,16 @@ export function ReviewTimelineMagnets({
         const rect = node.getBoundingClientRect();
         // Preserve zero-width vertical point markers while skipping hidden 0x0 targets.
         if (rect.width <= 0 && rect.height <= 0) continue;
-        const y = rect.top + rect.height / 2;
+        if (
+          bounds?.height &&
+          (rect.bottom <= (ruler?.contains(node) ? bounds.top : top) ||
+            rect.top >= bounds.bottom ||
+            rect.right < bounds.left + gutter ||
+            rect.left > bounds.right)
+        )
+          continue;
+        if (node.checkVisibility && !node.checkVisibility({ visibilityProperty: true })) continue;
+        const y = rect.top + rect.height / 2 + scroll;
         const data = node.dataset;
         const itemId =
           data['audioId'] ??
@@ -546,6 +603,9 @@ export function ReviewTimelineMagnets({
               : index === 0
                 ? 'start'
                 : 'end';
+          const x =
+            edge === 'end' ? rect.right : edge === 'point' ? rect.left + rect.width / 2 : rect.left;
+          if (bounds?.width && (x < bounds.left + gutter - 1 || x > bounds.right + 1)) continue;
           const time = isDisplayDomain && toSource ? toSource(valueTime) : valueTime;
           const displayTime = isDisplayDomain
             ? valueTime
@@ -567,6 +627,8 @@ export function ReviewTimelineMagnets({
       return targets;
     };
     // Disabled gestures still track modifiers. Only measure candidates if Alt activates snapping.
+    let scroll = viewport?.scrollTop;
+    let horizontal = viewport?.scrollLeft;
     let targets = isReviewTimelineMagnetActive(owner.current.enabled, event.altKey)
       ? readTargets()
       : undefined;
@@ -574,20 +636,69 @@ export function ReviewTimelineMagnets({
       guide: plane.querySelector<HTMLElement>('[data-review-magnet-guide]'),
       duration: display?.duration ?? 0,
       get targets() {
+        if (scroll !== viewport?.scrollTop || horizontal !== viewport?.scrollLeft) {
+          scroll = viewport?.scrollTop;
+          horizontal = viewport?.scrollLeft;
+          targets = undefined;
+        }
         targets ??= readTargets();
         return targets;
       },
-      y: originY,
+      viewport,
+      planeTop: planeRect.top + (viewport?.scrollTop ?? 0),
+      y: originY + (viewport?.scrollTop ?? 0),
       pxPerDisplaySec,
+      motion: { x: event.clientX, time: event.timeStamp, passing: false, started: false },
       pointerId: event.pointerId,
       bypass: event.altKey,
     };
+  };
+
+  const move = (event: PointerEvent<HTMLDivElement>) => {
+    const snapshot = owner.current.snapshot;
+    if (!snapshot || snapshot.pointerId !== event.pointerId) return;
+    snapshot.bypass = event.altKey;
+    snapshot.y = event.clientY + (snapshot.viewport?.scrollTop ?? 0);
+    const motion = snapshot.motion;
+    clearTimeout(motion.timer);
+    // Explicit Alt inversion wins even during a fast pass.
+    if (!owner.current.enabled || event.altKey) {
+      motion.passing = false;
+      motion.x = event.clientX;
+      motion.time = event.timeStamp;
+      if (!isReviewTimelineMagnetActive(owner.current.enabled, event.altKey))
+        showTarget(snapshot, null);
+      return;
+    }
+    const distance = Math.abs(event.clientX - motion.x);
+    const elapsed = event.timeStamp - motion.time;
+    // Accumulate small samples on high-frequency mice. Do not count a long
+    // press before the first movement as part of the travel time.
+    if (elapsed >= 32 || distance >= 4) {
+      const interval = motion.started ? elapsed : Math.min(elapsed, 40);
+      const speed = (1000 * distance) / Math.max(1, interval);
+      motion.started = true;
+      // Speed gates acquisition only. Once snapped, the release distance
+      // controls detachment so a noisy pointer sample cannot drop the guide.
+      motion.passing = !snapshot.highlighted && speed >= (motion.passing ? AIM_SPEED : PASS_SPEED);
+      motion.x = event.clientX;
+      motion.time = event.timeStamp;
+    }
+    if (!motion.passing) return;
+    showTarget(snapshot, null);
+    motion.timer = setTimeout(() => {
+      if (owner.current.snapshot !== snapshot) return;
+      motion.passing = false;
+      if (!owner.current.enabled || snapshot.bypass) return;
+      for (const listener of owner.current.listeners) listener(false);
+    }, SETTLE_MS);
   };
 
   const end = (event: PointerEvent<HTMLDivElement>) => {
     const snapshot = owner.current.snapshot;
     if (!snapshot || snapshot.pointerId !== event.pointerId) return;
     snapshot.bypass = event.altKey;
+    clearTimeout(snapshot.motion.timer);
     // Keep the snapshot through the complete native capture/bubble dispatch.
     setTimeout(() => {
       if (owner.current.snapshot !== snapshot) return;
@@ -601,14 +712,7 @@ export function ReviewTimelineMagnets({
       <div
         className="contents"
         onPointerDownCapture={begin}
-        onPointerMoveCapture={(event) => {
-          const snapshot = owner.current.snapshot;
-          if (snapshot && snapshot.pointerId === event.pointerId) {
-            snapshot.bypass = event.altKey;
-            if (!isReviewTimelineMagnetActive(owner.current.enabled, snapshot.bypass))
-              showTarget(snapshot, null);
-          }
-        }}
+        onPointerMoveCapture={move}
         onPointerUpCapture={end}
         onPointerCancelCapture={end}
       >
@@ -634,6 +738,7 @@ export function useReviewTimelineMagnet(
         if (
           !state ||
           !snapshot ||
+          snapshot.motion.passing ||
           !edges.length ||
           threshold <= 0 ||
           !isReviewTimelineMagnetActive(state.enabled, bypass)
@@ -805,7 +910,7 @@ export function useReviewTimelineMagnet(
   );
 }
 
-/** Re-evaluates an active timeline drag on real Alt or global-toggle transitions. */
+/** Re-evaluates an active timeline drag when magnet eligibility changes. */
 export function useReviewTimelineMagnetModifier(
   magnet: ReviewTimelineMagnet,
   onChange: (bypass: boolean) => void

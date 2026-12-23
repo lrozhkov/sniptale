@@ -49,12 +49,17 @@ export function ClipOwnerField({
   const options = [
     { value: 'independent', label: translate('gallery.videoReview.ownerIndependent') },
     ...(current.length ? [{ value: 'current', label: current.join(', ') }] : []),
-    ...targets.map(({ clip, track, start }) => ({
-      value: 'clip:' + clip.id,
-      label:
-        label(track.id, clip.start) +
-        (Math.abs(start - item.start) > 1e-7 ? ' → ' + formatPreciseTime(start) : ''),
-    })),
+    ...targets.map(({ clip, track, start }) => {
+      const from = formatPreciseTime(item.start);
+      const to = formatPreciseTime(start);
+      return {
+        value: 'clip:' + clip.id,
+        label: label(track.id, clip.start),
+        ...(Math.abs(start - item.start) > 1e-7 && from !== to
+          ? { description: from + ' → ' + to }
+          : {}),
+      };
+    }),
   ];
   return (
     <div className="min-w-0">

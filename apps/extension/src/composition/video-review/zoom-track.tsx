@@ -1,8 +1,11 @@
 import { sequenceRanges } from './graphic-lane-layout';
 import { useSequenceExecution } from './use-sequence';
-import { GraphicLaneLayoutContext, projectGraphicFocusRegion } from './graphic-lane-layout';
 import {
-  anchorReviewVisualDisplay,
+  focusPlacementFromDisplay,
+  GraphicLaneLayoutContext,
+  projectGraphicFocusRegion,
+} from './graphic-lane-layout';
+import {
   displayReviewVisualAnchor,
   focusAnchorDuration,
 } from '../../features/video/review/visual-anchor';
@@ -26,7 +29,7 @@ import {
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
-import { ScanEye, RectangleHorizontal, Search, Box, ZoomIn } from 'lucide-react';
+import { ScanEye, RectangleHorizontal, ScanSearch, Box, ZoomIn } from 'lucide-react';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link2, Focus, Eye, EyeOff } from 'lucide-react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
@@ -424,16 +427,11 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
           incoming.onDragCommit(
             id,
             {
-              ...(incoming.regions.find((region) => region.id === id)?.visualAnchor ||
-              display.parts.some(
-                ({ segment, start, end }) =>
-                  segment.kind === 'cut' && range.start < end && range.end > start
-              )
-                ? anchorReviewVisualDisplay(range, display)
-                : {
-                    start: display.displayToResult(range.start),
-                    end: display.displayToResult(range.end),
-                  }),
+              ...focusPlacementFromDisplay(
+                incoming.regions.find((region) => region.id === id),
+                range,
+                display
+              ),
               timeDomain: 'result',
             },
             edge
@@ -741,14 +739,13 @@ function ReviewZoomGapLink(props: {
           aria-label={label}
           aria-pressed={connected && props.linkSelectedId === region.id}
           className={[
-            'pointer-events-auto absolute z-[6] flex items-center justify-center rounded border',
-            'bg-[var(--sniptale-color-surface-panel)] focus-visible:outline-none focus-visible:ring-1',
+            'pointer-events-auto absolute z-[6] flex items-center justify-center',
+            'focus-visible:outline-none focus-visible:ring-1',
             'focus-visible:ring-[var(--sniptale-color-accent)]',
             reviewTimelineItemTone(
               props.linkSelectedId === region.id,
               reviewFocusTrack(region) === 'zoom' ? 'focus' : 'neutral'
             ),
-            '!text-[var(--sniptale-color-text-secondary)]',
           ].join(' ')}
           style={{
             left: `min(calc(${left * 100}% + 2px), calc(${right * 100}% - 22px))`,
@@ -1387,7 +1384,7 @@ function ReviewZoomRegionBlock(
             ) : region.border ? (
               <RectangleHorizontal size={13} aria-hidden="true" />
             ) : region.spotlight?.effect === 'magnify' ? (
-              <Search size={13} aria-hidden="true" />
+              <ScanSearch size={13} aria-hidden="true" />
             ) : region.spotlight ? (
               <ScanEye size={13} />
             ) : (

@@ -2,6 +2,37 @@
 @import './select.css';
 @import './segments.css';
 
+/* The frame owns the corners. The editable value keeps a rectangular selection. */
+@layer theme {
+  :is(
+    .sniptale-input,
+    .sniptale-textarea,
+    .sniptale-compact-workspace,
+    .sniptale-select-search,
+    .sniptale-text-value,
+    [role='dialog']
+  ) {
+    &:is(input, textarea),
+    & :is(input, textarea, [contenteditable='true']) {
+      caret-color: var(--sniptale-color-accent) !important;
+      &:focus::selection {
+        color: var(--sniptale-control-selection-text) !important;
+        background-color: var(--sniptale-control-selection) !important;
+        text-shadow: none !important;
+      }
+    }
+  }
+
+  :is(.sniptale-text-value:has(> input.sniptale-input-compact), .sniptale-select-search)
+    > :is(input, textarea) {
+    font: var(--sniptale-control-value-font) !important;
+    font-variant-numeric: tabular-nums !important;
+    letter-spacing: normal !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+  }
+}
+
 .sniptale-textarea {
   --sniptale-textarea-resize-grip: linear-gradient(
       to top left,
@@ -32,7 +63,7 @@
 .sniptale-input::placeholder,
 .sniptale-textarea::placeholder {
   color: var(--sniptale-color-text-dim);
-  font-style: italic;
+  font-style: var(--sniptale-placeholder-style, normal);
   opacity: 0.72;
 }
 
@@ -45,7 +76,7 @@
 .sniptale-input.sniptale-input-compact {
   min-height: 32px;
   padding: 6px 8px;
-  border-radius: 4px;
+  border-radius: var(--sniptale-control-radius);
   font-size: 13px;
   line-height: 18px;
 }
@@ -144,4 +175,63 @@
   ),
 .sniptale-textarea:not(.font-mono) {
   font-family: var(--sniptale-font-document-sans);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-product-toggle,
+  .sniptale-product-toggle-thumb {
+    transition-duration: 0ms;
+  }
+}
+
+.sniptale-text-value {
+  position: relative;
+  min-width: 0;
+}
+.sniptale-text-value > :is(input, textarea) {
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-control-radius, 6px);
+  background: var(--sniptale-color-field);
+  color: var(--sniptale-color-text-primary);
+  box-shadow: none;
+  font: var(
+    --sniptale-control-value-font,
+    var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)
+  );
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  transition:
+    border-color var(--sniptale-control-hover-duration, 120ms),
+    background-color var(--sniptale-control-hover-duration, 120ms);
+}
+.sniptale-text-value > :is(input, textarea)::placeholder {
+  color: var(--sniptale-color-text-muted-strong);
+  opacity: 0.85;
+  font-style: var(--sniptale-placeholder-style, normal);
+  font-weight: var(--sniptale-font-weight-interface, 400);
+}
+.sniptale-text-value > :is(input, textarea):focus::placeholder {
+  color: transparent;
+  opacity: 0;
+}
+
+.sniptale-text-value:has(> input.sniptale-input-compact) {
+  background: var(--sniptale-color-field);
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-control-radius);
+  transition: border-color var(--sniptale-control-hover-duration) ease;
+}
+.sniptale-text-value:has(> input.sniptale-input-compact:enabled):is(:hover, :focus-within) {
+  border-color: var(--sniptale-control-focus-edge);
+}
+.sniptale-text-value:has(> input.sniptale-input-compact[aria-invalid='true']) {
+  border-color: var(--sniptale-color-danger);
+}
+.sniptale-text-value > input.sniptale-input-compact {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--sniptale-control-height);
+  height: var(--sniptale-control-height);
+  padding: 2px 8px;
+  border: 0;
 }

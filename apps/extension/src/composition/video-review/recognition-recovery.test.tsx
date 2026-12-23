@@ -262,10 +262,18 @@ it.each([
         host.querySelector<HTMLButtonElement>(`[role="tab"][aria-controls$="-${id}"]`)!.click()
       );
     await section('audio');
-    const gain = () =>
-      host.querySelector<HTMLInputElement>(
-        `input[type="range"][aria-label="${translate('gallery.videoReview.volume')}"]`
-      )!;
+    const template = translate('shared.ui.numericSliderLabel');
+    const gainLabel = (template.includes('{field}') ? template : '{field} range').replace(
+      '{field}',
+      translate('gallery.videoReview.volume')
+    );
+    const gain = () => {
+      const found = Array.from(host.querySelectorAll<HTMLInputElement>('input[type="range"]')).find(
+        (node) => node.getAttribute('aria-label') === gainLabel
+      );
+      if (!found) throw new Error('Missing gain slider: ' + gainLabel);
+      return found;
+    };
     const lowerGain = () => {
       for (const type of ['keydown', 'keyup']) {
         gain().dispatchEvent(new KeyboardEvent(type, { key: 'ArrowLeft', bubbles: true }));
