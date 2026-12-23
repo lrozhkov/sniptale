@@ -14,6 +14,10 @@
   color: var(--sniptale-color-text-primary);
   transition: border-color var(--sniptale-control-hover-duration, 120ms) ease;
 }
+.sniptale-picker-number:has(> input:enabled:not(:focus, [aria-invalid='true'])),
+.sniptale-picker-number > input:enabled:not(:focus, [aria-invalid='true']) {
+  cursor: ew-resize;
+}
 .sniptale-picker-number:hover {
   border-color: var(--sniptale-control-focus-edge, var(--sniptale-color-field-focus));
 }

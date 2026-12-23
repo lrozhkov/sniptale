@@ -165,7 +165,7 @@ export function ReviewTimelinePanes(props: {
           >
             <div
               ref={controls}
-              className="review-pinned-surface sticky top-0 z-40 overflow-hidden"
+              className="review-pinned-surface review-fixed-controls z-40 overflow-hidden"
             />
             <div
               ref={pinnedHeaders}
@@ -195,16 +195,12 @@ function readPinnedOffsets(rows: readonly Row[]) {
 
 function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
   const actions = header.querySelector<HTMLElement>('[data-track-controls]');
-  const structure = header.querySelector('.review-structure-actions');
-  if (structure || header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]')) {
-    const tools = structure?.querySelectorAll('button').length ?? 0;
+  if (header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]')) {
     const count = header.querySelectorAll(
       '[data-ui="gallery.videoReview.trackControls"] button'
     ).length;
-    // Both rows share the header. Each command needs its hit area and a one-pixel gap.
-    return compactWidth
-      ? Math.max(94, 16 + 25 * tools)
-      : Math.max(129, 16 + 27 * Math.max(count, tools));
+    // Allow room for the width toggle separator and the common command menu.
+    return Math.max(compactWidth ? 94 : 129, 22 + 27 * count);
   }
   const settings = header.querySelectorAll<HTMLElement>(
     '[data-review-disclosure],[role=switch], .review-track-reorder, ' +
@@ -273,13 +269,25 @@ function observeReviewPaneLayout(
   rows: Set<Row>,
   onClamp: (value: { labels: number; time: number }) => void
 ) {
+  // Keep the ruler in the plane's event tree, but outside its vertical scroll transform.
+  let ruler: HTMLElement | null = null;
+  const alignRuler = (scrollLeft: number) => {
+    if (ruler) setStylePropertyIfChanged(ruler, 'translate', `${-scrollLeft}px`);
+  };
+  const onScroll = () => alignRuler(right.scrollLeft);
+  right.addEventListener('scroll', onScroll);
   let normalLabelWidth = 0;
   const measure = () => {
     const compact = root.hasAttribute('data-review-track-list-compact');
     const ordered = [...rows].sort((a, b) =>
       a.body.compareDocumentPosition(b.body) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
     );
-    const rulerHeight = ordered.find((row) => row.ruler)?.body.getBoundingClientRect().height ?? 0;
+    const rulerBody = ordered.find((row) => row.ruler)?.body;
+    const rulerHeight = rulerBody?.getBoundingClientRect().height ?? 0;
+    // A source switch replaces the ruler while keeping the scrolling panes mounted.
+    const rulerWindow = rulerBody?.closest<HTMLElement>('.review-ruler-window');
+    ruler =
+      rulerWindow?.querySelector<HTMLElement>('[data-ui="gallery.videoReview.rulerRow"]') ?? null;
     const planeRect = plane.getBoundingClientRect();
     const stack = readPinnedOffsets(ordered);
     const firstScrolling = ordered.find((row) => !row.ruler && !stack.offsets.has(row));
@@ -305,6 +313,9 @@ function observeReviewPaneLayout(
       natural = Math.max(natural, measureHeaderWidth(row.header, compact));
       return { row, parent, position, top: row.ruler ? 0 : top, height: rect.height, offset };
     });
+    const timeWidth = right.clientWidth;
+    const scrollLeft = right.scrollLeft;
+    const labelViewportWidth = left.clientWidth;
     const scrollbarHeight = Math.max(0, right.offsetHeight - right.clientHeight);
     const scrollbar = Math.max(0, left.offsetWidth - left.clientWidth);
     const maxPaneWidth = root.clientWidth * 0.4 || 260;
@@ -319,6 +330,14 @@ function observeReviewPaneLayout(
       : Math.max(labelWidth, controlsFloor);
     const atStart = right.scrollTop === 0 && left.scrollTop === 0;
     // Read all row geometry before changing any row or pane layout.
+    if (rulerWindow && ruler) {
+      setStylePropertyIfChanged(plane, 'padding-top', `${rulerHeight}px`);
+      setStylePropertyIfChanged(left, 'padding-top', `${rulerHeight}px`);
+      setStylePropertyIfChanged(fixed, 'width', `${labelViewportWidth}px`);
+      setStylePropertyIfChanged(rulerWindow, 'width', `${timeWidth}px`);
+      setStylePropertyIfChanged(ruler, 'width', `${planeRect.width}px`);
+      alignRuler(scrollLeft);
+    }
     setInlineStyleIfChanged(fixed.style, 'height', `${rulerHeight}px`);
     setInlineStyleIfChanged(pinned.style, 'height', `${stack.height}px`);
     setInlineStyleIfChanged(pinned.style, 'top', `${stickyTop}px`);
@@ -459,6 +478,7 @@ function observeReviewPaneLayout(
     disconnect() {
       pending = false;
       observed.clear();
+      right.removeEventListener('scroll', onScroll);
       resize.disconnect();
       mutation.disconnect();
       dragObserver.disconnect();

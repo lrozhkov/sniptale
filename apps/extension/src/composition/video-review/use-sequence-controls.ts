@@ -70,6 +70,15 @@ export type Controls = NonNullable<ReturnType<typeof useReviewSequenceControls>>
 /** The shared source lane keeps its role in the inspector. Only the local video target varies. */
 export const SequenceControlsContext = createContext<Controls | null>(null);
 
+/** Select the empty lane only after the sequence owner accepts its creation. */
+export function addVideoTrack(controls: Controls) {
+  const trackId = crypto.randomUUID();
+  controls.apply({ kind: 'add-track', trackId }, () => {
+    controls.selectTrack();
+    controls.focus.select(trackId);
+  });
+}
+
 /** Focus belongs to the mounted editor, never to the saved composition or its history. */
 export function useReviewSequenceControls(input: ControlInputs) {
   const { sequence, resource, commands } = input;

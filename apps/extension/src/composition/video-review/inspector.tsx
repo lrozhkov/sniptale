@@ -678,7 +678,7 @@ export function ReviewInspector(props: {
               {props.recording ? (
                 <div
                   hidden={!recordingShown}
-                  className="min-h-0 flex-1 overflow-y-auto"
+                  className="review-inspector-scroll min-h-0 flex-1 overflow-y-auto"
                   data-ui="gallery.videoReview.recordingTab"
                 >
                   {props.recording}

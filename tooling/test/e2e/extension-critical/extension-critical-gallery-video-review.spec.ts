@@ -5096,7 +5096,16 @@ test('manages video lanes separately from project settings', async ({ page }, in
     await expect(page.getByRole('tab', { name: label('gallery.videoReview.canvas') })).toHaveCount(
       0
     );
-    await ui('sequenceAddTrack').click();
+    const listWidth = () => ui('trackListViewport').evaluate((node) => node.clientWidth);
+    const normalWidth = await listWidth();
+    await ui('trackSettings').click();
+    await expect.poll(listWidth).toBeGreaterThan(normalWidth);
+    await ui('trackSettings').click();
+    await expect.poll(listWidth).toBe(normalWidth);
+    const addTrack = { name: label('gallery.videoReview.sequenceAddTrack'), exact: true };
+    await expect(ui('inspector').getByRole('button', addTrack)).toHaveCount(0);
+    await ui('trackControlsMore').click();
+    await ui('trackControlsMenu').getByRole('menuitem', addTrack).click();
     await expect(headers).toHaveCount(2);
     await name.fill('Отмена');
     await name.press('Escape');

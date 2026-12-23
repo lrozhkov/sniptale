@@ -1,5 +1,4 @@
-import { Tool } from './structure-panel';
-import { useStructure, story } from './project-structure';
+import { useStructure } from './project-structure';
 import {
   StructureTools,
   StructureStrip,
@@ -41,12 +40,6 @@ import { useReviewToolbarLayout } from './use-toolbar-layout';
 import { formatPreciseTime } from '../library-preview/time-format';
 import {
   X,
-  Scissors,
-  Flag,
-  CircleCheck,
-  GalleryHorizontal,
-  LayoutGrid,
-  SquarePlus,
   Repeat2,
   Play,
   Pause,
@@ -92,7 +85,7 @@ export function ReviewRuler({
       data-ui="gallery.videoReview.ruler"
       aria-hidden={interaction ? undefined : true}
       {...interaction}
-      className="relative h-8 select-none overflow-hidden outline-none touch-none"
+      className="relative h-[var(--review-ruler-height,36px)] select-none overflow-hidden outline-none touch-none"
     >
       <ReviewPlaybackRangeOverlay
         ruler
@@ -167,58 +160,12 @@ function ReviewRulerTail({ duration, width }: { duration: number; width: number 
     <div
       ref={node}
       aria-hidden
-      className="pointer-events-none absolute left-full top-0 h-8 overflow-hidden opacity-60"
+      className="pointer-events-none absolute left-full top-0 h-full overflow-hidden opacity-60"
       style={{ width: 'var(--review-tail)' }}
     >
       <div className="absolute inset-y-0 right-0" style={{ width: width + tail }}>
         <ReviewRulerTicks width={width} duration={duration} tail={tail} />
       </div>
-    </div>
-  );
-}
-
-function StructureActions() {
-  const m = useStructure();
-  if (!m) return null;
-  const fromRange = m.free(m.range);
-  const split = !fromRange && !!m.activeScene;
-  return (
-    <div className="review-structure-actions" role="group" aria-label={story('title')}>
-      <Tool
-        label={story(
-          fromRange ? 'fromSelection' : split ? 'split' : m.scenes.length ? 'createGap' : 'newScene'
-        )}
-        disabled={m.busy || !m.duration || (split && !m.canSplit)}
-        onClick={() => {
-          if (split) void m.split();
-          else void m.create(fromRange ? m.range! : undefined);
-        }}
-      >
-        {split ? <Scissors size={15} /> : <SquarePlus size={15} />}
-      </Tool>
-      <Tool label={story('add')} shortcut="M" disabled={m.busy} onClick={() => m.addMarker(true)}>
-        <Flag size={15} />
-      </Tool>
-      {m.addTask && (
-        <Tool
-          label={translate('gallery.videoReview.addComment')}
-          shortcut="N"
-          disabled={m.busy}
-          onClick={m.addTask}
-        >
-          <CircleCheck size={16} />
-        </Tool>
-      )}
-      {!!m.scenes.length && (
-        <>
-          <Tool label={story('strip')} pressed={!m.hidden} onClick={() => m.hide(!m.hidden)}>
-            <GalleryHorizontal size={16} />
-          </Tool>
-          <Tool label={story('board')} onClick={() => m.storyboard(true)}>
-            <LayoutGrid size={16} />
-          </Tool>
-        </>
-      )}
     </div>
   );
 }
@@ -250,56 +197,53 @@ export function ReviewRulerRow(props: {
     />
   );
   return (
-    <div
-      data-ui="gallery.videoReview.rulerRow"
-      data-structure={structure ? 'true' : undefined}
-      className="sticky top-0 z-40 bg-[var(--sniptale-color-surface-panel)]"
-    >
-      <ReviewTrackRow
-        ruler
-        label=""
-        rulerContent={
-          <div className="review-ruler-actions">
-            <StructureActions />
-            {props.controls}
-          </div>
-        }
+    <div className="review-ruler-window">
+      <div
+        data-ui="gallery.videoReview.rulerRow"
+        data-structure={structure ? 'true' : undefined}
+        className="relative bg-[var(--sniptale-color-surface-panel)]"
       >
-        <div
-          className="review-structure-rail"
-          data-overlay-points={layout.captions ? true : undefined}
+        <ReviewTrackRow
+          ruler
+          label=""
+          rulerContent={<div className="review-ruler-actions">{props.controls}</div>}
         >
-          <StructureStrip width={props.width} layout={layout} />
-          <StructurePointRail
-            layout={layout}
-            duration={props.duration}
-            onSeek={props.onTaskSeek}
-            width={props.width}
-            anchors={props.taskAnchors}
-            busy={props.tasksBusy}
-            tasks={props.tasks}
+          <div
+            className="review-structure-rail"
+            data-overlay-points={layout.captions ? true : undefined}
           >
-            {!structure && rangeOverlay}
-          </StructurePointRail>
-          {structure && rangeOverlay}
-        </div>
-        <div className="relative">
-          <ReviewRuler
-            duration={props.duration}
-            width={props.width}
-            interaction={props.interaction}
-            range={props.range}
-          />
-          {props.extended && <ReviewRulerTail duration={props.duration} width={props.width} />}
-        </div>
-      </ReviewTrackRow>
-      <ReviewPlayhead
-        ruler
-        time={props.time}
-        duration={props.duration}
-        gutter={props.gutter}
-        width={props.width}
-      />
+            <StructureStrip width={props.width} layout={layout} />
+            <StructurePointRail
+              layout={layout}
+              duration={props.duration}
+              onSeek={props.onTaskSeek}
+              width={props.width}
+              anchors={props.taskAnchors}
+              busy={props.tasksBusy}
+              tasks={props.tasks}
+            >
+              {!structure && rangeOverlay}
+            </StructurePointRail>
+            {structure && rangeOverlay}
+          </div>
+          <div className="relative">
+            <ReviewRuler
+              duration={props.duration}
+              width={props.width}
+              interaction={props.interaction}
+              range={props.range}
+            />
+            {props.extended && <ReviewRulerTail duration={props.duration} width={props.width} />}
+          </div>
+        </ReviewTrackRow>
+        <ReviewPlayhead
+          ruler
+          time={props.time}
+          duration={props.duration}
+          gutter={props.gutter}
+          width={props.width}
+        />
+      </div>
     </div>
   );
 }

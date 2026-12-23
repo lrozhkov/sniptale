@@ -1995,6 +1995,7 @@ function ReviewEditorContent({
     Math.abs(activeTimelineRange.start - activeAnnotation.anchor.start) <= 1e-3 &&
     Math.abs(activeTimelineRange.end - activeAnnotation.anchor.end) <= 1e-3;
   const timelineBindingProps: ReviewTimelineBindingProps = {
+    prepareTrackEdit: state.advancedState.drainLocal,
     sequenceSelection: state.sequenceSelection,
     sequence: state.layoutSequence,
     sequenceResource: resource,

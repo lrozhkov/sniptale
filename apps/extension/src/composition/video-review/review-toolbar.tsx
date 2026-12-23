@@ -1,7 +1,7 @@
 import { reviewFocusTypeTrack } from '../../features/video/review/advanced/focus-layout';
 import { graphicKinds, type GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
 import { graphicName } from './graphic-kind';
-import { StructureOpen } from './project-structure';
+import { sceneCreation, story, StructureOpen, useStructure } from './project-structure';
 import { reviewAgentHint, useReviewInbox } from './review-inbox';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import {
@@ -67,9 +67,16 @@ import {
 import { ReviewTimelineTools } from './edit-actions';
 import { clipCommands } from './sequence-clip';
 import { ReviewSequencePositionButton } from './sequence-position';
+import { addVideoTrack } from './use-sequence-controls';
 import { ReviewSequenceInsertButton, SequenceControlsContext } from './sequence-controls';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import {
+  Columns2,
+  Film,
+  Flag,
+  GalleryHorizontal,
+  LayoutGrid,
+  SquarePlus,
   Pin,
   ChevronsDownUp,
   PanelLeft,
@@ -405,6 +412,77 @@ export function ReviewModeControl(props: {
   );
 }
 
+function TimelineActions({
+  advanced = false,
+  busy,
+  tracks = [],
+}: {
+  busy: boolean;
+  advanced?: boolean;
+  tracks?: (TrackMenuCommand | undefined)[];
+}) {
+  const m = useStructure();
+  const sequence = useContext(SequenceControlsContext);
+  const allowVideoTrack = advanced && sequence;
+  if (!m && !tracks.length && !allowVideoTrack) return null;
+  const items: (TrackMenuCommand | undefined)[] = [];
+  if (m) {
+    const create = sceneCreation(m);
+    items.push(
+      {
+        section: story('title'),
+        label: create.label,
+        icon: create.split ? Columns2 : SquarePlus,
+        disabled: create.disabled,
+        run: create.run,
+      },
+      {
+        label: story('add'),
+        shortcut: 'M',
+        icon: Flag,
+        disabled: m.busy,
+        run: () => m.addMarker(true),
+      },
+      m.addTask && {
+        label: translate('gallery.videoReview.addComment'),
+        shortcut: 'N',
+        icon: CircleCheck,
+        disabled: m.busy,
+        run: m.addTask,
+      },
+      {
+        section: story('display'),
+        label: story('points'),
+        icon: Flag,
+        checked: !m.pointsHidden,
+        run: () => m.hidePoints(!m.pointsHidden),
+      }
+    );
+    if (m.scenes.length) {
+      items.push(
+        {
+          label: story('strip'),
+          icon: GalleryHorizontal,
+          checked: !m.hidden,
+          run: () => m.hide(!m.hidden),
+        },
+        { label: story('board'), icon: LayoutGrid, run: () => m.storyboard(true) }
+      );
+    }
+  }
+  const commands = tracks.filter((item): item is TrackMenuCommand => !!item);
+  if (allowVideoTrack) {
+    commands.unshift({
+      label: translate('gallery.videoReview.sequenceAddTrack'),
+      icon: Film,
+      disabled: sequence.blocked || sequence.timingPending,
+      run: () => addVideoTrack(sequence),
+    });
+  }
+  if (commands[0]) commands[0] = { ...commands[0], section: story('tracks') };
+  return <ReviewTrackControlsMenu busy={busy} items={[...items, ...commands]} />;
+}
+
 /** Compact lane switches live in the sticky gutter beside the time ruler. */
 export function ReviewTrackControls(props: {
   width?: { compact: boolean; onToggle(): void };
@@ -526,7 +604,7 @@ export function ReviewTrackControls(props: {
     excludedCount,
     addSettlementTick,
   ]);
-  if (!advanced) return null;
+  if (!advanced) return <TimelineActions busy={props.busy} />;
   const disclosureLabel = translate(
     collapsed ? 'gallery.videoReview.expandTracks' : 'gallery.videoReview.collapseTracks'
   );
@@ -558,39 +636,52 @@ export function ReviewTrackControls(props: {
       data-ui="gallery.videoReview.trackControls"
       className="flex w-full min-w-0 items-center gap-px"
     >
+      {widthButton}
       {compactWidth ? (
-        <>
-          {widthButton}
-          <ReviewTrackControlsMenu
-            busy={props.busy}
-            items={[
-              props.disclosure && {
-                label: disclosureLabel,
-                icon: DisclosureIcon,
-                run: props.disclosure.toggle,
+        <TimelineActions
+          advanced
+          busy={props.busy}
+          tracks={[
+            props.disclosure && {
+              label: disclosureLabel,
+              icon: DisclosureIcon,
+              run: props.disclosure.toggle,
+            },
+            props.density && {
+              label: translate(
+                props.density.compact
+                  ? 'gallery.videoReview.normalTrackHeight'
+                  : 'gallery.videoReview.compactTrackHeight'
+              ),
+              icon: HeightIcon,
+              run: props.density.onToggle,
+            },
+            actions && {
+              label: translate(
+                actions.actionsCollapsed
+                  ? 'gallery.videoReview.expandActions'
+                  : 'gallery.videoReview.foldActions'
+              ),
+              icon: FoldIcon,
+              run: actions.toggleActions,
+            },
+            {
+              label: translate('gallery.videoReview.trackSettings'),
+              icon: Settings2,
+              disabled: !props.settings,
+              restoreFocus: false,
+              run: () => {
+                pendingSettingsFocus.current = true;
+                props.settings?.toggle();
               },
-              props.density && {
-                label: translate(
-                  props.density.compact
-                    ? 'gallery.videoReview.normalTrackHeight'
-                    : 'gallery.videoReview.compactTrackHeight'
-                ),
-                icon: HeightIcon,
-                run: props.density.onToggle,
-              },
-              {
-                label: translate('gallery.videoReview.trackSettings'),
-                icon: Settings2,
-                disabled: !props.settings,
-                restoreFocus: false,
-                run: () => {
-                  pendingSettingsFocus.current = true;
-                  props.settings?.toggle();
-                },
-              },
-            ]}
-          />
-        </>
+            },
+            ...(!collapsed && props.excludedTracks
+              ? props.excludedTracks.map((item, index) =>
+                  index ? item : { ...item, section: translate('gallery.videoReview.enableTrack') }
+                )
+              : []),
+          ]}
+        />
       ) : (
         <>
           {props.density ? (
@@ -618,7 +709,6 @@ export function ReviewTrackControls(props: {
               <DisclosureIcon size={14} aria-hidden />
             </ReviewButton>
           ) : null}
-          {widthButton}
           {actions && (
             <ReviewButton
               className={compactButton}
@@ -697,6 +787,7 @@ export function ReviewTrackControls(props: {
               }}
             />
           ) : null}
+          <TimelineActions advanced busy={props.busy} />
         </>
       )}
     </fieldset>

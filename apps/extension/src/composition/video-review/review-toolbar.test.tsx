@@ -948,7 +948,7 @@ it('manages the + track menu visibility, keyboard, busy/collapsed guards, and fo
     await render({ mode: 'advanced', compactWidth: true, excluded: ['annotation'] });
     expect(plus()).toBeNull();
 
-    // Visible immediately after trackListWidth in advanced full-width when excluded tracks exist.
+    // Width stays first. The add command follows the settings controls.
     await render({ mode: 'advanced', excluded: ['annotation', 'text'] });
     const addButton = plus()!;
     const widthToggle = host.querySelector<HTMLButtonElement>(
@@ -957,7 +957,10 @@ it('manages the + track menu visibility, keyboard, busy/collapsed guards, and fo
     expect(addButton).not.toBeNull();
     expect(addButton.getAttribute('aria-label')).toBe(translate('gallery.videoReview.enableTrack'));
     expect(addButton.getAttribute('data-local-space-activation')).toBe('true');
-    expect(widthToggle.nextElementSibling?.contains(addButton)).toBe(true);
+    const commands = [...widthToggle.closest('fieldset')!.querySelectorAll('button')];
+    expect(commands[0]).toBe(widthToggle);
+    expect(commands.indexOf(settings())).toBeGreaterThan(0);
+    expect(commands.indexOf(addButton)).toBeGreaterThan(commands.indexOf(settings()));
 
     // Keyboard navigation: ArrowDown, End, Home, ArrowUp, Escape, Tab.
     await key(addButton, 'ArrowDown');

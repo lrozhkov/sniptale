@@ -14,7 +14,10 @@ export interface ProductDropdownMenuProps extends HTMLAttributes<HTMLDivElement>
   style?: CSSProperties;
 }
 
-export interface ProductDropdownItemProps {
+export interface ProductDropdownItemProps extends Pick<
+  HTMLAttributes<HTMLButtonElement>,
+  'aria-checked' | 'aria-keyshortcuts'
+> {
   role?: AriaRole;
   tabIndex?: number;
   children: ReactNode;
@@ -81,6 +84,8 @@ export function ProductDropdownItem({
   disabled = false,
   type = 'button',
   role,
+  'aria-checked': checked,
+  'aria-keyshortcuts': shortcuts,
   tabIndex,
   onClick,
   onMouseDown,
@@ -99,6 +104,8 @@ export function ProductDropdownItem({
     <button
       type={type}
       role={role}
+      aria-checked={checked}
+      aria-keyshortcuts={shortcuts}
       tabIndex={tabIndex}
       className={resolvedClassName}
       disabled={disabled}

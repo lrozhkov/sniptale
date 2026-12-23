@@ -43,7 +43,6 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ReviewConfirmation } from './review-dialog';
 import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
 import {
-  Plus,
   Check,
   ArrowDown,
   ArrowLeft,
@@ -113,7 +112,6 @@ import {
 import { translate } from '../../platform/i18n';
 import {
   ReviewButton,
-  reviewTextButtonClassName,
   reviewCompactTrackButtonClassName,
   reviewTimeLabel,
   reviewTimelineItemTone,
@@ -533,7 +531,7 @@ function VideoTrackName({ controls, track }: Pick<Target, 'controls' | 'track'>)
 
 export function VideoTrackActions({ controls }: Pick<Target, 'controls'>) {
   const { track } = controls;
-  const add = translate('gallery.videoReview.sequenceAddTrack');
+  if (!track && !controls.failed) return null;
   return (
     <div className="flex shrink-0 flex-col gap-1 py-1">
       {track && (
@@ -543,22 +541,6 @@ export function VideoTrackActions({ controls }: Pick<Target, 'controls'>) {
           track={track}
         />
       )}
-      <ReviewButton
-        className={reviewTextButtonClassName}
-        label={add}
-        data-ui="gallery.videoReview.sequenceAddTrack"
-        disabled={controls.blocked}
-        onClick={() => {
-          const trackId = crypto.randomUUID();
-          controls.apply({ kind: 'add-track', trackId }, () => {
-            controls.selectTrack();
-            controls.focus.select(trackId);
-          });
-        }}
-      >
-        <Plus size={14} aria-hidden />
-        {add}
-      </ReviewButton>
       {controls.failed && <p role="alert">{translate('gallery.videoReview.sequenceFailed')}</p>}
     </div>
   );
@@ -583,7 +565,7 @@ function RemoveVideoTrack({ controls, track }: Pick<Target, 'controls' | 'track'
       </ReviewButton>
       {removing && (
         <ReviewConfirmation cancel={close} title={remove}>
-          <ProductModalBody compact className="space-y-2 text-sm">
+          <ProductModalBody compact>
             <p>
               {translate('gallery.videoReview.sequenceDeleteTrackConfirm').replace('{name}', () =>
                 trackName(controls, trackId)

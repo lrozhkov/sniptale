@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 import { serializePaintToCss, type GradientType, type Paint } from '@sniptale/foundation/paint';
 import { ChevronDown, Palette } from 'lucide-react';
 import { translate } from '../../platform/i18n';
@@ -40,9 +40,10 @@ export function PaintSelectorTrigger(props: {
     props.draft.kind === 'solid'
       ? props.draft.color.toUpperCase()
       : `${gradientTypeLabel(props.draft.gradient.type)} · ${props.draft.gradient.stops.length} ${stopCount}`;
+  const [preview, setPreview] = useState<string | null>(null);
   const previewImage =
     props.draft.kind === 'solid'
-      ? `linear-gradient(${props.draft.color}, ${props.draft.color})`
+      ? `linear-gradient(${preview ?? props.draft.color}, ${preview ?? props.draft.color})`
       : serializePaintToCss(props.draft);
   const previewStyle = {
     backgroundColor: '#fff',
@@ -102,6 +103,7 @@ export function PaintSelectorTrigger(props: {
               disabled={props.disabled === true || props.open}
               allowAlpha
               allowTransparent
+              onPreviewColor={setPreview}
               onCommit={props.onCommitColor}
             />
           ) : (

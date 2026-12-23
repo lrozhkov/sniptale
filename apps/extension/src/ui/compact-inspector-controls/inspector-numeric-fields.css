@@ -327,8 +327,10 @@
   text-align: center;
 }
 
-.sniptale-framed-stepper .sniptale-numeric-entry > input:enabled {
-  cursor: text;
+.sniptale-framed-stepper[data-stepper-placement='sides']
+  .sniptale-numeric-entry:has(> input:enabled:not(:focus)),
+.sniptale-framed-stepper .sniptale-numeric-entry > input:enabled:not(:focus) {
+  cursor: ew-resize;
 }
 
 .sniptale-framed-stepper [data-placement='sides'] > button {

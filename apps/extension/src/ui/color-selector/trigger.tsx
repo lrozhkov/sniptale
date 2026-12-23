@@ -53,6 +53,7 @@ interface ColorValueProps {
   allowAlpha: boolean;
   allowTransparent: boolean;
   nativeValuePointerEditing?: boolean | undefined;
+  onPreviewColor?: (color: string | null) => void;
   onCommit: (value: string) => void;
 }
 
@@ -127,6 +128,9 @@ function FramedColorValue(props: ColorValueProps & { hex: string }) {
           disabled={props.disabled}
           errorTarget={errorTarget}
           value={Math.round(alpha * 100)}
+          onPreview={(value) =>
+            props.onPreviewColor?.(value === null ? null : setColorAlpha(props.value, value / 100))
+          }
           onChange={(value) => {
             const next = setColorAlpha(props.value, value / 100);
             if (next && next !== props.value) props.onCommit(next);
@@ -270,8 +274,10 @@ export function ColorSelectorTrigger(props: {
   const inspector = useInspectorLayout();
   const framed = !props.pickerOnly && resolveFramedColorHex(inspector, props.value) !== null;
   const displayValue = buildTriggerDisplayValue(props.value, props.formatMode);
+  const [preview, setPreview] = useState<string | null>(null);
   const swatchColor =
-    props.value === COLOR_SELECTOR_TRANSPARENT ? 'transparent' : resolvePickerColor(props.value);
+    preview ??
+    (props.value === COLOR_SELECTOR_TRANSPARENT ? 'transparent' : resolvePickerColor(props.value));
   return (
     <div
       className={cx(
@@ -324,6 +330,7 @@ export function ColorSelectorTrigger(props: {
           allowAlpha={props.allowAlpha !== false}
           allowTransparent={props.allowTransparent !== false}
           nativeValuePointerEditing={props.nativeValuePointerEditing}
+          onPreviewColor={setPreview}
           onCommit={props.onCommit}
         />
       )}

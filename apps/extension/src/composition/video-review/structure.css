@@ -319,7 +319,7 @@
   isolation: isolate;
 }
 .story-slots {
-  height: 32px;
+  height: 26px;
   position: relative;
 }
 .story-slot,
@@ -330,7 +330,7 @@
 }
 .story-slot {
   position: absolute;
-  inset-block: 3px;
+  inset-block: 1px;
   padding-inline: 1px;
   container-type: inline-size;
   color: var(--story-dim);
@@ -418,17 +418,17 @@
   border-end-start-radius: 0;
 }
 /* Keep the time readout below the caption while dragging a scene boundary. */
-[data-ui='gallery.videoReview.rulerRow']:has(.story-grip[data-resizing])
+.review-ruler-window:has(.story-grip[data-resizing])
   ~ [data-ui='gallery.videoReview.hoverTime']
   > span {
-  top: 32px;
+  top: 26px;
 }
-[data-ui='gallery.videoReview.rulerRow']:has(
-    .review-structure-rail:not([data-overlay-points]) .story-flags
+.review-ruler-window:has(
+    .review-structure-rail:not([data-overlay-points]) [data-review-task-rail]
   ):has(.story-grip[data-resizing])
   ~ [data-ui='gallery.videoReview.hoverTime']
   > span {
-  top: 56px;
+  top: 50px;
 }
 .story-slot[data-resizing] {
   z-index: 1;

@@ -913,9 +913,6 @@
     height: 15px;
     stroke-width: var(--sniptale-control-icon-stroke);
   }
-  [data-review-header-ruler] {
-    box-shadow: inset 0 -1px var(--sniptale-color-border-soft);
-  }
 }
 
 [data-review-video-waveform] {
@@ -944,31 +941,64 @@
   --review-waveform-opacity: 0.94;
 }
 
-/* Keep the action groups aligned to their respective rows in the sticky pane. */
+/* Sticky offsets can round differently on every scroll frame at fractional display scales.
+   Anchor both header surfaces to the panes and scroll only the ruler contents horizontally. */
+[data-ui='gallery.videoReview.timelinePanes'] {
+  contain: layout;
+}
+.review-fixed-controls,
+.review-ruler-window {
+  position: fixed;
+  top: 0;
+  z-index: 40;
+  background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+}
+.review-ruler-window {
+  overflow-x: clip;
+}
+[data-ui='gallery.videoReview.rulerRow']::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: inherit;
+  pointer-events: none;
+}
+[data-review-workspace] [data-ui='gallery.videoReview.rulerRow']::before {
+  right: calc(-1 * var(--review-tail));
+}
+
 [data-review-header-ruler] .review-ruler-actions {
   width: 100%;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  height: 100%;
-}
-.review-ruler-actions > [data-ui='gallery.videoReview.trackControls'],
-.review-structure-actions {
-  display: flex;
   align-items: center;
-  height: 32px;
+  gap: 3px;
+}
+.review-ruler-actions > [data-ui='gallery.videoReview.trackControls'] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
   min-width: 0;
   gap: 1px;
 }
-/* The anonymous fieldset content box shrink-wraps its children. */
-.review-ruler-actions > fieldset[data-ui='gallery.videoReview.trackControls'] {
-  height: auto;
-  margin-block: 3px;
-  min-height: 26px;
+[data-review-header-ruler] [data-ui='gallery.videoReview.trackListWidth'] {
+  flex-shrink: 0;
 }
-.review-structure-actions {
-  flex: 1;
+[data-ui='gallery.videoReview.timelinePanes']:not([data-review-track-list-compact])
+  [data-ui='gallery.videoReview.trackControls']
+  > :has(> [data-ui='gallery.videoReview.trackControlsMore']) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  &::before {
+    content: '';
+    width: 1px;
+    height: 16px;
+    margin-inline-start: 3px;
+    background: var(--sniptale-color-border-soft);
+  }
 }
 @layer utilities {
   [data-review-header-ruler] .review-ruler-actions button.review-command {
@@ -980,9 +1010,6 @@
     padding: 0 !important;
     border-width: 0 !important;
     border-radius: var(--sniptale-radius-sm) !important;
-  }
-  [data-review-track-list-compact='true'] .review-structure-actions button.review-command {
-    width: 24px !important;
   }
   [data-review-header-ruler] .review-ruler-actions button.review-command:enabled:hover {
     background: var(--sniptale-color-surface-hover) !important;
@@ -997,9 +1024,11 @@
     stroke-width: var(--sniptale-control-icon-stroke);
   }
 }
-[data-structure='true'] .review-structure-rail {
+.review-structure-rail {
   position: relative;
-  min-height: 33px;
+}
+[data-ui='gallery.videoReview.rulerRow']:has(.story-slots, [data-review-task-rail]) {
+  --review-ruler-height: 28px;
 }
 .review-structure-rail[data-overlay-points] > [data-review-task-rail] {
   position: absolute;

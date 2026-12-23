@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NumberInput } from '@sniptale/ui/number-input';
 import type { ChangeEvent, FocusEvent, KeyboardEvent, RefObject } from 'react';
+import { useValueDrag } from '../compact-inspector-controls/value-drag';
+import { dragStepsPerPixel } from '../compact-inspector-controls/value-drag-motion';
 import './picker.css';
 
 type PickerNumberFieldProps = {
@@ -66,6 +68,32 @@ function useNumberEditing(props: PickerNumberFieldProps) {
     options.onChange(text);
     return true;
   };
+  const origin = useRef<string | null>(null);
+  const drag = useValueDrag({
+    stepsPerPixel: dragStepsPerPixel({
+      min: props.min ?? 0,
+      max: props.max ?? 100,
+      step: props.step,
+      unit: props.unit === '%' ? '%' : props.cyclic ? 'deg' : '',
+    }),
+    disabled: props.disabled || invalidNumberDraft(draft, props),
+    move: (steps) => {
+      origin.current ??= draft;
+      changeStep(steps);
+    },
+    finish: () => {
+      origin.current = null;
+    },
+    cancel: () => {
+      const initial = origin.current;
+      origin.current = null;
+      if (initial !== null) {
+        setDraft(initial);
+        props.onChange(initial);
+      }
+    },
+    edit: () => input.current?.focus(),
+  });
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
     setDraft(value);
@@ -91,6 +119,7 @@ function useNumberEditing(props: PickerNumberFieldProps) {
   };
   return {
     input,
+    drag,
     draft,
     invalid: invalidNumberDraft(draft, props),
     changeStep,
@@ -189,7 +218,7 @@ export function PickerNumberField(props: PickerNumberFieldProps) {
   const editing = useNumberEditing(props);
   const hold = useNumberHold(editing.input, editing.changeStep, props.disabled);
   return (
-    <div className="sniptale-picker-number">
+    <div className="sniptale-picker-number" {...editing.drag}>
       {props.prefix ? <span aria-hidden="true">{props.prefix}</span> : null}
       <NumberInput
         ref={editing.input}

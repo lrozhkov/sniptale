@@ -113,7 +113,9 @@
   border: 0;
   background: transparent;
 }
-.alpha-value > button:enabled,
+.alpha-value > button:enabled {
+  cursor: ew-resize;
+}
 .alpha-value .numeric-editor {
   cursor: text;
 }

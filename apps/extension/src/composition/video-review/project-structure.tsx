@@ -182,6 +182,7 @@ function useModel(props: Active) {
   const [popup, pop] = useState<string>();
   const [markerId, edit] = useState<string>();
   const [hidden, hide] = useState(false);
+  const [pointsHidden, hidePoints] = useState(false);
   const [board, storyboard] = useState(false);
   const [music, setMusic] = useState(false);
   const [graphics, setGraphics] = useState(true);
@@ -645,7 +646,9 @@ function useModel(props: Active) {
     free,
     frame,
     markers: committedMarkers,
-    railMarkers: markers,
+    pointsHidden,
+    hidePoints,
+    railMarkers: pointsHidden && !popup ? [] : markers,
     marker,
     popup,
     finishMarker,
@@ -739,3 +742,23 @@ function useModel(props: Active) {
   };
 }
 export type StoryModel = ReturnType<typeof useModel>;
+
+/** One command for the scene list and the timeline menu. */
+export function sceneCreation(model: StoryModel) {
+  const fromRange = model.free(model.range);
+  const split = !fromRange && !!model.activeScene;
+  const label = split
+    ? story('split')
+    : fromRange
+      ? `${story('newScene')} · ${story('fromSelection')}`
+      : model.scenes.length
+        ? story('createGap')
+        : story('newScene');
+  return {
+    label,
+    split,
+    fromRange,
+    disabled: model.busy || !model.duration || (split && !model.canSplit),
+    run: () => (split ? model.split() : model.create(fromRange ? model.range! : undefined)),
+  };
+}

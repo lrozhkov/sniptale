@@ -1,3 +1,4 @@
+import { useStructure } from './project-structure';
 import { StructureOverview, SceneDragPreview } from './structure-strip';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import { InsertMonitorContext } from './sequence-insert-preview';
@@ -1126,7 +1127,7 @@ function ReviewPlaneRulerRow(
   const { previewSource, range, renderTasks, taskDisplay, ...rulerProps } = props;
   const draft = useTaskDraft(props.duration, taskDisplay);
   const feed = useContext(TaskRailContext);
-  const notes = feed?.annotations ?? props.taskAnchors ?? [];
+  const notes = useStructure()?.pointsHidden ? [] : (feed?.annotations ?? props.taskAnchors ?? []);
   const tasks = renderTasks(notes, feed?.fixedCommentIds);
   const trackPreview = useSyncExternalStore(previewSource.subscribe, previewSource.readTrack);
   return (

@@ -60,7 +60,7 @@ it('clips labels outside the time plane with a separate vertical scroll surface'
   const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
   expect(labels).not.toBeNull();
   expect(labels!.style.scrollbarWidth).toBe('');
-  expect(labels!.firstElementChild?.className).toContain('sticky');
+  expect(labels!.firstElementChild?.className).toContain('review-fixed-controls');
   expect(labels!.className).toContain('overflow-y-auto');
   expect(labels!.style.scrollbarGutter).toBe('');
   const header = labels!.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackHeader"]')!;
@@ -269,4 +269,41 @@ it('reserves space for row visibility and lock controls only while they are moun
     controls.forEach((button) => button.remove());
   });
   expect(panes.style.getPropertyValue('--review-label-width')).toBe('142px');
+});
+
+it('keeps the ruler aligned to horizontal scroll independently of vertical travel', async () => {
+  const { host } = renderTimeline();
+  const viewport = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.timelineViewport"]'
+  )!;
+  const ruler = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.rulerRow"]')!;
+  for (const [left, top] of [
+    [37, 0],
+    [37, 113],
+    [0, 113],
+  ] as const) {
+    await act(async () => {
+      viewport.scrollLeft = left;
+      viewport.scrollTop = top;
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+    expect(ruler.style.translate).toBe(`${-left}px`);
+  }
+});
+
+it('aligns the replacement ruler after switching sources in a mounted timeline', async () => {
+  const { host } = renderTimeline({ sourceId: 'first' });
+  const viewport = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.timelineViewport"]'
+  )!;
+  const ruler = () => host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.rulerRow"]')!;
+  const previous = ruler();
+  renderTimeline({ sourceId: 'second' });
+  await act(async () => {});
+  expect(ruler()).not.toBe(previous);
+  await act(async () => {
+    viewport.scrollLeft = 64;
+    viewport.dispatchEvent(new Event('scroll'));
+  });
+  expect(ruler().style.translate).toBe('-64px');
 });

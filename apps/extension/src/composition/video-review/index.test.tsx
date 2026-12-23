@@ -37,6 +37,7 @@ const observed: {
   state: ReturnType<typeof useReviewEditorState> | null;
   history: ComponentProps<typeof ReviewHistoryControls> | null;
   actualInspector: boolean;
+  trackMenu: boolean;
   renders: { root: number; preview: number; timeline: number };
 } = vi.hoisted(() => ({
   preview: null,
@@ -46,6 +47,7 @@ const observed: {
   state: null,
   history: null,
   actualInspector: false,
+  trackMenu: false,
   renders: { root: 0, preview: 0, timeline: 0 },
 }));
 vi.mock('./use-session', async (original) => ({
@@ -116,18 +118,30 @@ vi.mock('./inspector-binding', async (original) => {
       observed.actualInspector ? <actual.ReviewInspectorBinding {...props} /> : null,
   };
 });
-vi.mock('./timeline-binding', () => ({
-  ReviewTimelineBinding: (props: ComponentProps<typeof ReviewTimelineBinding>) => {
-    observed.renders.timeline++;
-    return (
-      <>
-        {props.navigationControls}
-        {props.historyControls}
-        {props.utilityControls}
-      </>
-    );
-  },
-}));
+vi.mock('./timeline', async (original) => {
+  const actual = await original<typeof import('./timeline')>();
+  return {
+    ...actual,
+    ReviewTimeline: (props: ComponentProps<typeof actual.ReviewTimeline>) => props.trackControls,
+  };
+});
+vi.mock('./timeline-binding', async (original) => {
+  const actual = await original<typeof import('./timeline-binding')>();
+  return {
+    ...actual,
+    ReviewTimelineBinding: (props: ComponentProps<typeof ReviewTimelineBinding>) => {
+      observed.renders.timeline++;
+      if (observed.trackMenu) return <actual.ReviewTimelineBinding {...props} />;
+      return (
+        <>
+          {props.navigationControls}
+          {props.historyControls}
+          {props.utilityControls}
+        </>
+      );
+    },
+  };
+});
 vi.mock('./timeline-chrome', async (original) => ({
   ...(await original<typeof import('./timeline-chrome')>()),
   ReviewHistoryControls: (props: ComponentProps<typeof ReviewHistoryControls>) => {
@@ -280,6 +294,7 @@ beforeEach(() => {
   };
   failRead = false;
   observed.actualInspector = false;
+  observed.trackMenu = false;
   observed.renders = { root: 0, preview: 0, timeline: 0 };
   save.mockReset();
   host = document.createElement('div');
@@ -351,9 +366,26 @@ async function dismissSettings(host: HTMLElement) {
   });
 }
 
+async function addLaneFromMenu() {
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsMore"]')!
+      .click()
+  );
+  const items = document.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.trackControlsMenu"] [role="menuitem"]'
+  );
+  const add = [...items].find(
+    (item) => item.textContent === translate('gallery.videoReview.sequenceAddTrack')
+  );
+  expect(add).toBeTruthy();
+  await act(async () => add!.click());
+}
+
 it('selects a newly created video lane and returns to it from project settings', async () => {
   setup(false, sequenceFixture(4));
   observed.actualInspector = true;
+  observed.trackMenu = true;
   await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
   const click = (key: string) =>
     act(async () =>
@@ -361,7 +393,7 @@ it('selects a newly created video lane and returns to it from project settings',
     );
   await act(async () => state().setMode('basic'));
   await act(async () => state().setMode('advanced'));
-  await click('sequenceAddTrack');
+  await addLaneFromMenu();
   const sequence = loaded.session.getSnapshot().document.sequence!;
   expect(sequence.tracks).toHaveLength(2);
   const second = sequence.tracks[1]!;
@@ -392,6 +424,7 @@ it('can add a video lane after removing the last one while detached audio remain
     lane: 'voiceover',
   });
   observed.actualInspector = true;
+  observed.trackMenu = true;
   await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
   const click = (key: string) =>
     act(async () =>
@@ -406,7 +439,7 @@ it('can add a video lane after removing the last one while detached audio remain
   await click('sequenceDeleteTrack');
   expect(current().tracks).toHaveLength(0);
   expect(host.querySelector('[data-ui="gallery.videoReview.sequenceRemoveTrack"]')).toBeNull();
-  await click('sequenceAddTrack');
+  await addLaneFromMenu();
   expect(current().tracks).toHaveLength(1);
   expect(current().sounds).toEqual(sounds);
 });

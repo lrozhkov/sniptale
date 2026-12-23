@@ -25,6 +25,8 @@ import {
 import { NumericRangeScrub, rangeKeyboardValue, snapRangeProposal } from './numeric-range-scrub';
 import './inspector-numeric-fields.css';
 import { NumericStepper, type NumericStepperLabels } from './stepper';
+import { useValueDrag } from './value-drag';
+import { dragStepsPerPixel } from './value-drag-motion';
 import { useNumericValueFieldState } from './numeric-value-state';
 import { TextWithOverflowHint } from './overflow-hint';
 import { useInspectorLayout } from './layout';
@@ -111,6 +113,17 @@ function NumericValueFieldView({
     committedState.current = state;
   }, [state]);
   const showStepper = props.stepperPlacement !== 'none';
+  const drag = useValueDrag({
+    stepsPerPixel: dragStepsPerPixel(props),
+    disabled: !showStepper || props.disabled || state.editing,
+    move: (steps) => state.previewStep(steps > 0 ? 1 : -1, Math.abs(steps)),
+    finish: state.finishStep,
+    cancel: state.cancelStep,
+    edit: () => {
+      setPointerFocus(true);
+      state.inputRef.current?.focus();
+    },
+  });
   const stepWithWheel = useEffectEvent((event: WheelEvent) => {
     if (
       props.disabled ||
@@ -171,6 +184,7 @@ function NumericValueFieldView({
     >
       <span
         className="sniptale-numeric-entry"
+        {...drag}
         onPointerDown={(event) => {
           if (event.button !== 0 || props.disabled || event.target === state.inputRef.current)
             return;

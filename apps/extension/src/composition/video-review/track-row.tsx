@@ -791,7 +791,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           onClick={() => controls.selectTrack?.(track)}
         >
           {icon}
-          <span className="review-track-label-slot min-w-0 overflow-hidden text-[11px]">
+          <span className="review-track-label-slot min-w-0 flex-1 overflow-hidden text-[11px]">
             <span data-track-label className="inline-block whitespace-nowrap">
               {props.label}
             </span>

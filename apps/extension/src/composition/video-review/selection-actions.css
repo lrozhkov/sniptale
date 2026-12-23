@@ -152,6 +152,35 @@
   padding: 4px;
   border-radius: var(--sniptale-radius-md);
 }
+/* Animate the inner menu only. The portal measures its unscaled outer box. */
+.review-track-menu.sniptale-dropdown-menu {
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: inherit;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: review-menu-enter var(--sniptale-control-hover-duration, 120ms) ease-out;
+  }
+}
+@keyframes review-menu-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+.review-utility-menu .review-menu-section {
+  padding: 6px 8px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sniptale-color-text-secondary);
+}
+.review-utility-menu .review-menu-section:not(:first-child) {
+  margin-block-start: 4px;
+  border-block-start: 1px solid var(--sniptale-color-border-soft);
+}
+.review-utility-menu [role='menuitemcheckbox'][aria-checked='true'] svg:last-child {
+  color: var(--sniptale-color-accent);
+}
 .review-utility-menu .sniptale-dropdown-item {
   min-height: 32px;
   padding: 6px 8px;

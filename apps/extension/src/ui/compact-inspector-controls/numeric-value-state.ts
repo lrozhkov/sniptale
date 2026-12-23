@@ -39,11 +39,12 @@ export function useNumericValueFieldState(params: NumericValueStateParams) {
   const draftState = useNumericDraftState(params);
   const actions = useNumericFieldActions({ ...params, draftState });
   const stepOrigin = useRef<{ value: number | null } | null>(null);
-  const previewStep = (direction: 1 | -1) => {
+  const previewStep = (direction: 1 | -1, count = 1) => {
     stepOrigin.current ??= { value: params.value };
     applyNumericStep({
       ...params,
       direction,
+      count,
       draftState,
       onPreviewValue: (value) => {
         if (stepOrigin.current?.value !== null) params.onPreviewValue(value);
@@ -233,6 +234,7 @@ function commitNumericDraft({
 
 function applyNumericStep({
   direction,
+  count = 1,
   draftState,
   max,
   min,
@@ -254,14 +256,21 @@ function applyNumericStep({
   | 'step'
 > & {
   direction: 1 | -1;
+  count?: number;
   draftState: NumericDraftState;
 }) {
   draftState.dirtyRef.current = false;
-  const stepped = getStepValue
-    ? getStepValue(draftState.stepValueRef.current, direction)
-    : Number((draftState.stepValueRef.current + step * direction).toPrecision(15));
-  const clamped = clampNumber(normalizeValue?.(stepped) ?? stepped, min, max);
-  const next = clamped === 0 ? 0 : clamped;
+  let next = draftState.stepValueRef.current;
+  // Only custom boundaries and normalization need intermediate steps.
+  const stride = getStepValue || normalizeValue ? 1 : count;
+  for (let i = 0; i < count; i += stride) {
+    const stepped = getStepValue
+      ? getStepValue(next, direction)
+      : Number((next + step * direction * stride).toPrecision(15));
+    const clamped = clampNumber(normalizeValue?.(stepped) ?? stepped, min, max);
+    if (clamped === next) break;
+    next = clamped === 0 ? 0 : clamped;
+  }
   draftState.stepValueRef.current = next;
   draftState.setEditing(draftState.editingRef.current);
   const nextDraft = formatCompactEditNumber(next, { precision });

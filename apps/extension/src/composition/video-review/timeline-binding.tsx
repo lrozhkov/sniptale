@@ -128,6 +128,7 @@ type Editing = ReturnType<typeof useReviewEdits>;
 type Exporter = ReturnType<typeof useReviewExport>;
 
 type TimelineBindingProps = ReviewTimelinePreviewCallbacks & {
+  prepareTrackEdit?: (() => Promise<void>) | undefined;
   sequenceSelection?:
     | ReturnType<typeof import('./use-sequence-selection').useSequenceSelection>
     | undefined;
@@ -554,6 +555,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
       : undefined,
     display: projection.display,
     focus: props.sequenceSelection,
+    ...(props.prepareTrackEdit && { prepareTrackEdit: props.prepareTrackEdit }),
     range: props.playbackRange?.result ?? insertionSelection(props),
     sequence: props.sequence,
     cuts: props.editing.sequence,

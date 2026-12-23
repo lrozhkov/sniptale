@@ -174,3 +174,18 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
     transform: none;
   }
 }
+
+/* Menu state outlives the short pointer press. The primary hamburger owns its own morph. */
+@layer utilities {
+  button[data-command-press][aria-haspopup='menu'][aria-expanded]:not(:has(.lucide-menu)) {
+    @media (prefers-reduced-motion: no-preference) {
+      transition:
+        background-color var(--sniptale-control-hover-duration, 120ms) ease,
+        color var(--sniptale-control-hover-duration, 120ms) ease;
+    }
+    &[aria-expanded='true'] {
+      background: var(--sniptale-color-field-selected) !important;
+      color: var(--sniptale-color-accent) !important;
+    }
+  }
+}

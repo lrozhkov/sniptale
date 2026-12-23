@@ -45,6 +45,49 @@
   font: 400 14px / 20px var(--sniptale-font-interface);
 }
 
+/* Both native confirmations and portaled alert dialogs share one compact surface. */
+.sniptale-modal.sniptale-compact-workspace:is([role='alertdialog'], [role='alertdialog'] *) {
+  .sniptale-modal-header-sm,
+  .sniptale-modal-footer-sm {
+    border: 0;
+    background: transparent;
+  }
+  .sniptale-modal-body-sm {
+    gap: 8px;
+    padding-block: 0;
+  }
+  .sniptale-modal-body-sm :is(p, .sniptale-confirm-message) {
+    font: 400 13px / 19px var(--sniptale-font-interface);
+    color: var(--sniptale-color-text-secondary);
+    overflow-wrap: anywhere;
+  }
+  .sniptale-modal-body-sm p[role='alert'] {
+    color: var(--sniptale-color-danger);
+  }
+  .sniptale-modal-footer-sm {
+    padding-block: 16px;
+  }
+  .sniptale-modal-footer-sm button {
+    min-width: 80px;
+  }
+  @layer utilities {
+    .sniptale-modal-footer-sm [data-command-tone='secondary'] {
+      border-color: var(--sniptale-color-border-soft) !important;
+    }
+    .sniptale-modal-footer-sm [data-command-tone='danger'] {
+      color: color-mix(
+        in srgb,
+        var(--sniptale-color-danger) 72%,
+        var(--sniptale-color-text-primary)
+      ) !important;
+      background: color-mix(in srgb, var(--sniptale-color-danger) 14%, transparent) !important;
+    }
+    .sniptale-modal-footer-sm [data-command-tone='danger']:enabled:hover {
+      background: color-mix(in srgb, var(--sniptale-color-danger) 24%, transparent) !important;
+    }
+  }
+}
+
 /* Field components own input, commit and popup behavior. */
 .sniptale-inspector-surface {
   container: inspector-surface / inline-size;

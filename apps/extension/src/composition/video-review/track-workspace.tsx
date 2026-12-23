@@ -199,6 +199,7 @@ export function ReviewTrackWorkspace({
   const actions = sections.find((section) => section.id === 'actions');
   const current = parameters.find((section) => section.id === remembered) ?? parameters[0];
   const selected = tab === 'settings' && current ? current.id : 'list';
+  const ownListScroll = !['text', 'keyboard', 'mouse', 'actions'].includes(track);
   const choices = [
     ...(view.project
       ? []
@@ -259,7 +260,7 @@ export function ReviewTrackWorkspace({
         hidden={selected !== 'list'}
         style={{ display: selected !== 'list' ? 'none' : undefined }}
         className={`flex min-h-0 flex-1 flex-col ${
-          track === 'text' ? 'overflow-clip' : 'overflow-y-auto'
+          ownListScroll ? 'review-track-list-scroll overflow-y-auto' : 'overflow-clip'
         }`}
       >
         {trackActions}

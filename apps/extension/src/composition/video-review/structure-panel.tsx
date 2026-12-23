@@ -30,7 +30,7 @@ import {
   Trash2,
   Focus,
   PanelTop,
-  Scissors,
+  Columns2,
   ChevronRight,
   Check,
   Link2,
@@ -57,7 +57,7 @@ import {
 } from '../../features/video/review/montage/structure';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import { ScenePoster } from './sequence-posters';
-import { stamp, story, useStructure, type StoryModel } from './project-structure';
+import { sceneCreation, stamp, story, useStructure, type StoryModel } from './project-structure';
 
 export function Tool({
   label,
@@ -1158,10 +1158,7 @@ export function StructurePanel({
   const inside = m.activeScene;
   const cuts = m.markers.filter((v) => v.chapter && v.time > 0 && v.time < m.duration);
   const selected = m.chosen[0];
-  const fromRange = m.free(m.range);
-  const createLabel = story(
-    fromRange ? 'fromSelection' : inside ? 'split' : m.scenes.length ? 'createGap' : 'newProject'
-  );
+  const create = sceneCreation(m);
   return (
     <section
       ref={panel}
@@ -1227,22 +1224,16 @@ export function StructurePanel({
               <>
                 <div className="story-line">
                   <ReviewButton
-                    label={createLabel}
-                    title={!fromRange && inside && !m.canSplit ? story('splitInside') : createLabel}
+                    label={create.label}
+                    title={create.split && !m.canSplit ? story('splitInside') : create.label}
                     className="min-w-0 flex-1"
-                    disabled={!m.duration || m.busy || (!fromRange && !!inside && !m.canSplit)}
-                    onClick={() =>
-                      fromRange
-                        ? void m.create(m.range!)
-                        : inside
-                          ? void m.split()
-                          : void m.create()
-                    }
+                    disabled={create.disabled}
+                    onClick={() => void create.run()}
                   >
-                    {inside && !fromRange ? <Scissors size={15} /> : <Plus size={16} />}
-                    {createLabel}
+                    {create.split ? <Columns2 size={15} /> : <Plus size={16} />}
+                    {create.label}
                   </ReviewButton>
-                  {!fromRange && m.free(m.clipRange) && (
+                  {!create.fromRange && m.free(m.clipRange) && (
                     <button
                       type="button"
                       className="story-action"
