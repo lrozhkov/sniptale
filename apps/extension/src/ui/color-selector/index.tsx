@@ -150,13 +150,20 @@ export function CompactColorSelector(props: CompactColorSelectorProps) {
   useEffect(() => {
     onOpenChange?.(pickerOpen);
   }, [onOpenChange, pickerOpen]);
+  const compactSwatch = props.pickerOnly === true && props.triggerVariant === 'swatch';
   return (
     <div
       ref={state.rootRef}
       {...{ [FLOATING_INTERACTION_OWNER_ID_ATTRIBUTE]: floatingOwnerId }}
       data-ui="shared.ui.color-selector"
       data-open={pickerOpen ? 'true' : 'false'}
-      className={`relative w-full min-w-0 max-w-full ${props.className ?? ''}`}
+      data-picker-only={props.pickerOnly ? 'true' : undefined}
+      data-trigger-variant={props.triggerVariant ?? 'value'}
+      className={
+        compactSwatch
+          ? ['relative flex-none', props.className].filter(Boolean).join(' ')
+          : `relative w-full min-w-0 max-w-full ${props.className ?? ''}`
+      }
     >
       <ColorSelectorTrigger
         variant={props.triggerVariant ?? 'value'}

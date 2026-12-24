@@ -1,11 +1,16 @@
 import { translate } from '../support/catalog-fixture';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../support/extension-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { expectImageEditorToolbarGeometry } from '../support/image-editor-toolbar-geometry';
 import { applyHarnessBootstrap, EDITOR_HARNESS_PATH } from '../extension-critical.helpers';
 
 test.use({ actionTimeout: 10000 });
+
+async function setMetadataField(field: Locator, active = true) {
+  if ((await field.getAttribute('aria-pressed')) !== String(active)) await field.click();
+  await expect(field).toHaveAttribute('aria-pressed', String(active));
+}
 
 async function openEditor(
   page: Page,
@@ -192,10 +197,6 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     expect(await badgeOnTop()).toBe(true);
     await zoomAndCheckAlignment(page, 'out');
     await page
-      .locator('[data-ui="editor.frame-annotation-scene"] > [data-frame-id]')
-      .first()
-      .click();
-    await page
       .locator('.sniptale-action-toolbar')
       .getByRole('button', { name: 'Comments', exact: true })
       .click();
@@ -218,9 +219,11 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       const toggle = dimensions.locator('[data-ui="editor.size-controls.aspect-toggle"]');
       await expect(toggle).toBeVisible();
       const geometry = await dimensions.evaluate((element) => {
-        const inputs = [...element.querySelectorAll('input')].map((input) =>
-          input.getBoundingClientRect()
-        );
+        const inputs = [
+          ...element.querySelectorAll(
+            '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+          ),
+        ].map((input) => input.getBoundingClientRect());
         const toggle = element
           .querySelector('[data-ui="editor.size-controls.aspect-toggle"]')!
           .getBoundingClientRect();
@@ -233,6 +236,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
           rightDifference: Math.abs(inputs[0]!.right - inputs[1]!.right),
         };
       });
+      expect(geometry.toggle).toBeCloseTo((geometry.first + geometry.second) / 2, 0);
       expect(geometry.toggle).toBeGreaterThan(geometry.first);
       expect(geometry.toggle).toBeLessThan(geometry.second);
       expect(geometry.width).toBeGreaterThanOrEqual(24);
@@ -250,30 +254,35 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     const more = palette.getByRole('button', { name: /Show more|Показать ещё/ });
     await expect(more).toHaveCount(1);
     await more.click();
-    await expect(palette.locator('[data-ui="shared.ui.backgroundThumbnails.group"]')).toHaveCount(
-      2
-    );
+    await expect(palette.locator('button[style*="background-color:"]')).toHaveCount(9);
+    await expect(palette.locator('button[style*="background-image:"]')).toHaveCount(10);
     await palette.locator('button[aria-pressed]').last().click();
     const padding = page.locator('[data-ui="editor.frame.padding-fields"]');
     await padding.scrollIntoViewIfNeeded();
-    const strip = padding.locator('[data-ui="editor.frame.padding-slider"]');
-    const header = padding.locator('[data-padding-hover="all"]').first();
-    await strip.scrollIntoViewIfNeeded();
-    await header.locator('span').first().hover();
-    const track = strip.locator('[data-ui="shared.ui.compact-inspector.numeric-range-track"]');
-    await expect(track).toBeVisible();
-    expect((await padding.boundingBox())!.height).toBeCloseTo(40, 0);
-    const stripRect = (await strip.boundingBox())!;
-    const headerRect = (await header.boundingBox())!;
-    expect(stripRect.y).toBeGreaterThanOrEqual(headerRect.y + headerRect.height - 1);
-    expect((await track.boundingBox())!.y).toBeGreaterThanOrEqual(
-      headerRect.y + headerRect.height - 1
-    );
-    const range = strip.locator('input[type="range"]');
-    const previousPadding = Number(await range.inputValue());
-    await range.focus();
-    await range.press('ArrowRight');
-    await expect(range).toHaveValue(String(previousPadding + 1));
+    const row = padding.locator('.sniptale-parameter-row').first();
+    const field = padding
+      .locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')
+      .first();
+    const stepper = field.locator('[data-ui="shared.ui.compact-inspector.numeric-stepper"]');
+    await row.locator('.sniptale-parameter-name').hover();
+    await field.hover();
+    await expect(padding.locator('[data-ui="editor.frame.padding-slider"]')).toHaveCount(0);
+    await expect(padding.locator('input[type="range"]')).toHaveCount(0);
+    await expect(padding.getByRole('slider', { includeHidden: true })).toHaveCount(0);
+    await expect(field).toHaveAttribute('data-stepper-placement', 'sides');
+    await expect(stepper).toBeVisible();
+    const labelHeight = (await row.locator('.sniptale-parameter-name').boundingBox())!.height;
+    expect((await padding.boundingBox())!.height).toBeCloseTo(Math.max(32, labelHeight), 0);
+    const input = field.getByRole('textbox');
+    const previousPadding = Number(await input.inputValue());
+    await input.focus();
+    await input.press('ArrowUp');
+    await expect(input).toHaveValue(String(previousPadding + 1));
+    await stepper.getByRole('button').last().click();
+    await expect(input).toHaveValue(String(previousPadding + 2));
+    await input.fill(String(previousPadding + 20));
+    await input.press('Escape');
+    await expect(input).toHaveValue(String(previousPadding + 2));
     await page.screenshot({
       path: info.outputPath('background-palette-padding.png'),
       fullPage: false,
@@ -327,9 +336,10 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     const radiusRow = panel.locator('[data-ui="editor.frame.source-basics"]');
     await expect(radius).toBeVisible();
     await expect(radiusRow.getByRole('slider', { includeHidden: true })).toHaveCount(0);
-    await expect(
-      panel.locator('[data-ui="editor.frame.padding-fields"] input[type="range"]')
-    ).not.toHaveCount(0);
+    const paddingFields = panel.locator('[data-ui="editor.frame.padding-fields"]');
+    await paddingFields.locator('.sniptale-parameter-row').first().hover();
+    await expect(paddingFields.locator('input[type="range"]')).toHaveCount(0);
+    await expect(paddingFields.getByRole('slider', { includeHidden: true })).toHaveCount(0);
     await radius.fill('24');
     await radius.press('Enter');
     await expect(radius).toHaveValue('24');
@@ -498,7 +508,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       header.getByRole('button', { name: translate('windowHeader.favicon', 'en'), exact: true })
     ).toBeDisabled();
     await mode('meta').click();
-    const checks = page.locator('.sniptale-boolean-parameter input[type="checkbox"]');
+    const checks = page.locator('button[data-ui^="editor.technical-data.field-"]');
     await expect(checks).toHaveCount(3);
     const content = page.locator('[data-ui="editor.inspector.disclosure"]').filter({
       has: page
@@ -512,15 +522,15 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     });
     await expect(content).toHaveAttribute('open');
     await expect(appearance).not.toHaveAttribute('open');
-    for (let index = 0; index < 3; index++) await checks.nth(index).uncheck();
+    for (let index = 0; index < 3; index++) await setMetadataField(checks.nth(index), false);
     await expect(
       page.getByRole('button', {
         name: translate('editor.compact.technicalDataInsert', 'en'),
         exact: true,
       })
     ).toBeDisabled();
-    await checks.nth(0).check();
-    await checks.nth(1).check();
+    await setMetadataField(checks.nth(0));
+    await setMetadataField(checks.nth(1));
     await expect(
       page.getByRole('group', {
         name: translate('editor.compact.technicalDataLayout', 'en'),
@@ -565,7 +575,7 @@ test('inspector keeps settings and layer-list scroll through tabs and collapse',
   await openEditor(page, hostOrigin, 'en');
   const mode = (name: string) => page.locator(`[data-ui="editor.floating.layers.mode.${name}"]`);
   await mode('meta').click();
-  await page.locator('[data-ui="editor.technical-data.field-date"]').check();
+  await setMetadataField(page.locator('[data-ui="editor.technical-data.field-date"]'));
   await page
     .getByRole('button', {
       name: translate('editor.compact.technicalDataInsert', 'en'),
@@ -708,12 +718,10 @@ for (const locale of ['en', 'ru'] as const) {
       expect(Math.abs(tile.height - imageTile.height)).toBeLessThanOrEqual(1);
       await mode('meta').click();
       const check = page.locator('[data-ui="editor.technical-data.field-date"]');
+      await expect(check).toHaveAttribute('aria-pressed', 'false');
       expect(
-        await check.evaluate((n) => ({
-          width: getComputedStyle(n).width,
-          round: getComputedStyle(n, '::before').borderRadius,
-        }))
-      ).toEqual({ width: '28px', round: '50%' });
+        await check.evaluate((n) => Math.abs(n.clientWidth - n.parentElement!.clientWidth))
+      ).toBeLessThanOrEqual(2);
       await page
         .locator('summary')
         .filter({ hasText: label('editor.compact.technicalDataTextSettings') })
@@ -751,6 +759,21 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       '[data-ui="content.toolbar.drawing-options.quick-colors"] button'
     );
     await expect(swatches).toHaveCount(5);
+    const palettes = page.locator(
+      '[data-ui="content.toolbar.drawing-options.quick-colors"]:visible'
+    );
+    await expect(palettes).toHaveCount(2);
+    for (const palette of await palettes.all()) {
+      const offset = await palette.evaluate((row) => {
+        const sample = row.parentElement!.querySelector(
+          '[data-ui="shared.ui.color-selector.picker-trigger"] > span'
+        )!;
+        const box = sample.getBoundingClientRect();
+        const first = row.querySelector('button')!.getBoundingClientRect();
+        return Math.abs(first.top + first.height / 2 - box.top - box.height / 2);
+      });
+      expect(offset).toBeLessThanOrEqual(0.5);
+    }
     expect(
       await background.evaluate((group) => {
         const value = group.closest('.sniptale-parameter-value')!;
@@ -827,8 +850,8 @@ for (const locale of ['en', 'ru'] as const) {
           }
         }
         if (mode === 'meta') {
-          await page.locator('[data-ui="editor.technical-data.field-date"]').check();
-          await page.locator('[data-ui="editor.technical-data.field-url"]').check();
+          await setMetadataField(page.locator('[data-ui="editor.technical-data.field-date"]'));
+          await setMetadataField(page.locator('[data-ui="editor.technical-data.field-url"]'));
         }
         const summaries = page.locator('[data-ui="editor.inspector.disclosure"] > summary');
         for (let i = 0; i < (await summaries.count()); i++) {
@@ -1035,7 +1058,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     await page.setViewportSize(size);
     await openEditor(page, hostOrigin, 'en');
     await page.locator('[data-ui="editor.floating.layers.mode.meta"]').click();
-    await page.locator('[data-ui="editor.technical-data.field-date"]').check();
+    await setMetadataField(page.locator('[data-ui="editor.technical-data.field-date"]'));
     await page
       .getByRole('button', {
         name: translate('editor.compact.technicalDataInsert', 'en'),
@@ -1130,7 +1153,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     await page.setViewportSize(size);
     await openEditor(page, hostOrigin, 'en');
     await page.locator('[data-ui="editor.floating.layers.mode.meta"]').click();
-    await page.locator('[data-ui="editor.technical-data.field-date"]').check();
+    await setMetadataField(page.locator('[data-ui="editor.technical-data.field-date"]'));
     await page
       .getByRole('button', {
         name: translate('editor.compact.technicalDataInsert', 'en'),

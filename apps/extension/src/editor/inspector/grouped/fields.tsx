@@ -1,4 +1,3 @@
-import { useInspectorLayout } from '../../../ui/compact-inspector-controls/layout';
 import {
   CompactSelect,
   SelectField as CompactInspectorSelectField,
@@ -17,20 +16,14 @@ export function EditorInspectorSelectInput<T extends string>(props: {
   options: readonly CompactSelectOption<T>[];
   disabled?: boolean;
 }) {
-  const inspector = useInspectorLayout();
   if (props.label !== undefined) {
     return (
       <CompactInspectorSelectField
-        className={
-          inspector
-            ? 'border-transparent! bg-transparent!'
-            : 'min-h-8! border-transparent! bg-transparent! py-0!'
-        }
         label={props.label}
         value={props.value}
         onChange={props.onChange}
         options={props.options}
-        menuClassName="editor-inspector-select-menu"
+        menuClassName="sniptale-select-wrap"
         {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
       />
     );
@@ -43,7 +36,7 @@ export function EditorInspectorSelectInput<T extends string>(props: {
       value={props.value}
       onChange={props.onChange}
       options={props.options}
-      menuClassName="editor-inspector-select-menu"
+      menuClassName="sniptale-select-wrap"
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
       className="w-full"
     />

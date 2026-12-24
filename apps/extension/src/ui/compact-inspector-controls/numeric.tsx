@@ -35,6 +35,8 @@ export interface NumericValueFieldProps {
   /** Enter commits then advances by default; blur ends an isolated inspector edit. */
   enterBehavior?: 'next' | 'blur' | undefined;
   className?: string | undefined;
+  /** Control density: 'compact' uses the 28px toolbar height and tight side steppers. */
+  density?: 'default' | 'compact' | undefined;
   disabled?: boolean | undefined;
   /** Focus presentation: 'accent-box' draws an accent border box, 'quiet' a thin accent line. */
   focusAppearance?: 'accent-box' | 'quiet' | undefined;
@@ -167,12 +169,15 @@ function NumericValueFieldView({
     <div
       ref={frame}
       data-ui="shared.ui.compact-inspector.numeric-value-field"
+      data-density={props.density === 'compact' ? 'compact' : undefined}
       data-stepper-density={props.stepperDensity}
       data-stepper-placement={showStepper ? 'sides' : undefined}
       data-focus-appearance={props.focusAppearance ?? 'accent-box'}
       className={cx(
         'group/compact-numeric relative flex',
-        'w-[6.25rem] shrink-0 items-center',
+        props.density === 'compact'
+          ? 'min-w-0 w-[6.25rem] items-center'
+          : 'w-[6.25rem] shrink-0 items-center',
         'gap-0',
         'sniptale-numeric-value',
         showStepper && 'sniptale-framed-stepper',

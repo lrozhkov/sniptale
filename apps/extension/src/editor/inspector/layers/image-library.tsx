@@ -7,6 +7,7 @@ import { EditorStartThumbnail } from '../../../ui/editor-start/thumbnail';
 import { ReviewInspectorDetailDrawer } from '../../../ui/preset-drawer/drawer';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import { useEditorController } from '../../application/controller-context';
+import { EditorIconButton } from '../../chrome/ui';
 import {
   insertEditorImageFromFile,
   insertEditorImageFromRasterBlob,
@@ -114,18 +115,15 @@ function LibraryRow(props: {
           </span>
         </span>
       </button>
-      <ProductActionButton
-        compact
-        tone="secondary"
-        className="w-8 shrink-0 px-0!"
-        title={label('preview')}
-        aria-label={`${label('preview')} — ${item.title}`}
+      <EditorIconButton
+        variant="utility"
+        title={`${label('preview')} — ${item.title}`}
         data-ui="editor.layers.image-library.open-preview"
         disabled={props.disabled}
         onClick={props.onPreview}
       >
         <Eye size={16} aria-hidden="true" />
-      </ProductActionButton>
+      </EditorIconButton>
     </li>
   );
 }

@@ -277,7 +277,7 @@ it('builds meta compact commands and leaves selection actions empty', () => {
   });
 
   const optionButtons = Array.from(
-    container.querySelectorAll<HTMLInputElement>('[data-ui^="editor.technical-data.field-"]')
+    container.querySelectorAll<HTMLButtonElement>('[data-ui^="editor.technical-data.field-"]')
   );
   const addButton = Array.from(container.querySelectorAll('button')).find((button) =>
     button.hasAttribute('disabled')

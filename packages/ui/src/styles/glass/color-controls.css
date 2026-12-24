@@ -113,13 +113,16 @@
   cursor: not-allowed;
 }
 
-.sniptale-glass-color-option--active {
-  border-color: color-mix(
-    in srgb,
-    var(--sniptale-color-accent) 82%,
-    var(--sniptale-color-field-border) 18%
-  );
-  box-shadow: 0 0 0 1px var(--sniptale-color-accent);
+.sniptale-glass-color-option--active,
+.sniptale-glass-color-option--active:hover:not(:disabled) {
+  border-color: transparent;
+  background-clip: padding-box;
+  box-shadow: none;
+}
+
+.sniptale-glass-color-option--active:not(:focus-visible) {
+  outline: 1px solid var(--sniptale-color-accent);
+  outline-offset: 0;
 }
 
 .sniptale-glass-hidden-color {

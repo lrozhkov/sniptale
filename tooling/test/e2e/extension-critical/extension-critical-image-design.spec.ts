@@ -277,7 +277,11 @@ async function inspectScene(page: Page, locale: Locale, bytes: string, info: Tes
   const numericShell = panel
     .locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')
     .first();
-  await expect(numericShell).toHaveCSS('border-radius', '4px');
+  const radius = await numericShell.evaluate((n) =>
+    getComputedStyle(n).getPropertyValue('--sniptale-control-radius').trim()
+  );
+  expect(radius).not.toBe('');
+  await expect(numericShell).toHaveCSS('border-radius', radius);
   await screenshot(page, info, 'scene-color');
   await panel.locator('[data-ui="shared.ui.paint-selector.trigger"]').first().click();
   const paint = ui(page, 'shared.ui.paint-selector.popup');
@@ -292,6 +296,9 @@ async function inspectScene(page: Page, locale: Locale, bytes: string, info: Tes
   await choose('editor.compact.frameBackgroundModeImage');
   const picker = ui(page, 'background.image.picker');
   await expect(picker).toBeVisible();
+  const tile = picker.locator('button[aria-pressed]').first();
+  await tile.click();
+  await expectSingleFrame(tile);
   await picker.locator('input[type="file"]').setInputFiles({
     name: 'Background proof.png',
     mimeType: 'image/png',
@@ -304,6 +311,12 @@ async function inspectScene(page: Page, locale: Locale, bytes: string, info: Tes
   await clear.click();
   await expect(clear).toHaveCount(0);
   await choose('editor.scene.backgroundNone');
+}
+
+async function expectSingleFrame(tile: Locator) {
+  await expect(tile).toHaveAttribute('aria-pressed', 'true');
+  await expect(tile).toHaveCSS('outline-width', '1px');
+  expect(await tile.evaluate((node) => getComputedStyle(node, '::after').boxShadow)).toBe('none');
 }
 
 async function inspectBrowserAndSizes(page: Page, locale: Locale, info: TestInfo) {
@@ -326,29 +339,26 @@ async function inspectBrowserAndSizes(page: Page, locale: Locale, info: TestInfo
   await title.scrollIntoViewIfNeeded();
   await screenshot(page, info, 'browser-header');
   await chooseMode(page, 'meta');
-  await page
+  const appearance = page
     .locator('summary')
-    .filter({ hasText: label('editor.compact.technicalDataTextSettings') })
-    .click();
-  const font = ui(page, 'editor.technical-data.font-serif');
+    .filter({ hasText: label('editor.compact.technicalDataTextSettings') });
+  const disclosure = appearance.locator('..');
+  if (!(await disclosure.evaluate((node) => node.hasAttribute('open')))) await appearance.click();
+  await expect(disclosure).toHaveAttribute('open');
+  const font = ui(page, 'editor.technical-data.font-row').getByRole('button', {
+    name: label('content.toolbar.drawingTextFontSerif'),
+    exact: true,
+  });
   await font.click();
   await expect(font).toHaveAttribute('aria-pressed', 'true');
-  await expect(font).toHaveAttribute('data-command-property', 'true');
-  const primaryColor = await font.evaluate((node) => {
-    const sample = document.createElement('span');
-    sample.style.color = 'var(--sniptale-color-text-primary)';
-    node.append(sample);
-    const color = getComputedStyle(sample).color;
-    sample.remove();
-    return color;
-  });
-  await expect(font).toHaveCSS('color', primaryColor);
+  await expect(font.locator('span[style]')).toHaveCSS('font-family', /serif/);
   const field = ui(page, 'editor.technical-data.field-url');
-  expect(await field.boundingBox()).toMatchObject({ width: 28, height: 28 });
-  await expect(field.locator('..').locator('svg')).toHaveCount(0);
-  await field.locator('..').click();
-  await expect(field).toBeChecked();
-  await field.uncheck();
+  expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+  await field.click();
+  await expect(field).toHaveAttribute('aria-pressed', 'true');
+  await expect(field.locator('svg')).toBeVisible();
+  await field.click();
+  await expect(field).toHaveAttribute('aria-pressed', 'false');
   await screenshot(page, info, 'metadata');
   for (const mode of ['image-size', 'canvas-size']) {
     await chooseMode(page, mode);
@@ -461,26 +471,21 @@ async function inspectDocumentFields(page: Page, locale: Locale, info: TestInfo)
   await title.fill('');
   await expect(title).toBeFocused();
   await title.press('Escape');
-  await expect(titleTrigger).toHaveAttribute('title', draft);
+  await expect(titleTrigger).toHaveAccessibleName(draft);
+  await expect(titleTrigger).toHaveText(draft);
   const autosave = page.locator('[data-ui="autosave-control"] button').first();
   await autosave.click();
   const toggle = page.getByRole('switch', {
     name: label('editor.documentActions.autosaveSwitch'),
     exact: true,
   });
-  const drawing = toggle.locator('xpath=following-sibling::span');
-  await expect.poll(async () => (await drawing.boundingBox())!.width).toBe(40);
-  const shape = await drawing.evaluate((node) => ({
-    width: node.getBoundingClientRect().width,
-    height: node.getBoundingClientRect().height,
-    border: getComputedStyle(node).borderTopWidth,
-    rail: getComputedStyle(node, '::before').height,
-    thumb: getComputedStyle(node, '::after').width,
-  }));
-  expect.soft(shape).toEqual({ width: 40, height: 28, border: '0px', rail: '2px', thumb: '16px' });
+  const mark = toggle.locator('xpath=following-sibling::span');
+  await expect(mark.locator('svg')).toHaveCount(1);
+  await expect(toggle.locator('..')).toHaveCSS('min-height', '32px');
   const enabled = await toggle.isChecked();
   await toggle.press('Space');
   await expect(toggle).toBeChecked({ checked: !enabled });
+  await expect(mark).toHaveCSS('opacity', enabled ? '0' : '1');
   await screenshot(page, info, 'autosave-compact-switch');
   await toggle.press('Space');
   await expect(toggle).toBeChecked({ checked: enabled });
@@ -507,6 +512,13 @@ async function inspectCommands(page: Page, locale: Locale, info: TestInfo) {
   await expect(width).toHaveAttribute('aria-pressed', 'true');
   await expect(width).toHaveAttribute('data-command-property', 'true');
   await expect(width).not.toHaveClass(/sniptale-glass-toolbar-button--active/);
+  const color = ui(page, 'content.toolbar.drawing-options.quick-colors').locator('button').last();
+  const bounds = await color.boundingBox();
+  await color.click();
+  await expect(color).toHaveAttribute('aria-pressed', 'true');
+  await expect(color).toHaveCSS('box-shadow', 'none');
+  await expect(color).toHaveCSS('outline-width', '1px');
+  expect(await color.boundingBox()).toEqual(bounds);
   await screenshot(page, info, 'pencil-properties');
   await ui(page, 'editor.floating.tool-rail.select').click();
   await ui(page, 'editor.floating.document-bar.menu-button').click();
@@ -519,7 +531,12 @@ async function inspectCommands(page: Page, locale: Locale, info: TestInfo) {
   const previousIds = await page.evaluate(async () =>
     (await chrome.downloads.search({})).map((download) => download.id)
   );
-  await ui(page, 'editor.floating.document-bar.save-button').click();
+  const save = ui(page, 'editor.floating.document-bar.save-button');
+  if (await save.isVisible()) await save.click();
+  else {
+    await ui(page, 'editor.floating.document-bar.menu-button').click();
+    await ui(page, 'editor.floating.document-bar.menu.save-button').click();
+  }
   await expect
     .poll(
       async () => {
@@ -894,16 +911,16 @@ for (const theme of ['light', 'dark'] as const) {
         .click();
       const colors = presets.locator('button[style*="background-color:"]');
       const gradients = presets.locator('button[style*="background-image:"]');
-      await expect(colors).toHaveCount(10);
+      await expect(colors).toHaveCount(9);
       await expect(gradients).toHaveCount(10);
       await gradients.first().click();
-      await expect(gradients.first()).toHaveAttribute('aria-pressed', 'true');
+      await expectSingleFrame(gradients.first());
       await expect(gradients.first()).toBeInViewport();
       await expect(
         presets.locator('button[style*="background-color:"][aria-pressed="true"]')
       ).toHaveCount(0);
       await colors.first().click();
-      await expect(colors.first()).toHaveAttribute('aria-pressed', 'true');
+      await expectSingleFrame(colors.first());
       await expect(
         presets.locator('button[style*="background-image:"][aria-pressed="true"]')
       ).toHaveCount(0);
@@ -941,7 +958,11 @@ for (const theme of ['light', 'dark'] as const) {
             exact: true,
           })
           .click();
-        await expect(trigger).toHaveAttribute('title', accept ? /Линейный/ : /^#/);
+        if (accept) {
+          await expect(trigger).toContainText(translate('highlighter.paintPicker.linear', 'ru'));
+        } else {
+          await expect(trigger).toHaveAttribute('title', /^#/);
+        }
         const recent = () =>
           page.evaluate(
             async () =>
@@ -1003,12 +1024,11 @@ for (const theme of ['light', 'dark'] as const) {
         expect.soft(Math.abs(item.x - geometry[0]!.x)).toBeLessThanOrEqual(1);
       }
       const padding = ui(page, 'editor.frame.padding-fields');
-      const row = padding.locator('[data-padding-hover="all"]').first();
+      const row = padding.locator('.sniptale-parameter-row').first();
       const name = row.getByText(translate('editor.scene.paddingAroundImage', 'ru'), {
         exact: true,
       });
       const input = row.getByRole('textbox');
-      const range = padding.locator('[data-ui="editor.frame.padding-slider"] input');
       await row.scrollIntoViewIfNeeded();
       const nameBounds = (await name.boundingBox())!;
       const inputBounds = (await input.boundingBox())!;
@@ -1016,20 +1036,50 @@ for (const theme of ['light', 'dark'] as const) {
         (nameBounds.x + nameBounds.width + inputBounds.x) / 2,
         inputBounds.y + inputBounds.height / 2
       );
-      await expect(range).toHaveAttribute('tabindex', '0');
-      await range.hover();
-      await expect(range).toHaveAttribute('tabindex', '0');
+      await input.hover();
+      await expect(padding.locator('[data-ui="editor.frame.padding-slider"]')).toHaveCount(0);
+      await expect(padding.locator('input[type="range"]')).toHaveCount(0);
+      await expect(padding.getByRole('slider', { includeHidden: true })).toHaveCount(0);
+      await expect(row.locator('[data-stepper-placement="sides"]')).toBeVisible();
       await input.fill('48');
       await input.press('Enter');
       await expect(input).toHaveValue('48');
+      await input.fill('72');
+      await input.press('Escape');
+      await expect(input).toHaveValue('48');
       await screenshot(page, info, 'scene-padding-rhythm');
 
-      const link = row.locator('[data-padding-link="all"]');
+      const link = padding.locator('[data-padding-link="all"]');
       await link.click();
-      await expect(range).toHaveCount(0);
+      await expect(padding.locator('input[type="range"]')).toHaveCount(0);
+      for (const axis of ['vertical', 'horizontal'] as const) {
+        const axisGroup = padding.locator(`[data-padding-axis="${axis}"]`);
+        const axisLink = axisGroup.locator(`[data-padding-link="${axis}"]`);
+        await axisLink.click();
+        const axisFields = axisGroup.locator(
+          '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+        );
+        await expect(axisFields).toHaveCount(2);
+        await axisFields.first().hover();
+        await expect(padding.locator('input[type="range"]')).toHaveCount(0);
+        const firstBox = (await axisFields.first().boundingBox())!;
+        const secondBox = (await axisFields.last().boundingBox())!;
+        const axisLinkBox = (await axisLink.boundingBox())!;
+        const firstCenter = firstBox.y + firstBox.height / 2;
+        const secondCenter = secondBox.y + secondBox.height / 2;
+        const axisLinkCenter = axisLinkBox.y + axisLinkBox.height / 2;
+        expect(axisLinkCenter).toBeGreaterThan(firstCenter);
+        expect(axisLinkCenter).toBeLessThan(secondCenter);
+        expect(Math.abs(axisLinkCenter - (firstCenter + secondCenter) / 2)).toBeLessThanOrEqual(
+          1.5
+        );
+        expect(
+          Math.abs(firstBox.x + firstBox.width - (secondBox.x + secondBox.width))
+        ).toBeLessThanOrEqual(1);
+      }
       await link.click();
       await input.focus();
-      await expect(range).toHaveAttribute('tabindex', '0');
+      await expect(padding.locator('input[type="range"]')).toHaveCount(0);
     });
   }
 }

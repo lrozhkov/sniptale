@@ -100,11 +100,7 @@ it('renders the aspect toggle and reflects checked state in the status text', ()
 
   act(() => root?.render(<AspectToggle checked onClick={onClick} />));
   expect(container?.textContent).toContain('editor.compact.linked');
-  const status = Array.from(container?.querySelectorAll('span') ?? []).find((item) =>
-    item.textContent?.includes('editor.compact.linked')
-  );
-  expect(status?.className).toContain('text-[12px] font-semibold uppercase');
-  expect(status?.className).not.toContain('tracking-');
+  expect(container?.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
   expect(onClick).toHaveBeenCalledOnce();
 });
 

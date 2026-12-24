@@ -1,10 +1,9 @@
-import type React from 'react';
 import { translate } from '../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { SelectField, TextField, cx } from '../../chrome/ui';
+import { SegmentedRow } from '../../../ui/compact-inspector-controls';
+import { SelectField, TextField } from '../../chrome/ui';
 import type { EditorInspectorPresetSavePanelState } from './types';
 
-const saveModeOptionClassName = 'h-8 min-h-8 whitespace-nowrap px-2 py-1 text-center leading-4';
 const cancelButtonClassName = [
   'inline-flex h-8 items-center justify-center rounded-[4px] px-3 text-xs font-medium',
   'text-[color:var(--sniptale-color-text-secondary)] transition',
@@ -12,45 +11,26 @@ const cancelButtonClassName = [
   'hover:text-[color:var(--sniptale-color-text-primary)]',
 ].join(' ');
 
-function SaveModeButton(props: {
-  active: boolean;
-  children: React.ReactNode;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <ProductActionButton
-      compact
-      tone="toggle"
-      active={props.active}
-      aria-pressed={props.active}
-      disabled={props.disabled}
-      onClick={props.onClick}
-      className={cx('w-full', saveModeOptionClassName)}
-    >
-      {props.children}
-    </ProductActionButton>
-  );
-}
-
 function renderSaveModeSelector(state: EditorInspectorPresetSavePanelState) {
   return (
-    <div
-      aria-label={translate('editor.compact.templateSaveMode')}
-      className="grid grid-cols-2 gap-2"
-      role="group"
-      data-editor-template-save-mode="true"
-    >
-      <SaveModeButton active={state.mode === 'create'} onClick={() => state.onModeChange('create')}>
-        {translate('editor.compact.templateSaveModeCreate')}
-      </SaveModeButton>
-      <SaveModeButton
-        active={state.mode === 'overwrite'}
-        disabled={state.overwriteDisabled}
-        onClick={() => state.onModeChange('overwrite')}
-      >
-        {translate('editor.compact.templateSaveModeOverwrite')}
-      </SaveModeButton>
+    <div data-editor-template-save-mode="true">
+      <SegmentedRow
+        ariaLabel={translate('editor.compact.templateSaveMode')}
+        columns={2}
+        value={state.mode}
+        onChange={state.onModeChange}
+        options={[
+          {
+            value: 'create',
+            label: translate('editor.compact.templateSaveModeCreate'),
+          },
+          {
+            value: 'overwrite',
+            label: translate('editor.compact.templateSaveModeOverwrite'),
+            disabled: state.overwriteDisabled,
+          },
+        ]}
+      />
     </div>
   );
 }

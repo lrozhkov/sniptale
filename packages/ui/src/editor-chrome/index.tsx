@@ -1,6 +1,6 @@
 import React, { useContext } from 'react';
 import { CommandPressScope, useCommandPress } from '../control-language/press';
-import { BookOpen } from 'lucide-react';
+import { ArrowLeft, BookOpen } from 'lucide-react';
 import { AnnotatableImageToolbar } from '../annotatable-image-surface';
 import { DISABLED_EDITOR_ICON_HOVER_CLASS_NAME } from './styles.constants';
 
@@ -131,7 +131,10 @@ export const EditorIconButton = React.forwardRef<
     onMouseDown?: React.MouseEventHandler<HTMLButtonElement>;
     children: React.ReactNode;
     active?: boolean;
-    variant?: 'tool' | 'utility' | 'property';
+    variant?: 'tool' | 'utility' | 'property' | 'back';
+    density?: 'compact';
+    'aria-label'?: string;
+    'aria-busy'?: React.AriaAttributes['aria-busy'];
     danger?: boolean;
     disabled?: boolean;
     className?: string;
@@ -146,6 +149,9 @@ export const EditorIconButton = React.forwardRef<
     children,
     active,
     variant = 'tool',
+    density,
+    'aria-label': ariaLabel,
+    'aria-busy': ariaBusy,
     danger,
     disabled,
     className,
@@ -158,6 +164,7 @@ export const EditorIconButton = React.forwardRef<
   const press = useCommandPress({ enabled: scoped, disabled, onClick });
   const buttonClassName = getEditorIconButtonClassName({
     scoped,
+    compact: density === 'compact',
     property: variant === 'property',
     ...(active === undefined ? {} : { active }),
     ...(className === undefined ? {} : { className }),
@@ -170,7 +177,8 @@ export const EditorIconButton = React.forwardRef<
       ref={ref}
       type="button"
       title={title}
-      aria-label={title}
+      aria-label={ariaLabel ?? title}
+      aria-busy={ariaBusy}
       aria-pressed={ariaPressed}
       onMouseDown={onMouseDown}
       {...press.props}
@@ -178,6 +186,7 @@ export const EditorIconButton = React.forwardRef<
       data-pressing={press.pressed ? 'true' : undefined}
       data-command-chrome={scoped && variant === 'utility' ? 'true' : undefined}
       data-command-property={scoped && variant === 'property' ? 'true' : undefined}
+      data-command-surface={variant === 'back' ? 'field' : undefined}
       data-command-icon={scoped ? variant : undefined}
       disabled={disabled}
       data-active={active ? 'true' : 'false'}
@@ -191,6 +200,7 @@ export const EditorIconButton = React.forwardRef<
 
 function getEditorIconButtonClassName(props: {
   scoped?: boolean;
+  compact?: boolean;
   property?: boolean;
   active?: boolean;
   className?: string;
@@ -199,9 +209,12 @@ function getEditorIconButtonClassName(props: {
 }) {
   return joinClassNames(
     EDITOR_ICON_BUTTON_BASE_CLASS_NAME,
-    props.scoped
-      ? 'h-[var(--sniptale-control-height)] w-[var(--sniptale-control-height)] rounded-[var(--sniptale-control-radius)]'
-      : 'h-9 w-9 rounded-[var(--sniptale-control-radius)]',
+    'rounded-[var(--sniptale-control-radius)]',
+    props.compact
+      ? 'size-[26px]'
+      : props.scoped
+        ? 'h-[var(--sniptale-control-height)] w-[var(--sniptale-control-height)]'
+        : 'h-9 w-9',
     props.active ? '' : EDITOR_ICON_BUTTON_IDLE_CLASS_NAME,
     props.property
       ? [
@@ -228,6 +241,32 @@ function getEditorIconButtonClassName(props: {
     props.className
   );
 }
+
+export const EditorBackButton = React.forwardRef<
+  HTMLButtonElement,
+  {
+    label: string;
+    onBack(): void;
+    disabled?: boolean;
+    showLabel?: boolean;
+    className?: string;
+    'data-ui'?: string;
+  }
+>(function EditorBackButton({ label, onBack, showLabel, className, ...props }, ref) {
+  return (
+    <EditorIconButton
+      {...props}
+      ref={ref}
+      title={label}
+      onClick={onBack}
+      variant="back"
+      className={joinClassNames('h-8!', showLabel ? 'w-auto! gap-2 px-2' : 'w-8!', className)}
+    >
+      <ArrowLeft size={16} aria-hidden="true" />
+      {showLabel ? label : null}
+    </EditorIconButton>
+  );
+});
 
 export function ValueBadge({
   children,

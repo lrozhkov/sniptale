@@ -82,10 +82,10 @@ describe('EditorInspectorSizePanel', () => {
     expect(rowChildren[0]?.querySelector('[aria-label="editor.compact.widthDimension"]')).not.toBe(
       null
     );
-    expect(rowChildren[1]?.getAttribute('title')).toBe('editor.compact.keepAspectRatio');
-    expect(rowChildren[1]?.textContent).toBe('');
+    expect(lockButton?.getAttribute('title')).toBe('editor.compact.keepAspectRatio');
+    expect(lockButton?.textContent).toBe('');
     expect(
-      rowChildren[2]?.querySelector('[aria-label="editor.compact.heightDimension"]')
+      rowChildren[1]?.querySelector('[aria-label="editor.compact.heightDimension"]')
     ).not.toBeNull();
     expect(applyButton?.className).toContain('border-none');
     expect(applyButton?.className).toContain('h-10 min-h-10');

@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { ContentPopoverAdapter } from '@sniptale/ui/content-popover-adapter';
 import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
 import { isEventWithinOwnedFloatingScope } from '@sniptale/ui/floating-interactions/ownership';
+import { ProductDropdownDivider } from '@sniptale/ui/product-menus/dropdown';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
   restoreFloatingFocus,
@@ -253,7 +254,7 @@ export function EditorAnchoredHistoryChoices(props: {
             </span>
           </span>
         </ProductActionButton>
-        <div className="mx-3 my-1 border-t border-[var(--sniptale-color-border)]" />
+        <ProductDropdownDivider />
         <ProductActionButton
           compact
           tone="secondary"

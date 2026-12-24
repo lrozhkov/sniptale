@@ -48,6 +48,24 @@ describe('compact inspector controls live catalog previews', () => {
       previewByVariant.set(item.variantId, item.preview);
   });
 
+  it('links dimensions until the user unlocks the pair', async () => {
+    await mountPreview(previewByVariant.get('dimensions'), (host) => {
+      const [width, height] = host.querySelectorAll<HTMLInputElement>('input');
+      const commit = (input: HTMLInputElement, value: string) => {
+        act(() => input.focus());
+        setInputValue(input, value);
+        act(() => input.blur());
+      };
+      commit(width!, '640');
+      expect(height?.value).toBe('360');
+      const link = host.querySelector<HTMLButtonElement>('button[aria-pressed]');
+      act(() => link?.click());
+      expect(link?.getAttribute('aria-pressed')).toBe('false');
+      commit(height!, '250');
+      expect(width?.value).toBe('640');
+      expect(height?.value).toBe('250');
+    });
+  });
   it('edits input, text-field, and range previews with local state', async () => {
     await mountPreview(previewByVariant.get('input'), (host) => {
       const input = host.querySelector<HTMLInputElement>('input');

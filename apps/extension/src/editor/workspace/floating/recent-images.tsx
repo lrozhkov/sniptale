@@ -1,9 +1,15 @@
-import { Check, Image as ImageIcon, LoaderCircle, Menu } from 'lucide-react';
+import { Check, History, Image as ImageIcon, LoaderCircle, Menu } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
 import { useMenuKeyboardNavigation } from '@sniptale/ui/floating-interactions/toolbar-navigation';
+import {
+  ProductDropdownDivider,
+  ProductDropdownItem,
+  ProductDropdownMenu,
+  ProductDropdownSectionLabel,
+} from '@sniptale/ui/product-menus/dropdown';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
   restoreFloatingFocus,
   useFloatingFocusOwner,
@@ -32,17 +38,6 @@ export type EditorDocumentMenuAction = {
 
 const DOCUMENT_MENU_ITEM_SELECTOR = "button[role='menuitem']:not([disabled])";
 
-const DOCUMENT_MENU_ACTION_CLASS_NAME = [
-  'flex min-h-8 w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-[4px] px-2.5 py-1.5',
-  'text-left text-[13px] font-normal leading-[18px]',
-  'text-[var(--sniptale-color-text-primary)]',
-  'hover:bg-[var(--sniptale-color-surface-hover)]',
-  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]',
-  'focus-visible:outline-[var(--sniptale-color-focus-ring)]',
-  'data-[focus-restoration=pointer]:!outline-none',
-  'disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent',
-].join(' ');
-
 function RecentImageRow(props: {
   item: EditorStartItem;
   currentId: string | null;
@@ -63,7 +58,7 @@ function RecentImageRow(props: {
         if (!item.unavailable) void props.onSelect(item.id);
       }}
       className={[
-        'flex min-h-20 w-full shrink-0 items-center gap-3 rounded px-2 py-2 text-left',
+        'flex min-h-14 w-full shrink-0 items-center gap-2 rounded px-2 py-1 text-left',
         'hover:bg-[var(--sniptale-color-surface-hover)]',
         'aria-current:bg-[var(--sniptale-color-surface-hover)]',
         'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]',
@@ -71,7 +66,7 @@ function RecentImageRow(props: {
         'data-[focus-restoration=pointer]:!outline-none',
       ].join(' ')}
     >
-      <span className="w-28 shrink-0 overflow-hidden rounded">
+      <span className="w-20 shrink-0 overflow-hidden rounded">
         <EditorStartThumbnail item={item} fallback={<ImageIcon size={20} />} />
       </span>
       <span
@@ -204,119 +199,120 @@ function RecentImagesPanel(props: {
   }, [focusOwner, hasMenuActions, status]);
   useRecentImagesDismissal(root, props.anchor, props.onClose);
   return (
-    <FloatingChromePanel
+    <div
       ref={root}
-      dataUi="editor.recent-images.panel"
-      className={[
-        'absolute left-0 top-full mt-1.5 flex flex-col overflow-hidden p-1.5',
-        'max-h-[min(34rem,calc(100vh-5rem))] w-[min(22rem,calc(100vw-1.5rem))]',
-      ].join(' ')}
+      data-ui="editor.recent-images.panel"
+      className="absolute left-0 top-full mt-1.5 w-[min(20rem,calc(100vw-1.5rem))]"
     >
-      <div
-        ref={menuRef}
-        role="menu"
-        aria-label={translate('editor.documentActions.menu')}
-        className="flex min-h-0 flex-col"
+      <ProductDropdownMenu
+        variant="commands"
+        className="static! flex max-h-[min(34rem,calc(100vh-5rem))] flex-col overflow-hidden"
       >
-        {hasMenuActions ? (
-          <>
-            <div data-ui="editor.document-menu.actions" className="flex shrink-0 flex-col gap-0.5">
-              {props.menuActions!.map((action) => (
-                <div key={action.id} className="contents">
-                  {action.dividerBefore ? (
-                    <div
-                      role="separator"
-                      className="my-1 h-px bg-[var(--sniptale-color-border-soft)]"
-                    />
-                  ) : null}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-ui={action.dataUi}
-                    disabled={action.disabled}
-                    onClick={() => {
-                      props.onClose(!action.opensDialog);
-                      action.onSelect();
-                    }}
-                    className={[
-                      DOCUMENT_MENU_ACTION_CLASS_NAME,
-                      action.danger
-                        ? 'hover:text-[var(--sniptale-color-danger)] focus-visible:text-[var(--sniptale-color-danger)]'
-                        : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={[
-                        'flex size-4 shrink-0 items-center justify-center',
-                        action.danger
-                          ? 'text-current'
-                          : 'text-[var(--sniptale-color-text-secondary)]',
-                      ].join(' ')}
-                    >
-                      {action.icon}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{action.label}</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div role="separator" className="my-1.5 h-px bg-[var(--sniptale-color-border-soft)]" />
-            <div className="px-2.5 py-1 text-[12px] font-medium leading-4 text-[var(--sniptale-color-text-secondary)]">
-              {translate('editor.recentImages.title')}
-            </div>
-          </>
-        ) : null}
         <div
-          data-ui="editor.recent-images.scroll"
-          className="flex min-h-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto"
-          aria-busy={pendingId !== null}
+          ref={menuRef}
+          role="menu"
+          aria-label={translate('editor.documentActions.menu')}
+          className="flex min-h-0 flex-col"
         >
-          {status === 'loading' && items.length === 0 ? (
-            <p role="status" className="p-3 text-xs">
-              {translate('shared.editorStart.loading')}
-            </p>
-          ) : null}
-          {status === 'error' ? (
-            <div className="p-3 text-xs" role="alert">
-              <p>{translate('shared.editorStart.error')}</p>
-              <button
-                type="button"
-                role="menuitem"
-                className="mt-2 rounded px-2 py-1 hover:bg-[var(--sniptale-color-surface-hover)]"
-                onClick={() => void refresh()}
+          {hasMenuActions ? (
+            <>
+              <div
+                data-ui="editor.document-menu.actions"
+                className="flex shrink-0 flex-col gap-0.5"
               >
-                {translate('shared.editorStart.retry')}
-              </button>
-            </div>
+                {props.menuActions!.map((action) => (
+                  <div key={action.id} className="contents">
+                    {action.dividerBefore ? <ProductDropdownDivider /> : null}
+                    <ProductDropdownItem
+                      danger={action.danger ?? false}
+                      role="menuitem"
+                      dataUi={action.dataUi}
+                      disabled={action.disabled ?? false}
+                      onClick={() => {
+                        props.onClose(!action.opensDialog);
+                        action.onSelect();
+                      }}
+                      className="shrink-0"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={[
+                          'flex size-4 shrink-0 items-center justify-center',
+                          action.danger
+                            ? 'text-current'
+                            : 'text-[var(--sniptale-color-text-secondary)]',
+                        ].join(' ')}
+                      >
+                        {action.icon}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{action.label}</span>
+                    </ProductDropdownItem>
+                  </div>
+                ))}
+              </div>
+              {items.length > 0 ? (
+                <ProductDropdownSectionLabel>
+                  {translate('editor.recentImages.title')}
+                </ProductDropdownSectionLabel>
+              ) : (
+                <ProductDropdownDivider />
+              )}
+            </>
           ) : null}
-          {status === 'ready' && items.length === 0 ? (
-            <p className="p-3 text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('shared.editorStart.empty')}
+          <div
+            data-ui="editor.recent-images.scroll"
+            className="flex min-h-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto"
+            aria-busy={pendingId !== null}
+          >
+            {status === 'loading' && items.length === 0 ? (
+              <p role="status" className="p-3 text-xs">
+                {translate('shared.editorStart.loading')}
+              </p>
+            ) : null}
+            {status === 'error' ? (
+              <div className="p-3 text-xs" role="alert">
+                <p>{translate('shared.editorStart.error')}</p>
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  role="menuitem"
+                  className="mt-2"
+                  onClick={() => void refresh()}
+                >
+                  {translate('shared.editorStart.retry')}
+                </ProductActionButton>
+              </div>
+            ) : null}
+            {status === 'ready' && items.length === 0 ? (
+              <p
+                role="status"
+                className="flex items-center gap-2 p-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+              >
+                <History aria-hidden size={16} className="shrink-0" />
+                {translate('editor.recentImages.empty')}
+              </p>
+            ) : null}
+            {items.slice(0, 12).map((item) => (
+              <RecentImageRow
+                key={item.id}
+                item={item}
+                currentId={currentId}
+                pendingId={pendingId}
+                onSelect={select}
+              />
+            ))}
+          </div>
+          {failed ? (
+            <p
+              role="alert"
+              className="shrink-0 p-2 text-xs text-[var(--sniptale-color-text-primary)]"
+            >
+              {translate('editor.recentImages.switchFailed')}
             </p>
           ) : null}
-          {items.slice(0, 12).map((item) => (
-            <RecentImageRow
-              key={item.id}
-              item={item}
-              currentId={currentId}
-              pendingId={pendingId}
-              onSelect={select}
-            />
-          ))}
         </div>
-        {failed ? (
-          <p
-            role="alert"
-            className="shrink-0 p-2 text-xs text-[var(--sniptale-color-text-primary)]"
-          >
-            {translate('editor.recentImages.switchFailed')}
-          </p>
-        ) : null}
-      </div>
-    </FloatingChromePanel>
+      </ProductDropdownMenu>
+    </div>
   );
 }
 
@@ -347,7 +343,7 @@ export function EditorRecentImagesButton(
         title={translate('editor.documentActions.menu')}
         dataUi="editor.floating.document-bar.menu-button"
         tone="utility"
-        menuIndicator
+        data-primary-menu=""
         active={open}
         aria-haspopup="menu"
         aria-expanded={open}

@@ -81,7 +81,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       });
 
       await ui('editor.floating.layers.mode.image-size').focus();
-      await page.keyboard.press('Tab');
+      await page.keyboard.press('ArrowRight');
       await expect(canvasSize).toBeFocused();
       await canvasSize.press('Enter');
       await expect(canvasSize).toHaveAttribute('aria-pressed', 'true');
@@ -97,8 +97,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           await page.setViewportSize({ width, height: viewport.size.height });
           await expect
             .poll(() => workspace.evaluate((node) => node.scrollWidth - node.clientWidth))
-            .toBeGreaterThan(0);
-          await collapse.scrollIntoViewIfNeeded();
+            .toBe(0);
           await expect(collapse).toBeInViewport({ ratio: 1 });
           await expect(canvasSize).toBeInViewport({ ratio: 1 });
         }

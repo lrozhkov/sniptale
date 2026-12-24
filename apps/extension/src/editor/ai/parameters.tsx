@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import { SlidersHorizontal } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -76,6 +78,7 @@ export function ImageParametersEditor(props: {
   automaticGeometry?: boolean;
   onChange(value: ImageParameters): void;
 }) {
+  const [open, setOpen] = useState(false);
   const p = props.profile,
     value = props.value;
   const fields = p
@@ -86,6 +89,16 @@ export function ImageParametersEditor(props: {
       )
     : [];
   const resolution = p ? resolveImageParameterChoices(p, value) : null;
+  const summary =
+    [
+      props.automaticGeometry
+        ? `${translate('editor.ai.autoRatio')} ${value.aspectRatio ?? ''}`
+        : value.aspectRatio,
+      value.resolution,
+      value.outputFormat?.toUpperCase(),
+    ]
+      .filter(Boolean)
+      .join(' · ') || translate('editor.ai.providerDefault');
   return (
     <div className="min-w-0 space-y-1">
       {resolution?.incompatible.length ? (
@@ -106,75 +119,62 @@ export function ImageParametersEditor(props: {
         </div>
       ) : null}
       {p ? (
-        <details className="min-w-0 text-xs">
-          <summary
-            data-ui="editor.ai.parameters-summary"
-            className="flex min-w-0 cursor-pointer items-center gap-2 py-2 text-[var(--sniptale-color-text-secondary)]"
-          >
-            <SlidersHorizontal size={14} className="shrink-0" />
-            <span className="min-w-0 flex-1">{translate('editor.ai.parameters')}</span>
-            <span className="ml-auto min-w-0 max-w-[55%] break-words text-right tabular-nums">
-              {[
-                props.automaticGeometry
-                  ? `${translate('editor.ai.autoRatio')} ${value.aspectRatio ?? ''}`
-                  : value.aspectRatio,
-                value.resolution,
-                value.outputFormat?.toUpperCase(),
-              ]
-                .filter(Boolean)
-                .join(' · ') || translate('editor.ai.providerDefault')}
-            </span>
-          </summary>
-          <div className="min-w-0 space-y-1">
-            {fields.map((field) => (
-              <InspectorParameterRow
-                key={field.key}
-                label={translate(field.label)}
-                dataUi={`editor.ai.parameter.${field.key}`}
-              >
-                <CompactSelect
-                  aria-label={translate(field.label)}
-                  appearance="plain"
-                  value={value[field.key] ?? ''}
-                  options={[
-                    { value: '', label: translate('editor.ai.providerDefault') },
-                    ...field.choices.map((choice) => ({
-                      value: choice,
-                      label: getChoiceLabel(field.key, choice),
-                    })),
-                  ]}
-                  disabled={props.disabled}
-                  onChange={(choice) =>
-                    props.onChange({ ...value, [field.key]: choice || undefined })
-                  }
-                />
-              </InspectorParameterRow>
-            ))}
-            {p.seed ? (
-              <TextField
-                label={translate('editor.ai.seed')}
-                placeholder={translate('editor.ai.automaticSeed')}
-                data-ui="editor.ai.seed"
-                type="number"
-                min={0}
-                max={2147483647}
+        <InspectorDisclosureView
+          dataUi="editor.ai.parameters"
+          icon={SlidersHorizontal}
+          label={translate('editor.ai.parameters')}
+          summary={summary}
+          summaryLayout="inline"
+          open={open}
+          onOpenChange={setOpen}
+          bodyClassName="sniptale-parameter-stack"
+        >
+          {fields.map((field) => (
+            <InspectorParameterRow
+              key={field.key}
+              label={translate(field.label)}
+              dataUi={`editor.ai.parameter.${field.key}`}
+            >
+              <CompactSelect
+                aria-label={translate(field.label)}
+                appearance="plain"
+                value={value[field.key] ?? ''}
+                options={[
+                  { value: '', label: translate('editor.ai.providerDefault') },
+                  ...field.choices.map((choice) => ({
+                    value: choice,
+                    label: getChoiceLabel(field.key, choice),
+                  })),
+                ]}
                 disabled={props.disabled}
-                value={value.seed ?? ''}
-                onChange={(event) => {
-                  const seed =
-                    event.currentTarget.value === ''
-                      ? undefined
-                      : Number(event.currentTarget.value);
-                  if (
-                    seed === undefined ||
-                    (Number.isInteger(seed) && seed >= 0 && seed <= 2147483647)
-                  )
-                    props.onChange({ ...value, seed });
-                }}
+                onChange={(choice) =>
+                  props.onChange({ ...value, [field.key]: choice || undefined })
+                }
               />
-            ) : null}
-          </div>
-        </details>
+            </InspectorParameterRow>
+          ))}
+          {p.seed ? (
+            <TextField
+              label={translate('editor.ai.seed')}
+              placeholder={translate('editor.ai.automaticSeed')}
+              data-ui="editor.ai.seed"
+              type="number"
+              min={0}
+              max={2147483647}
+              disabled={props.disabled}
+              value={value.seed ?? ''}
+              onChange={(event) => {
+                const seed =
+                  event.currentTarget.value === '' ? undefined : Number(event.currentTarget.value);
+                if (
+                  seed === undefined ||
+                  (Number.isInteger(seed) && seed >= 0 && seed <= 2147483647)
+                )
+                  props.onChange({ ...value, seed });
+              }}
+            />
+          ) : null}
+        </InspectorDisclosureView>
       ) : null}
     </div>
   );

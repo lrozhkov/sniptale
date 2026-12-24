@@ -97,7 +97,7 @@ function FullPaddingRow({
   return (
     <div className="sniptale-parameter-row" data-padding-hover={hoverSide} data-layout="inline">
       <span className="sniptale-parameter-name">{label}</span>
-      <div className="sniptale-parameter-value grid min-w-0 grid-cols-[minmax(0,1fr)_32px] items-center gap-1.5">
+      <div className="sniptale-parameter-value grid min-w-0 grid-cols-[minmax(0,1fr)_28px] items-center gap-1.5">
         <div className="min-w-0">{field}</div>
         <div className="justify-self-end">{action}</div>
       </div>
@@ -138,20 +138,29 @@ function ExpandedAxisGroup(props: {
       onClick={props.onLinkToggle}
     />
   );
-  if (fullRow)
+  if (fullRow) {
     return (
-      <div className="sniptale-parameter-stack" data-padding-axis={props.axis}>
-        {visibleSides.map((side, index) => (
+      <div className="sniptale-parameter-stack relative" data-padding-axis={props.axis}>
+        {visibleSides.map((side) => (
           <FullPaddingRow
             key={side}
             label={sideLabel(side)}
             hoverSide={side}
             field={renderSide(side)}
-            action={index === 0 ? action : undefined}
+            action={props.linked ? action : undefined}
           />
         ))}
+        {!props.linked && (
+          <div
+            className="pointer-events-none absolute inset-y-0 end-0 flex w-7 items-center justify-end"
+            data-padding-axis-link={props.axis}
+          >
+            <div className="pointer-events-auto">{action}</div>
+          </div>
+        )}
       </div>
     );
+  }
 
   return (
     <div
@@ -261,7 +270,7 @@ export function ProductGlassLinkedPaddingFields(props: ProductGlassLinkedPadding
     !expanded && (!props.renderUniformField || fullRow)
       ? props.renderValueField({
           compact: true,
-          label: props.labels.top,
+          label: fullRow ? props.labels.padding : props.labels.top,
           onChange: (value) => updateSide('top', value),
           onPreview: props.onPreviewChange ? (value) => updateSide('top', value, true) : undefined,
           side: 'top',

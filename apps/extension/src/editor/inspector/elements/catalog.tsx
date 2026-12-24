@@ -9,6 +9,12 @@ import type {
 import { type PointerEvent } from 'react';
 import { getEditorVectorPresentation, type EditorIconAppearance } from './presentation';
 
+type EditorElementsMessageKey =
+  keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements'];
+
+export const editorElementsMessage = (key: EditorElementsMessageKey) =>
+  translate(`editor.elements.${key}`);
+
 export function EditorVectorSourceNotice({
   provenance,
   name,
@@ -120,8 +126,9 @@ export function EditorElementsGrid(props: {
               .join(' · ')}
             className={[
               'flex aspect-square w-full min-w-0 items-center justify-center',
-              'rounded-[4px] border p-1 text-xs focus-visible:outline focus-visible:outline-2',
-              'focus-visible:outline-[var(--sniptale-color-accent)]',
+              'rounded-[var(--sniptale-control-radius)] border p-1 text-xs',
+              'focus-visible:outline focus-visible:outline-2',
+              'focus-visible:outline-[var(--sniptale-color-focus-ring)]',
               'hover:bg-[var(--sniptale-color-surface-hover)]',
               props.selectedKey === entry.key
                 ? 'border-[var(--sniptale-color-accent)]'

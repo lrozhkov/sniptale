@@ -12,7 +12,7 @@ import { LayerMutationButtons } from './mutation-buttons';
 import type { EditorLayerEffectsOpenHandler } from './types';
 
 const logger = createLogger({ namespace: 'EditorLayerActions' });
-const LAYER_ACTION_BUTTON_CLASS_NAME = 'h-[26px] w-[26px] shrink-0';
+
 const expandedActionsClassName = 'flex min-w-0 shrink-0 items-center pr-1.5';
 const expandedActionsRowClassName = 'flex items-center gap-0.5';
 function LayerImageSettingsButton(props: {
@@ -93,6 +93,7 @@ function LayerImageSettingsButton(props: {
     <>
       <EditorIconButton
         variant="utility"
+        density="compact"
         title={title}
         aria-label={label}
         data-ui={
@@ -100,10 +101,7 @@ function LayerImageSettingsButton(props: {
         }
         aria-busy={pending}
         disabled={props.layer.locked || pending || (!props.layer.raster && props.isImmutable)}
-        className={cx(
-          LAYER_ACTION_BUTTON_CLASS_NAME,
-          failed && 'text-[var(--sniptale-color-danger)]'
-        )}
+        className={cx(failed && 'text-[var(--sniptale-color-danger)]')}
         onClick={() => void activate()}
       >
         <Icon
@@ -131,6 +129,7 @@ function LayerVisibilityButton(props: {
   return (
     <EditorIconButton
       variant="utility"
+      density="compact"
       title={
         props.layer.visible
           ? translate('editor.toolbar.hideLayer')
@@ -139,7 +138,6 @@ function LayerVisibilityButton(props: {
       onClick={props.onToggle}
       active={!props.layer.visible}
       disabled={props.disabled}
-      className={LAYER_ACTION_BUTTON_CLASS_NAME}
     >
       {props.layer.visible ? (
         <Eye size={13} strokeWidth={2} />
@@ -154,6 +152,7 @@ function LayerLockButton(props: { disabled: boolean; locked: boolean; onToggle: 
   return (
     <EditorIconButton
       variant="utility"
+      density="compact"
       title={
         props.locked
           ? translate('editor.toolbar.unlockLayer')
@@ -162,7 +161,6 @@ function LayerLockButton(props: { disabled: boolean; locked: boolean; onToggle: 
       onClick={props.onToggle}
       active={props.locked}
       disabled={props.disabled}
-      className={LAYER_ACTION_BUTTON_CLASS_NAME}
     >
       {props.locked ? (
         <Lock size={13} strokeWidth={2} className="text-[var(--sniptale-color-accent)]" />

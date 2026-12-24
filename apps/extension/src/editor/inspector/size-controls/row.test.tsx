@@ -7,7 +7,7 @@ import { SizeControlsRow } from './row';
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/i18n')>()),
-  translate: (key: string) => key,
+  translate: (key: string) => (key === 'shared.ui.numericIncrease' ? '{field} increase' : key),
 }));
 
 let container: HTMLDivElement | null = null;
@@ -67,24 +67,25 @@ beforeEach(() => {
 });
 
 function registerOrderTest() {
-  it('places an icon-only aspect toggle between the labeled dimensions', () => {
+  it('places an icon-only aspect toggle beside the labeled dimensions', () => {
     renderRow();
 
     const row = container?.querySelector('[data-ui="editor.size-controls.row"]');
-    const rowChildren = Array.from(row?.children ?? []);
+    const rowChildren = Array.from(row?.querySelectorAll('.sniptale-parameter-row') ?? []);
+    const link = row?.querySelector('.sniptale-dimension-link button');
 
-    expect(rowChildren).toHaveLength(3);
+    expect(rowChildren).toHaveLength(2);
     expect(rowChildren[0]?.querySelector('[aria-label="editor.compact.widthDimension"]')).not.toBe(
       null
     );
-    expect(rowChildren[1]?.getAttribute('aria-pressed')).toBe('true');
-    expect(rowChildren[1]?.getAttribute('aria-label')).toBe('editor.compact.keepAspectRatio');
-    expect(rowChildren[1]?.textContent).toBe('');
-    expect(rowChildren[1]?.querySelector('.lucide-link-2')).not.toBeNull();
+    expect(link?.getAttribute('aria-pressed')).toBe('true');
+    expect(link?.getAttribute('aria-label')).toBe('editor.compact.keepAspectRatio');
+    expect(link?.textContent).toBe('');
+    expect(link?.querySelector('.lucide-link-2')).not.toBeNull();
     expect(
-      rowChildren[2]?.querySelector('[aria-label="editor.compact.heightDimension"]')
+      rowChildren[1]?.querySelector('[aria-label="editor.compact.heightDimension"]')
     ).not.toBeNull();
-    expect(row?.className).toContain('grid-cols-[minmax(0,1fr)_2rem_minmax(0,1fr)]');
+    expect(row?.className).toContain('sniptale-linked-dimensions');
   });
 }
 

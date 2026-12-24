@@ -2,12 +2,14 @@ import { INSPECTOR_CONTENT_INLINE_INSET_CLASS_NAME } from '../chrome';
 import type { EditorIconAppearance } from './presentation';
 import { useEffect, useState, type RefObject, type PointerEvent, type UIEvent } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { EmptyState } from '../../../ui/compact-inspector-controls';
 import type {
   EditorVectorCatalogEntry,
   EditorVectorLibraryTab,
 } from '../../application/vector-elements/session';
 import {
   EditorElementsGrid,
+  editorElementsMessage as message,
   editorVectorErrorMessage,
   editorVectorCollectionName,
 } from './catalog';
@@ -15,11 +17,6 @@ import {
   useEditorVectorLibrarySession,
   useEditorVectorLibrarySnapshot,
 } from '../../application/vector-elements/context';
-import { translate } from '../../../platform/i18n';
-
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
 
 function ElementResultsError({
   code,
@@ -94,11 +91,7 @@ function ElementResultsEmpty({
 }) {
   if (count || error || (status !== 'ready' && status !== 'idle')) return null;
   const label = tab === 'favorites' ? 'emptyFavorites' : query ? 'emptySearch' : 'emptyLocal';
-  return (
-    <p className="p-2 text-xs leading-5 text-[var(--sniptale-color-text-secondary)]">
-      {message(label)}
-    </p>
-  );
+  return <EmptyState>{message(label)}</EmptyState>;
 }
 export function EditorElementsResults({
   resultsRef,
@@ -235,14 +228,14 @@ export function EditorElementsResults({
         query={state.query}
       />
       {!state.settings?.networkEnabled ? (
-        <p className="p-2 text-xs leading-5 text-[var(--sniptale-color-text-secondary)]">
-          {message('networkDisabled')}
+        <div className="space-y-2 p-2 text-xs leading-5 text-[var(--sniptale-color-text-secondary)]">
+          <p>{message('networkDisabled')}</p>
           {onOpenSettings ? (
-            <button type="button" className="ml-1 underline" onClick={onOpenSettings}>
+            <ProductActionButton tone="secondary" compact onClick={onOpenSettings}>
               {message('openIconSettings')}
-            </button>
+            </ProductActionButton>
           ) : null}
-        </p>
+        </div>
       ) : null}
     </div>
   );

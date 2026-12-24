@@ -423,6 +423,7 @@ export function ReviewKeyboardHelp(props: {
         aria-haspopup="menu"
         aria-expanded={open}
         dataUi="gallery.videoReview.moreActions"
+        data-primary-menu=""
         data-local-space-activation="true"
         onClick={() => {
           entry.current = 'first';

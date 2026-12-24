@@ -12,6 +12,7 @@ import {
   Wallpaper,
 } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
+import { FloatingChromeToolbar } from '@sniptale/ui/floating-chrome';
 import { useToolbarKeyboardNavigation } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import { translate } from '../../../platform/i18n';
 import type { EditorInspector } from '../../state/types';
@@ -132,23 +133,8 @@ export function EditorFloatingLayersNavigation(props: {
     orientation: 'horizontal',
   });
 
-  return (
-    <div
-      ref={toolbarRef}
-      aria-label={translate('editor.toolbar.layersTitle')}
-      aria-orientation="horizontal"
-      role="toolbar"
-      className={cx(
-        'pointer-events-auto flex shrink-0 items-center',
-        props.collapsed
-          ? [
-              'flex-row rounded-[4px] border gap-1 p-2',
-              'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_76%,transparent)]',
-              'bg-[var(--sniptale-color-surface-panel)]',
-            ].join(' ')
-          : 'sniptale-image-inspector-toolbar gap-0.5'
-      )}
-    >
+  const content = (
+    <>
       {layersMode ? renderModeButton(layersMode, props) : null}
       {historyMode ? renderModeButton(historyMode, props) : null}
       <div
@@ -170,6 +156,32 @@ export function EditorFloatingLayersNavigation(props: {
           <ChevronDown size={16} strokeWidth={2} />
         </EditorIconButton>
       )}
+    </>
+  );
+
+  if (props.collapsed) {
+    return (
+      <FloatingChromeToolbar
+        ref={toolbarRef}
+        aria-label={translate('editor.toolbar.layersTitle')}
+        aria-orientation="horizontal"
+        role="toolbar"
+        className="pointer-events-auto flex shrink-0 items-center flex-row rounded-[4px] !gap-1 !p-2"
+      >
+        {content}
+      </FloatingChromeToolbar>
+    );
+  }
+
+  return (
+    <div
+      ref={toolbarRef}
+      aria-label={translate('editor.toolbar.layersTitle')}
+      aria-orientation="horizontal"
+      role="toolbar"
+      className="pointer-events-auto flex shrink-0 items-center sniptale-image-inspector-toolbar gap-0.5"
+    >
+      {content}
     </div>
   );
 }

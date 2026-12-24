@@ -30,12 +30,17 @@ describe('glass.color-controls contract', () => {
     expect(glassColorControlsStylesheet).not.toContain('inset 0 1px 0');
   });
 
-  it('uses the accent border instead of a theme text border for an active color', () => {
-    const activeRule = glassColorControlsStylesheet
-      .split('.sniptale-glass-color-option--active {')[1]
+  it('separates the active outline from the fill, including on hover', () => {
+    const active = glassColorControlsStylesheet
+      .split('.sniptale-glass-color-option--active:hover:not(:disabled) {')[1]
       ?.split('}')[0];
-    expect(activeRule).toContain('var(--sniptale-color-accent) 82%');
-    expect(activeRule).not.toContain('var(--sniptale-color-text-primary-strong)');
-    expect(activeRule).not.toContain('0 0 0 3px');
+    expect(active).toContain('border-color: transparent;');
+    expect(active).toContain('background-clip: padding-box;');
+    expect(active).toContain('box-shadow: none;');
+    const outline = glassColorControlsStylesheet
+      .split('.sniptale-glass-color-option--active:not(:focus-visible) {')[1]
+      ?.split('}')[0];
+    expect(outline).toContain('outline: 1px solid var(--sniptale-color-accent);');
+    expect(outline).toContain('outline-offset: 0;');
   });
 });

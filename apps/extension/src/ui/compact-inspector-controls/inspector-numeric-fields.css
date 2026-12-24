@@ -364,6 +364,40 @@
   opacity: 0.45;
 }
 
+.sniptale-numeric-value[data-density='compact'],
+.sniptale-compact-workspace .sniptale-numeric-value[data-density='compact'] {
+  --sniptale-control-height: 28px;
+  --sniptale-parameter-control-height: 28px;
+  --sniptale-stepper-button-width: 20px;
+  height: var(--sniptale-control-height);
+  min-height: var(--sniptale-control-height);
+  margin-inline-start: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+.sniptale-compact-workspace .sniptale-numeric-value[data-density='compact'] {
+  width: 100%;
+}
+
+.sniptale-framed-stepper[data-density='compact'][data-stepper-placement='sides']
+  .sniptale-numeric-entry {
+  min-height: calc(var(--sniptale-control-height) - 2px);
+  padding-inline: 2px;
+  gap: 2px;
+}
+
+.sniptale-framed-stepper[data-density='compact'] [data-placement='sides'] > button,
+.sniptale-framed-stepper[data-density='compact'] [data-placement='sides'] > button:hover {
+  background: transparent;
+}
+
+.sniptale-framed-stepper[data-density='compact'][data-stepper-placement='sides']:has(
+    > .sniptale-numeric-entry > input:focus
+  ) {
+  border-color: var(--sniptale-color-accent, var(--sniptale-control-focus-edge));
+}
+
 @layer utilities {
   .sniptale-inspector-numeric .compound-field button.field-action[data-command-press] {
     --sniptale-control-icon-stroke: var(--inspector-numeric-icon-stroke);

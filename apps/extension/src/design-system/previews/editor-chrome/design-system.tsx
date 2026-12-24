@@ -15,12 +15,17 @@ import {
 } from 'lucide-react';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import {
+  EditorBackButton,
   EditorDivider,
   EditorIconButton,
   EditorToolbarSection,
   EditorToolbarShell,
 } from '@sniptale/ui/editor-chrome';
-import type { AppLocale } from '../../../platform/i18n';
+import { FloatingChromeToolbar } from '@sniptale/ui/floating-chrome';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { AutosaveControl } from '@sniptale/ui/autosave-control';
+import { documentAutosaveLabels } from '../../../ui/document-autosave-labels';
+import { translate, type AppLocale } from '../../../platform/i18n';
 import { designSystemPreview, type DesignSystemVariantPreview } from '../support/provider';
 
 type PreviewToolId = 'select' | 'arrow' | 'text' | 'crop';
@@ -311,6 +316,50 @@ function LayerActionsLivePreview({ locale }: { locale: AppLocale }) {
   );
 }
 
+function AutosavePreview({ locale }: { locale: AppLocale }) {
+  const [enabled, setEnabled] = useState(true);
+  const labels = documentAutosaveLabels(locale);
+  return (
+    <CommandPressScope value>
+      <FloatingChromeToolbar role="toolbar" aria-label={labels.title} className="w-fit">
+        <AutosaveControl
+          enabled={enabled}
+          state="saved"
+          onChange={setEnabled}
+          labels={{
+            ...labels,
+            errorDescription: translate('editor.documentActions.saveErrorDescription', locale),
+            conflict: translate('editor.documentActions.conflictDescription', locale),
+          }}
+        />
+        <span className="pr-1 text-xs">{enabled ? labels.saved : labels.paused}</span>
+      </FloatingChromeToolbar>
+    </CommandPressScope>
+  );
+}
+
+function BackButtonPreview({ locale }: { locale: AppLocale }) {
+  const [detail, setDetail] = useState(true);
+  const title = locale === 'ru' ? 'Настройки слоя' : 'Layer settings';
+  return (
+    <CommandPressScope value>
+      {detail ? (
+        <div className="flex items-center gap-2">
+          <EditorBackButton
+            label={locale === 'ru' ? 'Назад к слоям' : 'Back to layers'}
+            onBack={() => setDetail(false)}
+          />
+          <span className="text-sm font-medium">{title}</span>
+        </div>
+      ) : (
+        <ProductActionButton tone="secondary" compact onClick={() => setDetail(true)}>
+          {title}
+        </ProductActionButton>
+      )}
+    </CommandPressScope>
+  );
+}
+
 export function buildEditorChromeSharedPreviews(locale: AppLocale): DesignSystemVariantPreview[] {
   return [
     designSystemPreview(
@@ -323,5 +372,7 @@ export function buildEditorChromeSharedPreviews(locale: AppLocale): DesignSystem
       'layer-actions',
       <LayerActionsLivePreview key={`layers-${locale}`} locale={locale} />
     ),
+    designSystemPreview('shared.ui.editor-chrome', 'autosave', <AutosavePreview locale={locale} />),
+    designSystemPreview('shared.ui.editor-chrome', 'back', <BackButtonPreview locale={locale} />),
   ];
 }

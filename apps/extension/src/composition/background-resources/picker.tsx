@@ -1,7 +1,8 @@
 import { createContext, type ComponentType, useContext, useEffect, useRef, useState } from 'react';
 import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
 import { useInspectorLayout } from '../../ui/compact-inspector-controls/layout';
-import { FolderOpen, Library } from 'lucide-react';
+import { EditorIconButton } from '@sniptale/ui/editor-chrome';
+import { FolderOpen, Library, Trash2 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { BackgroundThumbnails } from '../../ui/background-thumbnails';
 import {
@@ -38,8 +39,11 @@ export type BackgroundLibraryProps = {
 export const BackgroundLibraryContext =
   createContext<ComponentType<BackgroundLibraryProps>>(BackgroundLibraryDrawer);
 
-/** Acquisition lifecycle is disposable; the receiving editor owns placement and history. */
+type ClearImageAction = { label: string; onClear(): void };
+
+/** Acquisition is disposable. The receiving editor owns placement and history. */
 export function BackgroundImagePicker(props: {
+  clear?: ClearImageAction | undefined;
   onRemoteSelect?(id: string, signal: AbortSignal): Promise<void> | void;
   onSelect(image: AcquiredBackground, signal: AbortSignal): Promise<void> | void;
   /** Replaces default normalization, admitting original computer and Library bytes. */
@@ -142,6 +146,17 @@ export function BackgroundImagePicker(props: {
         }}
       />
       <BackgroundAcquisitionCommands
+        clear={
+          props.clear && {
+            label: props.clear.label,
+            onClear: () => {
+              if (running.current || props.pending) return;
+              props.clear?.onClear();
+              setSelected(undefined);
+              setFailed(false);
+            },
+          }
+        }
         busy={isBusy}
         onUpload={() => input.current?.click()}
         onLibrary={() => {
@@ -181,6 +196,7 @@ export function BackgroundImagePicker(props: {
 }
 
 function BackgroundAcquisitionCommands(props: {
+  clear?: ClearImageAction | undefined;
   busy: boolean;
   onUpload(): void;
   onLibrary(): void;
@@ -235,6 +251,17 @@ function BackgroundAcquisitionCommands(props: {
           </span>
         </span>
       </button>
+      {props.clear && (
+        <EditorIconButton
+          variant="utility"
+          danger
+          title={props.clear.label}
+          disabled={props.busy}
+          onClick={props.clear.onClear}
+        >
+          <Trash2 size={16} aria-hidden />
+        </EditorIconButton>
+      )}
     </div>
   );
 }

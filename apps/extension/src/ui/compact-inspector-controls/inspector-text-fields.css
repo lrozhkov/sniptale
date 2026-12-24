@@ -53,6 +53,10 @@
   opacity: 0;
   pointer-events: none;
 }
+.sniptale-text-value > input + .sniptale-field-clear {
+  inset-block: 0;
+  margin-block: auto;
+}
 .sniptale-text-value:hover > .sniptale-field-clear,
 .sniptale-text-value > .sniptale-field-clear:focus-visible {
   opacity: 1;

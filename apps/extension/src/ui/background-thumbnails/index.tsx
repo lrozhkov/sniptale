@@ -59,11 +59,11 @@ export function BackgroundThumbnails(props: BackgroundThumbnailsProps) {
               'sniptale-background-thumbnail relative h-8 min-w-0 cursor-pointer',
               'overflow-hidden rounded border bg-clip-padding',
               'border-[var(--sniptale-color-border-subtle)]',
-              'motion-safe:transition-opacity hover:opacity-80 aria-pressed:outline',
+              'motion-safe:transition-opacity hover:opacity-80',
               item.loading ? 'disabled:opacity-100' : 'disabled:opacity-40',
-              'aria-pressed:outline-1 aria-pressed:outline-offset-1',
-              'aria-pressed:outline-[var(--sniptale-color-text-secondary)] focus-visible:outline',
-              'focus-visible:outline-2 focus-visible:outline-[var(--sniptale-color-accent)]',
+              'outline-offset-1 outline-[var(--sniptale-color-accent)]',
+              'aria-pressed:outline-1 aria-pressed:border-transparent',
+              'focus-visible:outline-2 aria-pressed:focus-visible:outline-2',
             ].join(' ')}
             style={item.style}
             onClick={() => {

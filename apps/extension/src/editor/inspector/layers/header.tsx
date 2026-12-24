@@ -7,7 +7,7 @@ import {
   Minus,
   SquareMousePointer,
 } from 'lucide-react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import type { EditorLayerChild, EditorLayerItem } from '../../../features/editor/document/types';
 import { getLayerIcon } from '../../chrome/tool-icons';
@@ -24,12 +24,12 @@ import {
 import type { EditorLayerEffectsOpenHandler } from './types';
 
 const HEADER_FRAME_CLASS_NAME = 'flex h-14 w-full items-center justify-between px-3 transition';
-
-const HEADER_TOGGLE_BUTTON_CLASS_NAME =
-  'inline-flex h-8 w-8 items-center justify-center rounded-[4px] ' +
-  'text-[color:var(--sniptale-color-text-muted)] transition ' +
-  'hover:bg-[color:var(--sniptale-color-surface-hover)] focus:outline-none ' +
-  'focus-visible:ring-2 focus-visible:ring-[color:var(--sniptale-color-focus-ring)]';
+const HEADER_COUNT_CLASS_NAME =
+  'shrink-0 text-[12px] font-normal leading-4 tabular-nums ' +
+  'text-[color:var(--sniptale-color-text-secondary)]';
+const HEADER_ADD_IMAGE_CLASS_NAME =
+  'h-[var(--sniptale-control-height)] min-h-[var(--sniptale-control-height)] ' +
+  'shrink-0 gap-1.5 rounded-[var(--sniptale-control-radius)] px-2 text-[13px]';
 const LIST_VIEWPORT_BASE_CLASS_NAME =
   'min-h-0 flex-1 space-y-1 overflow-x-hidden py-3 [scrollbar-width:thin]';
 const GROUP_CHILD_BUTTON_CLASS_NAME =
@@ -71,12 +71,12 @@ function EditorInspectorLayersHeaderTitle(props: { layerCount: number; streamlin
           <Layers3 size={17} strokeWidth={2} />
         </span>
       )}
-      <span className="min-w-0">
-        <span className="block text-[14px] font-semibold leading-5 text-[color:var(--sniptale-color-text-primary)]">
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="truncate text-[14px] font-semibold leading-5 text-[color:var(--sniptale-color-text-primary)]">
           {translate('editor.toolbar.layersTitle')}
         </span>
-        <span className="block text-[12px] font-normal leading-4 text-[color:var(--sniptale-color-text-secondary)]">
-          {props.layerCount} {translate('editor.toolbar.layerCountSuffix')}
+        <span data-ui="editor.layers.count" className={HEADER_COUNT_CLASS_NAME}>
+          {props.layerCount}
         </span>
       </span>
     </div>
@@ -102,51 +102,45 @@ function EditorInspectorLayersHeaderActions(props: {
       onClick={(event) => event.stopPropagation()}
     >
       {props.onOpenImages ? (
-        <ContentToolbarButton
-          type="button"
-          tone="utility"
+        <ProductActionButton
+          compact
+          tone="secondary"
           title={translate('editor.imageLayerLibrary.addImage')}
-          className="!h-8 !w-auto shrink-0 gap-1.5 px-2 text-[13px] font-medium"
-          dataUi="editor.layers.add-image"
+          className={HEADER_ADD_IMAGE_CLASS_NAME}
+          data-ui="editor.layers.add-image"
           aria-haspopup="dialog"
           onClick={props.onOpenImages}
         >
           <ImagePlus size={15} aria-hidden="true" />
           {translate('editor.imageLayerLibrary.addImage')}
-        </ContentToolbarButton>
+        </ProductActionButton>
       ) : (
         <LayerInsertImageControl withLabel />
       )}
       <EditorIconButton
         variant="property"
         title={translate('editor.toolbar.layerAutoNavigate')}
-        aria-label={translate('editor.toolbar.layerAutoNavigate')}
         aria-pressed={props.autoNavigateSelectedLayer}
         active={props.autoNavigateSelectedLayer}
         data-ui="editor.layers.auto-navigate"
         onClick={props.onToggleAutoNavigateSelectedLayer}
-        className={HEADER_TOGGLE_BUTTON_CLASS_NAME}
       >
         <SquareMousePointer size={16} className="text-current" />
       </EditorIconButton>
       {props.streamlined ? null : (
-        <>
-          <EditorIconButton
-            variant="utility"
-            title={translate('editor.toolbar.layersTitle')}
-            aria-label={translate('editor.toolbar.layersTitle')}
-            onClick={handleClick}
-            className={HEADER_TOGGLE_BUTTON_CLASS_NAME}
-          >
-            {props.onCollapsePanel ? (
-              <Minus size={16} className="text-[color:var(--sniptale-color-text-muted)]" />
-            ) : props.expanded ? (
-              <ChevronDown size={16} className="text-[color:var(--sniptale-color-text-muted)]" />
-            ) : (
-              <ChevronUp size={16} className="text-[color:var(--sniptale-color-text-muted)]" />
-            )}
-          </EditorIconButton>
-        </>
+        <EditorIconButton
+          variant="utility"
+          title={translate('editor.toolbar.layersTitle')}
+          onClick={handleClick}
+        >
+          {props.onCollapsePanel ? (
+            <Minus size={16} />
+          ) : props.expanded ? (
+            <ChevronDown size={16} />
+          ) : (
+            <ChevronUp size={16} />
+          )}
+        </EditorIconButton>
       )}
     </div>
   );

@@ -607,14 +607,9 @@ for (const width of [1280, 1920])
           exact: true,
         });
         const drawing = autosaveToggle.locator('xpath=following-sibling::span');
-        await expect.poll(async () => (await drawing.boundingBox())!.width).toBe(40);
-        await expect(drawing).toHaveCSS('height', '28px');
-        expect(await drawing.evaluate((node) => getComputedStyle(node, '::before').height)).toBe(
-          '2px'
-        );
-        expect(await drawing.evaluate((node) => getComputedStyle(node, '::after').width)).toBe(
-          '16px'
-        );
+        await expect(drawing.locator('svg')).toHaveCount(1);
+        await expect(drawing).toHaveCSS('opacity', (await autosaveToggle.isChecked()) ? '1' : '0');
+        await expect(autosaveToggle.locator('..')).toHaveCSS('min-height', '32px');
         await page.screenshot({ path: info.outputPath('autosave-compact.png'), fullPage: false });
         await autosaveToggle.press('Escape');
         await expect(autosave).toBeFocused();

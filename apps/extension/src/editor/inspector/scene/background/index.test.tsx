@@ -243,7 +243,7 @@ it('renders the gradient branch and forwards gradient actions', async () => {
     )
   ).toHaveLength(1);
   const presets = container?.querySelector('[data-ui="editor.frame.paint-presets"]');
-  expect(presets?.className).toContain('grid-cols-5');
+  expect(presets?.getAttribute('data-inspector-layout')).toBe('collection');
   expect(presets?.querySelectorAll('button')).toHaveLength(10);
   await act(async () => {
     container
@@ -322,6 +322,12 @@ it('renders the image branch and forwards image mode updates', async () => {
     )
   ).toBe(false);
   expect(onClearBackgroundImage).not.toHaveBeenCalled();
+  const clear = container?.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('editor.scene.clearImage')}"]`
+  );
+  expect(clear).toBeTruthy();
+  await act(async () => clear?.click());
+  expect(onClearBackgroundImage).toHaveBeenCalledOnce();
 });
 
 it('keeps image acquisition separate from Advanced fit controls', async () => {

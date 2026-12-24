@@ -4,7 +4,11 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { EditorIconButton, SearchField } from '../../chrome/ui';
 import type { EditorVectorCatalogEntry } from '../../application/vector-elements/session';
-import { EditorVectorSourceNotice, editorVectorCollectionName } from './catalog';
+import {
+  EditorVectorSourceNotice,
+  editorElementsMessage as message,
+  editorVectorCollectionName,
+} from './catalog';
 import { getEditorVectorUserCatalogs } from '../../application/vector-elements/user-catalogs';
 import { EditorElementsImportDialog } from './import-dialog';
 import { ElementCollectionFilter } from './collection-filter';
@@ -14,11 +18,7 @@ import {
   useEditorVectorLibrarySnapshot,
 } from '../../application/vector-elements/context';
 import { INSPECTOR_CONTENT_INSET_CLASS_NAME } from '../chrome';
-import { translate } from '../../../platform/i18n';
 
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
 function ElementCollectionFilters() {
   const session = useEditorVectorLibrarySession();
   const state = useEditorVectorLibrarySnapshot();
@@ -93,8 +93,9 @@ export function EditorElementsControls({
       <div className="flex min-w-0 items-center gap-1">
         <ContentToolbarButton
           ref={appearanceTriggerRef}
-          className="!h-8 !w-8"
           tone="utility"
+          size="compact"
+          active={appearanceOpen}
           title={message('appearance')}
           aria-label={message('appearance')}
           dataUi="editor.elements.appearance-trigger"
@@ -122,9 +123,9 @@ export function EditorElementsControls({
           />
         </form>
         <EditorIconButton
-          className="!h-8 !w-8"
+          variant="utility"
+          active={favoritesOnly}
           title={message('favoritesOnly')}
-          aria-label={message('favoritesOnly')}
           aria-pressed={favoritesOnly}
           data-ui="editor.elements.favorites-only"
           onClick={() => session.setFilter(favoritesOnly ? 'catalog' : 'favorites')}
@@ -133,9 +134,8 @@ export function EditorElementsControls({
         </EditorIconButton>
         <EditorIconButton
           ref={upload}
-          className="!h-8 !w-8"
+          variant="utility"
           title={message('import')}
-          aria-label={message('import')}
           disabled={state.busy}
           data-ui="editor.elements.import"
           onClick={() => input.current?.click()}
@@ -250,19 +250,21 @@ export function EditorElementsSelected({
       {selected ? (
         <>
           <EditorIconButton
-            className="!h-7 !w-7"
+            variant="utility"
+            active={selected.favorite}
             disabled={!selected.definition || state.busy}
             title={message(selected.favorite ? 'unfavorite' : 'favorite')}
-            aria-label={message(selected.favorite ? 'unfavorite' : 'favorite')}
             aria-pressed={selected.favorite}
             data-ui="editor.elements.favorite"
             onClick={() => void session.favorite(selected)}
           >
             <Star size={14} fill={selected.favorite ? 'currentColor' : 'none'} />
           </EditorIconButton>
-          <EditorIconButton
+          <ContentToolbarButton
             ref={infoButton}
-            className="!h-7 !w-7"
+            tone="utility"
+            size="compact"
+            active={Boolean(showDetails)}
             disabled={!selected.definition}
             aria-controls={showDetails ? detailsId : undefined}
             title={message('info')}
@@ -271,14 +273,14 @@ export function EditorElementsSelected({
             onClick={() => setDetailsKey(showDetails ? null : selected.key)}
           >
             <Info size={14} />
-          </EditorIconButton>
+          </ContentToolbarButton>
         </>
       ) : null}
       {selected?.local && state.tab === 'catalog' ? (
         <EditorIconButton
-          className="!h-7 !w-7 hover:!text-[var(--sniptale-color-danger)]"
+          variant="utility"
+          danger
           title={message('removeItem')}
-          aria-label={message('removeItem')}
           disabled={state.busy}
           onClick={() => void session.removeItem(selected.key)}
         >

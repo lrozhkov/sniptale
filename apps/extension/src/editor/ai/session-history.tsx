@@ -1,5 +1,6 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Trash2 } from 'lucide-react';
+import { Check, Trash2 } from 'lucide-react';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { formatDateTime, translate } from '../../platform/i18n';
 import { EditorIconButton } from '../chrome/ui';
@@ -25,19 +26,12 @@ export function ImageSessionHistory({
   return (
     <div ref={clear} className="space-y-3" data-ui="editor.ai.history">
       <div className="flex items-center gap-2">
-        <EditorIconButton
-          ref={back}
-          title={translate('editor.ai.back')}
-          onClick={onBack}
-          className="!border-transparent !bg-transparent hover:!text-[var(--sniptale-color-text-primary-strong)]"
-        >
-          <ArrowLeft size={16} />
-        </EditorIconButton>
+        <EditorBackButton ref={back} label={translate('editor.ai.back')} onBack={onBack} />
         <h2 className="min-w-0 flex-1 text-sm font-medium">{translate('editor.ai.history')}</h2>
         <EditorIconButton
           title={translate('editor.ai.clear')}
           data-ui="editor.ai.history.clear"
-          className="!border-transparent !bg-transparent hover:!text-[var(--sniptale-color-danger)]"
+          danger
           disabled={busy || !state.steps.length}
           onClick={() => setConfirm(true)}
         >

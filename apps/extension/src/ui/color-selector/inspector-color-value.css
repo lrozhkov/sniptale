@@ -330,3 +330,55 @@
     outline: none !important;
   }
 }
+
+[data-ui='shared.ui.color-selector'][data-trigger-variant='swatch'][data-picker-only='true'],
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true'] {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  gap: 0;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger'] {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-control-radius, 6px);
+  background: var(--sniptale-color-field);
+  cursor: pointer;
+  transition: border-color var(--sniptale-control-hover-duration, 120ms) ease;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']:enabled:is(
+    :hover,
+    :focus-visible,
+    [aria-expanded='true']
+  ) {
+  border-color: var(--sniptale-control-focus-edge, var(--sniptale-color-field-focus));
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']:focus-visible {
+  outline: 2px solid var(--sniptale-color-accent, var(--sniptale-color-field-focus));
+  outline-offset: -2px;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']:disabled {
+  cursor: not-allowed;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']
+  > span {
+  width: 16px;
+  height: 16px;
+  border-radius: var(
+    --sniptale-control-inner-radius,
+    calc(var(--sniptale-control-radius, 6px) - 2px)
+  );
+}

@@ -1,3 +1,4 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { useReviewPresetDrawerGrid } from './grid';
 import {
   useEffect,
@@ -8,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { ArrowLeft, Check, Filter, Star } from 'lucide-react';
+import { Check, Filter, Star } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { SearchField } from '../compact-inspector-controls';
@@ -218,17 +219,11 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
       onKeyDown={navigate}
     >
       <header className="review-preset-header">
-        <ContentToolbarButton
-          type="button"
-          tone="utility"
-          size="compact"
+        <EditorBackButton
           className="review-preset-back"
-          aria-label={backLabel}
-          title={backLabel}
-          onClick={props.onCancel}
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-        </ContentToolbarButton>
+          label={backLabel}
+          onBack={props.onCancel}
+        />
         <div className="min-w-0 flex-1">
           <h2 id={titleId} className="truncate text-sm font-semibold" data-popup-hint={props.title}>
             {props.title}

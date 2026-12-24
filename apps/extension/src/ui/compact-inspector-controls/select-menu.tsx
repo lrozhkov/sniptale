@@ -99,14 +99,16 @@ export function CompactSelectMenu<T extends string>({
   );
 }
 
-function CompactSelectMenuOption<T extends string>({
+export function CompactSelectMenuOption<T extends string>({
   index,
   onOptionKeyDown,
   onSelect,
   option,
   optionRefs,
   selected,
+  title,
 }: {
+  title?: string;
   index: number;
   onOptionKeyDown: (event: KeyboardEvent<HTMLButtonElement>, index: number) => void;
   onSelect: (option: CompactSelectOption<T>) => void;
@@ -121,7 +123,7 @@ function CompactSelectMenuOption<T extends string>({
         optionRefs.current[index] = node;
       }}
       data-selected={selected || undefined}
-      title={useOverflow ? undefined : option.label}
+      title={title ?? (useOverflow ? undefined : option.label)}
       type="button"
       role="option"
       aria-selected={selected}

@@ -137,8 +137,16 @@ vi.mock('../chrome/ui', async (original) => {
     CompactSelect: Select,
     SelectField: Select,
     CompactInput: (props: ComponentProps<'input'>) => <input {...props} />,
-    EditorIconButton: forwardRef<HTMLButtonElement, ComponentProps<'button'>>((props, ref) => (
-      <button {...props} ref={ref} aria-label={props.title} />
+    EditorIconButton: forwardRef<
+      HTMLButtonElement,
+      ComponentProps<'button'> & { active?: boolean; danger?: boolean; variant?: string }
+    >(({ active, danger: _danger, variant: _variant, ...props }, ref) => (
+      <button
+        {...props}
+        ref={ref}
+        aria-label={props.title}
+        data-active={active ? 'true' : 'false'}
+      />
     )),
   };
 });
@@ -945,4 +953,48 @@ it('reports preparation model errors once and preserves request-time model error
   expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('editor.ai.modelUnsupported');
   expect(host.querySelector('[role="alert"] details')?.textContent).toContain('authorizing');
+});
+
+it('uses shared segmented switches and disclosures for edit context, parameters, view, and fitting', async () => {
+  await render();
+  const disclosure = host.querySelector<HTMLDetailsElement>(
+    'details.sniptale-disclosure[data-ui="editor.ai.parameters"]'
+  );
+  expect(disclosure).not.toBeNull();
+  expect(disclosure?.querySelector('summary')?.textContent).toContain('editor.ai.parameters');
+
+  await select('editor.ai.source', 'layers');
+  const contextGroup = host.querySelector<HTMLElement>(
+    '[data-ui="editor.ai.edit-context"][role="group"][data-property-segments]'
+  );
+  expect(contextGroup?.getAttribute('aria-label')).toBe('editor.ai.editContext');
+  expect(button('editor.ai.contextSurroundings').getAttribute('aria-pressed')).toBe('true');
+  expect(button('editor.ai.contextWholeMask').getAttribute('aria-pressed')).toBe('false');
+  await click('editor.ai.contextWholeMask');
+  expect(session.getSnapshot().draft.context).toBe('whole');
+  expect(button('editor.ai.contextWholeMask').getAttribute('aria-pressed')).toBe('true');
+
+  await select('editor.ai.source', 'source');
+  await enter('Adjust colors');
+  await click('editor.ai.generate');
+  const preview = document.querySelector<HTMLElement>('[data-ui="editor.ai.preview"]')!;
+  const viewGroup = preview.querySelector<HTMLElement>(
+    '[role="group"][aria-label="editor.ai.previewView"][data-property-segments]'
+  );
+  expect(viewGroup).not.toBeNull();
+  expect(button('editor.ai.result').getAttribute('aria-pressed')).toBe('true');
+  await click('editor.ai.rawResponse');
+  expect(button('editor.ai.rawResponse').getAttribute('aria-pressed')).toBe('true');
+  expect(button('editor.ai.result').getAttribute('aria-pressed')).toBe('false');
+
+  const fitGroup = preview.querySelector<HTMLElement>(
+    '[role="group"][aria-label="editor.ai.resultPlacement"][data-property-segments]'
+  );
+  expect(fitGroup).not.toBeNull();
+  expect(button('editor.ai.fitExact').getAttribute('aria-pressed')).toBe('true');
+  await click('editor.ai.fitCover');
+  expect(button('editor.ai.fitCover').getAttribute('aria-pressed')).toBe('true');
+  await click('editor.ai.apply');
+  expect(deps.apply).toHaveBeenCalledWith(expect.objectContaining({ fitting: 'cover' }));
+  expect(deps.apply.mock.calls[0]?.[0].controller()).toBe(controller);
 });

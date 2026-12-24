@@ -241,3 +241,57 @@ it('uses the same linkage for previews and commits while preserving an explicit 
   expect(commit).toHaveBeenCalledTimes(1);
   expect(commit).toHaveBeenLastCalledWith({ top: 8, bottom: 8, left: 2, right: 2 });
 });
+
+it('centers a split axis link and restores inline placement on relink', async () => {
+  function FullRowHarness() {
+    const [value, setValue] = useState<ProductGlassLinkedPaddingValue>({
+      top: 16,
+      right: 16,
+      bottom: 16,
+      left: 16,
+    });
+    return (
+      <ProductGlassLinkedPaddingFields
+        fieldLayout="full-row"
+        labels={labels}
+        onChange={setValue}
+        padding={value}
+        renderValueField={({ label, side }) => (
+          <input aria-label={label} data-padding-side={side} type="text" />
+        )}
+      />
+    );
+  }
+  await act(async () => root.render(<FullRowHarness />));
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-padding-link="all"]')?.click()
+  );
+
+  const verticalGroup = container.querySelector('[data-padding-axis="vertical"]')!;
+  expect(verticalGroup.querySelectorAll('.sniptale-parameter-row')).toHaveLength(1);
+  expect(verticalGroup.querySelector('[data-padding-axis-link="vertical"]')).toBeNull();
+
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-padding-link="vertical"]')?.click()
+  );
+
+  const splitRows = verticalGroup.querySelectorAll('.sniptale-parameter-row');
+  expect(splitRows).toHaveLength(2);
+  expect(splitRows[0]?.getAttribute('data-padding-hover')).toBe('top');
+  expect(splitRows[1]?.getAttribute('data-padding-hover')).toBe('bottom');
+  expect(splitRows[0]?.querySelector('[data-padding-link="vertical"]')).toBeNull();
+  expect(splitRows[1]?.querySelector('[data-padding-link="vertical"]')).toBeNull();
+
+  const centeredSlot = verticalGroup.querySelector('[data-padding-axis-link="vertical"]')!;
+  expect(centeredSlot).not.toBeNull();
+  expect(centeredSlot.className).toContain('absolute');
+  expect(centeredSlot.className).toContain('inset-y-0');
+  expect(centeredSlot.className).toContain('items-center');
+  expect(centeredSlot.querySelector('[data-padding-link="vertical"]')).not.toBeNull();
+
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-padding-link="vertical"]')?.click()
+  );
+  expect(verticalGroup.querySelectorAll('.sniptale-parameter-row')).toHaveLength(1);
+  expect(verticalGroup.querySelector('[data-padding-axis-link="vertical"]')).toBeNull();
+});

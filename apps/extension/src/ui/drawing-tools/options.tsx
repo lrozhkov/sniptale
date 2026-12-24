@@ -36,7 +36,7 @@ import { translate } from '../../platform/i18n';
 type DrawingQuickOptionsTool = 'pencil' | 'marker' | 'shape' | 'arrow' | 'text';
 
 const DRAWING_COLOR_PICKER_CLASS = [
-  '!h-7 !w-7 shrink-0',
+  '!flex !h-7 !w-7 shrink-0 !items-center',
   "[&_[data-ui='shared.ui.color-selector.trigger']]:!h-7",
   "[&_[data-ui='shared.ui.color-selector.trigger']]:!border",
   "[&_[data-ui='shared.ui.color-selector.trigger']]:!gap-0",

@@ -1,7 +1,5 @@
 import { Type } from 'lucide-react';
-import { useContext, useRef } from 'react';
-import { CommandPressScope } from '@sniptale/ui/control-language/press';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { useRef } from 'react';
 import {
   DEFAULT_DRAWING_COLORS,
   DRAWING_TEXT_FONT_FAMILIES,
@@ -10,6 +8,7 @@ import {
   type DrawingFontFamily,
 } from '../../features/drawing/public';
 import { translate } from '../../platform/i18n';
+import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { DrawingColorOptions, DrawingTextBackgroundOptions } from '../../ui/drawing-tools/options';
 import { useEditorStore } from '../state/useEditorStore';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
@@ -21,8 +20,6 @@ const fontLabels: Record<DrawingFontFamily, Parameters<typeof translate>[0]> = {
   handwritten: 'content.toolbar.drawingTextFontHandwritten',
 };
 
-const optionClassName =
-  '!h-8 !min-h-8 !min-w-8 rounded-[4px] px-2 text-[13px] font-medium leading-[18px]';
 const fontPreview = 'Aa';
 const quietPickerClassName = [
   'sniptale-parameter-stack pb-1',
@@ -35,7 +32,6 @@ const compactBackgroundPalette = [
 ].join(' ');
 
 export function EditorTechnicalDataTextSettings() {
-  const scoped = useContext(CommandPressScope);
   const boundaryRef = useRef<HTMLDivElement>(null);
   const settings = useEditorStore((state) => state.technicalDataTextSettings);
   const updateSettings = useEditorStore((state) => state.updateTechnicalDataTextSettings);
@@ -50,58 +46,40 @@ export function EditorTechnicalDataTextSettings() {
         label={translate('editor.compact.font')}
         dataUi="editor.technical-data.font-row"
       >
-        <div
-          className="flex shrink-0 items-center gap-1"
-          data-ui="editor.technical-data.font-options"
-        >
-          {DRAWING_TEXT_FONT_FAMILIES.map((fontFamily) => (
-            <ContentToolbarButton
-              key={fontFamily}
-              tone={scoped ? 'property' : 'default'}
-              type="button"
-              active={settings.fontFamily === fontFamily}
-              aria-label={translate(fontLabels[fontFamily])}
-              aria-pressed={settings.fontFamily === fontFamily}
-              title={translate(fontLabels[fontFamily])}
-              dataUi={`editor.technical-data.font-${fontFamily}`}
-              className={optionClassName}
-              onClick={() => updateSettings({ fontFamily })}
-            >
+        <SegmentedRow<DrawingFontFamily>
+          ariaLabel={translate('editor.compact.font')}
+          columns={4}
+          value={settings.fontFamily}
+          onChange={(fontFamily) => updateSettings({ fontFamily })}
+          options={DRAWING_TEXT_FONT_FAMILIES.map((fontFamily) => ({
+            value: fontFamily,
+            label: translate(fontLabels[fontFamily]),
+            icon: (
               <span
                 aria-hidden="true"
                 style={{ fontFamily: resolveDrawingTextFontFamily(fontFamily) }}
               >
                 {fontPreview}
               </span>
-            </ContentToolbarButton>
-          ))}
-        </div>
+            ),
+          }))}
+        />
       </InspectorParameterRow>
       <InspectorParameterRow
         label={translate('content.toolbar.drawingTextSize')}
         dataUi="editor.technical-data.size-row"
       >
-        <div
-          className="flex shrink-0 items-center gap-1"
-          data-ui="editor.technical-data.size-options"
-        >
-          {DRAWING_TEXT_SIZES.map((fontSize) => (
-            <ContentToolbarButton
-              key={fontSize}
-              tone={scoped ? 'property' : 'default'}
-              type="button"
-              active={settings.fontSize === fontSize}
-              aria-label={`${translate('content.toolbar.drawingTextSize')}: ${fontSize}px`}
-              aria-pressed={settings.fontSize === fontSize}
-              title={`${fontSize}px`}
-              dataUi={`editor.technical-data.size-${fontSize}`}
-              className={optionClassName}
-              onClick={() => updateSettings({ fontSize })}
-            >
-              {fontSize}
-            </ContentToolbarButton>
-          ))}
-        </div>
+        <SegmentedRow
+          ariaLabel={translate('content.toolbar.drawingTextSize')}
+          columns={3}
+          value={String(settings.fontSize)}
+          onChange={(value) => updateSettings({ fontSize: Number(value) })}
+          options={DRAWING_TEXT_SIZES.map((fontSize) => ({
+            value: String(fontSize),
+            label: String(fontSize),
+            description: `${fontSize}px`,
+          }))}
+        />
       </InspectorParameterRow>
       <InspectorParameterRow label={translate('content.toolbar.drawingTextColor')}>
         <DrawingColorOptions

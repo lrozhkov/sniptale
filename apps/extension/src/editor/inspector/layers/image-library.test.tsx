@@ -98,7 +98,15 @@ it('filters, opens and decodes a preview, and inserts the selected full-size ima
   expect(host.textContent).not.toContain(poster.title);
   await click(item());
   expect(insert().disabled).toBe(false);
-  await click(host.querySelector('[data-ui="editor.layers.image-library.open-preview"]'));
+  const previewButton = host.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.layers.image-library.open-preview"]'
+  );
+  expect(previewButton?.getAttribute('data-active')).toBe('false');
+  expect(previewButton?.getAttribute('aria-label')).toBe(
+    'editor.imageLayerLibrary.preview — Dashboard'
+  );
+  expect(previewButton?.className).not.toContain('px-0!');
+  await click(previewButton);
   expect(insert().disabled).toBe(true);
   const image = host.querySelector<HTMLImageElement>(
     '[data-ui="editor.layers.image-library.preview-image"]'

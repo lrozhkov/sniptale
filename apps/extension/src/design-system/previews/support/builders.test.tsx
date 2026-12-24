@@ -52,6 +52,8 @@ function verifiesEditorChromePreviews() {
   expectPreviewShapes(previews, [
     'shared.ui.editor-chrome.toolbar',
     'shared.ui.editor-chrome.layer-actions',
+    'shared.ui.editor-chrome.autosave',
+    'shared.ui.editor-chrome.back',
   ]);
   expect(
     renderToStaticMarkup(expectElementAt(previews, 0, 'editor chrome toolbar preview').preview)
@@ -65,6 +67,9 @@ function verifiesCompactInspectorControlsPreviews() {
   const previews = buildCompactInspectorControlsSharedPreviews('en');
 
   expectPreviewShapes(previews, [
+    'shared.ui.compact-inspector-controls.searchable-select',
+    'shared.ui.compact-inspector-controls.dimensions',
+    'shared.ui.compact-inspector-controls.toolbar-values',
     'shared.ui.compact-inspector-controls.stepper',
     'shared.ui.compact-inspector-controls.slider-input',
     'shared.ui.compact-inspector-controls.segments',

@@ -123,8 +123,13 @@ describe('WorkspacePanelBody', () => {
     expect(container?.textContent).not.toContain('editor.compact.workspaceMoreOptions');
     expect(container?.textContent).not.toContain('editor.compact.behavior');
 
+    const firstPreset = container!.querySelector('button[title="#111111"]') as HTMLButtonElement;
+    const secondPreset = container!.querySelector('button[title="#222222"]') as HTMLButtonElement;
+    expect(firstPreset.getAttribute('aria-pressed')).toBe('true');
+    expect(secondPreset.getAttribute('aria-pressed')).toBe('false');
+
     act(() => {
-      (container!.querySelector('button[title="#111111"]') as HTMLButtonElement).click();
+      firstPreset.click();
     });
 
     expect(applyWorkspaceColor).toHaveBeenCalledWith('#111111');

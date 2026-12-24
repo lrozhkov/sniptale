@@ -236,8 +236,13 @@ it('keeps loading on the chosen thumbnail through acquisition and parent import'
       })
   );
   const select = vi.fn();
-  await act(async () => root.render(<BackgroundImagePicker onSelect={select} />));
+  const clear = { label: 'Clear image', onClear: vi.fn() };
+  await act(async () => root.render(<BackgroundImagePicker clear={clear} onSelect={select} />));
   await click('Built');
+  const remove = host.querySelector<HTMLButtonElement>('button[aria-label="Clear image"]')!;
+  expect(remove.disabled).toBe(true);
+  await act(async () => remove.click());
+  expect(clear.onClear).not.toHaveBeenCalled();
   const chosen = host.querySelector('[aria-label="Built"]')!;
   const upload = [...host.querySelectorAll('button')].find((button) =>
     button.textContent?.includes(translate('settings.editor.backgrounds.upload'))
@@ -264,12 +269,18 @@ it('keeps loading on the chosen thumbnail through acquisition and parent import'
   await click('Custom');
   expect(io.library).not.toHaveBeenCalled();
   await act(async () => {
-    root.render(<BackgroundImagePicker onSelect={select} pending />);
+    root.render(<BackgroundImagePicker clear={clear} onSelect={select} pending />);
     resolve({ file: new File(['x'], 'bg.png') });
   });
   expect(select).toHaveBeenCalledOnce();
   expect(chosen.getAttribute('aria-busy')).toBe('true');
-  await act(async () => root.render(<BackgroundImagePicker onSelect={select} pending={false} />));
+  await act(async () =>
+    root.render(<BackgroundImagePicker clear={clear} onSelect={select} pending={false} />)
+  );
+  expect(remove.disabled).toBe(false);
+  await act(async () => remove.click());
+  expect(clear.onClear).toHaveBeenCalledOnce();
+  expect(chosen.getAttribute('aria-pressed')).toBe('false');
   expect(chosen.getAttribute('aria-busy')).toBe('false');
   expect(chosen.querySelector('[role="status"]')).toBeNull();
 });

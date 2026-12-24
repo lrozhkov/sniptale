@@ -825,7 +825,7 @@
       "backgrounds": {
         "title": "Backgrounds",
         "add": "Add background",
-        "upload": "From computer",
+        "upload": "From device",
         "library": "From Library",
         "showMore": "Show more",
         "unavailable": "Image unavailable",
@@ -2908,6 +2908,7 @@
       "noSavePresets": "No active presets. Add a path in settings to save quickly without the system dialog."
     },
     "recentImages": {
+      "empty": "No recent images",
       "screenCapture": "Screen capture",
       "file": "File",
       "title": "Recent images",
@@ -2990,10 +2991,11 @@
       "stop": "Stop"
     },
     "layerEffects": {
+      "toneAndColor": "Light and color",
       "vignette": "Vignette",
       "grain": "Grain",
       "bloom": "Bloom",
-      "bakeEffects": "Bake into pixels",
+      "bakeEffects": "Apply effects to layer",
       "bakeEffectsHint": "Keep the current appearance as pixels. Undo restores the editable effects.",
       "filtersEmpty": "No filters on this layer.",
       "selectedLayer": "Selected layer",
@@ -3230,7 +3232,7 @@
       "gradientAngleLabel": "Angle",
       "uploadImage": "Upload image",
       "replaceImage": "Replace image",
-      "clearImage": "Clear",
+      "clearImage": "Remove background image",
       "backgroundImagePreviewAlt": "Background image preview",
       "backgroundImageModeAria": "Background fill",
       "backgroundImageEmptyState": "No image selected",

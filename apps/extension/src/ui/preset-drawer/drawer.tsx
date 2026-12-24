@@ -1,3 +1,4 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import {
   createContext,
   useCallback,
@@ -16,7 +17,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../platform/i18n';
 import { PreviewNumericIdleEscapeContext } from '../compact-inspector-controls/numeric-preview';
@@ -458,19 +459,13 @@ export function ReviewInspectorDetailDrawer(props: {
       }}
     >
       <header className="review-preset-header">
-        <ContentToolbarButton
+        <EditorBackButton
           ref={back}
-          type="button"
-          tone="utility"
-          size="compact"
           className="review-detail-back"
-          aria-label={backLabel}
-          title={backLabel}
+          label={backLabel}
           disabled={backDisabled}
-          onClick={close}
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-        </ContentToolbarButton>
+          onBack={close}
+        />
         <div className="min-w-0 flex-1">
           <h2
             id={titleId}

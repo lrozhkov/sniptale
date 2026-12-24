@@ -33,7 +33,6 @@ import {
 } from '../../raster-editing/tool-icons';
 import { NumericValueField } from '../../chrome/ui';
 import { InspectorSurface } from '../../../ui/compact-inspector-controls/layout';
-import './layer-tool-controls.css';
 import { CompactColorSelector } from '../../../ui/color-selector';
 
 type RasterSnapshot = ReturnType<EditorRasterRuntime['getSnapshot']>;
@@ -128,6 +127,7 @@ function RasterNumberField(props: {
       </span>
       <NumericValueField
         className="min-w-0 flex-1"
+        density="compact"
         label={label}
         stepperLabels={{
           decrease: `${label} ${translate('editor.compact.decreaseAriaSuffix')}`,

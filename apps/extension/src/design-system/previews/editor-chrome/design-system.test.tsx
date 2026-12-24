@@ -41,6 +41,8 @@ describe('buildEditorChromeSharedPreviews', () => {
     expect(previews.map((item) => item.previewId)).toEqual([
       'shared.ui.editor-chrome.toolbar',
       'shared.ui.editor-chrome.layer-actions',
+      'shared.ui.editor-chrome.autosave',
+      'shared.ui.editor-chrome.back',
     ]);
 
     act(() => {
@@ -134,4 +136,17 @@ describe('buildEditorChromeSharedPreviews', () => {
     clickButton('Восстановить слои');
     expect(calloutRow()).not.toBeNull();
   });
+});
+
+it('returns from a nested panel using the shared back button', () => {
+  const preview = buildEditorChromeSharedPreviews('en').find((item) =>
+    item.previewId.endsWith('.back')
+  );
+  act(() => {
+    root?.render(preview?.preview);
+  });
+  expect(clickButton('Back to layers').dataset['commandSurface']).toBe('field');
+  expect(container?.querySelector('[data-command-icon="back"]')).toBeNull();
+  act(() => container?.querySelector('button')?.click());
+  expect(container?.querySelector('[data-command-icon="back"]')).not.toBeNull();
 });

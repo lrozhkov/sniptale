@@ -364,3 +364,25 @@ it('places Brush before pixel selection and keeps opacity in the color picker', 
   expect(properties.querySelector('input[type="range"]')).toBeNull();
   expect(properties.querySelector('[data-ui="editor.raster.opacity"]')).toBeNull();
 });
+
+it('uses shared compact numeric density and picker-only color swatch without hidden value nodes', () => {
+  update({ tool: 'brush' });
+  const properties = container.querySelector('[data-ui="editor.raster.properties"]')!;
+  const numericField = properties.querySelector(
+    '[data-ui="editor.raster.brushSize"] [data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+  );
+  expect(numericField?.getAttribute('data-density')).toBe('compact');
+  expect(numericField?.getAttribute('data-stepper-placement')).toBe('sides');
+  const color = properties.querySelector('.editor-raster-color');
+  expect(color?.getAttribute('data-trigger-variant')).toBe('swatch');
+  expect(color?.getAttribute('data-picker-only')).toBe('true');
+  expect(color?.querySelector('[data-ui="shared.ui.color-selector.value-trigger"]')).toBeNull();
+  expect(color?.querySelector('[data-ui="shared.ui.color-selector.value-editor"]')).toBeNull();
+  const trigger = color?.querySelector<HTMLButtonElement>(
+    '[data-ui="shared.ui.color-selector.picker-trigger"]'
+  );
+  expect(trigger?.getAttribute('aria-label')).toBe('Choose color');
+  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+  act(() => trigger?.click());
+  expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+});

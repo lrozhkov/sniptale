@@ -10,6 +10,8 @@ export const SHARED_DESIGN_SYSTEM_EDITOR_CHROME_REGISTRY: DesignSystemRegistryEn
     scope: 'shared-ui',
     source: '@sniptale/ui/editor-chrome',
     sourceFiles: [
+      '@sniptale/ui/autosave-control',
+      '@sniptale/ui/floating-chrome',
       '@sniptale/ui/editor-chrome',
       'apps/extension/src/design-system/previews/editor-chrome/design-system.tsx',
     ],
@@ -48,8 +50,38 @@ export const SHARED_DESIGN_SYSTEM_EDITOR_CHROME_REGISTRY: DesignSystemRegistryEn
           'Locking a layer disables visibility toggle and deletion.',
         ]
       ),
+      variant(
+        'autosave',
+        'Автосохранение',
+        'Autosave',
+        'Состояние документа и управление автосохранением.',
+        'Document status and autosave setting.',
+        ['AutosaveControl'],
+        ['AutosaveControl']
+      ),
+      variant(
+        'back',
+        'Назад',
+        'Back',
+        'Возврат из вложенной панели. Подпись указывает, куда вернётся пользователь.',
+        'Return from a nested panel. The accessible name identifies the destination.',
+        ['EditorBackButton'],
+        ['EditorBackButton']
+      ),
     ],
     usageContexts: [
+      usage('editor.drawer.back', 'Возврат из панели', 'Panel navigation', [
+        'apps/extension/src/ui/preset-drawer/drawer.tsx',
+        'apps/extension/src/ui/preset-drawer/list.tsx',
+        'apps/extension/src/editor/inspector/elements/management.tsx',
+        'apps/extension/src/editor/ai/session-history.tsx',
+        'apps/extension/src/editor/workspace/floating/layer-effects-panel.tsx',
+      ]),
+      usage('editor.autosave', 'Автосохранение в редакторах', 'Editor autosave', [
+        'apps/extension/src/editor/workspace/floating/document-autosave-status.tsx',
+        'apps/extension/src/composition/video-review/timeline-chrome.tsx',
+        'apps/extension/src/scenario-editor/page-shell/header.tsx',
+      ]),
       usage(
         'editor.toolbar.chrome',
         'Редактор изображения > Панель инструментов',

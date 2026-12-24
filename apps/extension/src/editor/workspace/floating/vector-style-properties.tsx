@@ -6,7 +6,6 @@ import { translate } from '../../../platform/i18n';
 import { CompactColorSelector } from '../../../ui/color-selector';
 import { NumericValueField } from '../../chrome/ui';
 import { InspectorSurface } from '../../../ui/compact-inspector-controls/layout';
-import './layer-tool-controls.css';
 import type { EditorVectorDefinition } from '../../../features/editor/document/vector-element';
 import type { EditorVectorStyleTransaction } from './use-vector-style-transaction';
 const message = (
@@ -51,6 +50,7 @@ function VectorParameter(props: {
       {props.icon}
       <NumericValueField
         className="min-w-0 flex-1"
+        density="compact"
         label={props.label}
         value={props.value}
         min={props.min}
@@ -84,7 +84,7 @@ function VectorPaletteColor({
   const wasOpen = useRef(false);
   return (
     <CompactColorSelector
-      {...(compact ? { className: 'editor-vector-color shrink-0' } : {})}
+      {...(compact ? { className: 'editor-vector-color shrink-0', pickerOnly: true } : {})}
       label={message('paletteSlot').replace('{index}', String(index + 1))}
       title={message('palette')}
       value={first.sniptaleVectorElement?.overrides.colors[slot.id] ?? slot.originalColor}

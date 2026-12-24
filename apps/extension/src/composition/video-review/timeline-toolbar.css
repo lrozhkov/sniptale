@@ -362,14 +362,13 @@
     min-width: var(--review-toolbar-size) !important;
     min-height: var(--review-toolbar-size) !important;
     padding: 0 !important;
+  }
+  .review-timeline-toolbar button.review-play-toggle {
     border-radius: var(--sniptale-radius-md) !important;
     background: var(--sniptale-color-accent) !important;
     border: 1px solid transparent !important;
     color: var(--sniptale-color-surface-panel) !important;
   }
-  .review-timeline-toolbar
-    [data-toolbar-utilities]
-    button[data-ui='gallery.videoReview.moreActions']:is(:enabled:hover, [aria-expanded='true']),
   .review-timeline-toolbar button.review-play-toggle:enabled:hover {
     color: var(--sniptale-color-surface-panel) !important;
     background: color-mix(
@@ -377,33 +376,6 @@
       var(--sniptale-color-accent) 86%,
       var(--sniptale-color-text-primary)
     ) !important;
-  }
-  .review-timeline-toolbar
-    [data-toolbar-utilities]
-    button[data-ui='gallery.videoReview.moreActions'] {
-    .lucide-menu > path {
-      transform-box: fill-box;
-      transform-origin: center;
-      @media (prefers-reduced-motion: no-preference) {
-        transition:
-          transform var(--sniptale-control-hover-duration, 120ms) ease-out,
-          opacity var(--sniptale-control-hover-duration, 120ms) ease-out;
-      }
-    }
-
-    /* Lucide Menu places the outer strokes 7 viewBox units from the centre. */
-    &[aria-expanded='true'] .lucide-menu {
-      > path:first-child {
-        transform: translateY(7px) rotate(45deg);
-      }
-      > path:nth-child(2) {
-        transform: scaleX(0);
-        opacity: 0;
-      }
-      > path:last-child {
-        transform: translateY(-7px) rotate(-45deg);
-      }
-    }
   }
   .review-timeline-toolbar button.review-play-toggle svg {
     width: 14px !important;

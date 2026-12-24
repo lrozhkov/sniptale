@@ -77,12 +77,6 @@
   color: var(--sniptale-color-text-dim);
 }
 
-.sniptale-content-popover .sniptale-glass-color-option--active {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--sniptale-color-accent) 40%, transparent),
-    0 0 0 3px color-mix(in srgb, var(--sniptale-color-accent) 10%, transparent);
-}
-
 .sniptale-content-popover .sniptale-glass-destructive {
   border: none;
   border-radius: var(--sniptale-control-radius);

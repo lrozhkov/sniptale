@@ -6,7 +6,7 @@ import { type InspectorDisclosureProps } from './shared';
 export function InspectorDisclosureView(
   props: Omit<InspectorDisclosureProps, 'preferenceId' | 'initiallyOpen'> & {
     dataUi: string;
-    summary?: string;
+    summary?: ReactNode;
     summaryLayout?: 'inline' | 'stacked';
     collapsedChevron?: 'down' | 'right';
     animated?: boolean;
@@ -42,7 +42,7 @@ export function InspectorDisclosureView(
         <span>{props.label}</span>
       ) : (
         <Heading>
-          {props.summary ? (
+          {props.summary != null ? (
             <>
               <span className="sniptale-disclosure-label">{props.label}</span>
               <span className="sniptale-disclosure-value">{props.summary}</span>

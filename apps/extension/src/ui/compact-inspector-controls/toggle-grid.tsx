@@ -27,6 +27,9 @@ export function ToggleGrid(props: {
       role="group"
       aria-label={props.ariaLabel}
       className={cx('grid gap-1.5', resolveCompactGridClassName(columns))}
+      style={
+        props.showLabelsWithIcons ? { gridTemplateColumns: `repeat(${columns}, auto)` } : undefined
+      }
     >
       {props.options.map((option) => (
         <ToggleGridOption

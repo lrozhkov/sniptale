@@ -11,6 +11,9 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
       scope: 'shared-ui',
       source: 'apps/extension/src/ui/compact-inspector-controls/index.tsx',
       sourceFiles: [
+        'apps/extension/src/ui/compact-inspector-controls/searchable-select.tsx',
+        'apps/extension/src/ui/compact-inspector-controls/linked-dimensions.tsx',
+        'apps/extension/src/ui/color-selector/index.tsx',
         'apps/extension/src/design-system/previews/compact-inspector-controls/parameters.tsx',
         'apps/extension/src/ui/paint-selector/index.tsx',
         'apps/extension/src/ui/compact-inspector-controls/index.tsx',
@@ -34,6 +37,33 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
       descriptionEn:
         'Dense matte controls for inspector/sidebar interfaces in the image, scenario, and video editors.',
       variants: [
+        variant(
+          'searchable-select',
+          'Список с поиском',
+          'Searchable list',
+          'Найдите коллекцию по названию или префиксу.',
+          'Find a collection by name or prefix.',
+          ['SearchableSelect'],
+          ['SearchableSelect']
+        ),
+        variant(
+          'dimensions',
+          'Связанные размеры',
+          'Linked dimensions',
+          'Измените ширину с сохранением пропорций или отключите связь.',
+          'Keep the aspect ratio or unlink width and height.',
+          ['LinkedDimensions'],
+          ['LinkedDimensions']
+        ),
+        variant(
+          'toolbar-values',
+          'Размер и цвет на панели',
+          'Toolbar size and color',
+          'Плотная компоновка для плавающей панели.',
+          'Compact controls for a floating toolbar.',
+          ['NumericValueField', 'CompactColorSelector'],
+          ['NumericValueField', 'CompactColorSelector']
+        ),
         variant(
           'stepper',
           'Степпер',
@@ -201,12 +231,16 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
       usageContexts: [
         usage(
           'editor.inspector.compact-controls',
-          'Редактор изображения > Inspector controls',
+          'Редактор изображений > Параметры инспектора',
           'Image editor > Inspector controls',
           [
             'apps/extension/src/ui/color-selector/index.tsx',
             'apps/extension/src/editor/chrome/ui/primitives.tsx',
             'apps/extension/src/editor/chrome/ui/index.tsx',
+            'apps/extension/src/editor/inspector/size-controls/row.tsx',
+            'apps/extension/src/editor/inspector/elements/collection-filter.tsx',
+            'apps/extension/src/editor/workspace/floating/raster-tools.tsx',
+            'apps/extension/src/editor/workspace/floating/vector-style-properties.tsx',
           ]
         ),
       ],
