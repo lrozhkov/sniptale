@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { isGalleryMediaItem, type GalleryItem } from '../items';
+import type { GalleryItem } from '../items';
+import { hasPreviewBlob } from './resources';
 import type { GalleryPreviewPresentation } from '../types';
 
 interface PreviewTransitionFrame {
@@ -24,7 +25,7 @@ export function usePreviewMediaTransition(args: {
   callback.current = args.onPresented;
   const [frame, setFrame] = useState<PreviewTransitionFrame | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const media = isGalleryMediaItem(args.item);
+  const media = hasPreviewBlob(args.item);
   const terminal = media && (args.loadStatus === 'missing' || args.loadStatus === 'error');
   const invalid = failure === requestKey;
   const pending = !terminal && !invalid && frame?.requestKey !== requestKey;

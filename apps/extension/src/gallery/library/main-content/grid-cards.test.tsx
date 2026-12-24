@@ -50,6 +50,7 @@ vi.mock('../ui', async (importOriginal) => ({
   getKindIcon: () => (props: { className?: string }) => <svg data-ui="test.icon" {...props} />,
 }));
 
+import { buildGalleryListLayout } from './recording-units';
 import { GalleryGridCanvas, GalleryMediaList } from './grid-cards';
 
 let container: HTMLDivElement | null = null;
@@ -542,48 +543,12 @@ it('renders list rows with fallback tags and detail-preview actions', () => {
   expect(container?.textContent).toContain('—');
   expect(container?.textContent).toContain('size:512');
   expect(container?.textContent).toContain('date:1');
-  expect(container?.textContent).toContain(translate('gallery.app.listColumnType'));
-  expect(container?.textContent).toContain(translate('gallery.app.listColumnSource'));
-  expect(container?.textContent).toContain(translate('gallery.app.listColumnName'));
   expect(container?.querySelector('[data-ui="gallery.list.source"]')?.textContent).toContain(
     'Example page'
   );
   expect(container?.querySelector('[data-ui="gallery.list.source"]')?.textContent).toContain(
     'example.com'
   );
-  const listHeader = container?.querySelector<HTMLElement>('[data-ui="gallery.list.header"]');
-  const listRow = container?.querySelector<HTMLElement>('[data-ui="gallery.list.row"]');
-  expect(listHeader?.style.gridTemplateColumns).toBe(listRow?.style.gridTemplateColumns);
-  expect(listHeader?.children).toHaveLength(8);
-  expect(listRow?.children).toHaveLength(8);
-  expect(listHeader?.style.gridTemplateColumns).toBe('var(--gallery-columns)');
-  expect(listHeader?.className).toContain('z-10');
-  expect(listHeader?.className).toContain('h-12');
-  expect(listHeader?.className).toContain('bg-[var(--sniptale-color-surface-panel)]');
-  const columnHeaders = Array.from(
-    container?.querySelectorAll<HTMLElement>('[role="columnheader"]') ?? []
-  );
-  const selectionHeader = columnHeaders[0];
-  const previewHeader = columnHeaders.find(
-    (header) => header.textContent === translate('gallery.app.listColumnPreview')
-  );
-  expect(selectionHeader?.className).not.toContain('sr-only');
-  expect(selectionHeader?.querySelector('.sr-only')?.textContent).toBe(
-    translate('gallery.app.listColumnSelection')
-  );
-  expect(previewHeader?.hasAttribute('title')).toBe(false);
-  expect(columnHeaders.every((header) => header.className.includes('min-w-0'))).toBe(true);
-  expect(columnHeaders.map((header) => header.textContent)).toEqual([
-    translate('gallery.app.listColumnSelection'),
-    translate('gallery.app.listColumnType'),
-    translate('gallery.app.listColumnPreview'),
-    translate('gallery.app.listColumnName'),
-    translate('gallery.app.listColumnSource'),
-    translate('gallery.app.listColumnCreated'),
-    translate('gallery.app.listColumnTags'),
-    translate('gallery.app.listColumnSize'),
-  ]);
-
   const kindIcon = container?.querySelector('[data-ui="test.icon"]');
   const thumbnail = container?.querySelector('[data-ui="test.thumb"]');
   expect(kindIcon?.closest('[role="cell"]')).not.toBe(thumbnail?.closest('[role="cell"]'));
@@ -792,7 +757,7 @@ it('mounts only visible list rows, including a window inside a large recording g
     )
   );
   expect(container?.querySelectorAll('[data-ui="gallery.list.row"]')).toHaveLength(20);
-  expect(container?.querySelector('[role="table"]')?.getAttribute('aria-rowcount')).toBe('502');
+  expect(buildGalleryListLayout(items).rowCount).toBe(502);
   expect(
     container
       ?.querySelector('[data-gallery-keyboard-id="member-240"]')

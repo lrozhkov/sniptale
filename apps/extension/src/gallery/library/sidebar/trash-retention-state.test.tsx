@@ -141,6 +141,25 @@ it('blocks duplicate input while saving and preserves a newer external policy', 
   expect(state).toMatchObject({ policy: external, saving: false, feedback: null });
 });
 
+it('keeps retry working after an unrelated settings update leaves the policy unchanged', async () => {
+  mocks.load.mockResolvedValue({ localStoragePolicy: base });
+  mocks.patch.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+    localStoragePolicy: { ...base, trashRetentionDays: 7 },
+  });
+  await act(async () => root.render(<Probe />));
+  await act(async () => state.onChange({ trashRetentionDays: 7 }));
+  expect(state).toMatchObject({ policy: base, saving: false, feedback: 'error' });
+  emit({ ...base });
+  expect(state).toMatchObject({ policy: base, saving: false, feedback: 'error' });
+  await act(async () => state.onRetry());
+  expect(mocks.patch).toHaveBeenNthCalledWith(2, { trashRetentionDays: 7 }, base);
+  expect(state).toMatchObject({
+    policy: { ...base, trashRetentionDays: 7 },
+    saving: false,
+    feedback: null,
+  });
+});
+
 it('invalidates a failed retry on an external commit and unsubscribes on disposal', async () => {
   mocks.load.mockResolvedValue({ localStoragePolicy: base });
   mocks.patch.mockRejectedValue(new Error('offline'));

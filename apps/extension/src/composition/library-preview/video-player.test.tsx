@@ -176,6 +176,7 @@ it('keeps transport feedback and audio settings in sync with media events', () =
   expect(
     host.querySelector('[data-ui="gallery.preview.player.volumeGroup"]')?.textContent
   ).not.toContain('%');
+  video.preservesPitch = false;
   const speed = button('speed');
   act(() => {
     speed.click();
@@ -188,6 +189,7 @@ it('keeps transport feedback and audio settings in sync with media events', () =
     video.dispatchEvent(new Event('ratechange'));
   });
   expect(video.playbackRate).toBe(1.5);
+  expect(video.preservesPitch).toBe(true);
   expect(speed.textContent).toContain('1.5×');
 });
 

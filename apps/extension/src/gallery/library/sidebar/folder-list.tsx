@@ -1,7 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { translate } from '../../../platform/i18n';
+import { formatNumber, getCurrentLocale, translate } from '../../../platform/i18n';
 import { FOLDER_LABELS, getGalleryFolderIcon } from '../ui';
 import { SIDEBAR_FOLDERS } from '../constants';
 import type { FolderFilter } from '../types';
@@ -65,9 +65,22 @@ function GalleryFolderRow(
     ? translate(collapsed ? 'gallery.app.expandCategories' : 'gallery.app.collapseCategories')
     : translate(collapsed ? 'gallery.app.savedViewExpand' : 'gallery.app.savedViewCollapse');
 
+  const hasToggle = !props.summary && (hasViews || Boolean(props.categories));
+  const count = props.counts[props.folder] ?? 0;
+  const fullCount = formatNumber(count, undefined, getCurrentLocale());
+  const displayCount = formatNumber(
+    count,
+    count >= 1000 ? { notation: 'compact', maximumFractionDigits: 1 } : undefined,
+    getCurrentLocale()
+  );
+
   return (
     <div
-      className="relative flex flex-col gap-0.5"
+      className={
+        hasToggle
+          ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-0.5 gap-y-0.5'
+          : 'flex flex-col gap-0.5'
+      }
       data-gallery-folder={props.folder}
       onFocusCapture={props.onFocus}
     >
@@ -80,8 +93,7 @@ function GalleryFolderRow(
         onClick={() => props.onFolderFilterChange(props.folder)}
         className={[
           'group/folder flex w-full min-w-0 items-center rounded-[4px] border text-left transition-colors',
-          props.compact ? 'h-8 justify-center' : 'h-8 justify-between px-2',
-          hasViews || props.categories ? 'gap-8' : 'gap-2',
+          props.compact ? 'h-8 justify-center' : 'h-8 justify-between gap-2 px-2',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset',
           'focus-visible:ring-[var(--sniptale-color-text-primary)]',
           active ? activeFolderClassName : inactiveFolderClassName,
@@ -102,6 +114,7 @@ function GalleryFolderRow(
         </span>
         {props.compact ? null : props.countsKnown ? (
           <span
+            title={count >= 1000 ? fullCount : undefined}
             className={[
               'min-w-6 shrink-0 text-right text-xs leading-4 tabular-nums transition-colors',
               active
@@ -109,7 +122,7 @@ function GalleryFolderRow(
                 : 'font-normal text-[var(--sniptale-color-text-muted)]',
             ].join(' ')}
           >
-            {props.counts[props.folder] ?? 0}
+            {displayCount}
           </span>
         ) : (
           <span
@@ -119,13 +132,13 @@ function GalleryFolderRow(
           />
         )}
       </button>
-      {!props.summary && (hasViews || props.categories) && (
+      {hasToggle && (
         <ProductActionButton
           compact
           data-ui={props.categories ? 'gallery.sidebar.categories' : undefined}
           tone="secondary"
           data-command-chrome="true"
-          className="sniptale-library-utility absolute top-0 right-8 size-8"
+          className="sniptale-library-utility size-8 shrink-0"
           aria-expanded={!collapsed}
           aria-label={
             props.categories ? disclosure : disclosure + ' · ' + FOLDER_LABELS[props.folder]
@@ -145,14 +158,16 @@ function GalleryFolderRow(
         </ProductActionButton>
       )}
       {hasViews && !collapsed ? (
-        <GallerySavedViewRows
-          activeSavedView={props.activeSavedView ?? null}
-          folder={props.folder}
-          savedViews={props.savedViews ?? []}
-          {...(props.onDeleteSavedView ? { onDeleteSavedView: props.onDeleteSavedView } : {})}
-          {...(props.onMoveSavedView ? { onMoveSavedView: props.onMoveSavedView } : {})}
-          {...(props.onSavedViewSelect ? { onSavedViewSelect: props.onSavedViewSelect } : {})}
-        />
+        <div className={hasToggle ? 'col-span-full' : undefined}>
+          <GallerySavedViewRows
+            activeSavedView={props.activeSavedView ?? null}
+            folder={props.folder}
+            savedViews={props.savedViews ?? []}
+            {...(props.onDeleteSavedView ? { onDeleteSavedView: props.onDeleteSavedView } : {})}
+            {...(props.onMoveSavedView ? { onMoveSavedView: props.onMoveSavedView } : {})}
+            {...(props.onSavedViewSelect ? { onSavedViewSelect: props.onSavedViewSelect } : {})}
+          />
+        </div>
       ) : null}
     </div>
   );

@@ -1,3 +1,4 @@
+import { ProjectMaterials } from './project-materials';
 import { canEditVideo, canOpenReview } from '../review-target';
 import { originalTarget } from './original';
 import { ReviewProjectActions } from './review-actions';
@@ -25,6 +26,7 @@ import {
 } from '../items';
 import type { GalleryPreviewPresentation } from '../types';
 import type { PreviewPanelProps } from './types';
+import { hasPreviewBlob } from './resources';
 import { PreviewInspectorControls } from './inspector-controls';
 import { PreviewMedia } from './media';
 import {
@@ -41,7 +43,6 @@ import {
   formatDate,
   getGalleryFolderIcon,
   getGalleryItemFolder,
-  MediaThumb,
 } from '../ui';
 
 function isMetadataEditable(item: PreviewPanelProps['item']) {
@@ -408,6 +409,11 @@ function PreviewPanelSidebar(
               onAddTag={props.onAddTag}
             />
             <div className="space-y-2 border-t border-[var(--sniptale-color-border-subtle)] pt-2.5">
+              <ProjectMaterials
+                key={props.item.id}
+                item={props.item}
+                trashMode={Boolean(props.trashMode)}
+              />
               <PreviewPropertiesDisclosure
                 key={`metadata:${props.item.id}`}
                 item={props.item}
@@ -684,7 +690,7 @@ function PreviewPanelSurface(
     [item.id, onPresented]
   );
   const pending =
-    isGalleryMediaItem(item) &&
+    hasPreviewBlob(item) &&
     !(
       presentation?.itemId === item.id &&
       presentation.requestRevision === (props.previewRequestRevision ?? 0) &&
@@ -818,6 +824,7 @@ function PreviewPanelSurface(
       <div className="flex min-h-0 flex-1 px-4 py-4">
         <div
           data-ui="gallery.preview.surface"
+          data-inspector={!inspectorCollapsed}
           className={`relative grid h-full w-full min-w-0 overflow-hidden
             rounded-[8px]
             border border-[var(--sniptale-color-border-soft)]
@@ -825,38 +832,27 @@ function PreviewPanelSurface(
             text-[var(--sniptale-color-text-primary)] shadow-sm
             ${inspectorCollapsed ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_360px]'}`}
         >
-          {isGalleryRemoteItem(item) ? (
-            <div
-              className="grid min-h-0 min-w-0 place-items-center overflow-hidden
-              bg-[var(--sniptale-color-surface-canvas)] p-4"
-            >
-              <div className="h-full max-h-[360px] w-full max-w-[640px]">
-                <MediaThumb item={item} fit="contain" />
-              </div>
-            </div>
-          ) : (
-            <PreviewMedia
-              selection={props.selection}
-              onEdit={panel.onEdit}
-              trashMode={Boolean(props.trashMode)}
-              item={item}
-              previewUrl={previewUrl}
-              previewLoadStatus={props.previewLoadStatus}
-              previewRequestRevision={props.previewRequestRevision}
-              onPresented={handlePresented}
-              onVideoDuration={onVideoDuration}
-              inspectorCollapsed={inspectorCollapsed}
-              {...(props.navigation
-                ? {
-                    navigation: {
-                      ...props.navigation,
-                      onNext: commands.next,
-                      onPrevious: commands.previous,
-                    },
-                  }
-                : {})}
-            />
-          )}
+          <PreviewMedia
+            selection={props.selection}
+            onEdit={panel.onEdit}
+            trashMode={Boolean(props.trashMode)}
+            item={item}
+            previewUrl={previewUrl}
+            previewLoadStatus={props.previewLoadStatus}
+            previewRequestRevision={props.previewRequestRevision}
+            onPresented={handlePresented}
+            onVideoDuration={onVideoDuration}
+            inspectorCollapsed={inspectorCollapsed}
+            {...(props.navigation
+              ? {
+                  navigation: {
+                    ...props.navigation,
+                    onNext: commands.next,
+                    onPrevious: commands.previous,
+                  },
+                }
+              : {})}
+          />
           {inspectorCollapsed ? null : (
             <PreviewPanelSidebar
               {...panel}

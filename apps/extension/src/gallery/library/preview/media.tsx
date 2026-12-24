@@ -1,10 +1,12 @@
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { AudioPreviewPlayer } from '../audio-transport';
-import { ChevronLeft, ChevronRight, Square, SquareCheck } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useRef, type ReactNode, type RefObject } from 'react';
 import { DelayedLoadingFallback } from '@sniptale/ui/loading-delay';
 import { translate } from '../../../platform/i18n';
 import {
   isGalleryMediaItem,
+  isGalleryRemoteItem,
   isGalleryScenarioExportItem,
   isGalleryScenarioItem,
   isGalleryVideoProjectItem,
@@ -87,18 +89,22 @@ function PreviewMediaControls(
                 className="h-4 w-px bg-[var(--sniptale-color-border-soft)]"
               />
             )}
-            <PreviewFloatingControl
-              ariaLabel={translate('gallery.app.selectItem')}
-              pressed={props.selection.selected}
-              disabled={props.selectionPending}
-              onClick={props.selection.toggle}
+            <ProductActionButton
+              compact
+              tone="toggle"
+              active={props.selection.selected}
+              aria-pressed={props.selection.selected}
+              aria-disabled={props.selectionPending}
+              className="w-24 shrink-0"
+              onClick={props.selectionPending ? undefined : props.selection.toggle}
             >
-              {props.selection.selected ? (
-                <SquareCheck size={18} aria-hidden="true" />
-              ) : (
-                <Square size={18} aria-hidden="true" />
+              {props.selection.selected && <Check size={16} aria-hidden="true" />}
+              {translate(
+                props.selection.selected
+                  ? 'gallery.app.previewSelected'
+                  : 'gallery.app.previewSelect'
               )}
-            </PreviewFloatingControl>
+            </ProductActionButton>
           </div>
         )}
       </div>
@@ -232,7 +238,11 @@ function PreviewMediaContent(
     return <PreviewScenarioStage item={props.item} trashMode={Boolean(props.trashMode)} />;
   }
 
-  if (isGalleryVideoProjectItem(props.item) || props.item.type === 'quick-edit-project') {
+  if (
+    isGalleryRemoteItem(props.item) ||
+    isGalleryVideoProjectItem(props.item) ||
+    props.item.type === 'quick-edit-project'
+  ) {
     return (
       <div
         data-ui="gallery.preview.project-thumbnail"

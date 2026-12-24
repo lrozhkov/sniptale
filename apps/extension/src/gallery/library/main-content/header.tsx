@@ -389,7 +389,7 @@ function GalleryHeaderSortControl(
         { value: 'oldest', label: translate('gallery.app.sortOldest') },
         { value: 'name-asc', label: translate('gallery.app.sortNameAsc') },
         { value: 'name-desc', label: translate('gallery.app.sortNameDesc') },
-        ...(props.folderFilter === 'scenario'
+        ...(props.folderFilter === 'scenario' && props.sortMode !== 'size-desc'
           ? []
           : [{ value: 'size-desc' as const, label: translate('gallery.app.sortSizeDesc') }]),
         { value: 'recently-modified', label: translate('gallery.app.sortRecentlyModified') },

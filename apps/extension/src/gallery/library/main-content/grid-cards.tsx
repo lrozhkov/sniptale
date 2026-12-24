@@ -8,7 +8,6 @@ import type { GalleryCardNavigation } from './keyboard-navigation';
 import {
   buildGalleryListUnits,
   buildGalleryListLayout,
-  GALLERY_LIST_HEADER_HEIGHT,
   GALLERY_LIST_ROW_HEIGHT,
 } from './recording-units';
 import { GalleryProjectDetails } from '../ui/project-presentation';
@@ -39,7 +38,7 @@ import {
 } from './grid-card-details';
 import type { GalleryMainContentProps } from './types';
 import { translate, useAppLocale } from '../../../platform/i18n';
-import { GalleryListHeader, GALLERY_LIST_LAYOUT_STYLE } from './list-header';
+import { GALLERY_LIST_LAYOUT_STYLE } from './list-header';
 import { memo, useMemo, type MouseEventHandler, type ReactNode } from 'react';
 import { useCardActions } from './use-card-actions';
 import { formatBytes, formatCompactBytes } from '../../../platform/i18n/format-bytes';
@@ -672,10 +671,16 @@ export function GalleryMediaList(
     | 'onToggleSelection'
     | 'selectedIds'
   > &
-    Partial<Pick<GalleryMainContentProps, 'visibleItems'>> & { navigation?: GalleryCardNavigation }
+    Partial<Pick<GalleryMainContentProps, 'visibleItems'>> & {
+      navigation?: GalleryCardNavigation;
+      layout?: ReturnType<typeof buildGalleryListLayout>;
+    }
 ) {
   const actions = useCardActions(props);
-  const layout = useMemo(() => buildGalleryListLayout(props.filteredItems), [props.filteredItems]);
+  const layout = useMemo(
+    () => props.layout ?? buildGalleryListLayout(props.filteredItems),
+    [props.layout, props.filteredItems]
+  );
   const visible = new Set((props.visibleItems ?? layout.rows).map((item) => item.id));
   const unitIndexes = new Set(
     (props.visibleItems ?? layout.rows).map((item) => layout.unitByItem.get(item.id))
@@ -685,128 +690,122 @@ export function GalleryMediaList(
   );
 
   return (
-    <div className="gallery-list min-w-0" role="table" aria-rowcount={layout.rowCount}>
-      <GalleryListHeader />
-      <div
-        className="isolate"
-        style={{ position: 'relative', height: layout.totalHeight - GALLERY_LIST_HEADER_HEIGHT }}
-      >
-        {units.map(({ unit, top, height, headerIndex }) => {
-          if (unit.kind === 'item') {
-            return (
-              <div
-                key={unit.item.id}
-                style={{
-                  position: 'absolute',
-                  top: top - GALLERY_LIST_HEADER_HEIGHT,
-                  width: '100%',
-                }}
-              >
-                <GalleryGridCard
-                  style={{ height: `${height}px` }}
-                  rowIndex={layout.rowIndices.get(unit.item.id)}
-                  item={unit.item}
-                  {...(props.navigation ? { navigation: props.navigation } : {})}
-                  onPreviewOpen={actions.onPreviewOpen}
-                  {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
-                  onToggleSelection={actions.onToggleSelection}
-                  selected={props.selectedIds.has(unit.item.id)}
-                  previewRecoveryAllowed={!props.trashMode}
-                  viewMode="list"
-                />
-              </div>
-            );
-          }
-          const visibleMembers = unit.items.filter((item) => visible.has(item.id));
-          const firstVisible = unit.items.indexOf(visibleMembers[0]!);
-          const editorItem = unit.items[0];
-          const projectName = unit.items.find(isGalleryMediaItem)?.recordingGroupView?.projectName;
-          const selectableItems = unit.items.filter(isGallerySelectableItem);
-          const allSelected =
-            selectableItems.length > 0 &&
-            selectableItems.every((item) => props.selectedIds.has(item.id));
-
+    <div className="isolate" style={{ position: 'relative', height: layout.totalHeight }}>
+      {units.map(({ unit, top, height, headerIndex }) => {
+        if (unit.kind === 'item') {
           return (
             <div
-              key={unit.groupId}
+              key={unit.item.id}
               style={{
                 position: 'absolute',
-                top: top - GALLERY_LIST_HEADER_HEIGHT + 8,
-                height: height - 16,
+                top,
                 width: '100%',
               }}
-              className={cx(
-                'overflow-hidden rounded-[4px] border',
-                'bg-[var(--sniptale-color-surface-panel)]',
-                allSelected
-                  ? 'border-[var(--sniptale-color-border-accent-strong)]'
-                  : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]'
-              )}
-              role="rowgroup"
             >
-              <div
-                style={GALLERY_LIST_LAYOUT_STYLE}
-                className={cx(
-                  'grid h-8 min-w-0 items-center gap-3 px-3',
-                  'border-b border-[var(--sniptale-color-border-soft)]',
-                  'bg-[var(--sniptale-color-surface-muted)]'
-                )}
-                aria-rowindex={headerIndex}
-                role="row"
-              >
-                <div
-                  className="col-span-full flex items-center justify-between gap-3 text-xs"
-                  role="cell"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-semibold text-[var(--sniptale-color-text-primary)]">
-                      {projectName ?? translate('gallery.preview.multiTrackRecording')}
-                    </span>
-                    <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-muted)]">
-                      {projectName ? `${translate('gallery.preview.multiTrackRecording')} · ` : ''}
-                      {translate('gallery.preview.recordingGroup')} {unit.memberCount}
-                    </span>
-                  </div>
-                  {!props.trashMode && props.onRecordingGroupOpen && editorItem ? (
-                    <RecordingGroupListActions
-                      groupId={unit.groupId}
-                      item={editorItem}
-                      open={props.onRecordingGroupOpen}
-                    />
-                  ) : null}
-                </div>
-              </div>
-              <div
-                aria-hidden="true"
-                style={{ height: Math.max(0, firstVisible) * GALLERY_LIST_ROW_HEIGHT }}
-              />
-              {visibleMembers.map((item) => (
-                <GalleryGridCard
-                  style={{ height: `${GALLERY_LIST_ROW_HEIGHT}px` }}
-                  key={item.id}
-                  rowIndex={layout.rowIndices.get(item.id)}
-                  item={item}
-                  {...(props.navigation ? { navigation: props.navigation } : {})}
-                  onPreviewOpen={actions.onPreviewOpen}
-                  {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
-                  onToggleSelection={actions.onToggleSelection}
-                  selected={props.selectedIds.has(item.id)}
-                  previewRecoveryAllowed={!props.trashMode}
-                  viewMode="list"
-                />
-              ))}
-              <div
-                aria-hidden="true"
-                style={{
-                  height:
-                    Math.max(0, unit.items.length - firstVisible - visibleMembers.length) *
-                    GALLERY_LIST_ROW_HEIGHT,
-                }}
+              <GalleryGridCard
+                style={{ height: `${height}px` }}
+                rowIndex={layout.rowIndices.get(unit.item.id)}
+                item={unit.item}
+                {...(props.navigation ? { navigation: props.navigation } : {})}
+                onPreviewOpen={actions.onPreviewOpen}
+                {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
+                onToggleSelection={actions.onToggleSelection}
+                selected={props.selectedIds.has(unit.item.id)}
+                previewRecoveryAllowed={!props.trashMode}
+                viewMode="list"
               />
             </div>
           );
-        })}
-      </div>
+        }
+        const visibleMembers = unit.items.filter((item) => visible.has(item.id));
+        const firstVisible = unit.items.indexOf(visibleMembers[0]!);
+        const editorItem = unit.items[0];
+        const projectName = unit.items.find(isGalleryMediaItem)?.recordingGroupView?.projectName;
+        const selectableItems = unit.items.filter(isGallerySelectableItem);
+        const allSelected =
+          selectableItems.length > 0 &&
+          selectableItems.every((item) => props.selectedIds.has(item.id));
+
+        return (
+          <div
+            key={unit.groupId}
+            style={{
+              position: 'absolute',
+              top: top + 8,
+              height: height - 16,
+              width: '100%',
+            }}
+            className={cx(
+              'overflow-hidden rounded-[4px] border',
+              'bg-[var(--sniptale-color-surface-panel)]',
+              allSelected
+                ? 'border-[var(--sniptale-color-border-accent-strong)]'
+                : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]'
+            )}
+            role="rowgroup"
+          >
+            <div
+              style={GALLERY_LIST_LAYOUT_STYLE}
+              className={cx(
+                'grid h-8 min-w-0 items-center gap-3 px-3',
+                'border-b border-[var(--sniptale-color-border-soft)]',
+                'bg-[var(--sniptale-color-surface-muted)]'
+              )}
+              aria-rowindex={headerIndex}
+              role="row"
+            >
+              <div
+                className="col-span-full flex items-center justify-between gap-3 text-xs"
+                role="cell"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-semibold text-[var(--sniptale-color-text-primary)]">
+                    {projectName ?? translate('gallery.preview.multiTrackRecording')}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-muted)]">
+                    {projectName ? `${translate('gallery.preview.multiTrackRecording')} · ` : ''}
+                    {translate('gallery.preview.recordingGroup')} {unit.memberCount}
+                  </span>
+                </div>
+                {!props.trashMode && props.onRecordingGroupOpen && editorItem ? (
+                  <RecordingGroupListActions
+                    groupId={unit.groupId}
+                    item={editorItem}
+                    open={props.onRecordingGroupOpen}
+                  />
+                ) : null}
+              </div>
+            </div>
+            <div
+              aria-hidden="true"
+              style={{ height: Math.max(0, firstVisible) * GALLERY_LIST_ROW_HEIGHT }}
+            />
+            {visibleMembers.map((item) => (
+              <GalleryGridCard
+                style={{ height: `${GALLERY_LIST_ROW_HEIGHT}px` }}
+                key={item.id}
+                rowIndex={layout.rowIndices.get(item.id)}
+                item={item}
+                {...(props.navigation ? { navigation: props.navigation } : {})}
+                onPreviewOpen={actions.onPreviewOpen}
+                {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
+                onToggleSelection={actions.onToggleSelection}
+                selected={props.selectedIds.has(item.id)}
+                previewRecoveryAllowed={!props.trashMode}
+                viewMode="list"
+              />
+            ))}
+            <div
+              aria-hidden="true"
+              style={{
+                height:
+                  Math.max(0, unit.items.length - firstVisible - visibleMembers.length) *
+                  GALLERY_LIST_ROW_HEIGHT,
+              }}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }

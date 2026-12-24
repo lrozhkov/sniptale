@@ -63,6 +63,75 @@ function PlayerButton(props: {
   );
 }
 
+export function PlaybackButton({
+  label,
+  playing,
+  busy,
+  disabled,
+  spaceShortcut,
+  onClick,
+}: {
+  label: string;
+  playing: boolean;
+  busy?: boolean | undefined;
+  disabled?: boolean | undefined;
+  spaceShortcut?: boolean | undefined;
+  onClick(): void;
+}) {
+  return (
+    <PlayerButton
+      primary
+      dataUi="gallery.preview.player.playToggle"
+      label={label}
+      {...(spaceShortcut ? { shortcut: 'Space' } : {})}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {busy ? (
+        <LoaderCircle size={18} className="animate-spin motion-reduce:animate-none" aria-hidden />
+      ) : playing ? (
+        <Pause size={18} fill="currentColor" aria-hidden />
+      ) : (
+        <Play size={18} fill="currentColor" aria-hidden className="ml-0.5" />
+      )}
+    </PlayerButton>
+  );
+}
+
+export function PlaybackSpeedSelect({
+  speed,
+}: {
+  speed: NonNullable<PlayerControlsModel['speed']>;
+}) {
+  return (
+    <ProductSelect<string>
+      aria-label={translate('gallery.preview.player.speed')}
+      title={`${speed.rate}×`}
+      value={String(speed.rate)}
+      controlSize="sm"
+      menuPlacement="top"
+      menuWidth={128}
+      menuClassName="sniptale-video-select-menu sniptale-video-select-menu-speed"
+      containerClassName="!w-auto shrink-0"
+      className={`sniptale-video-select !h-10 !min-h-10 !w-auto min-w-[60px] tabular-nums
+                @max-[440px]/player:!h-8 @max-[440px]/player:!min-h-8 @max-[440px]/player:min-w-[52px] ${
+                  speed.rate !== 1 ? 'sniptale-video-select-active' : ''
+                }`}
+      style={
+        {
+          '--sniptale-field-padding-inline-start': '10px',
+          '--sniptale-field-padding-inline-end': '24px',
+        } as CSSProperties
+      }
+      options={(speed.options ?? DEFAULT_PLAYBACK_RATES).map((rate) => ({
+        value: String(rate),
+        label: `${rate}×`,
+      }))}
+      onChange={(value) => speed.onChange(Number(value))}
+    />
+  );
+}
+
 /** Shared media transport deck for native PreviewVideo and editor fullscreen via narrow adapters. */
 export function VideoControls({
   model,
@@ -234,22 +303,14 @@ export function VideoControls({
     </div>
   );
   const play = (
-    <PlayerButton
-      primary
-      dataUi="gallery.preview.player.playToggle"
+    <PlaybackButton
+      playing={playing}
       label={playLabel}
-      {...(spaceShortcut ? { shortcut: 'Space' } : {})}
+      busy={pending || buffering}
       disabled={transportDisabled}
+      spaceShortcut={spaceShortcut}
       onClick={() => onTogglePlayback()}
-    >
-      {pending || buffering ? (
-        <LoaderCircle size={18} className="animate-spin motion-reduce:animate-none" aria-hidden />
-      ) : playing ? (
-        <Pause size={18} fill="currentColor" aria-hidden />
-      ) : (
-        <Play size={18} fill="currentColor" aria-hidden className="ml-0.5" />
-      )}
-    </PlayerButton>
+    />
   );
   return (
     <div
@@ -314,33 +375,7 @@ export function VideoControls({
         )}
         <div className="flex min-w-0 items-center justify-end gap-1.5 @max-[440px]/player:gap-1">
           {actions}
-          {speed ? (
-            <ProductSelect<string>
-              aria-label={translate('gallery.preview.player.speed')}
-              title={`${speed.rate}×`}
-              value={String(speed.rate)}
-              controlSize="sm"
-              menuPlacement="top"
-              menuWidth={128}
-              menuClassName="sniptale-video-select-menu sniptale-video-select-menu-speed"
-              containerClassName="!w-auto shrink-0"
-              className={`sniptale-video-select !h-10 !min-h-10 !w-auto min-w-[60px] tabular-nums
-                @max-[440px]/player:!h-8 @max-[440px]/player:!min-h-8 @max-[440px]/player:min-w-[52px] ${
-                  speed.rate !== 1 ? 'sniptale-video-select-active' : ''
-                }`}
-              style={
-                {
-                  '--sniptale-field-padding-inline-start': '10px',
-                  '--sniptale-field-padding-inline-end': '24px',
-                } as CSSProperties
-              }
-              options={(speed.options ?? DEFAULT_PLAYBACK_RATES).map((rate) => ({
-                value: String(rate),
-                label: `${rate}×`,
-              }))}
-              onChange={(value) => speed.onChange(Number(value))}
-            />
-          ) : null}
+          {speed ? <PlaybackSpeedSelect speed={speed} /> : null}
           {scale ? (
             <ProductSelect<PlayerScaleMode>
               aria-label={translate('gallery.preview.player.scale')}
@@ -387,7 +422,7 @@ export function VideoControls({
 }
 
 /** Audio controls delegate mute/volume mutations to the adapter capability. */
-function VolumeControls({ audio }: { audio: PlayerAudioCapability }) {
+export function VolumeControls({ audio }: { audio: PlayerAudioCapability }) {
   const { muted, volume, onToggleMute, onVolumeChange } = audio;
   const audibleVolume = muted ? 0 : volume;
   return (

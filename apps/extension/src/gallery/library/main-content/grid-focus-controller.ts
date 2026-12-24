@@ -93,16 +93,11 @@ export class GalleryGridFocusController {
               grid.scrollTop,
           }
         : getGalleryGridUnitBounds(index, metrics, padding);
-    const stickyHeight =
-      viewMode === 'list'
-        ? (grid.querySelector('[data-ui="gallery.list.header"]')?.getBoundingClientRect().height ??
-          48)
-        : 0;
     grid.scrollTop = getGalleryVisibleScroll({
       ...bounds,
       scrollTop: grid.scrollTop,
       height: grid.clientHeight,
-      stickyHeight,
+      stickyHeight: 0,
     });
   }
   private finishPending() {

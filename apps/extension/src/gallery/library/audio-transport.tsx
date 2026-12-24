@@ -1,9 +1,41 @@
-import { useEffect, useState } from 'react';
-import { Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { ProductRange } from '@sniptale/ui/product-form-controls';
+import {
+  PlaybackButton,
+  PlaybackSpeedSelect,
+  VolumeControls,
+} from '../../composition/library-preview/video-controls';
 import { PreviewFloatingControl } from '../../composition/library-preview/preview-floating-control';
 import { formatDurationLabel } from '../../composition/audio-recording/format';
 import { translate } from '../../platform/i18n';
+
+// Keep the element's native decoder and pitch correction. Ramp down before pausing
+// so a pointer drag cannot cut an audible sample at full volume.
+function quietForSeek(audio: HTMLAudioElement) {
+  const volume = audio.volume;
+  const resume = !audio.paused && !audio.ended;
+  let timer: number | undefined;
+  let step = 8;
+  if (resume && volume && !audio.muted) {
+    timer = window.setInterval(() => {
+      step--;
+      audio.volume = volume * (step / 8) ** 2;
+      if (step === 0) {
+        window.clearInterval(timer);
+        audio.pause();
+      }
+    }, 4);
+  } else if (resume) audio.pause();
+  return {
+    audio,
+    resume,
+    restore() {
+      window.clearInterval(timer);
+      if (audio.volume !== volume) audio.volume = volume;
+    },
+  };
+}
 
 function snapshot(audio: HTMLAudioElement) {
   return {
@@ -26,9 +58,26 @@ export function AudioTransport({
 }) {
   const [state, setState] = useState(() => snapshot(audio));
   const [failed, setFailed] = useState(false);
+  const drag = useRef<({ id: number } & ReturnType<typeof quietForSeek>) | null>(null);
+  const [draft, setDraft] = useState<number | null>(null);
   useEffect(() => {
-    const update = () => setState(snapshot(audio));
-    const error = () => setFailed(true);
+    drag.current = null;
+    setDraft(null);
+    setFailed(false);
+    const update = () => {
+      if (!drag.current) setState(snapshot(audio));
+    };
+    const settled = () => {
+      if (drag.current || audio.seeking) return;
+      update();
+      setDraft(null);
+    };
+    const error = () => {
+      drag.current?.restore();
+      drag.current = null;
+      setDraft(null);
+      setFailed(true);
+    };
     const events = [
       'loadedmetadata',
       'durationchange',
@@ -42,45 +91,65 @@ export function AudioTransport({
     ];
     events.forEach((event) => audio.addEventListener(event, update));
     audio.addEventListener('error', error);
+    audio.addEventListener('seeked', settled);
     update();
     return () => {
       events.forEach((event) => audio.removeEventListener(event, update));
       audio.removeEventListener('error', error);
+      audio.removeEventListener('seeked', settled);
+      drag.current?.restore();
+      drag.current = null;
     };
   }, [audio]);
-  const toggle = () => {
+  const play = () => {
     setFailed(false);
-    if (!audio.paused) audio.pause();
-    else
-      void audio.play().catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true);
-      });
+    void audio.play().catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true);
+    });
   };
-  const PlayIcon = state.playing ? Pause : Play;
-  const VolumeIcon = state.volume ? Volume2 : VolumeX;
-  const position = formatDurationLabel(state.time);
+  const finishSeek = (id: number, next?: number) => {
+    const session = drag.current;
+    if (!session || session.id !== id || session.audio !== audio) return;
+    const target =
+      next !== undefined && Number.isFinite(audio.duration)
+        ? Math.min(next, audio.duration)
+        : undefined;
+    if (target === audio.duration && !audio.paused) audio.pause();
+    if (target !== undefined) audio.currentTime = target;
+    session.restore();
+    drag.current = null;
+    if (session.resume && audio.paused && (target ?? audio.currentTime) < audio.duration) play();
+    setState(snapshot(audio));
+    setDraft(audio.seeking ? (target ?? null) : null);
+  };
+  const time = draft ?? state.time;
+  const position = formatDurationLabel(time);
   const length = state.duration ? formatDurationLabel(state.duration) : '−−:−−';
-  const rates = [1, 1.25, 1.5, 2, 0.5, 0.75];
   return (
     <section
       data-ui="gallery.audio.transport"
       aria-label={name}
-      className={`@container flex w-full min-w-0 flex-col gap-1 rounded-[6px]
+      className={`@container/player flex w-full min-w-0 flex-col gap-1 rounded-[6px]
         bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]
         ${onClose ? 'mt-2 px-2 py-1' : 'max-w-xl p-4'}`}
     >
       {!onClose && <div className="truncate text-sm font-medium">{name}</div>}
-      <div className="flex items-center gap-1">
-        <PreviewFloatingControl
-          ariaLabel={translate(
+      <div
+        data-ui="gallery.preview.player.controls"
+        data-surface="audio"
+        className="flex items-center gap-1"
+      >
+        <PlaybackButton
+          playing={state.playing}
+          label={translate(
             state.playing ? 'gallery.preview.audioPause' : 'gallery.preview.audioPlay'
           )}
-          onClick={toggle}
-        >
-          <PlayIcon size={18} fill="currentColor" />
-        </PreviewFloatingControl>
+          onClick={() => (audio.paused ? play() : audio.pause())}
+        />
         {onClose && (
-          <span className="hidden max-w-[24%] truncate px-1 text-[13px] @lg:block">{name}</span>
+          <span className="hidden max-w-[24%] truncate px-1 text-[13px] @lg/player:block">
+            {name}
+          </span>
         )}
         <span className="text-xs tabular-nums">{position}</span>
         <ProductRange
@@ -91,7 +160,16 @@ export function AudioTransport({
           max={state.duration || 1}
           step="any"
           disabled={!state.duration}
-          value={Math.min(state.time, state.duration)}
+          value={Math.min(time, state.duration)}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || drag.current || !state.duration) return;
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            drag.current = { id: event.pointerId, ...quietForSeek(audio) };
+            setDraft(audio.currentTime);
+          }}
+          onPointerUp={(event) => finishSeek(event.pointerId, event.currentTarget.valueAsNumber)}
+          onPointerCancel={(event) => finishSeek(event.pointerId)}
+          onLostPointerCapture={(event) => finishSeek(event.pointerId)}
           onKeyDown={(event) => {
             if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
               event.preventDefault();
@@ -102,39 +180,32 @@ export function AudioTransport({
             }
           }}
           onChange={(event) => {
-            audio.currentTime = event.currentTarget.valueAsNumber;
+            if (drag.current) setDraft(event.currentTarget.valueAsNumber);
+            else audio.currentTime = event.currentTarget.valueAsNumber;
           }}
         />
         <span className="text-xs tabular-nums">{length}</span>
-        <PreviewFloatingControl
-          ariaLabel={translate('gallery.preview.audioRate') + ' · ' + state.rate + '×'}
-          onClick={() => {
-            audio.playbackRate = rates[(rates.indexOf(state.rate) + 1) % rates.length] ?? 1;
+        <PlaybackSpeedSelect
+          speed={{
+            rate: state.rate,
+            onChange: (rate) => {
+              audio.preservesPitch = true;
+              audio.playbackRate = rate;
+            },
           }}
-        >
-          <span className="text-xs tabular-nums">{state.rate}×</span>
-        </PreviewFloatingControl>
-        <PreviewFloatingControl
-          ariaLabel={translate(
-            state.volume ? 'gallery.preview.audioMute' : 'gallery.preview.audioUnmute'
-          )}
-          onClick={() => {
-            audio.muted = Boolean(state.volume);
-            if (!audio.volume) audio.volume = 1;
-          }}
-        >
-          <VolumeIcon size={16} />
-        </PreviewFloatingControl>
-        <ProductRange
-          aria-label={translate('gallery.preview.audioVolume')}
-          min={0}
-          max={1}
-          step={0.01}
-          value={state.volume}
-          className="hidden !w-20 @md:block"
-          onChange={(event) => {
-            audio.volume = event.currentTarget.valueAsNumber;
-            audio.muted = false;
+        />
+        <VolumeControls
+          audio={{
+            muted: state.volume === 0,
+            volume: state.volume,
+            onToggleMute: () => {
+              audio.muted = Boolean(state.volume);
+              if (!audio.volume) audio.volume = 1;
+            },
+            onVolumeChange: (value) => {
+              audio.volume = value;
+              audio.muted = false;
+            },
           }}
         />
         {onClose && (

@@ -4,7 +4,9 @@ import { SearchX, Trash2 } from 'lucide-react';
 import { GalleryThumbnailProvider } from '../ui/thumbnail-provider';
 import { useGalleryGridKeyboard } from './use-grid-keyboard';
 import type { GalleryCardNavigation } from './keyboard-navigation';
-import type { Ref } from 'react';
+import { useMemo, type Ref } from 'react';
+import { GalleryListHeader } from './list-header';
+import { buildGalleryListLayout } from './recording-units';
 import { translate } from '../../../platform/i18n';
 import { GalleryEmptyState } from './empty-state';
 import type { GalleryMainContentProps } from './types';
@@ -96,7 +98,7 @@ function renderGalleryGridContent(
     | 'selectedIds'
     | 'viewMode'
     | 'visibleItems'
-  > & { navigation?: GalleryCardNavigation }
+  > & { navigation?: GalleryCardNavigation; layout?: ReturnType<typeof buildGalleryListLayout> }
 ) {
   if (props.isLoading) {
     return <GalleryLoadingState viewMode={props.viewMode} />;
@@ -171,6 +173,11 @@ export function GalleryGrid(
     ...props,
     keyboardEnabled: props.keyboardEnabled && !props.isLoading,
   });
+  const showTable = props.viewMode === 'list' && !props.isLoading && props.filteredItems.length > 0;
+  const layout = useMemo(
+    () => (showTable ? buildGalleryListLayout(props.filteredItems) : null),
+    [props.filteredItems, showTable]
+  );
   const activeMaterialRendered = props.visibleItems.some(
     (item) => item.id === keyboard.navigation.activeId
   );
@@ -181,28 +188,43 @@ export function GalleryGrid(
       navigationContext={props.navigationContext}
     >
       <div
-        onKeyDown={keyboard.onKeyDown}
-        aria-label={translate(props.trashMode ? 'gallery.app.trashTitle' : 'gallery.app.title')}
-        ref={props.gridViewportRef as Ref<HTMLDivElement>}
-        data-ui="gallery.content.surface"
-        tabIndex={props.filteredItems.length === 0 || !activeMaterialRendered ? 0 : -1}
-        className={[
-          'sniptale-scroll-compact min-h-0 flex-1 overflow-x-hidden overflow-y-auto ' +
-            'overscroll-contain rounded-tl-lg [scrollbar-gutter:stable]',
-          'focus-visible:outline-2 focus-visible:outline-offset-[-2px] ' +
-            'focus-visible:outline-[var(--sniptale-color-focus-ring)]',
-          props.viewMode === 'list' ? 'p-0' : 'p-4',
-        ].join(' ')}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-tl-lg"
+        role={layout ? 'table' : undefined}
+        aria-rowcount={layout?.rowCount}
       >
-        <RemoteReviewMenuHost {...props}>
-          <GalleryThumbnailProvider snapshot={props.filteredItems}>
-            {renderGalleryGridContent({
-              ...props,
-              navigation: keyboard.navigation,
-              onToggleSelection: keyboard.onPointerToggle,
-            })}
-          </GalleryThumbnailProvider>
-        </RemoteReviewMenuHost>
+        {layout && (
+          <div
+            className="sniptale-scroll-compact shrink-0 overflow-hidden
+            [scrollbar-gutter:stable] bg-[var(--sniptale-color-surface-panel)]"
+          >
+            <div className="gallery-list">
+              <GalleryListHeader />
+            </div>
+          </div>
+        )}
+        <div
+          onKeyDown={keyboard.onKeyDown}
+          aria-label={translate(props.trashMode ? 'gallery.app.trashTitle' : 'gallery.app.title')}
+          ref={props.gridViewportRef as Ref<HTMLDivElement>}
+          data-ui="gallery.content.surface"
+          tabIndex={props.filteredItems.length === 0 || !activeMaterialRendered ? 0 : -1}
+          className={[
+            'sniptale-scroll-compact min-h-0 flex-1 overflow-x-hidden overflow-y-auto ' +
+              'overscroll-contain [scrollbar-gutter:stable]',
+            props.viewMode === 'list' ? 'gallery-list p-0' : 'p-4',
+          ].join(' ')}
+        >
+          <RemoteReviewMenuHost {...props}>
+            <GalleryThumbnailProvider snapshot={props.filteredItems}>
+              {renderGalleryGridContent({
+                ...props,
+                ...(layout ? { layout } : {}),
+                navigation: keyboard.navigation,
+                onToggleSelection: keyboard.onPointerToggle,
+              })}
+            </GalleryThumbnailProvider>
+          </RemoteReviewMenuHost>
+        </div>
       </div>
     </GalleryAudioPreview>
   );

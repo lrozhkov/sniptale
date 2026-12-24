@@ -445,3 +445,8 @@ dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-title-sm {
   box-shadow: none !important;
   transition: none !important;
 }
+
+/* Reserve the longest rate so a change of speed does not move the audio timeline. */
+[data-ui='gallery.preview.player.controls'][data-surface='audio'] .sniptale-video-select {
+  min-width: 74px;
+}

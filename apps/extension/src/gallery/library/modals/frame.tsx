@@ -16,7 +16,7 @@ const FOCUSABLE_SELECTOR =
 interface GalleryModalFrameProps {
   title: ReactNode;
   description: string;
-  maxWidthClassName: string;
+  maxWidth: string;
   panelClassName?: string;
   onClose: () => void;
   closeDisabled?: boolean;
@@ -107,11 +107,11 @@ export function GalleryModalFrame(props: GalleryModalFrameProps) {
         closeOnBackdrop={!props.closeDisabled}
         labelledBy={titleId}
         onKeyDown={handleKeyDown}
+        maxWidth={`min(${props.maxWidth}, 95vw)`}
         maxHeight="calc(100dvh - 32px)"
         scrollable
         dialogClassName={[
           'sniptale-compact-workspace gallery-library-modal flex min-h-0 flex-col overflow-hidden',
-          props.maxWidthClassName,
           props.panelClassName,
         ]
           .filter(Boolean)

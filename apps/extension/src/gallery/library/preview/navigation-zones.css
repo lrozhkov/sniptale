@@ -87,3 +87,17 @@
     transition: none;
   }
 }
+
+@media (max-width: 760px) {
+  [data-ui='gallery.preview.surface'][data-inspector='true'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  [data-ui='gallery.preview.inspector'] {
+    border-left-width: 0;
+    border-top-width: 1px;
+  }
+  [data-ui='gallery.preview.toolbar'] {
+    padding-right: 6rem;
+  }
+}

@@ -13,7 +13,7 @@ import { getMediaAssetBlob } from '../../../composition/persistence/media-librar
 import { getWebSnapshotScreenshotFile } from '../../../composition/persistence/web-snapshots';
 import { isGalleryMediaItem } from '../items';
 import { usesGalleryImagePresentation } from '../items/types';
-import { createPreviewResources } from './resources';
+import { createPreviewResources, hasPreviewBlob } from './resources';
 import type { GalleryPreviewPresentation, GalleryPreviewSessionState } from '../types';
 import { MissingAssetObjectError } from '../../../composition/persistence/assets';
 import { getAggregatePreviewBlob } from '../../../composition/persistence/aggregate-presentations';
@@ -49,10 +49,6 @@ function syncDraftState(
 
 function resetDraftState(args: GalleryPreviewDraftStateSetters) {
   syncDraftState({ filename: '', tags: [] }, args);
-}
-
-function hasPreviewBlob(item: NonNullable<GalleryPreviewSessionState['item']>) {
-  return isGalleryMediaItem(item) || item.type === 'image-project';
 }
 
 function normalizePreviewSelectionChange(

@@ -149,6 +149,7 @@ export function GalleryListDetails(
 ) {
   const tagsLabel = props.item.tags.join(', ');
   const source = getGallerySourcePresentation(props.item);
+  const contextSummary = [source.label, source.detail, tagsLabel].filter(Boolean).join(' · ');
   const projectSummary = getGalleryProjectSummary(props.item);
   const createdDate = formatDate(props.item.createdAt);
   const listProjectStatus =
@@ -176,22 +177,39 @@ export function GalleryListDetails(
             <GalleryFilenameLabel filename={props.item.filename} />
           </div>
           <GalleryRecordingGroupLabel item={props.item} />
-          {source.label || tagsLabel ? (
-            <span className="gallery-list-context mt-0.5 truncate text-xs text-[var(--sniptale-color-text-secondary)]">
-              {[source.label, source.detail, tagsLabel].filter(Boolean).join(' · ')}
+          {!listProjectStatus && contextSummary ? (
+            <span
+              className="gallery-list-context mt-0.5 truncate
+              text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+            >
+              {contextSummary}
             </span>
           ) : null}
         </button>
         {listProjectStatus ? (
-          <div
-            className="mt-0.5 truncate text-xs text-[var(--sniptale-color-text-muted)]"
-            title={listProjectStatus}
-          >
-            {listProjectStatus}
+          <div className="mt-0.5 flex min-w-0 items-center text-xs leading-4">
+            <span
+              className="min-w-0 shrink truncate text-[var(--sniptale-color-text-muted)]"
+              title={listProjectStatus}
+            >
+              {listProjectStatus}
+            </span>
+            {contextSummary ? (
+              <span
+                className="gallery-list-context ml-1 min-w-0 shrink
+                  truncate text-[var(--sniptale-color-text-secondary)]"
+                title={contextSummary}
+              >
+                {`· ${contextSummary}`}
+              </span>
+            ) : null}
           </div>
         ) : null}
         {props.onProjectOpen && projectSummary ? (
-          <div className="mt-0.5 -ml-2 [&_button]:!w-fit [&_button]:!px-2">
+          <div
+            className="mt-0.5 -ml-2 min-w-0 [&_button]:!w-fit
+            [&_button]:!max-w-full [&_button]:!px-2 [&_button]:!whitespace-nowrap [&_button]:truncate"
+          >
             <GalleryProjectOpenAction
               item={props.item}
               layout="list"
@@ -200,13 +218,23 @@ export function GalleryListDetails(
           </div>
         ) : null}
         {props.previewUnavailable ? (
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[var(--sniptale-color-warning)]">
-            <span role="status">{translate('gallery.app.previewUnavailable')}</span>
+          <div
+            className="mt-0.5 flex min-w-0 flex-nowrap items-center
+            gap-1.5 text-xs leading-4 text-[var(--sniptale-color-warning)]"
+          >
+            <span
+              role="status"
+              className="min-w-0 truncate"
+              title={translate('gallery.app.previewUnavailable')}
+            >
+              {translate('gallery.app.previewUnavailable')}
+            </span>
             {props.onRetryPreview ? (
               <ProductActionButton
                 tone="secondary"
                 compact
                 type="button"
+                className="shrink-0 !whitespace-nowrap"
                 onClick={props.onRetryPreview}
               >
                 {translate('gallery.app.openEditorToRetryPreview')}

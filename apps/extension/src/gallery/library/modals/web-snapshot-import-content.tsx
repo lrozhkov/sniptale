@@ -45,7 +45,7 @@ export function WebSnapshotImportModalContent(props: {
     <GalleryModalFrame
       title={translate('gallery.importModal.webSnapshotTitle')}
       description={translate('gallery.importModal.webSnapshotDescription')}
-      maxWidthClassName="max-w-lg"
+      maxWidth="32rem"
       closeDisabled={isImporting}
       onClose={props.onClose}
     >

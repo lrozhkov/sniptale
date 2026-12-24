@@ -183,6 +183,12 @@ function isMetadataEditable(item: PreviewPanelProps['item'] | undefined) {
 }
 
 export function PreviewMetadataCards({ item }: Pick<PreviewPanelProps, 'item'>) {
+  const created = formatDate(item.createdAt);
+  const updated = formatDate(item.updatedAt);
+  const updateRow =
+    updated !== created ? (
+      <PreviewMetadataCard label={translate('gallery.app.updatedLabel')} value={updated} />
+    ) : null;
   if (isGalleryMediaItem(item)) {
     const recordingSource = item.recordingGroupView?.sourceLabel ?? item.sourceTitle;
     return (
@@ -231,6 +237,7 @@ export function PreviewMetadataCards({ item }: Pick<PreviewPanelProps, 'item'>) 
             value={String(item.recordingGroupView.memberCount)}
           />
         ) : null}
+        {updateRow}
       </dl>
     );
   }
@@ -263,14 +270,8 @@ export function PreviewMetadataCards({ item }: Pick<PreviewPanelProps, 'item'>) 
           value={formatBytes(item.size, 2)}
         />
       ) : null}
-      <PreviewMetadataCard
-        label={translate('gallery.app.createdLabel')}
-        value={formatDate(item.createdAt)}
-      />
-      <PreviewMetadataCard
-        label={translate('gallery.app.updatedLabel')}
-        value={formatDate(item.updatedAt)}
-      />
+      <PreviewMetadataCard label={translate('gallery.app.createdLabel')} value={created} />
+      {updateRow}
     </dl>
   );
 }

@@ -17,43 +17,45 @@ function TrashRetentionSettings(props: GalleryTrashRetentionProps) {
   }));
 
   return (
-    <>
-      <div aria-busy={props.saving}>
-        <OptionRow
-          appearance="field"
-          dataUi="gallery.trash.retentionEnabled"
-          label={translate('gallery.app.trashRetentionEnabled')}
-          active={enabled}
-          disabled={props.status !== 'ready'}
-          onToggle={() => {
-            if (disabled) return;
-            props.onChange({ trashCleanupEnabled: !enabled });
-          }}
-        />
-      </div>
-      {enabled ? (
-        <div className="flex min-h-8 min-w-0 items-center justify-between gap-2 px-2">
-          <label
-            htmlFor="gallery-trash-retention-days"
-            className="min-w-0 text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]"
-          >
-            {translate('gallery.app.trashRetentionDays')}
-          </label>
-          <ProductSelect<string>
-            id="gallery-trash-retention-days"
-            aria-label={translate('gallery.app.trashRetentionDays')}
-            controlSize="sm"
-            menuClassName="gallery-trash-retention-menu"
-            menuWidth={144}
-            containerClassName="!w-auto min-w-0 shrink-0"
-            disabled={disabled}
-            options={dayOptions}
-            value={String(policy.trashRetentionDays ?? 30)}
-            onChange={(days) => props.onChange({ trashRetentionDays: Number(days) })}
-          />
+    <div aria-busy={props.saving}>
+      <OptionRow
+        appearance="field"
+        dataUi="gallery.trash.retentionEnabled"
+        label={translate('gallery.app.trashRetentionEnabled')}
+        active={enabled}
+        disabled={props.status !== 'ready'}
+        onToggle={() => {
+          if (disabled) return;
+          props.onChange({ trashCleanupEnabled: !enabled });
+        }}
+      />
+      <div className="gallery-retention-days" inert={!enabled} data-open={enabled}>
+        <div className="min-h-0 overflow-hidden">
+          <div className="pt-2">
+            <div className="flex min-h-8 min-w-0 items-center justify-between gap-2 px-2">
+              <label
+                htmlFor="gallery-trash-retention-days"
+                className="min-w-0 text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]"
+              >
+                {translate('gallery.app.trashRetentionDays')}
+              </label>
+              <ProductSelect<string>
+                id="gallery-trash-retention-days"
+                aria-label={translate('gallery.app.trashRetentionDays')}
+                controlSize="sm"
+                menuClassName="gallery-trash-retention-menu"
+                menuWidth={144}
+                containerClassName="!w-auto min-w-0 shrink-0"
+                disabled={!enabled || disabled}
+                options={dayOptions}
+                value={String(policy.trashRetentionDays ?? 30)}
+                onChange={(days) => props.onChange({ trashRetentionDays: Number(days) })}
+              />
+            </div>
+          </div>
         </div>
-      ) : null}
-    </>
+      </div>
+    </div>
   );
 }
 
@@ -62,7 +64,7 @@ export function TrashRetentionControls(props: GalleryTrashRetentionProps) {
     <section
       data-ui="gallery.trash.retention"
       aria-label={translate('gallery.app.trashRetentionTitle')}
-      className="space-y-2 border-t border-[var(--sniptale-color-border-subtle)] pt-3"
+      className="flex flex-col gap-2 border-t border-[var(--sniptale-color-border-subtle)] pt-3"
     >
       <div className="group/cleanup px-2">
         <h3
@@ -109,10 +111,7 @@ export function TrashRetentionControls(props: GalleryTrashRetentionProps) {
       ) : null}
       <TrashRetentionSettings {...props} />
       {props.saving ? (
-        <p
-          role="status"
-          className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
-        >
+        <p role="status" className="sr-only">
           {translate('gallery.app.trashRetentionSaving')}
         </p>
       ) : props.feedback === 'error' ? (

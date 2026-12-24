@@ -35,7 +35,7 @@ it('renders a canonical product modal with title, description, children, and clo
       <GalleryModalFrame
         title="Modal title"
         description="Modal description"
-        maxWidthClassName="max-w-lg"
+        maxWidth="32rem"
         panelClassName="panel-class"
         onClose={onClose}
       >
@@ -73,7 +73,7 @@ it('forwards modal sizing to the canonical product modal', () => {
       <GalleryModalFrame
         title="Default title"
         description="Default description"
-        maxWidthClassName="max-w-md"
+        maxWidth="28rem"
         labelledBy="modal-title"
         onKeyDown={onKeyDown}
         onClose={vi.fn()}
@@ -83,10 +83,11 @@ it('forwards modal sizing to the canonical product modal', () => {
     );
   });
 
-  const panel = container?.querySelector('.max-w-md');
+  const panel = container?.querySelector<HTMLElement>('[role="dialog"]');
   expect(panel?.className).toContain('sniptale-modal');
   expect(panel?.className).toContain('sniptale-compact-workspace');
   expect(panel?.className).not.toContain('rounded-[16px]');
+  expect(panel?.style.maxWidth).toBe('min(28rem, 95vw)');
   expect(panel?.getAttribute('aria-labelledby')).toBe('modal-title');
   act(() => panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
   expect(onKeyDown).toHaveBeenCalledOnce();
@@ -101,12 +102,7 @@ it('cycles keyboard focus and returns it to the opener after Escape', () => {
     const onClose = vi.fn();
     act(() =>
       root?.render(
-        <GalleryModalFrame
-          title="Import"
-          description=""
-          maxWidthClassName="max-w-md"
-          onClose={onClose}
-        >
+        <GalleryModalFrame title="Import" description="" maxWidth="28rem" onClose={onClose}>
           <button type="button">Import</button>
         </GalleryModalFrame>
       )

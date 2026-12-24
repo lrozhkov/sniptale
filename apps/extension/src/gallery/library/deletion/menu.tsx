@@ -81,7 +81,7 @@ export function GalleryDeletionMenu({
       <GalleryModalFrame
         title={translate('gallery.app.deleteAll')}
         description={translate('gallery.app.deleteAllDescription')}
-        maxWidthClassName="!max-w-[560px]"
+        maxWidth="560px"
         closeDisabled={menu.committing}
         onClose={menu.dismiss}
         onKeyDown={(event) => {

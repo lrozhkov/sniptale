@@ -98,6 +98,8 @@ it('loads recent scenario steps and opens the scenario editor from preview', asy
     await Promise.resolve();
   });
 
+  expect(container?.textContent).toContain('gallery.app.createdLabel');
+  expect(container?.textContent).not.toContain('gallery.app.updatedLabel');
   const buttons = Array.from(container?.querySelectorAll('button') ?? []);
   const editorButton = buttons.find((button) =>
     button.textContent?.includes('gallery.preview.openInEditor')

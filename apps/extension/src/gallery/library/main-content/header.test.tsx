@@ -239,6 +239,18 @@ it('keeps canonical name sorts and removes size sorting for scenarios', () => {
   );
 });
 
+it('preserves an active size sort option in scenarios so the select trigger stays populated', () => {
+  renderHeader({ folderFilter: 'scenario', sortMode: 'size-desc' });
+
+  const sortProps = productSelectPropsMock.mock.calls
+    .map(([props]) => props)
+    .find((props) => props.value === 'size-desc');
+  expect(sortProps?.value).toBe('size-desc');
+  expect(sortProps?.options).toEqual(
+    expect.arrayContaining([{ value: 'size-desc', label: 'gallery.app.sortSizeDesc' }])
+  );
+});
+
 it('keeps browsing controls on the right and adds selection actions on the left', () => {
   renderHeader({ selectedItems: [createMediaItem({ id: 'selected' })], selectedSize: 256 });
 

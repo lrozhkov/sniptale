@@ -463,3 +463,39 @@ it('keeps the previous image until ready and reveals the next in place in both d
     expect.objectContaining({ duration: 120 })
   );
 });
+
+it('labels preview selection and keeps pending media from changing the selection', () => {
+  const toggle = vi.fn();
+  const button = () =>
+    container!.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.preview.toolbar"] button[aria-pressed]'
+    )!;
+  const item = createProps().item;
+  renderNode(
+    <PreviewMedia
+      {...createProps({
+        item,
+        selection: { selected: false, toggle },
+        previewUrl: null,
+        previewLoadStatus: 'loading',
+      })}
+    />
+  );
+  expect(button().textContent).toBe('gallery.app.previewSelect');
+  act(() => button().click());
+  expect(toggle).not.toHaveBeenCalled();
+  renderNode(
+    <PreviewMedia
+      {...createProps({
+        item,
+        selection: { selected: true, toggle },
+        previewUrl: 'blob:ready',
+        previewLoadStatus: 'ready',
+      })}
+    />
+  );
+  expect(button().textContent).toBe('gallery.app.previewSelected');
+  expect(button().getAttribute('aria-pressed')).toBe('true');
+  act(() => button().click());
+  expect(toggle).toHaveBeenCalledOnce();
+});

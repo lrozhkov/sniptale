@@ -207,3 +207,44 @@ it('reloads byte availability after external preparation without changing select
   expect(node.textContent).toContain(translate('shared.syncCache.local'));
   expect(node.textContent).not.toContain(translate('shared.syncCache.remote'));
 });
+
+it('keeps device files hidden until confirmed and stable on refresh', async () => {
+  await render();
+  expect(node.querySelector('section')).not.toBeNull();
+  const next = createMediaItem({ id: 'media-2' });
+  let finish!: (value: SyncProductResult) => void;
+  mocks.readNativeCacheRoot.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  await render(next);
+  expect(node.querySelector('section')).toBeNull();
+  await act(async () =>
+    finish({
+      kind: 'cache-root',
+      status: { ...status, root: { ...native, rootId: 'media-2' }, configured: false },
+    })
+  );
+  expect(node.querySelector('section')).toBeNull();
+  await render();
+  mocks.readNativeCacheRoot.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  await render(createMediaItem({ id: 'media-1', updatedAt: 2 }));
+  expect(node.querySelector('section')).not.toBeNull();
+  await act(async () => finish({ kind: 'cache-root', status: { ...status, configured: false } }));
+  expect(node.querySelector('section')).toBeNull();
+});
+
+it('offers retry if device file availability could not be determined', async () => {
+  mocks.readNativeCacheRoot.mockRejectedValueOnce(new Error('offline'));
+  await render();
+  expect(node.querySelector('[role=alert]')).not.toBeNull();
+  await act(async () => button('shared.syncCache.retry').click());
+  expect(button('shared.syncCache.pin').disabled).toBe(false);
+});

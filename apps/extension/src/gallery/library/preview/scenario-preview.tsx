@@ -97,6 +97,8 @@ function ScenarioPreviewSidebarHeader(props: {
   onClose: () => void;
   project: ScenarioProjectSummary;
 }) {
+  const updated = formatDate(props.project.updatedAt);
+  const isNew = updated === formatDate(props.project.createdAt);
   return (
     <div
       className="flex shrink-0 items-start justify-between gap-3 border-b
@@ -105,7 +107,7 @@ function ScenarioPreviewSidebarHeader(props: {
       <div className="min-w-0">
         <h2 className="break-words text-[14px] leading-5 font-medium">{props.project.name}</h2>
         <div className="mt-0.5 text-xs text-[var(--sniptale-color-text-secondary)]">
-          {translate('gallery.app.updatedLabel')} {formatDate(props.project.updatedAt)}
+          {translate(isNew ? 'gallery.app.createdLabel' : 'gallery.app.updatedLabel')} {updated}
         </div>
       </div>
       <PreviewFloatingControl

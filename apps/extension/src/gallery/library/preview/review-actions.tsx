@@ -130,7 +130,7 @@ export function ReviewTabShortcut({ id }: { id: string }) {
   if (!canOpenReviewTab()) return null;
   const label = translate('gallery.preview.reviewNewTab');
   return (
-    <div className="relative">
+    <div className="relative flex">
       <ProductActionButton
         type="button"
         compact
@@ -140,14 +140,14 @@ export function ReviewTabShortcut({ id }: { id: string }) {
         title={label}
         aria-busy={status === 'pending'}
         aria-disabled={status === 'pending'}
-        className="!size-7 !rounded-[4px] !bg-[var(--sniptale-color-surface-panel)] !p-0 shadow-sm
-          hover:!bg-[var(--sniptale-color-surface-hover)]"
+        data-command-surface="field"
+        className="size-8 shrink-0 shadow-sm"
         onClick={(event) => {
           event.stopPropagation();
           void openTab();
         }}
       >
-        <ArrowUpRight size={16} aria-hidden="true" />
+        <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
       </ProductActionButton>
       {status === 'failed' && (
         <span

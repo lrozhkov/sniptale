@@ -51,7 +51,7 @@ export interface GalleryAppLayoutProps {
   onPendingMediaImportClose: () => void;
   onPendingWebSnapshotImportClose?: () => void;
   onWebSnapshotImportConfirm?: () => Promise<void>;
-  onMediaImportConfirm: (strategy: MediaFileImportConflictStrategy) => void;
+  onMediaImportConfirm: (strategy: MediaFileImportConflictStrategy) => Promise<void>;
   onPendingExportClose: () => void;
   onBackupExportConfirm: (options: MediaHubBackupExportOptions) => void;
   onBackupExportInspect: (

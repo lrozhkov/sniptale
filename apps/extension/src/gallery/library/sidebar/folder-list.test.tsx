@@ -3,7 +3,7 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { translate } from '../../../platform/i18n';
+import { formatNumber, getCurrentLocale, translate } from '../../../platform/i18n';
 import type { GalleryFolderCounts } from '../types';
 import { GalleryFolderList } from './folder-list';
 
@@ -451,4 +451,67 @@ it('moves keyboard focus to the first newly revealed saved view when Show more d
   });
   expect(folderButton(translate('gallery.app.savedViewShowMore'))).toBeUndefined();
   expect(document.activeElement).toBe(folderButton('View 6'));
+});
+
+it('formats large folder counts compactly and keeps disclosure toggles out of absolute overlay', () => {
+  const savedViews = [
+    {
+      createdAt: 1,
+      filters: {
+        activeTags: [],
+        facetFilters: {
+          created: [],
+          duration: [],
+          format: [],
+          resolution: [],
+          size: [],
+          source: [],
+          updated: [],
+        },
+        scope: 'all' as const,
+      },
+      folderFilter: 'screenshot' as const,
+      id: 'view-1',
+      name: 'Large folder view',
+      updatedAt: 1,
+    },
+  ];
+
+  renderList({
+    counts: { ...EMPTY_COUNTS, all: 1250, screenshot: 1250 },
+    folderFilter: 'screenshot',
+    savedViews,
+    savedViewsLoaded: true,
+  });
+
+  const expectedCompact = formatNumber(
+    1250,
+    { notation: 'compact', maximumFractionDigits: 1 },
+    getCurrentLocale()
+  );
+  const expectedFull = formatNumber(1250, undefined, getCurrentLocale());
+
+  const allButton = container?.querySelector<HTMLButtonElement>(
+    '[data-gallery-folder="all"] > button'
+  );
+  const screenshotButton = container?.querySelector<HTMLButtonElement>(
+    '[data-gallery-folder="screenshot"] > button'
+  );
+  const allToggle = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.sidebar.categories"]'
+  );
+  const screenshotToggle = container?.querySelector<HTMLButtonElement>(
+    '[data-gallery-folder="screenshot"] [aria-expanded]'
+  );
+
+  expect(allButton?.textContent).toContain(expectedCompact);
+  expect(allButton?.textContent).not.toContain('1250');
+  expect(allButton?.querySelector(`[title="${expectedFull}"]`)).not.toBeNull();
+  expect(screenshotButton?.textContent).toContain(expectedCompact);
+  expect(screenshotButton?.querySelector(`[title="${expectedFull}"]`)).not.toBeNull();
+
+  expect(allToggle?.className).not.toContain('absolute');
+  expect(allToggle?.className).not.toContain('right-8');
+  expect(screenshotToggle?.className).not.toContain('absolute');
+  expect(screenshotToggle?.className).not.toContain('right-8');
 });

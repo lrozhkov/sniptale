@@ -45,7 +45,6 @@ export function buildGalleryListUnits(items: GalleryItem[]): GalleryListUnit[] {
   });
 }
 
-export const GALLERY_LIST_HEADER_HEIGHT = 48;
 export const GALLERY_LIST_ROW_HEIGHT = 94;
 
 /** Row geometry follows the same grouping and member order as rendering and keyboard traversal. */
@@ -57,7 +56,7 @@ export function buildGalleryListLayout(items: GalleryItem[]) {
   const unitByItem = new Map<string, number>();
   const rowIndices = new Map<string, number>();
   let rowCount = 1;
-  let top = GALLERY_LIST_HEADER_HEIGHT;
+  let top = 0;
   const positionedUnits = units.map((unit, index) => {
     if (unit.kind === 'recording-group' && units[index - 1]?.kind === 'recording-group') top -= 8;
     const start = top;

@@ -150,7 +150,9 @@ function PreviewVideoSource({
     speed: {
       rate: player.speed,
       onChange: (rate) => {
-        if (video.current) video.current.playbackRate = rate;
+        if (!video.current) return;
+        video.current.preservesPitch = true;
+        video.current.playbackRate = rate;
       },
     },
     ...(showScaleToggle

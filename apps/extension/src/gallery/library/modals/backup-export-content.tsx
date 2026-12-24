@@ -357,7 +357,7 @@ function BackupExportCompletion(props: {
         </span>
       }
       description={props.message}
-      maxWidthClassName="max-w-md"
+      maxWidth="28rem"
       labelledBy={titleId}
       onKeyDown={keepFocusInDialog}
       onClose={close}
@@ -434,7 +434,7 @@ export function BackupExportModalContent({
     <GalleryModalFrame
       title={translate('gallery.backupExportModal.title')}
       description={translate('gallery.backupExportModal.description')}
-      maxWidthClassName="max-w-2xl"
+      maxWidth="42rem"
       onClose={onClose}
     >
       {currentSummary ? (

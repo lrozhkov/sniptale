@@ -260,7 +260,19 @@ it('renders media and project metadata through their canonical layouts', async (
   );
   expect(duration?.nextElementSibling?.textContent).toBe('—');
 
-  await act(async () => root.render(<PreviewMetadataCards item={createScenarioItem()} />));
+  for (const sample of [createScenarioItem(), createMediaItem()]) {
+    const createdAt = Date.UTC(2026, 1, 1);
+    for (const delta of [0, 1, 86400000]) {
+      const item = { ...sample, createdAt, updatedAt: createdAt + delta };
+      await act(async () => root.render(<PreviewMetadataCards item={item} />));
+      expect(container.textContent?.includes('gallery.app.updatedLabel')).toBe(delta === 86400000);
+    }
+  }
+  await act(async () =>
+    root.render(
+      <PreviewMetadataCards item={{ ...createScenarioItem(), createdAt: 1, updatedAt: 86400001 }} />
+    )
+  );
   expect(container.textContent).toContain('gallery.app.createdLabel');
   expect(container.textContent).toContain('gallery.app.updatedLabel');
   await act(async () => root.unmount());

@@ -536,28 +536,129 @@ it('seeks with range input and keyboard arrows clamped to bounds', () => {
   expect(audio.element.currentTime).toBe(0);
 });
 
-it('cycles playback rate and manages volume and mute transitions', () => {
+it('scrubs silently, seeks once on release and respects pause, cancellation and the end', async () => {
+  vi.useFakeTimers();
+  try {
+    const settle = () =>
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+    const audio = attachAudioController(document.createElement('audio'), 60);
+    render(<AudioTransport audio={audio.element} name="scrub.wav" />);
+    const seek = container!.querySelector<HTMLInputElement>(
+      'input[aria-label="gallery.preview.audioSeek"]'
+    )!;
+    const pointer = (type: string) =>
+      act(() => {
+        seek.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+      });
+    await act(async () => {
+      await audio.element.play();
+    });
+    pointer('pointerdown');
+    expect(audio.element.paused).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(audio.element.volume).toBeGreaterThan(0);
+    expect(audio.element.volume).toBeLessThan(1);
+    settle();
+    setRangeValue(seek, '18');
+    setRangeValue(seek, '30');
+    expect(audio.element.paused).toBe(true);
+    expect(audio.element.currentTime).toBe(0);
+    expect(seek.getAttribute('aria-valuetext')).toBe('00:30 / 01:00');
+    pointer('pointerup');
+    settle();
+    expect(audio.element.volume).toBe(1);
+    expect(audio.element.currentTime).toBe(30);
+    expect(audio.element.paused).toBe(false);
+    pointer('pointerdown');
+    setRangeValue(seek, '10');
+    pointer('pointercancel');
+    settle();
+    expect(audio.element.currentTime).toBe(30);
+    expect(audio.element.paused).toBe(false);
+    pointer('pointerdown');
+    setRangeValue(seek, '60');
+    pointer('pointerup');
+    settle();
+    expect(audio.element.paused).toBe(true);
+    pointer('pointerdown');
+    setRangeValue(seek, '10');
+    pointer('pointerup');
+    settle();
+    expect(audio.element.currentTime).toBe(10);
+    expect(audio.element.paused).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('displays the released position even before the decoder publishes the new time', () => {
+  const audio = attachAudioController(document.createElement('audio'), 60);
+  let requested = 0;
+  Object.defineProperty(audio.element, 'currentTime', {
+    configurable: true,
+    get: () => 5,
+    set: (v: number) => {
+      requested = v;
+    },
+  });
+  Object.defineProperty(audio.element, 'seeking', {
+    configurable: true,
+    get: () => requested !== 0,
+  });
+  render(<AudioTransport audio={audio.element} name="delayed.wav" />);
+  const seek = container!.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.preview.audioSeek"]'
+  )!;
+  act(() => seek.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+  setRangeValue(seek, '26');
+  act(() => seek.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })));
+  act(() => audio.element.dispatchEvent(new Event('timeupdate')));
+  expect(requested).toBe(26);
+  expect(seek.value).toBe('26');
+  Object.defineProperty(audio.element, 'currentTime', { value: 26 });
+  Object.defineProperty(audio.element, 'seeking', { value: false });
+  act(() => audio.element.dispatchEvent(new Event('seeked')));
+  expect(seek.value).toBe('26');
+});
+
+it('selects playback rate from the shared player menu and manages volume and mute transitions', () => {
   const audio = attachAudioController(document.createElement('audio'), 60);
   render(<AudioTransport audio={audio.element} name="controls.wav" />);
 
   const rateButton = () =>
-    container!.querySelector<HTMLButtonElement>('button[aria-label^="gallery.preview.audioRate"]')!;
-
-  for (const expected of [1.25, 1.5, 2, 0.5, 0.75, 1]) {
+    container!.querySelector<HTMLButtonElement>(
+      'button[aria-label="gallery.preview.player.speed"]'
+    )!;
+  expect(
+    container!.querySelector('[data-ui="gallery.preview.player.playToggle"]')?.className
+  ).toContain('sniptale-player-btn-primary');
+  for (const expected of [1.5, 0.75, 2, 0.5, 1.25, 1]) {
+    audio.element.preservesPitch = false;
     act(() => rateButton().click());
+    const option = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'),
+    ].find((item) => item.textContent?.trim() === expected + '×');
+    expect(option).toBeDefined();
+    act(() => option!.click());
     expect(audio.element.playbackRate).toBe(expected);
-    expect(rateButton().getAttribute('aria-label')).toBe(
-      `gallery.preview.audioRate · ${expected}×`
-    );
-    expect(rateButton().textContent).toBe(`${expected}×`);
+    expect(audio.element.preservesPitch).toBe(true);
+    expect(rateButton().textContent).toContain(expected + '×');
   }
 
   const muteButton = () =>
-    container!.querySelector<HTMLButtonElement>('button[aria-label="gallery.preview.audioMute"]');
+    container!.querySelector<HTMLButtonElement>('button[aria-label="gallery.preview.player.mute"]');
   const unmuteButton = () =>
-    container!.querySelector<HTMLButtonElement>('button[aria-label="gallery.preview.audioUnmute"]');
+    container!.querySelector<HTMLButtonElement>(
+      'button[aria-label="gallery.preview.player.unmute"]'
+    );
   const volume = () =>
-    container!.querySelector<HTMLInputElement>('input[aria-label="gallery.preview.audioVolume"]')!;
+    container!.querySelector<HTMLInputElement>(
+      'input[aria-label="gallery.preview.player.volume"]'
+    )!;
 
   act(() => muteButton()!.click());
   expect(audio.element.muted).toBe(true);

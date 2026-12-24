@@ -160,7 +160,31 @@
   white-space: nowrap;
 }
 
-/* The row and its sticky header use the available results width, including a collapsed rail. */
+/* Only the day selector changes height. Saving does not displace the next action. */
+.gallery-retention-days {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.gallery-retention-days[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gallery-retention-days {
+    transition:
+      grid-template-rows 160ms ease-out,
+      opacity 120ms ease-out;
+  }
+}
+
+/* The active material owns the keyboard indicator, including during paging. */
+.sniptale-library-workspace [data-ui='gallery.content.surface']:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* The header and body reserve the same scrollbar gutter. */
 .gallery-list {
   container: gallery-list / inline-size;
   --gallery-columns: 32px 32px clamp(90px, 10cqi, 128px) minmax(0, 2fr) minmax(0, 1.3fr) 132px

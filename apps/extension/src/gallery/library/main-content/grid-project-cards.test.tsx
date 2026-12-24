@@ -189,11 +189,15 @@ it.each(['compact-grid', 'large-grid', 'list'] as const)(
     );
     expect(container!.querySelectorAll('[data-ui="gallery.videoReview.menu"]')).toHaveLength(0);
     expect(container!.querySelectorAll('[data-ui="gallery.videoReview.newTab"]')).toHaveLength(1);
+    expect(
+      container!
+        .querySelector('[data-ui="gallery.videoReview.newTab"]')
+        ?.getAttribute('data-command-surface')
+    ).toBe('field');
     expect(actions).toHaveLength(2);
     if (viewMode === 'list') {
-      const header = container!.querySelector<HTMLElement>('[data-ui="gallery.list.header"]');
       const rows = container!.querySelectorAll<HTMLElement>('[data-ui="gallery.list.row"]');
-      expect(header?.style.gridTemplateColumns).toBe(rows[0]?.style.gridTemplateColumns);
+      expect(rows[0]?.style.gridTemplateColumns).toBe('var(--gallery-columns)');
       expect(rows[0]?.querySelectorAll(':scope > [role="cell"]')).toHaveLength(8);
       expect(
         rows[0]?.querySelector('[data-ui="gallery.list.source"]')?.nextElementSibling

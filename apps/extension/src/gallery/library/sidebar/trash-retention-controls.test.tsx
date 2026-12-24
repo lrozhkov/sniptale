@@ -69,7 +69,8 @@ it('shows committed toggle and days, blocks input while saving, and explains lat
     `[aria-label="${translate('gallery.app.trashRetentionDays')}"]`
   );
   expect(toggle.getAttribute('aria-pressed')).toBe('false');
-  expect(select).toBeNull();
+  expect(select?.closest('[inert]')).not.toBeNull();
+  expect(select?.disabled).toBe(true);
   expect(container.querySelector('h3 [title]')?.getAttribute('title')).toBe(
     translate('gallery.app.trashRetentionExplanation')
   );
@@ -88,6 +89,8 @@ it('shows committed toggle and days, blocks input while saving, and explains lat
     `[aria-label="${translate('gallery.app.trashRetentionDays')}"]`
   );
   expect(select?.disabled).toBe(true);
+  expect(select?.closest('[inert]')).toBeNull();
+  expect(container.querySelector('[role="status"]')?.className).toContain('sr-only');
   expect(container.textContent).toContain(translate('gallery.app.trashRetentionSaving'));
 
   render({

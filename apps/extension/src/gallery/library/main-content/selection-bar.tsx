@@ -21,7 +21,9 @@ type GallerySelectionBarProps = Pick<
   | 'selectedItems'
   | 'selectedSize'
   | 'selectionTagDraft'
->;
+> & {
+  disabled?: boolean;
+};
 
 const gallerySelectionActionClassName = '!h-8 !min-h-8 !rounded-[4px] !px-2.5 !text-xs';
 
@@ -37,32 +39,48 @@ const galleryClearSelectionClassName = [
 function GallerySelectionTagInput(
   props: Pick<
     GallerySelectionBarProps,
-    'allTags' | 'onApplySelectionTag' | 'onSelectionTagDraftChange' | 'selectionTagDraft'
+    | 'allTags'
+    | 'disabled'
+    | 'onApplySelectionTag'
+    | 'onSelectionTagDraftChange'
+    | 'selectionTagDraft'
   >
 ) {
+  const disabled = Boolean(props.disabled);
   return (
-    <GalleryTagInputDisclosure
-      allTags={props.allTags ?? []}
-      compact
-      expandedClassName="w-max max-w-full shrink-0"
-      explicitSubmit
-      onChange={props.onSelectionTagDraftChange}
-      onSubmit={props.onApplySelectionTag}
-      placeholder={translate('gallery.app.selectionTagPlaceholder')}
-      value={props.selectionTagDraft}
-    />
+    <fieldset disabled={disabled} className="contents">
+      <GalleryTagInputDisclosure
+        allTags={props.allTags ?? []}
+        compact
+        expandedClassName="w-max max-w-full shrink-0"
+        explicitSubmit
+        onChange={(value) => {
+          if (!disabled) props.onSelectionTagDraftChange(value);
+        }}
+        onSubmit={(tag) => {
+          if (!disabled) props.onApplySelectionTag(tag);
+        }}
+        placeholder={translate('gallery.app.selectionTagPlaceholder')}
+        value={props.selectionTagDraft}
+      />
+    </fieldset>
   );
 }
 
 function GallerySelectionActions(
-  props: Pick<GallerySelectionBarProps, 'onDeleteMany' | 'onSelectionBackup' | 'selectedItems'>
+  props: Pick<
+    GallerySelectionBarProps,
+    'disabled' | 'onDeleteMany' | 'onSelectionBackup' | 'selectedItems'
+  >
 ) {
+  const disabled = Boolean(props.disabled);
   return (
     <>
       <ProductActionButton
         tone="secondary"
         compact
         type="button"
+        disabled={disabled}
         aria-label={translate('gallery.app.selectionBackup')}
         title={translate('gallery.app.selectionBackup')}
         onClick={props.onSelectionBackup}
@@ -73,6 +91,7 @@ function GallerySelectionActions(
       </ProductActionButton>
       <GalleryDeletionActions
         toolbar
+        disabled={disabled}
         onDelete={(opening) => props.onDeleteMany(props.selectedItems, opening)}
       />
     </>
@@ -82,6 +101,7 @@ function GallerySelectionActions(
 export function GallerySelectionBar(props: GallerySelectionBarProps) {
   const {
     allTags,
+    disabled = false,
     onApplySelectionTag,
     onClearSelection,
     onDeleteMany,
@@ -129,6 +149,7 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
         compact
         data-command-chrome="true"
         type="button"
+        disabled={disabled}
         aria-label={translate('gallery.app.clearSelection')}
         title={getGalleryShortcutTitle(translate('gallery.app.clearSelection'), 'Escape')}
         onClick={onClearSelection}
@@ -144,6 +165,7 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
         <>
           <GallerySelectionTagInput
             {...(allTags === undefined ? {} : { allTags })}
+            disabled={disabled}
             onApplySelectionTag={onApplySelectionTag}
             onSelectionTagDraftChange={onSelectionTagDraftChange}
             selectionTagDraft={selectionTagDraft}
@@ -152,6 +174,7 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
             tone="secondary"
             compact
             type="button"
+            disabled={disabled}
             aria-label={downloadLabel}
             title={downloadLabel}
             onClick={onSelectionZip}
@@ -167,6 +190,7 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
         </>
       ) : null}
       <GallerySelectionActions
+        disabled={disabled}
         onDeleteMany={onDeleteMany}
         onSelectionBackup={onSelectionBackup}
         selectedItems={selectedItems}
@@ -226,7 +250,10 @@ export function GalleryResultActions(
   return (
     <div className="min-w-0 shrink-0 pb-2">
       {selected ? (
-        <GallerySelectionBar {...props} />
+        <GallerySelectionBar
+          {...props}
+          disabled={Boolean(props.disabled || props.resultActions.disabled)}
+        />
       ) : (
         <GalleryFoundResultsBar {...props.resultActions} />
       )}

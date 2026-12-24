@@ -102,11 +102,16 @@ function NativeRootCacheActions({
   }, [read, item, setFailed]);
   const refresh = async () => {
     if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
     setFailed(false);
     try {
       await read();
     } catch {
       if (active.current) setFailed(true);
+    } finally {
+      pending.current = false;
+      if (active.current) setBusy(false);
     }
   };
   const observe = async (operation: NonNullable<typeof request.current>) => {
@@ -213,7 +218,7 @@ function NativeRootCacheActions({
       },
     });
   };
-  if (status && !status.configured) return null;
+  if (status ? !status.configured : !failed && !busy) return null;
   return (
     <section aria-label={translate('shared.syncCache.title')} aria-busy={busy}>
       <InspectorDisclosureView
@@ -271,7 +276,7 @@ function NativeRootCacheActions({
             ) : null}
           </>
         ) : null}
-        {busy || (!status && !failed) ? (
+        {busy ? (
           <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate('shared.syncCache.preparing')}
           </p>

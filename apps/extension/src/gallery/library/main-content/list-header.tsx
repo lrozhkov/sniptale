@@ -12,7 +12,7 @@ export function GalleryListHeader() {
       data-ui="gallery.list.header"
       style={GALLERY_LIST_LAYOUT_STYLE}
       className={[
-        'sticky top-0 z-10 isolate grid h-12 select-none items-center gap-3 px-3',
+        'grid h-12 select-none items-center gap-3 px-3',
         'border-b border-[var(--sniptale-color-border-soft)]',
         'bg-[var(--sniptale-color-surface-panel)]',
         'text-[12px] leading-4 font-medium',

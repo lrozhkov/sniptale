@@ -1,4 +1,9 @@
+import { isGalleryMediaItem, type GalleryItem } from '../items';
 import type { GalleryPreviewPresentation } from '../types';
+
+export function hasPreviewBlob(item: GalleryItem) {
+  return isGalleryMediaItem(item) || item.type === 'image-project';
+}
 
 /** Owns the requested and last presented object URLs for one preview session. */
 export function createPreviewResources(revoke: (url: string) => void) {

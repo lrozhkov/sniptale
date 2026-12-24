@@ -138,7 +138,7 @@ export function ImportConflictModalContent({
           ? 'gallery.importModal.description'
           : 'gallery.importModal.noConflictsDescription'
       )}
-      maxWidthClassName="max-w-lg"
+      maxWidth="32rem"
       onClose={onClose}
     >
       <ImportSummary summary={summary} />

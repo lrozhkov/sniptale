@@ -17,7 +17,7 @@ vi.mock('../../../platform/i18n', async (importOriginal) => {
   };
 });
 
-import { GalleryFoundResultsBar, GallerySelectionBar } from './selection-bar';
+import { GalleryFoundResultsBar, GalleryResultActions, GallerySelectionBar } from './selection-bar';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -262,4 +262,71 @@ it('uses current result count and prevents selecting empty or busy results', () 
   expect(busy?.disabled).toBe(true);
   act(() => busy?.click());
   expect(onSelectAll).toHaveBeenCalledOnce();
+});
+
+it('disables all selection actions while storage is busy', () => {
+  const selectedItems = [createMediaItem({ id: 'asset-1' }), createMediaItem({ id: 'asset-2' })];
+  const props = createProps({
+    selectedItems,
+    selectedSize: 512,
+    selectionTagDraft: 'draft-tag',
+  });
+
+  act(() => {
+    root?.render(
+      <GalleryResultActions
+        {...props}
+        resultActions={{
+          count: 2,
+          disabled: true,
+          onSelectAll: vi.fn(),
+          visible: true,
+        }}
+      />
+    );
+  });
+
+  const buttonByLabel = (label: string) =>
+    container?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+  const clearButton = buttonByLabel('gallery.app.clearSelection');
+  const addTagsButton = buttonByLabel('gallery.app.addTags');
+  const zipButton = buttonByLabel('gallery.app.selectionZip');
+  const backupButton = buttonByLabel('gallery.app.selectionBackup');
+  const trashButton = buttonByLabel('gallery.app.trashAction');
+  const permanentButton = buttonByLabel('gallery.app.permanentDelete');
+
+  if (
+    !clearButton ||
+    !addTagsButton ||
+    !zipButton ||
+    !backupButton ||
+    !trashButton ||
+    !permanentButton
+  ) {
+    throw new Error('Expected all selection bar buttons');
+  }
+
+  expect(clearButton.disabled).toBe(true);
+  expect(addTagsButton.matches(':disabled')).toBe(true);
+  expect(zipButton.disabled).toBe(true);
+  expect(backupButton.disabled).toBe(true);
+  expect(trashButton.disabled).toBe(true);
+  expect(permanentButton.disabled).toBe(true);
+
+  act(() => {
+    clearButton.click();
+    addTagsButton.click();
+    zipButton.click();
+    backupButton.click();
+    trashButton.click();
+    permanentButton.click();
+  });
+
+  expect(container?.querySelector('input')).toBeNull();
+  expect(props.onClearSelection).not.toHaveBeenCalled();
+  expect(props.onSelectionZip).not.toHaveBeenCalled();
+  expect(props.onSelectionBackup).not.toHaveBeenCalled();
+  expect(props.onDeleteMany).not.toHaveBeenCalled();
+  expect(props.onApplySelectionTag).not.toHaveBeenCalled();
 });
