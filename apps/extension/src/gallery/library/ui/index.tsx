@@ -1,6 +1,7 @@
+import { ImageEditorIcon } from '@sniptale/ui/editor-chrome';
 import { useMediaThumbUrl } from './thumbnail-provider';
 import {
-  Archive,
+  Globe2,
   AudioLines,
   BookOpen,
   Clapperboard,
@@ -17,6 +18,19 @@ import type { RecordingGroupMemberRole } from '../../../features/media-hub/recor
 import { type GalleryItem, type GalleryItemKind } from '../items';
 import { createMediaThumbFallbackItem } from './fallback-items';
 import { formatDurationLabel } from '../../../composition/audio-recording/format';
+
+/** Preserve the complete archive suffix on rename, but only show the file format. */
+export function galleryFilenameParts(filename: string) {
+  const archive = '.sniptale-page-package.zip';
+  const dot = filename.lastIndexOf('.');
+  const start = filename.toLowerCase().endsWith(archive) ? filename.length - archive.length : dot;
+  const stem = start > 0 && dot < filename.length - 1 ? filename.slice(0, start) : filename;
+  return {
+    stem,
+    suffix: filename.slice(stem.length),
+    extension: stem === filename ? '' : filename.slice(dot),
+  };
+}
 
 const GALLERY_THUMB_FALLBACK_CLASS_NAME =
   'flex h-full w-full items-center justify-center text-[var(--sniptale-color-text-secondary)]';
@@ -72,11 +86,11 @@ export function getGalleryFolderIcon(folder: FolderFilter) {
   }
 
   if (folder === 'web-snapshot') {
-    return Archive;
+    return Globe2;
   }
 
   if (folder === 'image-project') {
-    return ImageIcon;
+    return ImageEditorIcon;
   }
 
   return getKindIcon(folder);
@@ -97,9 +111,9 @@ export function getGalleryItemFolder(item: Pick<GalleryItem, 'kind' | 'type'>): 
 export function getGalleryItemKindLabel(kind: GalleryItemKind): string {
   switch (kind) {
     case 'screenshot':
-      return translate('gallery.preview.folderScreenshot');
+      return translate('gallery.preview.kindImage');
     case 'recording':
-      return translate('gallery.preview.folderRecording');
+      return translate('gallery.preview.kindVideo');
     case 'export':
       return translate('gallery.preview.kindVideo');
     case 'audio':
@@ -111,7 +125,7 @@ export function getGalleryItemKindLabel(kind: GalleryItemKind): string {
     case 'video-project':
       return translate('gallery.preview.kindVideoProject');
     case 'scenario':
-      return translate('gallery.preview.folderScenario');
+      return translate('gallery.preview.kindScenarioProject');
     case 'scenario-export':
       return translate('gallery.preview.kindScenarioExport');
     case 'web-archive':
@@ -132,6 +146,10 @@ export function getRecordingGroupRoleLabel(role: RecordingGroupMemberRole): stri
 
 export { formatDate } from './date';
 
+export function getGalleryItemIcon(item: Pick<GalleryItem, 'kind' | 'type'>) {
+  return item.type === 'image-project' ? getGalleryFolderIcon(item.type) : getKindIcon(item.kind);
+}
+
 export function getKindIcon(kind: GalleryItemKind) {
   switch (kind) {
     case 'recording':
@@ -147,7 +165,7 @@ export function getKindIcon(kind: GalleryItemKind) {
     case 'scenario-export':
       return FileText;
     case 'web-archive':
-      return Archive;
+      return Globe2;
     default:
       return ImageIcon;
   }
@@ -232,8 +250,12 @@ export function MediaThumb(props: MediaThumbProps) {
     <img
       src={thumbUrl}
       alt={translate('gallery.preview.thumbnailAlt')}
-      className={`pointer-events-none h-full w-full object-center ${
-        props.fit === 'contain' ? 'object-contain' : 'object-cover'
+      className={`pointer-events-none h-full w-full ${
+        item.kind === 'web-archive'
+          ? 'object-cover object-top'
+          : props.fit === 'contain'
+            ? 'object-contain'
+            : 'object-cover'
       }`}
       data-fit={props.fit ?? 'cover'}
     />
@@ -256,7 +278,7 @@ export function MediaThumb(props: MediaThumbProps) {
 
 function MediaThumbFallback(props: { item: GalleryItem; showProjectHint: boolean }) {
   const { item } = props;
-  const Icon = getKindIcon(item.kind);
+  const Icon = getGalleryItemIcon(item);
   const isProject =
     item.type === 'scenario' ||
     item.type === 'video-project' ||

@@ -25,7 +25,7 @@ const FLAGS = new Set([
   'tool',
   'inspector',
 ]);
-const SWITCHES = new Set(['foreground', 'screenshot', 'errors', 'trace']);
+const SWITCHES = new Set(['library-demo', 'foreground', 'screenshot', 'errors', 'trace']);
 const VIEWPORTS = new Set(['1280x560', '1920x900', '1366x600', '1536x700', '2560x1280']);
 
 /** Parse the closed CLI contract before reading a fixture or starting a process. */
@@ -59,6 +59,8 @@ export function parseSurfaceArguments(argv) {
   result.port = Number(result.port);
   if (!['source', 'built'].includes(result.mode))
     throw new Error('--mode must be source or built.');
+  if (result.libraryDemo && (command !== 'library' || result.mode !== 'source' || result.id))
+    throw new Error('--library-demo requires the source library without --id.');
   if (result.buildDir && result.mode !== 'built')
     throw new Error('--build-dir requires --mode built.');
   if (result.seedArchive && result.mode !== 'built')
@@ -163,6 +165,7 @@ export async function inspectSurfaceServer(root, port, request = fetch) {
 export function compatibleSurfaceServer(stored, options) {
   return (
     stored.mode === options.mode &&
+    Boolean(stored.libraryDemo) === Boolean(options.libraryDemo) &&
     stored.fixtureDigest === options.fixtureDigest &&
     stored.buildDir === options.buildDir &&
     (stored.seedArchiveDigest ?? null) === (options.seedArchiveDigest ?? null)
@@ -335,6 +338,7 @@ function admittedServerOptions(root, args) {
     buildDir,
     fixture,
     fixtureDigest,
+    ...(args.libraryDemo ? { libraryDemo: true } : {}),
     ...(seedArchive ? { seedArchive } : {}),
     seedArchiveDigest,
     profile: args.profile,
@@ -354,7 +358,7 @@ export async function runSurfaceCli(
   const args = parseSurfaceArguments(argv);
   if (args.command === 'help') {
     output(
-      'npm run dev:surface -- <profile|list|status|stop> [--fixture file] [--mode source|built]'
+      'npm run dev:surface -- <profile|list|status|stop> [--fixture file] [--library-demo] [--mode source|built]'
     );
     output(
       'Optional diagnostics: --viewport 1280x560 --screenshot --errors --trace --time seconds'

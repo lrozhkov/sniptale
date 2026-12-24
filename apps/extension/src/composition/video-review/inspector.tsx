@@ -445,7 +445,7 @@ export function ReviewInspector(props: {
           }}
           data-ui="gallery.videoReview.inspector"
           data-full-height={props.fullHeight || undefined}
-          className={`sniptale-inspector-fields relative flex min-h-0 flex-col gap-2
+          className={`sniptale-inspector-fields sniptale-scroll-compact-children relative flex min-h-0 flex-col gap-2
         p-3 [--sniptale-compact-font-size:12px] ${
           props.fullHeight ? 'col-start-2 row-start-1 row-span-2' : ''
         }`}

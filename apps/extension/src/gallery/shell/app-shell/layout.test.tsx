@@ -253,13 +253,15 @@ function expectLayoutSections(withStorage: ReturnType<typeof createLayoutProps>)
   expect(pageRoot?.className).toContain('overflow-hidden');
   expect(pageRoot?.className).not.toContain('fixed inset-0');
   expect(pageRoot?.className).not.toContain('h-screen');
-  expect(pageRoot?.className).toContain('p-3');
-  expect(container?.querySelector('[data-ui="test.header"]')?.parentElement?.className).toContain(
-    'gap-2'
-  );
-  expect(container?.querySelector('[data-ui="test.sidebar"]')?.parentElement?.className).toContain(
-    'gap-2'
-  );
+  expect(pageRoot?.className).toContain('pl-3');
+  expect(pageRoot?.className).toContain('pt-1');
+  expect(pageRoot?.className).not.toContain('p-3');
+  const shellColumn = container?.querySelector('[data-ui="test.header"]')?.parentElement;
+  expect(shellColumn?.className).toContain('gap-2');
+  expect(shellColumn?.className).toContain('[&>*:not(:last-child)]:mr-3');
+  const workspaceRow = container?.querySelector('[data-ui="test.sidebar"]')?.parentElement;
+  expect(workspaceRow?.className).toContain('gap-2');
+  expect(workspaceRow?.className).toContain('[&>:first-child]:mb-3');
   expect(sidebarPropsMock).toHaveBeenCalledWith(
     expect.objectContaining({
       counts: expect.objectContaining({ scenario: 1 }),
@@ -414,8 +416,10 @@ it('shares the current filtered result count and selection authority with the si
   props.state.derived.filteredItems = [createMediaItem({ id: 'matching' })];
   props.state.storage.isBusy = true;
   act(() => root?.render(<GalleryAppLayout {...props} />));
-  const header = headerPropsMock.mock.lastCall?.[0] as { resultActions: { onSelectAll(): void } };
-  expect(headerPropsMock).toHaveBeenLastCalledWith(
+  const main = mainContentPropsMock.mock.lastCall?.[0] as {
+    resultActions: { onSelectAll(): void };
+  };
+  expect(mainContentPropsMock).toHaveBeenLastCalledWith(
     expect.objectContaining({
       resultActions: {
         visible: true,
@@ -431,7 +435,7 @@ it('shares the current filtered result count and selection authority with the si
       onSelectAll: props.onSelectAllFiltered,
     })
   );
-  header.resultActions.onSelectAll();
+  main.resultActions.onSelectAll();
   expect(props.onSelectAllFiltered).toHaveBeenCalledOnce();
 });
 
@@ -552,4 +556,54 @@ it('passes EditorSettingsButton to GalleryHeader only in standalone mode', () =>
   } finally {
     window.removeEventListener('sniptale-open-settings', onOpenSettings);
   }
+});
+
+it('skips the covered browser during preview navigation and resumes with current handlers', () => {
+  const props = createLayoutProps();
+  const show = (id: string | null) => {
+    const state = props.state;
+    const session = { ...state.preview.session, item: id ? createMediaItem({ id }) : null };
+    props.state = { ...state, preview: { ...state.preview, session } };
+    act(() => root?.render(<GalleryAppLayout {...props} />));
+  };
+  show('a');
+  const components = [headerPropsMock, sidebarPropsMock, mainContentPropsMock];
+  for (const component of components) component.mockClear();
+  const next = vi.fn();
+  props.onSearchCommit = next;
+  show('b');
+  for (const component of components) expect(component).not.toHaveBeenCalled();
+  show(null);
+  for (const component of components) expect(component).toHaveBeenCalledOnce();
+  expect(headerPropsMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({ onSearchCommit: next })
+  );
+});
+
+it('scrolls the virtual window without rendering the sidebar, header or overlays', () => {
+  const props = createLayoutProps();
+  const listeners = new Set<() => void>();
+  let snapshot = {
+    ...props.state.derived.gridMetrics,
+    visibleItems: [createMediaItem({ id: 'one' })],
+  };
+  props.state.derived.gridWindow = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+  };
+  act(() => root?.render(<GalleryAppLayout {...props} />));
+  vi.clearAllMocks();
+  act(() => listeners.forEach((notify) => notify()));
+  expect(mainContentPropsMock).not.toHaveBeenCalled();
+  snapshot = { ...snapshot, visibleItems: [createMediaItem({ id: 'two' })] };
+  act(() => listeners.forEach((notify) => notify()));
+  expect(mainContentPropsMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({ visibleItems: snapshot.visibleItems })
+  );
+  expect(headerPropsMock).not.toHaveBeenCalled();
+  expect(sidebarPropsMock).not.toHaveBeenCalled();
+  expect(overlaysPropsMock).not.toHaveBeenCalled();
 });

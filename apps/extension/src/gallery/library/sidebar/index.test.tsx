@@ -5,11 +5,11 @@ import { formatBytes } from '../../../platform/i18n/format-bytes';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS } from '@sniptale/ui/inspector-shell';
 import type { GallerySidebarProps } from './types';
 
 const sectionMocks = vi.hoisted(() => ({
   facetFilters: vi.fn(),
+  filterActions: vi.fn(),
   folderList: vi.fn(),
 }));
 
@@ -32,6 +32,10 @@ vi.mock('./sections', () => ({
   GalleryFacetFilters: (props: unknown) => {
     sectionMocks.facetFilters(props);
     return <div data-ui="test.facet-filters" />;
+  },
+  GalleryFilterActions: (props: unknown) => {
+    sectionMocks.filterActions(props);
+    return <div data-ui="test.filter-actions" />;
   },
 }));
 
@@ -95,9 +99,7 @@ it('composes folder and tag sections inside the shared shell', () => {
     root?.render(<GallerySidebar {...props} />);
   });
 
-  expect(container?.querySelector('aside')?.className).toContain(
-    INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS
-  );
+  expect(container?.querySelector('aside')?.className).toContain('--gallery-rail-width');
   expect(container?.querySelector('[data-ui="gallery.sidebar.panel"]')?.className).toContain(
     'rounded-[4px]'
   );
@@ -111,6 +113,9 @@ it('composes folder and tag sections inside the shared shell', () => {
   expect(
     scrollRegion?.contains(container?.querySelector('[data-ui="test.facet-filters"]') ?? null)
   ).toBe(true);
+  expect(
+    scrollRegion?.contains(container?.querySelector('[data-ui="test.filter-actions"]') ?? null)
+  ).toBe(false);
   expect(
     scrollRegion?.contains(container?.querySelector('[data-ui="gallery.sidebar.footer"]') ?? null)
   ).toBe(false);
@@ -130,6 +135,7 @@ it('composes folder and tag sections inside the shared shell', () => {
   expect(trashButton?.textContent).not.toContain(translate('gallery.app.trashSummaryCount'));
   expect(sectionMocks.folderList).toHaveBeenCalledWith(expect.objectContaining(props));
   expect(sectionMocks.facetFilters).toHaveBeenCalledWith(expect.objectContaining(props));
+  expect(sectionMocks.filterActions).toHaveBeenCalledWith(expect.objectContaining(props));
 });
 
 it('offers trash navigation and replaces library filters with recoverable actions', () => {
@@ -177,7 +183,9 @@ it('offers trash navigation and replaces library filters with recoverable action
   act(() => button('gallery.app.returnToLibrary').click());
   expect(props.onRestoreTrash).toHaveBeenCalledOnce();
   expect(props.onDeleteTrash).toHaveBeenCalledOnce();
-  expect(props.onEmptyTrash).toHaveBeenCalledOnce();
+  expect(props.onEmptyTrash).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ intent: 'empty-trash', inline: expect.any(Function) })
+  );
   expect(props.onTrashModeChange).toHaveBeenLastCalledWith(false);
   act(() => root?.render(<GallerySidebar {...props} trashMode filteredItemCount={0} />));
   expect(button('gallery.app.emptyTrash').disabled).toBe(false);
@@ -384,4 +392,16 @@ it('collapses presentation without mutating folder, filters or saved-view contex
   expect(
     container!.querySelector('[data-ui="gallery.sidebar.toggle"]')?.getAttribute('aria-expanded')
   ).toBe('false');
+});
+
+it('allows selecting filtered trash when the same number of other items are selected', () => {
+  const props = { ...createProps(), trashMode: true, selectedCount: 1, filteredItemCount: 1 };
+  const button = () =>
+    Array.from(container!.querySelectorAll('button')).find((candidate) =>
+      candidate.textContent?.includes(translate('gallery.app.trashSelectAll'))
+    )!;
+  act(() => root?.render(<GallerySidebar {...props} allFilteredSelected={false} />));
+  expect(button().disabled).toBe(false);
+  act(() => root?.render(<GallerySidebar {...props} allFilteredSelected />));
+  expect(button().disabled).toBe(true);
 });

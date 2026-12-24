@@ -2,11 +2,13 @@ import { canEditVideo, canOpenReview } from '../review-target';
 import { originalTarget } from './original';
 import { ReviewProjectActions } from './review-actions';
 import { useStandaloneNavigationBlock } from '../../../composition/video-review/standalone-navigation';
+import { PreviewFloatingControl } from '../../../composition/library-preview/preview-floating-control';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { RemoteProjectActions } from './remote-project-actions';
 import { NativeCacheActions } from './native-cache-actions';
 import './preview.css';
-import { BadgeCheck, ChevronDown, Info } from 'lucide-react';
+import { BadgeCheck, Info, Pencil, Undo2 } from 'lucide-react';
+import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { InspectorFieldClear } from '../../../ui/compact-inspector-controls/text-field';
 import { hasGalleryKeyboardLayer } from '../keyboard/context';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -34,7 +36,8 @@ import {
   PreviewTagEditor,
 } from './sidebar-sections';
 import {
-  FOLDER_LABELS,
+  galleryFilenameParts,
+  getGalleryItemKindLabel,
   formatDate,
   getGalleryFolderIcon,
   getGalleryItemFolder,
@@ -58,7 +61,14 @@ function UnavailableProjectNotice({
   onCreate?: (() => void) | undefined;
 }) {
   if (isGalleryVideoProjectItem(item) && !item.unavailableReason)
-    return <p className="text-xs">{translate('gallery.preview.legacyMontage')}</p>;
+    return (
+      <p
+        className="rounded-[6px] border border-[var(--sniptale-color-border-soft)]
+        bg-[var(--sniptale-color-field)] px-3 py-2 text-xs text-[var(--sniptale-color-text-secondary)]"
+      >
+        {translate('gallery.preview.legacyMontage')}
+      </p>
+    );
   if (
     (!isGalleryVideoProjectItem(item) && item.type !== 'quick-edit-project') ||
     !item.unavailableReason
@@ -72,10 +82,13 @@ function UnavailableProjectNotice({
   return (
     <div
       role="alert"
-      className="rounded-[8px] border border-[var(--sniptale-color-danger)] p-3 text-xs"
+      className="space-y-2 rounded-[6px] border border-[var(--sniptale-color-danger)]
+        bg-[var(--sniptale-color-danger-soft)] p-3 text-xs"
     >
-      <p>{translate(reasonKey)}</p>
-      <p className="mt-1 text-[var(--sniptale-color-text-muted)]">
+      <p className="font-medium text-[var(--sniptale-color-text-primary)]">
+        {translate(reasonKey)}
+      </p>
+      <p className="text-[var(--sniptale-color-text-secondary)]">
         {translate('gallery.preview.unavailableProjectRecovery')}
       </p>
       {item.type === 'quick-edit-project' &&
@@ -90,7 +103,12 @@ function UnavailableProjectNotice({
   );
 }
 
-function PreviewPanelHeader(props: Pick<PreviewPanelProps, 'item' | 'onPromote' | 'trashMode'>) {
+function PreviewPanelHeader(props: PreviewPanelProps & { pending?: boolean }) {
+  const formatId = useId();
+  const format =
+    isGalleryMediaItem(props.item) || isGalleryScenarioExportItem(props.item)
+      ? galleryFilenameParts(props.item.filename).extension
+      : '';
   const isDraft = props.item.lifecycle?.storageClass === 'temporary';
   const projectRetainsOriginal =
     isGalleryMediaItem(props.item) && props.item.savedIndependently === false;
@@ -98,15 +116,51 @@ function PreviewPanelHeader(props: Pick<PreviewPanelProps, 'item' | 'onPromote' 
   const CategoryIcon = getGalleryFolderIcon(folder);
 
   return (
-    <div className="shrink-0" data-ui="gallery.preview.inspectorHeader">
+    <div
+      className="shrink-0 border-b border-[var(--sniptale-color-border-subtle)] pb-3"
+      data-ui="gallery.preview.inspectorHeader"
+    >
       <div className="min-w-0">
-        <h2 className="flex min-h-8 items-center gap-2 pr-20 text-[14px] leading-5 font-medium">
-          <CategoryIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
-          {props.item.type === 'image-project'
-            ? translate('gallery.preview.imageProject')
-            : FOLDER_LABELS[folder]}
-        </h2>
-        <div className="mt-1 flex items-center gap-2 text-sm text-[var(--sniptale-color-text-muted)]">
+        <div className="-mt-1.5 flex min-h-9 min-w-0 items-center pr-20">
+          {isGalleryRemoteItem(props.item) ? (
+            <p className="truncate text-sm font-medium" title={props.item.filename}>
+              {props.item.filename}
+            </p>
+          ) : (
+            <div className="min-w-0 flex-1" inert={props.pending} aria-busy={props.pending}>
+              <PreviewFilenameField
+                key={props.item.id}
+                item={props.item}
+                filenameDraft={props.filenameDraft}
+                onFilenameChange={props.onFilenameChange}
+                trashMode={Boolean(props.trashMode)}
+                reset={props.hasChanges ? props.onResetChanges : undefined}
+                formatId={formatId}
+              />
+            </div>
+          )}
+        </div>
+        <div
+          className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs
+          text-[var(--sniptale-color-text-secondary)]"
+        >
+          <div className="mr-auto flex min-w-0 items-center">
+            <h2 className="flex min-w-0 items-center gap-1.5 text-xs font-normal">
+              <CategoryIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              {props.item.type === 'image-project'
+                ? translate('gallery.preview.imageProject')
+                : getGalleryItemKindLabel(props.item.kind)}
+            </h2>
+            {format && (
+              <span
+                id={formatId}
+                data-ui="gallery.preview.filenameExtension"
+                className="gallery-format"
+              >
+                {format.slice(1)}
+              </span>
+            )}
+          </div>
           <span>{formatDate(props.item.createdAt)}</span>
           {!props.trashMode &&
           !projectRetainsOriginal &&
@@ -114,6 +168,7 @@ function PreviewPanelHeader(props: Pick<PreviewPanelProps, 'item' | 'onPromote' 
             <span
               title={translate('gallery.app.permanentStorage')}
               aria-label={translate('gallery.app.permanentStorage')}
+              className="inline-flex items-center text-[var(--sniptale-color-text-secondary)]"
             >
               <BadgeCheck size={14} aria-hidden="true" />
             </span>
@@ -122,7 +177,7 @@ function PreviewPanelHeader(props: Pick<PreviewPanelProps, 'item' | 'onPromote' 
         </div>
         {isDraft && !props.trashMode ? (
           <div
-            className="mt-1 grid grid-cols-[minmax(0,max-content)_auto] items-center justify-start gap-x-2
+            className="mt-1.5 grid grid-cols-[minmax(0,max-content)_auto] items-center justify-start gap-x-2
               text-xs font-medium text-[var(--sniptale-color-warning)]"
           >
             <span className="min-w-0 break-words">
@@ -138,16 +193,23 @@ function PreviewPanelHeader(props: Pick<PreviewPanelProps, 'item' | 'onPromote' 
   );
 }
 
+function selectName(input: HTMLInputElement | null) {
+  input?.focus();
+  input?.select();
+}
+
 function PreviewFilenameField(
-  props: Pick<PreviewPanelProps, 'filenameDraft' | 'item' | 'onFilenameChange' | 'trashMode'>
+  props: Pick<PreviewPanelProps, 'filenameDraft' | 'item' | 'onFilenameChange' | 'trashMode'> & {
+    formatId: string;
+    reset: (() => void) | undefined;
+  }
 ) {
   const editable = !props.trashMode && isMetadataEditable(props.item);
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const beforeEdit = useRef(props.filenameDraft);
   const isFile = isGalleryMediaItem(props.item) || isGalleryScenarioExportItem(props.item);
-  const dot = isFile ? props.item.filename.lastIndexOf('.') : -1;
-  const extension =
-    dot > 0 && dot < props.item.filename.length - 1 ? props.item.filename.slice(dot) : '';
+  const extension = isFile ? galleryFilenameParts(props.item.filename).suffix : '';
   const stem =
     extension && props.filenameDraft.endsWith(extension)
       ? props.filenameDraft.slice(0, -extension.length)
@@ -155,13 +217,13 @@ function PreviewFilenameField(
 
   return (
     <div className="gallery-preview-filename">
-      <span id={inputId} className="gallery-preview-section-label">
+      <span id={inputId} className={'gallery-preview-section-label sr-only'}>
         {isGalleryScenarioItem(props.item)
           ? translate('gallery.preview.scenarioName')
           : translate('gallery.preview.filename')}
       </span>
       {!editable ? (
-        <p className="break-words text-[13px] font-normal leading-[18px] text-[var(--sniptale-color-text-primary)]">
+        <p title={props.filenameDraft} className="truncate text-sm font-medium">
           {props.filenameDraft}
         </p>
       ) : (
@@ -176,6 +238,24 @@ function PreviewFilenameField(
                   : 'gallery.preview.filename'
               )}
               value={stem}
+              title={props.filenameDraft}
+              onFocus={(event) => {
+                beforeEdit.current = props.filenameDraft;
+                event.currentTarget.select();
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.currentTarget.blur();
+                  props.onFilenameChange(beforeEdit.current);
+                }
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
               onChange={(event) =>
                 props.onFilenameChange(
                   event.target.value.trim() ? event.target.value + extension : ''
@@ -184,7 +264,7 @@ function PreviewFilenameField(
               onBlur={() => {
                 if (!stem.trim()) props.onFilenameChange(props.item.filename);
               }}
-              aria-describedby={extension ? `${inputId}-extension` : undefined}
+              aria-describedby={extension ? props.formatId : undefined}
               readOnly={!editable}
             />
             {stem && editable ? (
@@ -198,18 +278,51 @@ function PreviewFilenameField(
               />
             ) : null}
           </div>
-          {extension ? (
-            <span
-              id={`${inputId}-extension`}
-              data-ui="gallery.preview.filenameExtension"
-              className="gallery-preview-filename-extension"
-            >
-              {extension}
+          {props.reset ? (
+            <span className="shrink-0">
+              <PreviewFloatingControl
+                ariaLabel={translate('gallery.preview.resetChanges')}
+                onClick={props.reset}
+              >
+                <Undo2 size={16} aria-hidden="true" />
+              </PreviewFloatingControl>
             </span>
-          ) : null}
+          ) : (
+            <PreviewFloatingControl
+              ariaLabel={translate('gallery.preview.renameItem')}
+              title={translate('gallery.preview.renameItem') + ' (F2)'}
+              onClick={() => selectName(inputRef.current)}
+            >
+              <Pencil size={16} aria-hidden="true" />
+            </PreviewFloatingControl>
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+function PreviewPropertiesDisclosure(props: {
+  item: PreviewPanelProps['item'];
+  trashMode?: boolean;
+  includeSource?: boolean;
+}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <InspectorDisclosureView
+      dataUi="gallery.preview.properties"
+      level="section"
+      icon={Info}
+      label={translate('gallery.preview.properties')}
+      open={open}
+      onOpenChange={setOpen}
+      bodyClassName="gallery-preview-disclosure-body"
+    >
+      <PreviewMetadataCards item={props.item} />
+      {props.includeSource ? (
+        <PreviewSourceField item={props.item} trashMode={Boolean(props.trashMode)} />
+      ) : null}
+    </InspectorDisclosureView>
   );
 }
 
@@ -224,24 +337,35 @@ function PreviewPanelSidebar(
       <aside
         data-ui="gallery.preview.inspector"
         className={[
-          'flex min-h-0 w-full flex-col overflow-y-auto border-l p-3',
+          'flex min-h-0 w-full flex-col overflow-hidden border-l p-3',
           'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]',
           'text-[var(--sniptale-color-text-primary)]',
         ].join(' ')}
       >
         <PreviewPanelHeader {...props} />
-        <div className="mt-4 space-y-4">
-          <h3 className="break-words text-sm">{props.item.filename}</h3>
-          <p className="text-xs">
-            {translate(
-              props.item.remote.conflict
-                ? 'gallery.app.remoteConflict'
-                : props.item.remote.unavailable
-                  ? 'gallery.app.remoteUnavailable'
-                  : 'gallery.app.remoteOnly'
-            )}
-          </p>
-          <PreviewMetadataCards item={props.item} />
+        <div
+          data-ui="gallery.preview.inspectorContent"
+          className="sniptale-scroll-compact mt-3 min-h-0 space-y-3 overflow-y-auto"
+        >
+          <div className="space-y-1.5">
+            <p
+              className={`rounded-[6px] border px-2.5 py-1.5 text-xs ${
+                props.item.remote.conflict || props.item.remote.unavailable
+                  ? 'border-[var(--sniptale-color-warning)] ' +
+                    'bg-[var(--sniptale-color-warning-soft)] text-[var(--sniptale-color-text-primary)]'
+                  : 'border-[var(--sniptale-color-border-soft)] ' +
+                    'bg-[var(--sniptale-color-field)] text-[var(--sniptale-color-text-secondary)]'
+              }`}
+            >
+              {translate(
+                props.item.remote.conflict
+                  ? 'gallery.app.remoteConflict'
+                  : props.item.remote.unavailable
+                    ? 'gallery.app.remoteUnavailable'
+                    : 'gallery.app.remoteOnly'
+              )}
+            </p>
+          </div>
           <RemoteProjectActions
             key={JSON.stringify(props.item.remote.selection)}
             request={props.trashMode ? undefined : props.reviewRequest?.id}
@@ -249,6 +373,7 @@ function PreviewPanelSidebar(
             onVideo={(source, id) => props.onReview?.(id, source)}
             item={props.item}
           />
+          <PreviewPropertiesDisclosure key={`metadata:${props.item.id}`} item={props.item} />
         </div>
       </aside>
     );
@@ -262,51 +387,43 @@ function PreviewPanelSidebar(
       <PreviewPanelHeader {...props} />
       <div
         data-ui="gallery.preview.inspectorContent"
-        className="mt-4 min-h-0 space-y-4 overflow-y-auto"
+        className="sniptale-scroll-compact mt-3 min-h-0 space-y-3 overflow-y-auto"
       >
-        <div inert={props.pending} aria-busy={props.pending} className="space-y-4">
+        <div inert={props.pending} aria-busy={props.pending} className="space-y-3">
           <PreviewReadFailure {...props} />
-          <PreviewFilenameField
-            filenameDraft={props.filenameDraft}
-            item={props.item}
-            onFilenameChange={props.onFilenameChange}
-            trashMode={Boolean(props.trashMode)}
-          />
           <UnavailableProjectNotice
             item={props.item}
             trashMode={Boolean(props.trashMode)}
             onCreate={props.onReview ? () => props.onReview?.() : undefined}
           />
-          <details key={`metadata:${props.item.id}`} className="gallery-preview-disclosure" open>
-            <summary>
-              <Info size={14} aria-hidden="true" />
-              <span>{translate('gallery.preview.properties')}</span>
-              <ChevronDown size={14} aria-hidden="true" />
-            </summary>
-            <div className="gallery-preview-disclosure-body">
-              <PreviewMetadataCards item={props.item} />
-              <PreviewSourceField item={props.item} trashMode={Boolean(props.trashMode)} />
+          <PreviewActions key={props.item.id} {...props}>
+            <PreviewTagEditor
+              {...(props.allTags === undefined ? {} : { allTags: props.allTags })}
+              item={props.item}
+              trashMode={Boolean(props.trashMode)}
+              tagDraft={props.tagDraft}
+              tagDrafts={props.tagDrafts}
+              onTagDraftChange={props.onTagDraftChange}
+              onRemoveTag={props.onRemoveTag}
+              onAddTag={props.onAddTag}
+            />
+            <div className="space-y-2 border-t border-[var(--sniptale-color-border-subtle)] pt-2.5">
+              <PreviewPropertiesDisclosure
+                key={`metadata:${props.item.id}`}
+                item={props.item}
+                trashMode={Boolean(props.trashMode)}
+                includeSource
+              />
+              <PreviewProjectUsage
+                onReview={props.onReview}
+                item={props.item}
+                trashMode={Boolean(props.trashMode)}
+                {...(props.onRemoveFromOriginals
+                  ? { onRemoveFromOriginals: props.onRemoveFromOriginals }
+                  : {})}
+              />
             </div>
-          </details>
-          <PreviewProjectUsage
-            onReview={props.onReview}
-            item={props.item}
-            trashMode={Boolean(props.trashMode)}
-            {...(props.onRemoveFromOriginals
-              ? { onRemoveFromOriginals: props.onRemoveFromOriginals }
-              : {})}
-          />
-          <PreviewTagEditor
-            {...(props.allTags === undefined ? {} : { allTags: props.allTags })}
-            item={props.item}
-            trashMode={Boolean(props.trashMode)}
-            tagDraft={props.tagDraft}
-            tagDrafts={props.tagDrafts}
-            onTagDraftChange={props.onTagDraftChange}
-            onRemoveTag={props.onRemoveTag}
-            onAddTag={props.onAddTag}
-          />
-          <PreviewActions key={props.item.id} {...props} />
+          </PreviewActions>
         </div>
         {import.meta.env.MODE !== 'standalone' && !props.trashMode ? (
           <NativeCacheActions item={props.item} />
@@ -487,7 +604,7 @@ export function PreviewPanel(props: PreviewPanelProps) {
 }
 
 /** Keeps file-derived metadata disposable and scoped to the currently requested material. */
-function usePreviewVideoDuration(
+function usePreviewMediaDuration(
   item: PreviewPanelProps['item'],
   previewUrl: string | null,
   requestRevision: number
@@ -529,15 +646,17 @@ function PreviewPanelSurface(
 ) {
   const { returning, onReview, ...panel } = props;
   const { item, previewUrl, onPresented } = panel;
+  const { onInspectorToggle } = props;
   const inspectorCollapsed = !props.trashMode && props.inspectorCollapsed;
   const dialogRef = useRef<HTMLDivElement>(null);
+  const renameRequested = useRef<string | null>(null);
   const [presentation, setPresentation] = useState<{
     itemId: string;
     requestRevision: number;
     url: string | null;
     outcome: 'presented' | 'terminal';
   } | null>(null);
-  const { inspectorItem, onVideoDuration } = usePreviewVideoDuration(
+  const { inspectorItem, onVideoDuration } = usePreviewMediaDuration(
     item,
     previewUrl,
     props.previewRequestRevision ?? 0
@@ -580,6 +699,39 @@ function PreviewPanelSurface(
     (edit ?? fallback)?.focus();
   }, [inspectorCollapsed, item.id, pending, props.trashMode]);
   useEffect(() => {
+    if (props.trashMode || !isMetadataEditable(item)) return;
+    const select = () =>
+      selectName(
+        dialogRef.current?.querySelector<HTMLInputElement>('.gallery-preview-filename input') ??
+          null
+      );
+    if (renameRequested.current !== item.id) renameRequested.current = null;
+    if (!pending && !inspectorCollapsed && renameRequested.current === item.id) {
+      renameRequested.current = null;
+      select();
+    }
+    const rename = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'F2' ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        isPreviewEditingTarget(event.target) ||
+        document.fullscreenElement
+      )
+        return;
+      event.preventDefault();
+      if (inspectorCollapsed || pending) {
+        renameRequested.current = item.id;
+        if (inspectorCollapsed) onInspectorToggle();
+      } else select();
+    };
+    window.addEventListener('keydown', rename);
+    return () => window.removeEventListener('keydown', rename);
+  }, [inspectorCollapsed, item, pending, props.trashMode, onInspectorToggle]);
+  useEffect(() => {
     if (!props.trashMode) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const managedByList =
@@ -595,10 +747,17 @@ function PreviewPanelSurface(
     };
   }, [props.trashMode, props.listFocusReturn]);
   useEffect(() => {
-    if (props.trashMode)
+    if (props.trashMode) {
       dialogRef.current
         ?.querySelector<HTMLButtonElement>('[data-ui="gallery.preview.restore"]')
         ?.focus();
+      return;
+    }
+    if (returnToItem.current !== null) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (document.activeElement instanceof Node && dialog.contains(document.activeElement)) return;
+    dialog.focus({ preventScroll: true });
   }, [props.trashMode, item.id]);
 
   return (
@@ -607,29 +766,37 @@ function PreviewPanelSurface(
       role="dialog"
       aria-modal="true"
       aria-label={item.filename}
+      tabIndex={-1}
       onKeyDown={(event) => {
-        if (!props.trashMode || event.key !== 'Tab') return;
+        if (event.key !== 'Tab') return;
         const controls = Array.from(
           event.currentTarget.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'
+            'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), ' +
+              'textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"]):not(:disabled)'
           )
-        ).filter((control) => !control.closest('[inert]'));
+        ).filter(
+          (control) =>
+            control.tabIndex >= 0 &&
+            !control.closest('[inert], [hidden]') &&
+            (control.checkVisibility?.({ visibilityProperty: true }) ?? true)
+        );
         const first = controls[0];
         const last = controls.at(-1);
         if (!first || !last) return;
         const active = document.activeElement;
-        const inspectorBeforeFirst =
-          active?.matches('[data-ui="gallery.preview.inspector"]') &&
-          Boolean(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING);
-        if (event.shiftKey && (active === first || inspectorBeforeFirst)) {
+        const beforeFirst =
+          active === event.currentTarget ||
+          (active?.matches('[data-ui="gallery.preview.inspector"]') &&
+            Boolean(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING));
+        if (event.shiftKey && (active === first || beforeFirst)) {
           event.preventDefault();
           last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
+        } else if (!event.shiftKey && (active === last || active === event.currentTarget)) {
           event.preventDefault();
           first.focus();
         }
       }}
-      className="gallery-preview-panel fixed inset-0 z-40 flex
+      className="gallery-preview-panel fixed inset-0 z-40 flex outline-none
         bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-overlay)_72%,black_20%)]
       "
     >
@@ -639,18 +806,22 @@ function PreviewPanelSurface(
           className={`relative grid h-full w-full min-w-0 overflow-hidden
             rounded-[8px]
             border border-[var(--sniptale-color-border-soft)]
-            bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_94%,transparent)]
+            bg-[var(--sniptale-color-surface-panel)]
             text-[var(--sniptale-color-text-primary)] shadow-sm
             ${inspectorCollapsed ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_360px]'}`}
         >
           {isGalleryRemoteItem(item) ? (
-            <div className="grid min-h-0 min-w-0 place-items-center overflow-hidden p-4">
+            <div
+              className="grid min-h-0 min-w-0 place-items-center overflow-hidden
+              bg-[var(--sniptale-color-surface-canvas)] p-4"
+            >
               <div className="h-full max-h-[360px] w-full max-w-[640px]">
                 <MediaThumb item={item} fit="contain" />
               </div>
             </div>
           ) : (
             <PreviewMedia
+              selection={props.selection}
               onEdit={panel.onEdit}
               trashMode={Boolean(props.trashMode)}
               item={item}

@@ -90,7 +90,7 @@ it('renders loading and empty states for gallery content', () => {
   renderGrid(createProps({ isLoading: true }));
   expect(container?.textContent).toContain('gallery.app.loading');
   expect(container?.querySelector('[data-ui="gallery.content.surface"]')?.className).toContain(
-    'rounded-[4px]'
+    'rounded-tl-lg'
   );
 
   renderGrid(createProps());
@@ -117,7 +117,9 @@ it('renders visible items and wires preview and selection actions', () => {
 
   const surface = container?.querySelector('[data-ui="gallery.content.surface"]');
   const buttons = Array.from(container?.querySelectorAll('button') ?? []);
-  const selectionButton = buttons.find((button) => button.className.includes('h-8 w-8'));
+  const selectionButton = buttons.find(
+    (button) => button.dataset['ui'] === 'gallery.selection.caption'
+  );
   const previewButton = container?.querySelector<HTMLButtonElement>(
     'button[aria-label="capture.png"]'
   );

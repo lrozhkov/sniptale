@@ -1,7 +1,6 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { getGalleryPrimaryShortcut, getGalleryShortcutTitle } from '../keyboard/shortcut-labels';
 import { useState } from 'react';
-import { Check, ChevronDown, RotateCcw, X } from 'lucide-react';
+import { Check, ChevronDown, X } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import { SearchField } from '../../../ui/compact-inspector-controls/row-controls';
 import type { GallerySidebarProps } from './types';
@@ -23,7 +22,8 @@ const facetOptionRowClassName = [
 ].join(' ');
 
 const facetSummaryClassName = [
-  'flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-[4px] px-2 [&::-webkit-details-marker]:hidden',
+  'flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-[4px] px-2 ' +
+    'transition-colors [&::-webkit-details-marker]:hidden',
   'hover:bg-[var(--sniptale-color-surface-hover)]',
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2',
   'focus-visible:outline-[var(--sniptale-color-accent)]',
@@ -108,8 +108,12 @@ function GalleryFacetOptionRow(props: {
         {props.label}
       </span>
       <span
-        className="w-7 shrink-0 text-right text-xs leading-4 font-normal tabular-nums
-        text-[var(--sniptale-color-text-muted)]"
+        className={cx(
+          'w-7 shrink-0 text-right text-xs leading-4 tabular-nums transition-colors',
+          props.checked
+            ? 'font-medium text-[var(--sniptale-color-text-primary)]'
+            : 'font-normal text-[var(--sniptale-color-text-muted)]'
+        )}
       >
         {props.count}
       </span>
@@ -126,7 +130,12 @@ function GalleryFacetSection(props: {
   selected: string[];
 }) {
   const [search, setSearch] = useState('');
-  const normalizedSearch = search.trim().toLowerCase();
+  const [wasSearchable, setWasSearchable] = useState(props.facet.searchable);
+  if (wasSearchable !== props.facet.searchable) {
+    setWasSearchable(props.facet.searchable);
+    if (!props.facet.searchable && search) setSearch('');
+  }
+  const normalizedSearch = props.facet.searchable ? search.trim().toLowerCase() : '';
   const options = props.facet.options.filter((option) =>
     option.label.toLowerCase().includes(normalizedSearch)
   );
@@ -136,6 +145,8 @@ function GalleryFacetSection(props: {
       : undefined;
   const selectionSummary =
     singleSelectedLabel ?? `${translate('gallery.app.facetSelected')} ${props.selected.length}`;
+  const isActiveFilter =
+    props.facet.id === 'status' ? props.selected.length === 1 : props.selected.length > 0;
 
   return (
     <details
@@ -143,20 +154,33 @@ function GalleryFacetSection(props: {
       open={props.isOpen}
       onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
     >
-      <summary className={facetSummaryClassName}>
+      <summary
+        className={cx(
+          facetSummaryClassName,
+          isActiveFilter && 'bg-[var(--sniptale-color-accent-soft)]'
+        )}
+      >
         <span
-          className="min-w-0 flex-1 truncate text-[13px] leading-[18px] font-medium
-          text-[var(--sniptale-color-text-primary)]"
+          className={cx(
+            'min-w-0 flex-1 truncate text-[13px] leading-[18px] font-medium',
+            isActiveFilter
+              ? 'text-[var(--sniptale-color-text-primary-strong)]'
+              : 'text-[var(--sniptale-color-text-primary)]'
+          )}
         >
           {getFacetTitle(props.facet.id)}
         </span>
-        {props.selected.length > 0 ? (
+        {isActiveFilter ? (
           <span className="inline-flex shrink-0 items-center gap-1">
             <span
               title={singleSelectedLabel}
               className={cx(
-                'text-xs leading-4 font-normal text-[var(--sniptale-color-text-primary)]',
-                singleSelectedLabel && 'max-w-28 truncate'
+                'text-[11px] leading-4',
+                isActiveFilter
+                  ? 'rounded-[4px] bg-[var(--sniptale-color-accent-soft-strong)] ' +
+                      'px-1.5 py-0.5 font-medium text-[var(--sniptale-color-accent-emphasis)]'
+                  : 'font-normal text-[var(--sniptale-color-text-muted)]',
+                singleSelectedLabel && 'max-w-24 truncate'
               )}
             >
               {selectionSummary}
@@ -182,13 +206,17 @@ function GalleryFacetSection(props: {
           </span>
         ) : null}
         <ChevronDown
-          className="h-3.5 w-3.5 text-[var(--sniptale-color-text-muted)]
-            transition-transform duration-[120ms] group-open/facet:rotate-180
-            motion-reduce:transition-none"
+          className={cx(
+            'h-3.5 w-3.5 shrink-0 transition-transform duration-[120ms] ' +
+              'group-open/facet:rotate-180 motion-reduce:transition-none',
+            isActiveFilter
+              ? 'text-[var(--sniptale-color-accent-emphasis)]'
+              : 'text-[var(--sniptale-color-text-muted)]'
+          )}
           aria-hidden="true"
         />
       </summary>
-      <div className="px-2 pt-2 pb-2">
+      <div className="px-1.5 pt-1.5 pb-1.5">
         {props.facet.searchable ? (
           <div className="gallery-facet-search mb-1.5">
             <SearchField
@@ -206,7 +234,7 @@ function GalleryFacetSection(props: {
                 key={option.value}
                 checked={props.selected.includes(option.value)}
                 count={option.count}
-                disabled={option.count === 0 && props.selected.includes(option.value)}
+                disabled={option.count === 0 && !props.selected.includes(option.value)}
                 label={option.label}
                 onChange={() => props.onToggle(option.value)}
               />
@@ -227,7 +255,10 @@ export function GalleryFacetFilters(props: GallerySidebarProps) {
     () => new Set(readGalleryFacetDisclosurePreferences())
   );
   const visibleFacets = props.facets.filter(
-    (facet) => facet.options.length > 0 || facet.id === 'status' || facet.id === 'tags'
+    (facet) =>
+      facet.options.length > 0 ||
+      facet.id === 'status' ||
+      (facet.id === 'tags' && props.activeTags.length > 0)
   );
 
   const getSelected = (facet: GallerySidebarProps['facets'][number]) => {
@@ -262,13 +293,6 @@ export function GalleryFacetFilters(props: GallerySidebarProps) {
     }
   };
 
-  const hasFacetedFilters =
-    props.scope !== 'all' ||
-    props.activeTags.length > 0 ||
-    Object.values(props.facetFilters).some((values) => values.length > 0);
-  const hasCustomResult =
-    props.folderFilter !== 'all' || hasFacetedFilters || props.activeSavedView !== null;
-  const showFilterActions = props.activeSavedView ? props.isSavedViewDirty : hasFacetedFilters;
   const setFacetOpen = (facetId: GallerySidebarProps['facets'][number]['id'], open: boolean) => {
     setOpenFacetIds((current) => {
       if (current.has(facetId) === open) return current;
@@ -281,7 +305,7 @@ export function GalleryFacetFilters(props: GallerySidebarProps) {
   };
 
   return (
-    <div className="mt-3 shrink-0 border-t border-[var(--sniptale-color-border-soft)]">
+    <div className="mt-2.5 shrink-0 border-t border-[var(--sniptale-color-border-subtle)] pt-1.5">
       {visibleFacets.map((facet) => (
         <GalleryFacetSection
           key={facet.id}
@@ -295,47 +319,32 @@ export function GalleryFacetFilters(props: GallerySidebarProps) {
           onOpenChange={(open) => setFacetOpen(facet.id, open)}
         />
       ))}
-      {hasCustomResult ? (
-        <div className="space-y-2 pt-2">
-          <div className="flex items-center justify-between gap-2 px-1">
-            <span className="min-w-0 truncate text-[13px] leading-[18px] text-[var(--sniptale-color-text-muted)]">
-              {translate('gallery.app.facetResults')}:{' '}
-              <span className="font-semibold tabular-nums text-[var(--sniptale-color-text-primary)]">
-                {props.filteredItemCount}
-              </span>
-            </span>
-            <ProductActionButton
-              tone="secondary"
-              compact
-              type="button"
-              disabled={props.filteredItemCount === 0}
-              title={getGalleryShortcutTitle(
-                translate('gallery.app.selectAllResults'),
-                getGalleryPrimaryShortcut('A')
-              )}
-              onClick={props.onSelectAll}
-              className="shrink-0"
-            >
-              {translate('gallery.app.selectAllResults')}
-            </ProductActionButton>
-          </div>
-          {showFilterActions ? (
-            <div className="flex flex-wrap gap-1.5">
-              <GallerySavedViewActions {...props} hasFacetedFilters={hasFacetedFilters} />
-              <ProductActionButton
-                tone="secondary"
-                compact
-                type="button"
-                onClick={props.onResetFilters}
-                className="min-w-0 flex-1 gap-1.5"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="truncate">{translate('gallery.app.facetResetAll')}</span>
-              </ProductActionButton>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+    </div>
+  );
+}
+
+export function GalleryFilterActions(props: GallerySidebarProps) {
+  const hasFacetedFilters =
+    props.scope !== 'all' ||
+    props.activeTags.length > 0 ||
+    Object.values(props.facetFilters).some((values) => values.length > 0);
+  const showFilterActions = props.activeSavedView ? props.isSavedViewDirty : hasFacetedFilters;
+  if (!showFilterActions) return null;
+  return (
+    <div
+      className="mx-1 flex shrink-0 flex-wrap items-center gap-1 border-t
+      border-[var(--sniptale-color-border-subtle)] py-1.5"
+    >
+      <GallerySavedViewActions {...props} hasFacetedFilters={hasFacetedFilters} />
+      <ProductActionButton
+        tone="secondary"
+        compact
+        type="button"
+        onClick={props.onResetFilters}
+        className="shrink-0 gap-1.5 !px-2"
+      >
+        <span className="truncate">{translate('gallery.app.facetResetAll')}</span>
+      </ProductActionButton>
     </div>
   );
 }

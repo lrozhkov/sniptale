@@ -40,6 +40,7 @@ export interface GallerySidebarProps {
   facetFilters: GalleryFacetFilters;
   facets: GalleryFacetDefinition[];
   filteredItemCount: number;
+  allFilteredSelected?: boolean;
   folderFilter: FolderFilter;
   isSavedViewDirty?: boolean;
   savedViews?: GallerySavedView[];

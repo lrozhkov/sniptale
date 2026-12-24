@@ -15,13 +15,16 @@ function getGallerySelectionButtonClassName(selected: boolean, alwaysVisible = f
 /** Neutral selection mark inside a stable 32px collection hit target. */
 function getGallerySelectionMarkClassName(selected: boolean) {
   return [
-    'flex h-6 w-6 items-center justify-center rounded-full border transition-colors',
+    'flex h-5 w-5 items-center justify-center rounded-full border transition-[colors,opacity] duration-150',
     selected
       ? [
           'border-[var(--sniptale-color-text-primary)] bg-[var(--sniptale-color-text-primary)]',
           'text-[var(--sniptale-color-surface-panel)]',
         ].join(' ')
-      : 'border-[var(--sniptale-color-text-secondary)] bg-[var(--sniptale-color-surface-input)]',
+      : [
+          'border-[var(--sniptale-color-text-secondary)] bg-[var(--sniptale-color-surface-input)]',
+          'hover:border-[var(--sniptale-color-text-primary)]',
+        ].join(' '),
   ].join(' ');
 }
 
@@ -29,6 +32,7 @@ function getGallerySelectionMarkClassName(selected: boolean) {
 export function GallerySelectionButton(props: {
   selected: boolean;
   alwaysVisible?: boolean;
+  disabled?: boolean;
   idleIcon?: ReactNode;
   label: string;
   onClick: MouseEventHandler<HTMLButtonElement>;
@@ -38,33 +42,40 @@ export function GallerySelectionButton(props: {
       type="button"
       aria-label={props.label}
       aria-pressed={props.selected}
-      onClick={props.onClick}
-      className={getGallerySelectionButtonClassName(
-        props.selected,
-        props.alwaysVisible || !!props.idleIcon
-      )}
+      aria-disabled={props.disabled || undefined}
+      onClick={props.disabled ? undefined : props.onClick}
+      className={
+        props.idleIcon
+          ? 'absolute inset-0 z-10 flex cursor-pointer items-center justify-start pl-1 ' +
+            'focus-visible:outline-2 focus-visible:outline-offset-[-2px] ' +
+            'focus-visible:outline-[var(--sniptale-color-focus-ring)]'
+          : getGallerySelectionButtonClassName(props.selected, props.alwaysVisible)
+      }
+      data-ui={props.idleIcon ? 'gallery.selection.caption' : undefined}
     >
-      {props.idleIcon && !props.selected ? (
-        <span
-          data-ui="gallery.selection.idle"
-          aria-hidden="true"
-          className="absolute inset-0 flex items-center justify-center
+      <span className="relative flex size-8 shrink-0 items-center justify-center">
+        {props.idleIcon && !props.selected ? (
+          <span
+            data-ui="gallery.selection.idle"
+            aria-hidden="true"
+            className="absolute inset-0 flex items-center justify-center transition-opacity duration-150
             group-hover/gallery-caption:opacity-0 group-focus-within/gallery-caption:opacity-0"
+          >
+            {props.idleIcon}
+          </span>
+        ) : null}
+        <span
+          data-ui="gallery.selection.mark"
+          className={[
+            getGallerySelectionMarkClassName(props.selected),
+            props.idleIcon && !props.selected
+              ? 'opacity-0 group-hover/gallery-caption:opacity-100 group-focus-within/gallery-caption:opacity-100'
+              : 'opacity-100',
+          ].join(' ')}
+          aria-hidden="true"
         >
-          {props.idleIcon}
+          {props.selected ? <Check className="h-3 w-3" strokeWidth={2.5} /> : null}
         </span>
-      ) : null}
-      <span
-        data-ui="gallery.selection.mark"
-        className={[
-          getGallerySelectionMarkClassName(props.selected),
-          props.idleIcon && !props.selected
-            ? 'opacity-0 group-hover/gallery-caption:opacity-100 group-focus-within/gallery-caption:opacity-100'
-            : 'opacity-100',
-        ].join(' ')}
-        aria-hidden="true"
-      >
-        {props.selected ? <Check className="h-3.5 w-3.5" strokeWidth={2.5} /> : null}
       </span>
     </button>
   );

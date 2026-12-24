@@ -21,10 +21,8 @@ import { translate } from '../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { InspectorFieldClear } from '../../../ui/compact-inspector-controls/text-field';
 
-const tagOptionActiveClassName =
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-text-secondary)_18%,var(--sniptale-color-surface-panel))]';
-const tagOptionHoverClassName =
-  'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-text-secondary)_12%,var(--sniptale-color-surface-panel))]';
+const tagOptionActiveClassName = 'bg-[var(--sniptale-color-surface-hover)]';
+const tagOptionHoverClassName = 'hover:bg-[var(--sniptale-color-surface-hover)]';
 
 function cx(...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(' ');
@@ -78,7 +76,7 @@ function GalleryTagInputField(props: {
             ? 'w-[calc(12ch+2rem)] shrink-0 text-[13px] font-normal'
             : 'min-w-0 flex-1'
         )}
-        style={{ fontFamily: 'var(--sniptale-font-document-sans)' }}
+        style={{ fontFamily: 'var(--sniptale-font-interface)' }}
       >
         <input
           aria-label={props.placeholder}
@@ -107,7 +105,8 @@ function GalleryTagInputField(props: {
       </div>
       {props.showSubmit ? (
         <ProductActionButton
-          tone="secondary"
+          tone="primary"
+          data-ui="gallery.tag.apply"
           compact
           type="button"
           onMouseDown={(event) => event.preventDefault()}
@@ -198,8 +197,8 @@ function GalleryTagOptions(props: {
       aria-label={translate('gallery.app.tagOptionsLabel')}
       className="flex flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-[4px] p-[5px]
         border border-[var(--sniptale-color-border-soft)]
-        bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_96%,transparent)]
-        shadow-lg backdrop-blur-sm"
+        bg-[var(--sniptale-color-surface-panel)]
+        shadow-[var(--sniptale-shadow-floating-strong)] backdrop-blur-sm"
       data-floating-ui-root="true"
       data-floating-ui-owned-by={props.listId}
       data-theme={theme ?? undefined}
@@ -281,6 +280,14 @@ export function GalleryTagInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
   const blurTimeoutRef = useRef<number | null>(null);
+  const focusApply = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusApply.current) return;
+    focusApply.current = false;
+    anchorRef.current
+      ?.querySelector<HTMLButtonElement>('[data-ui="gallery.tag.apply"]')
+      ?.focus({ preventScroll: true });
+  });
   const [focused, setFocused] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const normalizedValue = value.trim().toLowerCase();
@@ -320,8 +327,10 @@ export function GalleryTagInput({
     const nextTag = tag.trim();
     if (!nextTag) return;
     if (explicitSubmit) {
+      focusApply.current = true;
       onChange(nextTag);
-      closeOptions();
+      setFocused(false);
+      setActiveIndex(-1);
       return;
     }
     submit(nextTag);
@@ -332,7 +341,7 @@ export function GalleryTagInput({
       select(suggestions[index] ?? '');
       return;
     }
-    if (!explicitSubmit) submit(inputValue);
+    select(inputValue);
   };
 
   return (
@@ -358,6 +367,7 @@ export function GalleryTagInput({
           setFocused(true);
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || (event.repeat && event.key === 'Enter')) return;
           if (event.key === 'ArrowDown' && optionCount > 0) {
             event.preventDefault();
             setFocused(true);

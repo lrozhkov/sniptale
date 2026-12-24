@@ -12,9 +12,15 @@ const inspectorLinkClassName = [
   getControlSecondaryButtonClassName({ density: 'compact' }),
 ].join(' ');
 
+const inspectorPrimaryLinkClassName = [
+  inspectorLinkClassName,
+  '!justify-center bg-[var(--sniptale-color-surface-hover)] text-[var(--sniptale-color-text-primary)]',
+  'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-text-secondary)_18%,var(--sniptale-color-surface-panel))]',
+].join(' ');
+
 const inlineLinkClassName = [
-  'rounded-[4px] border border-[var(--sniptale-color-border-soft)]',
-  'px-3 py-2 text-sm underline focus-visible:outline',
+  getControlSecondaryButtonClassName({ density: 'compact' }),
+  'h-8 min-h-8 rounded-[4px] px-2.5 text-[13px]',
 ].join(' ');
 
 function SavedExportLinks({
@@ -25,6 +31,7 @@ function SavedExportLinks({
   sourceButton,
   savedLink,
   className,
+  primaryClassName,
   showIcons,
   t,
 }: {
@@ -35,6 +42,7 @@ function SavedExportLinks({
   sourceButton: RefCallback<HTMLButtonElement>;
   savedLink: RefObject<HTMLAnchorElement | null>;
   className: string;
+  primaryClassName: string;
   showIcons: boolean;
   t: ReturnType<typeof createTranslator>;
 }) {
@@ -44,7 +52,7 @@ function SavedExportLinks({
         (entry.html ? (
           <a
             ref={savedLink}
-            className={className}
+            className={primaryClassName}
             href={buildScenarioEditorUrl({ exportId: entry.id, view: 'export' })}
             target="_blank"
             rel="noopener noreferrer"
@@ -58,7 +66,7 @@ function SavedExportLinks({
               {showIcons ? <FileText className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
               {t('gallery.preview.openExport')}
             </button>
-            <p role="status" className="px-3 text-xs">
+            <p role="status" className="px-1 text-xs text-[var(--sniptale-color-text-secondary)]">
               {t('gallery.preview.exportFileUnavailable')}
             </p>
           </>
@@ -68,8 +76,9 @@ function SavedExportLinks({
           key={sourceKey}
           ref={sourceButton}
           type="button"
-          className={className}
+          className={sourceOpening ? `${className} cursor-wait opacity-60` : className}
           aria-disabled={sourceOpening || undefined}
+          aria-busy={sourceOpening || undefined}
           onClick={onOpenSource}
         >
           {showIcons ? <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
@@ -195,19 +204,30 @@ export function ScenarioViewingActions({
           t={t}
           showIcons={layout === 'inspector'}
           className={layout === 'inspector' ? inspectorLinkClassName : inlineLinkClassName}
+          primaryClassName={
+            layout === 'inspector' ? inspectorPrimaryLinkClassName : inlineLinkClassName
+          }
         />
         {source?.status === 'unavailable' ? (
-          <p role="status">{t('gallery.preview.exportSourceUnavailable')}</p>
+          <p role="status" className="px-1 text-xs text-[var(--sniptale-color-text-secondary)]">
+            {t('gallery.preview.exportSourceUnavailable')}
+          </p>
         ) : null}
         {source?.status === 'ready' && source.openFailed ? (
-          <p role="status">{t('gallery.app.actionFailed')}</p>
+          <p role="status" className="px-1 text-xs text-[var(--sniptale-color-danger)]">
+            {t('gallery.app.actionFailed')}
+          </p>
         ) : null}
       </nav>
     );
   if (!canRead) return null;
   if (!result || result.key !== key) return null;
   if (result.status === 'unavailable')
-    return <p role="status">{t('gallery.preview.unavailableGuide')}</p>;
+    return (
+      <p role="status" className="px-1 text-xs text-[var(--sniptale-color-text-secondary)]">
+        {t('gallery.preview.unavailableGuide')}
+      </p>
+    );
   return (
     <nav
       className={layout === 'inspector' ? 'flex flex-col gap-1' : 'flex flex-wrap gap-3'}
@@ -230,7 +250,15 @@ export function ScenarioViewingActions({
                 <MousePointerClick className="h-4 w-4 shrink-0" aria-hidden="true" />
               )
             ) : null}
-            {t(mode === 'guide' ? 'scenario.editor.viewGuide' : 'scenario.editor.viewTour')}
+            <span className={layout === 'inspector' ? 'min-w-0 flex-1' : undefined}>
+              {t(mode === 'guide' ? 'scenario.editor.viewGuide' : 'scenario.editor.viewTour')}
+            </span>
+            {layout === 'inspector' ? (
+              <ArrowUpRight
+                className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--sniptale-color-text-secondary)]"
+                aria-hidden="true"
+              />
+            ) : null}
           </a>
         ))}
     </nav>

@@ -4,8 +4,18 @@ import { GRID_GAP } from './constants';
 
 type GridMode = Exclude<GalleryViewMode, 'list'>;
 
-export function getGalleryGridCardHeight(mode: GridMode, width: number): number {
-  return Math.ceil(width * (9 / 16) + (mode === 'compact-grid' ? 40 : 72));
+export function isAudioCollection(items: readonly GalleryItem[]) {
+  return (
+    items.length > 0 &&
+    items.every(
+      (item) => item.kind === 'audio' && !('recordingGroupView' in item && item.recordingGroupView)
+    )
+  );
+}
+
+export function getGalleryGridCardHeight(mode: GridMode, width: number, audioOnly = false): number {
+  if (audioOnly) return mode === 'compact-grid' ? 122 : 152;
+  return Math.ceil(width * (9 / 16) + (mode === 'compact-grid' ? 58 : 72));
 }
 
 export function getGalleryGridCardWidth(gridWidth: number, columnCount: number): number {
@@ -22,11 +32,12 @@ export function getGalleryGridLayout(args: {
   const cardWidth = getGalleryGridCardWidth(args.gridWidth, args.columnCount);
   const totalRows = Math.ceil(args.items.length / args.columnCount);
   const rowHeights = Array<number>(totalRows).fill(0);
+  const audioOnly = isAudioCollection(args.items);
   args.items.forEach((_, index) => {
     const row = Math.floor(index / args.columnCount);
     rowHeights[row] = Math.max(
       rowHeights[row] ?? 0,
-      getGalleryGridCardHeight(args.viewMode, cardWidth)
+      getGalleryGridCardHeight(args.viewMode, cardWidth, audioOnly)
     );
   });
   const rowTops = [0];

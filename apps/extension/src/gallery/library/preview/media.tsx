@@ -1,7 +1,8 @@
+import { GallerySelectionButton } from '../main-content/selection-button';
+import { AudioPreviewPlayer } from '../audio-transport';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useRef, type ReactNode, type RefObject } from 'react';
 import { DelayedLoadingFallback } from '@sniptale/ui/loading-delay';
-import { GalleryProjectOpenAction } from '../ui/project-presentation';
 import { translate } from '../../../platform/i18n';
 import {
   isGalleryMediaItem,
@@ -61,9 +62,10 @@ function PreviewNavigationControls({
 }
 
 function PreviewMediaControls(
-  props: Pick<PreviewPanelProps, 'inspectorCollapsed'> & {
+  props: Pick<PreviewPanelProps, 'inspectorCollapsed' | 'selection'> & {
     isImagePreview: boolean;
     zoomCommandsEnabled: boolean;
+    selectionPending: boolean;
     imageZoom: ReturnType<typeof usePreviewImageZoom>;
     navigation: PreviewPanelProps['navigation'];
   }
@@ -71,11 +73,22 @@ function PreviewMediaControls(
   return (
     <div
       data-ui="gallery.preview.toolbar"
-      className={`relative z-10 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2
-        pl-4 py-1.5 ${props.inspectorCollapsed ? 'pr-24' : 'pr-4'}`}
+      className={`relative col-span-full row-start-1 z-10 flex min-h-12 shrink-0 flex-wrap
+        items-center justify-between gap-2
+        py-1.5 pl-4
+        ${props.inspectorCollapsed ? 'pr-24' : 'pr-4'}`}
     >
-      <div className="shrink-0">
+      <div className="flex shrink-0 items-center gap-2">
         <PreviewNavigationControls navigation={props.navigation} />
+        {props.selection && (
+          <GallerySelectionButton
+            alwaysVisible
+            selected={props.selection.selected}
+            disabled={props.selectionPending}
+            label={translate('gallery.app.selectItem')}
+            onClick={props.selection.toggle}
+          />
+        )}
       </div>
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
         {props.isImagePreview ? (
@@ -94,6 +107,7 @@ function PreviewMediaSurface(props: {
   containerRef: ReturnType<typeof usePreviewImageZoom>['viewport']['containerRef'];
   imageZoom: ReturnType<typeof usePreviewImageZoom>;
   isImagePreview: boolean;
+  isScenarioPreview: boolean;
   isVideoPreview: boolean;
   transitionRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -107,9 +121,16 @@ function PreviewMediaSurface(props: {
       onPointerMove={props.imageZoom.viewport.handlePointerMove}
       onPointerUp={props.imageZoom.viewport.handlePointerEnd}
       onPointerCancel={props.imageZoom.viewport.handlePointerEnd}
-      className={`min-h-0 min-w-0 flex-1 overscroll-contain
-        ${props.isVideoPreview ? 'p-0' : 'p-4'}
-        ${props.isImagePreview ? 'touch-none overflow-auto' : 'overflow-hidden'}
+      className={`relative ${props.isImagePreview ? 'col-span-full' : 'col-start-2'} row-start-2 min-h-0
+        min-w-0 flex-1 overscroll-contain
+        ${props.isVideoPreview ? 'p-0' : props.isScenarioPreview ? 'px-4 pt-2 pb-6' : 'p-4'}
+        ${
+          props.isImagePreview
+            ? 'touch-none overflow-auto'
+            : props.isScenarioPreview
+              ? 'overflow-y-auto'
+              : 'overflow-hidden'
+        }
         ${
           props.imageZoom.controls.isZoomedFromFit
             ? props.imageZoom.viewport.isPanning
@@ -123,7 +144,9 @@ function PreviewMediaSurface(props: {
         className={
           props.isImagePreview
             ? 'grid h-max min-h-full w-max min-w-full place-items-center'
-            : 'grid h-full min-h-0 w-full min-w-0 place-items-center'
+            : props.isScenarioPreview
+              ? 'grid min-h-full w-full min-w-0 place-items-start justify-items-center'
+              : 'grid h-full min-h-0 w-full min-w-0 place-items-center'
         }
       >
         {props.children}
@@ -154,7 +177,7 @@ function PreviewMediaContent(
         onError={props.onMediaError}
         style={{ ...props.imageStyle, visibility: props.imageReady ? 'visible' : 'hidden' }}
         draggable={false}
-        className="block max-h-none max-w-none shrink-0 select-none"
+        className="block max-h-none max-w-none shrink-0 select-none ring-1 ring-[var(--sniptale-color-border-subtle)]"
       />
     );
   }
@@ -182,13 +205,13 @@ function PreviewMediaContent(
 
   if (isGalleryMediaItem(props.item) && props.previewUrl && props.item.kind === 'audio') {
     return (
-      <audio
+      <AudioPreviewPlayer
+        key={props.previewUrl}
         src={props.previewUrl}
+        name={props.item.filename}
+        trashMode={Boolean(props.trashMode)}
+        onDuration={props.onDuration}
         onError={props.onMediaError}
-        controls
-        controlsList={props.trashMode ? 'nodownload' : undefined}
-        onContextMenu={props.trashMode ? (event) => event.preventDefault() : undefined}
-        className="w-full max-w-xl"
       />
     );
   }
@@ -233,7 +256,9 @@ function PreviewMediaLoadFeedback(props: {
     >
       {translate(messageKey[props.status])}
       {props.status === 'loading' ? (
-        <span className="mt-1 block break-words text-xs">{props.filename}</span>
+        <span className="mt-1 block break-words text-xs text-[var(--sniptale-color-text-secondary)]">
+          {props.filename}
+        </span>
       ) : null}
     </p>
   );
@@ -262,8 +287,6 @@ function PreviewMediaFrames(
       item: props.item,
       previewUrl: props.previewUrl,
       naturalSize: null,
-      direction: 0,
-      revision: 0,
       requestKey: 'prepared',
     });
 
@@ -271,6 +294,8 @@ function PreviewMediaFrames(
     <>
       {layers.map((layer) => {
         const prepared = layer.requestKey === 'prepared';
+        const layerIsScenario =
+          isGalleryScenarioItem(layer.item) || isGalleryScenarioExportItem(layer.item);
         return (
           <div
             key={`${layer.item.id}:${layer.previewUrl ?? ''}`}
@@ -281,7 +306,9 @@ function PreviewMediaFrames(
             className={
               prepared
                 ? 'pointer-events-none absolute inset-4 invisible'
-                : 'col-start-1 row-start-1 h-full min-h-0 w-full min-w-0 grid place-items-center'
+                : layerIsScenario
+                  ? 'col-start-1 row-start-1 w-full min-w-0 grid content-start justify-items-center'
+                  : 'col-start-1 row-start-1 h-full min-h-0 w-full min-w-0 grid place-items-center'
             }
           >
             <PreviewMediaContent
@@ -312,6 +339,7 @@ export function PreviewMedia(
   props: Pick<
     PreviewPanelProps,
     | 'inspectorCollapsed'
+    | 'selection'
     | 'item'
     | 'navigation'
     | 'previewUrl'
@@ -325,7 +353,6 @@ export function PreviewMedia(
   const isImageTarget = isImagePreviewItem(props.item);
   const transition = usePreviewMediaTransition({
     item: props.item,
-    navigationPosition: props.navigation?.current,
     previewUrl: props.previewUrl,
     loadStatus: props.previewLoadStatus,
     requestRevision: props.previewRequestRevision,
@@ -333,6 +360,9 @@ export function PreviewMedia(
   });
   const frame = transition.frame;
   const isImagePreview = Boolean(frame?.previewUrl && isImagePreviewItem(frame.item));
+  const isScenarioPreview = Boolean(
+    frame && (isGalleryScenarioItem(frame.item) || isGalleryScenarioExportItem(frame.item))
+  );
   const isVideoPreview = Boolean(
     frame?.previewUrl && isGalleryMediaItem(frame.item) && isVideoKind(frame.item.kind)
   );
@@ -356,22 +386,20 @@ export function PreviewMedia(
 
   return (
     <div
+      data-navigation={props.navigation ? 'true' : undefined}
       className="gallery-preview-media @container/preview-media relative flex min-w-0 flex-1 flex-col overflow-hidden
         bg-[var(--sniptale-color-surface-canvas)]"
     >
       <PreviewMediaControls
+        selection={props.selection}
+        selectionPending={transition.pending}
         inspectorCollapsed={props.inspectorCollapsed}
         isImagePreview={isImageTarget}
         zoomCommandsEnabled={zoomCommandsEnabled}
         navigation={props.navigation}
         imageZoom={imageZoom}
       />
-      <div data-ui="gallery.preview.content-row" className="relative flex min-h-0 flex-1">
-        {!props.trashMode && isGalleryScenarioItem(props.item) ? (
-          <div className="absolute bottom-4 left-4 z-20">
-            <GalleryProjectOpenAction item={props.item} onOpen={() => props.onEdit()} />
-          </div>
-        ) : null}
+      <div data-ui="gallery.preview.content-row" className="contents">
         {props.navigation ? (
           <PreviewNavigationZone direction="previous" navigation={props.navigation} />
         ) : null}
@@ -379,6 +407,7 @@ export function PreviewMedia(
           containerRef={imageZoom.viewport.containerRef}
           imageZoom={imageZoom}
           isImagePreview={isImagePreview}
+          isScenarioPreview={isScenarioPreview}
           isVideoPreview={isVideoPreview}
           transitionRef={transitionRef}
         >

@@ -306,3 +306,149 @@ it('restores compact keyboard focus to All when a category disappears', () => {
   );
   expect(container!.querySelector('[data-gallery-folder="screenshot"]')).toBeNull();
 });
+
+it('collapses categories without changing the selected folder and restores them on demand', () => {
+  const onFolderFilterChange = vi.fn();
+  const counts = { ...EMPTY_COUNTS, screenshot: 2, audio: 1, all: 3 };
+  renderList({ counts, folderFilter: 'screenshot', onFolderFilterChange });
+  const toggle = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.sidebar.categories"]'
+  )!;
+  act(() => toggle.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(container!.querySelector('[data-gallery-folder="audio"]')).toBeNull();
+  expect(
+    container!.querySelector('[data-gallery-folder="screenshot"] [aria-pressed=true]')
+  ).toBeTruthy();
+  renderList({ counts, folderFilter: 'all', onFolderFilterChange });
+  expect(container!.querySelectorAll('[data-gallery-folder]')).toHaveLength(1);
+  act(() => toggle.click());
+  expect(container!.querySelectorAll('[data-gallery-folder]')).toHaveLength(3);
+  expect(onFolderFilterChange).not.toHaveBeenCalled();
+});
+
+it('preserves keyboard focus across saved-view moves and shifts at list edges', () => {
+  const initialViews = Array.from({ length: 3 }, (_, index) => ({
+    createdAt: index + 1,
+    filters: {
+      activeTags: [],
+      facetFilters: {
+        created: [],
+        duration: [],
+        format: [],
+        resolution: [],
+        size: [],
+        source: [],
+        updated: [],
+      },
+      scope: 'all' as const,
+    },
+    folderFilter: 'screenshot' as const,
+    id: `view-${index + 1}`,
+    name: `View ${index + 1}`,
+    updatedAt: index + 1,
+  }));
+
+  function Probe() {
+    const [savedViews, setSavedViews] = useState(initialViews);
+    return (
+      <GalleryFolderList
+        counts={{ ...EMPTY_COUNTS, all: 3, screenshot: 3 }}
+        countsKnown
+        folderFilter="screenshot"
+        savedViews={savedViews}
+        savedViewsLoaded
+        onFolderFilterChange={vi.fn()}
+        onMoveSavedView={(viewId, direction) => {
+          setSavedViews((current) => {
+            const index = current.findIndex((view) => view.id === viewId);
+            const targetIndex = direction === 'up' ? index - 1 : index + 1;
+            if (index < 0 || targetIndex < 0 || targetIndex >= current.length) return current;
+            const next = [...current];
+            const [moved] = next.splice(index, 1);
+            next.splice(targetIndex, 0, moved!);
+            return next;
+          });
+        }}
+      />
+    );
+  }
+
+  act(() => root?.render(<Probe />));
+
+  const moveUp = () =>
+    container!.querySelector<HTMLButtonElement>(
+      `[aria-label="${translate('gallery.app.savedViewMoveUp')} View 2"]`
+    )!;
+  const moveDown = () =>
+    container!.querySelector<HTMLButtonElement>(
+      `[aria-label="${translate('gallery.app.savedViewMoveDown')} View 2"]`
+    )!;
+
+  act(() => moveUp().focus());
+  expect(document.activeElement).toBe(moveUp());
+
+  act(() => {
+    moveUp().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+  });
+  expect(moveUp().disabled).toBe(true);
+  expect(document.activeElement).toBe(moveDown());
+
+  act(() => {
+    moveDown().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+  });
+  expect(moveDown().disabled).toBe(false);
+  expect(document.activeElement).toBe(moveDown());
+
+  act(() => {
+    moveDown().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+  });
+  expect(moveDown().disabled).toBe(true);
+  expect(document.activeElement).toBe(moveUp());
+
+  act(() => {
+    moveUp().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  });
+  expect(document.activeElement).not.toBe(moveUp());
+});
+
+it('moves keyboard focus to the first newly revealed saved view when Show more disappears', () => {
+  const savedViews = Array.from({ length: 6 }, (_, index) => ({
+    createdAt: index + 1,
+    filters: {
+      activeTags: [],
+      facetFilters: {
+        created: [],
+        duration: [],
+        format: [],
+        resolution: [],
+        size: [],
+        source: [],
+        updated: [],
+      },
+      scope: 'all' as const,
+    },
+    folderFilter: 'screenshot' as const,
+    id: `view-${index + 1}`,
+    name: `View ${index + 1}`,
+    updatedAt: index + 1,
+  }));
+
+  renderList({
+    counts: { ...EMPTY_COUNTS, all: 6, screenshot: 6 },
+    folderFilter: 'screenshot',
+    savedViews,
+    savedViewsLoaded: true,
+  });
+
+  const showMore = folderButton(translate('gallery.app.savedViewShowMore'));
+  expect(showMore).toBeDefined();
+  act(() => showMore?.focus());
+  expect(document.activeElement).toBe(showMore);
+
+  act(() => {
+    showMore?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+  });
+  expect(folderButton(translate('gallery.app.savedViewShowMore'))).toBeUndefined();
+  expect(document.activeElement).toBe(folderButton('View 6'));
+});

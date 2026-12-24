@@ -58,6 +58,7 @@ import {
   formatDate,
   getGalleryFolderIcon,
   getGalleryItemKindLabel,
+  getGalleryItemIcon,
   getKindIcon,
   isImageKind,
   isVideoKind,
@@ -433,6 +434,10 @@ it('identifies audio thumbnails with the real name and known duration', async ()
 });
 
 it('matches guide and tour folders to document thumbnails and distinguishes editable video projects', () => {
+  expect(getGalleryFolderIcon('image-project')).not.toBe(getGalleryFolderIcon('screenshot'));
+  expect(getGalleryItemIcon({ type: 'image-project', kind: 'image' })).toBe(
+    getGalleryFolderIcon('image-project')
+  );
   expect(getGalleryFolderIcon('export')).toBe(getKindIcon('scenario-export'));
   expect(getGalleryFolderIcon('video-project')).toBe(getKindIcon('video-project'));
   expect(getGalleryFolderIcon('video-project')).not.toBe(getGalleryFolderIcon('recording'));

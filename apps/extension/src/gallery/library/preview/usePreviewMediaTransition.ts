@@ -1,21 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { isGalleryMediaItem, type GalleryItem } from '../items';
 import type { GalleryPreviewPresentation } from '../types';
 
-type PreviewTransitionDirection = -1 | 0 | 1;
 interface PreviewTransitionFrame {
-  direction: PreviewTransitionDirection;
   item: GalleryItem;
   naturalSize: { height: number; width: number } | null;
   previewUrl: string | null;
-  revision: number;
   requestKey: string;
 }
 
 /** Keeps the last decoded frame while the selected request prepares its replacement. */
 export function usePreviewMediaTransition(args: {
   item: GalleryItem;
-  navigationPosition: number | undefined;
   previewUrl: string | null;
   loadStatus?: 'loading' | 'ready' | 'missing' | 'error' | undefined;
   requestRevision?: number | undefined;
@@ -28,8 +24,6 @@ export function usePreviewMediaTransition(args: {
   callback.current = args.onPresented;
   const [frame, setFrame] = useState<PreviewTransitionFrame | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const previousPosition = useRef(args.navigationPosition);
-  const direction = useRef<PreviewTransitionDirection>(0);
   const media = isGalleryMediaItem(args.item);
   const terminal = media && (args.loadStatus === 'missing' || args.loadStatus === 'error');
   const invalid = failure === requestKey;
@@ -38,7 +32,7 @@ export function usePreviewMediaTransition(args: {
     media &&
     (args.item.kind === 'video' || args.item.kind === 'recording') &&
     args.previewUrl !== null;
-  const { item, previewUrl, navigationPosition, loadStatus, requestRevision } = args;
+  const { item, previewUrl, loadStatus, requestRevision } = args;
   const commit = useCallback(
     (naturalSize: PreviewTransitionFrame['naturalSize']) => {
       if (request.current !== requestKey) return;
@@ -49,8 +43,6 @@ export function usePreviewMediaTransition(args: {
               item,
               previewUrl,
               naturalSize,
-              direction: current?.item.id === item.id ? 0 : direction.current,
-              revision: (current?.revision ?? 0) + 1,
               requestKey,
             }
       );
@@ -62,12 +54,6 @@ export function usePreviewMediaTransition(args: {
   }, [requestKey]);
 
   useEffect(() => {
-    const position = navigationPosition;
-    const previous = previousPosition.current;
-    if (position !== undefined && previous !== undefined && position !== previous) {
-      direction.current = position > previous ? 1 : -1;
-    }
-    previousPosition.current = position;
     if (terminal || invalid) {
       setFrame(null);
       return;
@@ -99,18 +85,7 @@ export function usePreviewMediaTransition(args: {
     return () => {
       disposed = true;
     };
-  }, [
-    terminal,
-    invalid,
-    loadStatus,
-    media,
-    video,
-    navigationPosition,
-    previewUrl,
-    item.kind,
-    commit,
-    fail,
-  ]);
+  }, [terminal, invalid, loadStatus, media, video, previewUrl, item.kind, commit, fail]);
 
   const outcome = terminal || invalid ? 'terminal' : pending ? null : 'presented';
   useEffect(() => {
@@ -135,32 +110,20 @@ export function usePreviewMediaTransitionAnimation(
   elementRef: RefObject<HTMLDivElement | null>,
   frame: PreviewTransitionFrame | null
 ) {
-  const direction = frame?.direction ?? 0;
-  const revision = frame?.revision ?? 0;
-  const hasFrame = frame !== null;
-  useEffect(() => {
+  const key = frame?.requestKey;
+  useLayoutEffect(() => {
     const element = elementRef.current;
-    if (!hasFrame) return;
-    if (!element?.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      return undefined;
+    if (
+      !key ||
+      !element?.animate ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
     }
-
-    const offset = direction * 18;
-    const animation = element.animate(
-      [
-        {
-          opacity: direction === 0 ? 0.88 : 0.82,
-          transform: `translate3d(${offset}px, 0, 0)`,
-        },
-        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-      ],
-      {
-        duration: 260,
-        easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-        fill: 'both',
-      }
-    );
-
+    const animation = element.animate([{ opacity: 0.9 }, { opacity: 1 }], {
+      duration: 120,
+      easing: 'ease-out',
+    });
     return () => animation.cancel();
-  }, [elementRef, direction, revision, hasFrame]);
+  }, [elementRef, key]);
 }

@@ -1,18 +1,39 @@
+import { writeBrowserClipboardText } from '@sniptale/platform/browser/clipboard';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
-import { Keyboard, X } from 'lucide-react';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { Check, Copy, Keyboard, X } from 'lucide-react';
 import { ProductModal, ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
 import { translate } from '../../../platform/i18n';
 import { getGalleryPrimaryShortcut } from '../keyboard/shortcut-labels';
 
 function CommandList(props: { commands: Array<[string, string]> }) {
   return (
-    <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-[13px] leading-[18px] font-medium">
+    <dl className="space-y-1.5">
       {props.commands.map(([label, keys]) => (
-        <div key={label} className="contents">
-          <dt className="text-[var(--sniptale-color-text-secondary)]">{label}</dt>
-          <dd className="text-right tabular-nums text-[var(--sniptale-color-text-primary)]">
-            {keys}
+        <div
+          key={label}
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] leading-5"
+        >
+          <dt className="min-w-[min(100%,9rem)] flex-1 text-[var(--sniptale-color-text-secondary)]">
+            {label}
+          </dt>
+          <dd className="flex max-w-full flex-wrap items-center gap-1">
+            {keys.split(' / ').map((part, index) => (
+              <span key={part} className="inline-flex items-center gap-1">
+                {index > 0 ? (
+                  <span className="text-[var(--sniptale-color-text-muted)]"> / </span>
+                ) : null}
+                <kbd
+                  className="inline-flex min-w-6 justify-center whitespace-nowrap
+                    rounded-[var(--sniptale-control-radius)] border border-[var(--sniptale-color-border-soft)]
+                    bg-[var(--sniptale-color-surface-hover)] px-1.5 font-sans text-[12px] font-medium
+                    leading-5 tabular-nums text-[var(--sniptale-color-text-primary)]"
+                >
+                  {part}
+                </kbd>
+              </span>
+            ))}
           </dd>
         </div>
       ))}
@@ -20,22 +41,67 @@ function CommandList(props: { commands: Array<[string, string]> }) {
   );
 }
 
-function GalleryKeyboardHelpDialog(props: { onClose(): void }) {
+export function GalleryKeyboardHelpDialog(props: { onClose(): void }) {
+  const list: Array<[string, string]> = [
+    [translate('gallery.keyboard.navigate'), '← ↑ ↓ →'],
+    [translate('gallery.keyboard.edges'), 'Home / End'],
+    [translate('gallery.keyboard.range'), 'Shift + ← ↑ ↓ →'],
+    [translate('gallery.keyboard.toggle'), 'Space'],
+    [translate('gallery.keyboard.open'), 'Enter'],
+    [translate('gallery.app.selectAllResults'), getGalleryPrimaryShortcut('A')],
+    [translate('gallery.app.clearSelection'), 'Escape'],
+    [translate('gallery.app.searchLabel'), getGalleryPrimaryShortcut('F')],
+    [translate('common.actions.delete'), 'Del'],
+  ];
+  const preview: Array<[string, string]> = [
+    [translate('gallery.keyboard.previewNavigate'), '← / →'],
+    [translate('gallery.keyboard.videoToggle'), 'Space'],
+    [translate('gallery.preview.renameItem'), 'F2'],
+    [translate('gallery.keyboard.previewClose'), 'Escape'],
+  ];
+  const [status, setStatus] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle');
+  const fallback = useRef<HTMLTextAreaElement>(null);
+  const text = [
+    translate('gallery.keyboard.title'),
+    translate('gallery.keyboard.list'),
+    list.map(([label, keys]) => label + ' — ' + keys).join('\n'),
+    translate('gallery.keyboard.preview'),
+    preview.map(([label, keys]) => label + ' — ' + keys).join('\n'),
+    translate('gallery.keyboard.textBody'),
+  ].join('\n\n');
+  async function copy() {
+    if (status === 'pending') return;
+    setStatus('pending');
+    try {
+      await writeBrowserClipboardText(text);
+      setStatus('copied');
+    } catch {
+      setStatus('failed');
+    }
+  }
+  useEffect(() => {
+    if (status === 'failed') {
+      fallback.current?.focus();
+      fallback.current?.select();
+    }
+  }, [status]);
   const titleId = useId();
   const closePress = useCommandPress({ onClick: props.onClose });
   const contentRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    const dialog = contentRef.current?.closest('[role="dialog"]');
+    dialog?.setAttribute('aria-modal', 'true');
     closeRef.current?.focus({ preventScroll: true });
   }, []);
   const closeLabel = translate('common.actions.close');
   return (
     <ProductModal
-      dialogClassName="sniptale-compact-workspace"
+      dialogClassName="sniptale-compact-workspace flex min-h-0 flex-col overflow-hidden"
       onClose={props.onClose}
       labelledBy={titleId}
-      width="min(560px, calc(100vw - 40px))"
-      maxHeight="calc(100vh - 40px)"
+      width="min(680px, calc(100vw - 32px))"
+      maxHeight="calc(100dvh - 32px)"
       scrollable
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
@@ -63,7 +129,15 @@ function GalleryKeyboardHelpDialog(props: { onClose(): void }) {
     >
       <ProductModalHeader
         compact
-        title={<span id={titleId}>{translate('gallery.keyboard.title')}</span>}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Keyboard
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-[var(--sniptale-color-text-secondary)]"
+            />
+            <span id={titleId}>{translate('gallery.keyboard.title')}</span>
+          </span>
+        }
         actions={
           <button
             ref={closeRef}
@@ -74,7 +148,8 @@ function GalleryKeyboardHelpDialog(props: { onClose(): void }) {
             data-command-chrome="true"
             data-pressing={closePress.pressed ? 'true' : undefined}
             {...closePress.props}
-            className="sniptale-dismiss-button flex h-8 w-8 items-center justify-center rounded-[4px]"
+            className="sniptale-dismiss-button flex h-8 w-8 items-center justify-center
+              rounded-[var(--sniptale-control-radius)]"
           >
             <span className="sniptale-command-content">
               <X aria-hidden="true" className="h-4 w-4" />
@@ -82,78 +157,70 @@ function GalleryKeyboardHelpDialog(props: { onClose(): void }) {
           </button>
         }
       />
-      <ProductModalBody compact className="sniptale-modal-scroll overflow-y-auto">
-        <div ref={contentRef} className="space-y-4 text-[var(--sniptale-color-text-primary)]">
-          <section className="space-y-2">
-            <h3 className="font-semibold">{translate('gallery.keyboard.list')}</h3>
-            <CommandList
-              commands={[
-                [translate('gallery.keyboard.navigate'), '← ↑ ↓ →'],
-                [translate('gallery.keyboard.edges'), 'Home / End'],
-                [translate('gallery.keyboard.range'), 'Shift + ← ↑ ↓ →'],
-                [translate('gallery.keyboard.toggle'), 'Space'],
-                [translate('gallery.keyboard.open'), 'Enter'],
-                [translate('gallery.app.selectAllResults'), getGalleryPrimaryShortcut('A')],
-                [translate('gallery.app.clearSelection'), 'Escape'],
-                [translate('gallery.app.searchLabel'), getGalleryPrimaryShortcut('F')],
-                [translate('common.actions.delete'), 'Del'],
-              ]}
-            />
+      <ProductModalBody
+        compact
+        className="sniptale-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain !pt-0"
+      >
+        <div
+          ref={contentRef}
+          className="grid gap-5 pb-1 text-[var(--sniptale-color-text-primary)] sm:grid-cols-[1.15fr_0.85fr] sm:gap-7"
+        >
+          <section className="min-w-0 space-y-2">
+            <h3 className="text-[13px] leading-[18px] font-semibold">
+              {translate('gallery.keyboard.list')}
+            </h3>
+            <CommandList commands={list} />
           </section>
-          <section className="space-y-2">
-            <h3 className="font-semibold">{translate('gallery.keyboard.preview')}</h3>
-            <CommandList
-              commands={[
-                [translate('gallery.keyboard.previewNavigate'), '← / →'],
-                [translate('gallery.keyboard.videoToggle'), 'Space'],
-                [translate('gallery.keyboard.previewClose'), 'Escape'],
-              ]}
-            />
-          </section>
-          <section className="space-y-2">
-            <h3 className="font-semibold">{translate('gallery.keyboard.text')}</h3>
-            <p className="text-sm leading-5 font-normal text-[var(--sniptale-color-text-secondary)]">
-              {translate('gallery.keyboard.textBody')}
-            </p>
-          </section>
+          <div className="min-w-0 space-y-4">
+            <section className="space-y-2">
+              <h3 className="text-[13px] leading-[18px] font-semibold">
+                {translate('gallery.keyboard.preview')}
+              </h3>
+              <CommandList commands={preview} />
+            </section>
+            <section
+              className="space-y-1.5 rounded-[var(--sniptale-control-radius)]
+                bg-[var(--sniptale-color-surface-muted)] px-3 py-2.5"
+            >
+              <h3 className="text-[13px] leading-[18px] font-semibold">
+                {translate('gallery.keyboard.text')}
+              </h3>
+              <p className="text-[12px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)]">
+                {translate('gallery.keyboard.textBody')}
+              </p>
+            </section>
+          </div>
         </div>
       </ProductModalBody>
-    </ProductModal>
-  );
-}
-
-export function GalleryKeyboardHelp() {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setOpen(false);
-    triggerRef.current?.focus({ preventScroll: true });
-  };
-  const label = translate('gallery.keyboard.title');
-  const triggerPress = useCommandPress({ onClick: () => setOpen(true) });
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label={label}
-        title={label}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        data-command-press=""
-        data-command-chrome="true"
-        data-pressing={triggerPress.pressed ? 'true' : undefined}
-        {...triggerPress.props}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px]
-          text-[var(--sniptale-color-text-secondary)] hover:text-[var(--sniptale-color-text-primary)]
-          focus-visible:outline-none focus-visible:ring-2
-          focus-visible:ring-[var(--sniptale-color-border-accent-strong)]"
-      >
-        <span className="sniptale-command-content">
-          <Keyboard aria-hidden="true" className="h-4 w-4" />
+      {status === 'failed' && (
+        <textarea
+          ref={fallback}
+          aria-label={translate('gallery.keyboard.title')}
+          readOnly
+          rows={3}
+          value={text}
+          className="mx-4 max-h-[20dvh] shrink-0 resize-none select-text rounded-md
+            bg-[var(--sniptale-color-surface-hover)] p-2 text-xs"
+        />
+      )}
+      <footer className="flex shrink-0 items-center justify-end gap-3 px-4 py-3">
+        <span role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+          {status === 'failed'
+            ? translate('gallery.videoReview.keyboardCopyFailed')
+            : status === 'copied'
+              ? translate('gallery.preview.copied')
+              : null}
         </span>
-      </button>
-      {open ? <GalleryKeyboardHelpDialog onClose={close} /> : null}
-    </>
+        <ProductActionButton
+          compact
+          tone="secondary"
+          onClick={copy}
+          aria-disabled={status === 'pending'}
+        >
+          {status === 'copied' ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+          {translate('gallery.preview.copy')}
+        </ProductActionButton>
+      </footer>
+    </ProductModal>
   );
 }

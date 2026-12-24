@@ -110,7 +110,8 @@ async function preparePermanentDeletion(
   controller: GallerySelectionController,
   targets: readonly GalleryItem[],
   withBusy: GalleryBusyAction,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  emptyTrash: boolean
 ): Promise<GalleryPreparedDeletion | null> {
   let prepared: GalleryPreparedDeletion | null = null;
   await withBusy(
@@ -130,7 +131,9 @@ async function preparePermanentDeletion(
         return;
       }
       prepared = {
-        warning: translate('gallery.app.permanentDeleteConfirm'),
+        warning: emptyTrash
+          ? translate('gallery.app.emptyTrashWarning').replace('{count}', String(targets.length))
+          : translate('gallery.app.permanentDeleteConfirm'),
         confirm: async () => {
           if (!isCurrent()) return false;
           let deleted = false;
@@ -181,6 +184,8 @@ export function createDeleteManyAction(
       ).values(),
     ];
     if (selectable.length === 0) return;
+    const emptyTrash = opening?.intent === 'empty-trash';
+    if (emptyTrash && selectable.some((item) => item.lifecycle?.trashedAt === undefined)) return;
     const contextKey = getGalleryDeletionContextKey(
       controller.state.selection.selectedItems,
       controller.state.preview.session.item
@@ -196,28 +201,47 @@ export function createDeleteManyAction(
           )
       );
     };
+    const move = async () => {
+      let moved = false;
+      await withBusy(async () => {
+        const targets = selectable.map(trashTarget);
+        await (connectedLibraryChange(selectable, { action: 'trash' }) ??
+          moveLibraryItemsToTrash(targets));
+        moved = true;
+        await finishTrashAction(controller, targets);
+      });
+      return moved;
+    };
+    if (opening?.intent === 'trash') {
+      const current = readController().state;
+      if (
+        current.storage.deletionRequest ||
+        contextKey !==
+          getGalleryDeletionContextKey(
+            current.selection.selectedItems,
+            current.preview.session.item
+          ) ||
+        selectable.some((item) => item.lifecycle?.trashedAt !== undefined)
+      )
+        return;
+      await move();
+      return;
+    }
     const request: GalleryDeletionRequest = {
+      ...(opening?.intent === 'all' ? { intent: opening.intent } : {}),
+      ...(opening?.inline ? { inline: opening.inline } : {}),
       anchor: opening?.anchor ?? null,
       keyboard: opening?.keyboard ?? false,
       contextKey,
       targets: selectable,
-      moveToTrash: selectable.some((item) => item.lifecycle?.trashedAt === undefined)
-        ? async () => {
-            if (!isCurrent()) return false;
-            let moved = false;
-            await withBusy(async () => {
-              const targets = selectable.map(trashTarget);
-              await (connectedLibraryChange(selectable, { action: 'trash' }) ??
-                moveLibraryItemsToTrash(targets));
-              moved = true;
-              await finishTrashAction(controller, targets);
-            });
-            return moved;
-          }
-        : null,
+      moveToTrash:
+        opening?.intent !== 'permanent' &&
+        selectable.some((item) => item.lifecycle?.trashedAt === undefined)
+          ? () => (isCurrent() ? move() : Promise.resolve(false))
+          : null,
       preparePermanent: () =>
         isCurrent()
-          ? preparePermanentDeletion(controller, selectable, withBusy, isCurrent)
+          ? preparePermanentDeletion(controller, selectable, withBusy, isCurrent, emptyTrash)
           : Promise.resolve(null),
     };
     controller.actions.surface.setDeletionRequest(request);

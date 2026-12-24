@@ -53,15 +53,15 @@ it.each(['compact-grid', 'large-grid'] as const)(
     });
     expect(layout.rowHeights[0]).toBe(layout.rowHeights[1]);
     expect(layout.rowHeights[0]).toBe(
-      Math.ceil(layout.cardWidth * (9 / 16) + (viewMode === 'compact-grid' ? 40 : 72))
+      Math.ceil(layout.cardWidth * (9 / 16) + (viewMode === 'compact-grid' ? 58 : 72))
     );
   }
 );
 
 it.each([
-  ['compact-grid', 220, 40, false],
+  ['compact-grid', 220, 58, false],
   ['large-grid', 320, 72, false],
-  ['compact-grid', 220, 40, true],
+  ['compact-grid', 220, 58, true],
   ['large-grid', 320, 72, true],
 ] as const)(
   'keeps ordinary %s width %i previews with %ipx details (trash=%s)',
@@ -116,4 +116,18 @@ it('places mixed rows at the image-card pitch', () => {
   expect(ordinaryHeight).toBe(projectHeight);
   expect(nextTop).toBe(ordinaryHeight + GRID_GAP);
   expect(Number.parseFloat(cards?.[2]?.style.height ?? '')).toBe(ordinaryHeight);
+});
+
+it('uses the shorter player height only in an all-audio collection', () => {
+  const audio = createMediaItem({ kind: 'audio', mimeType: 'audio/wav' });
+  const layout = { gridWidth: 320, columnCount: 1, items: [audio] };
+  expect(getGalleryGridLayout({ ...layout, viewMode: 'compact-grid' }).rowHeights).toEqual([122]);
+  expect(getGalleryGridLayout({ ...layout, viewMode: 'large-grid' }).rowHeights).toEqual([152]);
+  expect(
+    getGalleryGridLayout({
+      ...layout,
+      items: [audio, createMediaItem()],
+      viewMode: 'large-grid',
+    }).rowHeights
+  ).toEqual([252, 252]);
 });

@@ -176,8 +176,7 @@ for (const viewport of [
       await tab.close();
       await page.bringToFront();
       expect(currentId()).toBeNull();
-      await card.locator('[data-ui="gallery.videoReview.menu"]').click();
-      await menu.getByRole('menuitem', { name: 'Open project', exact: true }).click();
+      await card.getByRole('button', { name: 'Open project', exact: true }).click();
       await expect(dialog.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
       await expect.poll(currentId).toBe(id);
       expect(new URL(page.url()).searchParams.get('mode')).toBe('edit');

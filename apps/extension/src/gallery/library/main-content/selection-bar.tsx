@@ -1,7 +1,8 @@
+import { GalleryDeletionActions } from '../deletion/actions';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { isGalleryScenarioExportItem } from '../items';
 import { getGalleryPrimaryShortcut, getGalleryShortcutTitle } from '../keyboard/shortcut-labels';
-import { Archive, Download, FolderArchive, Trash2, X } from 'lucide-react';
+import { Archive, Download, FolderArchive, X } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import { formatBytes } from '../../../platform/i18n/format-bytes';
 import { GalleryTagInputDisclosure } from '../tags/disclosure';
@@ -22,7 +23,6 @@ type GallerySelectionBarProps = Pick<
   | 'selectionTagDraft'
 >;
 
-const galleryDangerSelectionActionClassName = '!h-8 !min-h-8 !rounded-[4px] !px-2.5 !text-xs';
 const gallerySelectionActionClassName = '!h-8 !min-h-8 !rounded-[4px] !px-2.5 !text-xs';
 
 const galleryClearSelectionClassName = [
@@ -69,25 +69,12 @@ function GallerySelectionActions(
         className={gallerySelectionActionClassName}
       >
         <Archive className="h-4 w-4" aria-hidden="true" />
-        <span className="hidden 2xl:inline">{translate('gallery.app.selectionBackup')}</span>
+        <span className="hidden @[980px]:inline">{translate('gallery.app.selectionBackup')}</span>
       </ProductActionButton>
-      <ProductActionButton
-        tone="danger"
-        compact
-        type="button"
-        aria-label={translate('common.actions.delete')}
-        title={getGalleryShortcutTitle(translate('common.actions.delete'), 'Del')}
-        onClick={(event) =>
-          props.onDeleteMany(props.selectedItems, {
-            anchor: event.currentTarget,
-            keyboard: event.detail === 0,
-          })
-        }
-        className={galleryDangerSelectionActionClassName}
-      >
-        <Trash2 className="h-4 w-4" aria-hidden="true" />
-        <span className="hidden 2xl:inline">{translate('common.actions.delete')}</span>
-      </ProductActionButton>
+      <GalleryDeletionActions
+        toolbar
+        onDelete={(opening) => props.onDeleteMany(props.selectedItems, opening)}
+      />
     </>
   );
 }
@@ -120,7 +107,7 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
     <div
       role="toolbar"
       aria-label={translate('gallery.app.selectionActions')}
-      className="flex h-8 min-w-0 flex-nowrap items-center justify-start gap-2"
+      className="@container flex min-h-8 min-w-0 flex-wrap items-center justify-start gap-2"
       data-ui="gallery.selection.toolbar"
     >
       <div
@@ -175,7 +162,7 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
             ) : (
               <FolderArchive className="h-4 w-4" aria-hidden="true" />
             )}
-            <span className="hidden 2xl:inline">{downloadLabel}</span>
+            <span className="hidden @[980px]:inline">{downloadLabel}</span>
           </ProductActionButton>
         </>
       ) : null}
@@ -223,6 +210,26 @@ export function GalleryFoundResultsBar(props: GalleryFoundResultsProps) {
       >
         {translate('gallery.app.selectAllResults')}
       </ProductActionButton>
+    </div>
+  );
+}
+
+export function GalleryResultActions(
+  props: GallerySelectionBarProps & {
+    trashMode?: boolean;
+    resultActions: GalleryFoundResultsProps & { visible: boolean };
+  }
+) {
+  if (props.trashMode) return null;
+  const selected = props.selectedItems.length > 0;
+  if (!selected && !props.resultActions.visible) return null;
+  return (
+    <div className="min-w-0 shrink-0 pb-2">
+      {selected ? (
+        <GallerySelectionBar {...props} />
+      ) : (
+        <GalleryFoundResultsBar {...props.resultActions} />
+      )}
     </div>
   );
 }

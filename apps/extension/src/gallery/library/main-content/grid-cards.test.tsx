@@ -17,7 +17,7 @@ beforeAll(() => prepareGalleryTranslations('ru'));
 import { createMediaItem } from '../actions/test-support/index';
 import { translate, getCurrentLocale, setLocalePreference } from '../../../platform/i18n';
 import { GRID_GAP } from '../constants';
-import { createGridMetricsFixture } from '../test-support/items';
+import { createGridMetricsFixture, createVideoProjectItem } from '../test-support/items';
 
 vi.mock('../../../platform/i18n/format-bytes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/i18n/format-bytes')>()),
@@ -113,7 +113,7 @@ it('renders compact grid cards with thumbnail preview actions and optional tags'
 
   const previewButton = container?.querySelector('button[aria-label="capture.png"]');
   const selectionButtons = Array.from(container?.querySelectorAll('button') ?? []).filter(
-    (button) => button.className.includes('h-8 w-8')
+    (button) => button.dataset['ui'] === 'gallery.selection.caption'
   );
 
   if (!(previewButton instanceof HTMLButtonElement) || selectionButtons.length < 2) {
@@ -136,7 +136,9 @@ it('renders compact grid cards with thumbnail preview actions and optional tags'
   expect(onPreviewOpen).toHaveBeenCalledWith(firstItem);
   expectCompactGridPointerCursors(previewButton, selectionButtons[0]);
   expect(previewButton.closest('article')?.className).toContain('rounded-[4px]');
-  expect(previewButton.closest('article')?.textContent).not.toContain('capture.png');
+  expect(previewButton.closest('article')?.querySelector('.gallery-format')?.textContent).toBe(
+    'png'
+  );
   expect(previewButton.getAttribute('title')).toBe('capture.png');
   const compactMetadata = previewButton
     .closest('article')
@@ -242,16 +244,16 @@ it('keeps the distinguishing filename tail and extension visible in constrained 
   const label = container?.querySelector<HTMLElement>('[data-ui="gallery.filename"]');
   const segments = Array.from(label?.querySelectorAll('span') ?? []);
   const previewButton = label
-    ?.closest('[data-ui="gallery.large.details"]')
-    ?.querySelector('button');
+    ?.closest('article')
+    ?.querySelector('[data-ui="gallery.grid.thumbnail-viewport"] button');
 
-  expect(label?.textContent).toBe(filename);
+  expect(label?.textContent).toBe(filename.replace('.png', 'png'));
   expect(label?.getAttribute('aria-hidden')).toBe('true');
   expect(segments.map((segment) => segment.textContent)).toEqual([
     'shared-capture-prefix-that-keeps-growing',
-    '-unique-tail.png',
+    '-unique-tailpng',
     '-unique-tail',
-    '.png',
+    'png',
   ]);
   expect(label?.className).toContain('overflow-hidden');
   expect(segments[0]?.className).toContain('shrink');
@@ -520,7 +522,7 @@ it('renders list rows with fallback tags and detail-preview actions', () => {
   const detailButton = buttons.find(
     (button) =>
       button.getAttribute('aria-label') === 'capture.png' &&
-      button.textContent?.includes('capture.png')
+      button.querySelector('.gallery-format')?.textContent === 'png'
   );
 
   if (
@@ -554,10 +556,10 @@ it('renders list rows with fallback tags and detail-preview actions', () => {
   expect(listHeader?.style.gridTemplateColumns).toBe(listRow?.style.gridTemplateColumns);
   expect(listHeader?.children).toHaveLength(8);
   expect(listRow?.children).toHaveLength(8);
-  expect(listHeader?.style.gridTemplateColumns).toContain('minmax(220px, 2fr)');
+  expect(listHeader?.style.gridTemplateColumns).toBe('var(--gallery-columns)');
   expect(listHeader?.className).toContain('z-10');
   expect(listHeader?.className).toContain('h-12');
-  expect(listHeader?.className).toContain('bg-[var(--sniptale-color-surface-muted)]');
+  expect(listHeader?.className).toContain('bg-[var(--sniptale-color-surface-panel)]');
   const columnHeaders = Array.from(
     container?.querySelectorAll<HTMLElement>('[role="columnheader"]') ?? []
   );
@@ -575,9 +577,9 @@ it('renders list rows with fallback tags and detail-preview actions', () => {
     translate('gallery.app.listColumnSelection'),
     translate('gallery.app.listColumnType'),
     translate('gallery.app.listColumnPreview'),
+    translate('gallery.app.listColumnName'),
     translate('gallery.app.listColumnSource'),
     translate('gallery.app.listColumnCreated'),
-    translate('gallery.app.listColumnName'),
     translate('gallery.app.listColumnTags'),
     translate('gallery.app.listColumnSize'),
   ]);
@@ -799,4 +801,86 @@ it('mounts only visible list rows, including a window inside a large recording g
   expect(container?.querySelectorAll('*').length).toBeLessThan(1000);
   expect(container?.querySelector('[data-gallery-keyboard-id="member-240"]')).not.toBeNull();
   expect(container?.querySelector('[data-gallery-keyboard-id="member-0"]')).toBeNull();
+});
+
+it('aligns compact-grid project and recording-group footers to 58px and keeps thumbnail focus visible', () => {
+  const mediaItem = createMediaItem({ id: 'asset-focus', filename: 'capture.png' });
+  const projectItem = createVideoProjectItem({ id: 'project-compact', filename: 'Montage' });
+  const groupItems = ['display', 'webcam'].map((role, order) =>
+    createMediaItem({
+      id: `group:${role}`,
+      kind: 'recording',
+      recordingGroupView: {
+        groupId: 'group-compact',
+        memberCount: 2,
+        order,
+        projectId: null,
+        projectName: null,
+        role: role === 'webcam' ? 'webcam' : 'display',
+        sourceLabel: role,
+      },
+    })
+  );
+  const items = [mediaItem, projectItem, ...groupItems];
+
+  act(() => {
+    root?.render(
+      <GalleryGridCanvas
+        filteredItems={items}
+        gridMetrics={metrics([mediaItem, projectItem, groupItems[0]!], 900, 'compact-grid', 3)}
+        gridWidth={900}
+        onPreviewOpen={vi.fn()}
+        onToggleSelection={vi.fn()}
+        selectedIds={new Set()}
+        viewMode="compact-grid"
+        visibleItems={[mediaItem, projectItem, groupItems[0]!]}
+      />
+    );
+  });
+
+  const projectFooter = container?.querySelector<HTMLElement>(
+    '[data-ui="gallery.project.details"]'
+  );
+  const groupFooter = container?.querySelector<HTMLElement>(
+    '[data-ui="gallery.compact.group-details"]'
+  );
+  const gridThumbButton = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.grid.thumbnail-viewport"] > button[aria-label="capture.png"]'
+  );
+
+  expect(projectFooter?.className).toContain('h-[58px]');
+  expect(
+    projectFooter?.querySelector('[data-ui="gallery.selection.caption"]')?.className
+  ).toContain('absolute inset-0');
+  expect(groupFooter?.className).toContain('h-[58px]');
+  expect(groupFooter?.querySelector('[data-ui="gallery.selection.caption"]')?.className).toContain(
+    'absolute inset-0'
+  );
+  for (const token of [
+    'focus-visible:z-10',
+    'focus-visible:outline-2',
+    'focus-visible:outline-offset-[-2px]',
+    'focus-visible:outline-[var(--sniptale-color-focus-ring)]',
+  ]) {
+    expect(gridThumbButton?.className).toContain(token);
+  }
+
+  act(() => {
+    root?.render(
+      <GalleryMediaList
+        filteredItems={[mediaItem]}
+        onPreviewOpen={vi.fn()}
+        onToggleSelection={vi.fn()}
+        selectedIds={new Set()}
+      />
+    );
+  });
+
+  const listThumbButton = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.list.row"] > [role="cell"] > button[aria-label="capture.png"]'
+  );
+  expect(listThumbButton?.className).toContain('focus-visible:z-10');
+  expect(listThumbButton?.className).toContain(
+    'focus-visible:outline-[var(--sniptale-color-focus-ring)]'
+  );
 });

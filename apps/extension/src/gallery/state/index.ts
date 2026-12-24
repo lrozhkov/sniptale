@@ -125,6 +125,7 @@ function buildGalleryDerivedViewState(
     hasResultContext: derived.hasResultContext,
     facets: derived.facets,
     filteredItems: derived.filteredItems,
+    gridWindow: derived.gridWindow,
     gridMetrics: {
       columnCount: derived.gridMetrics.columnCount,
       rowTops: derived.gridMetrics.rowTops,

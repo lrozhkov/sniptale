@@ -216,10 +216,15 @@ export function useGalleryDerivedState(props: {
       }),
     [filterState.filteredItems, viewMode, viewport.gridWidth]
   );
-  const gridMetrics = selectGridMetrics({
-    scrollTop: viewport.scrollTop,
-    viewportHeight: viewport.viewportHeight,
-  });
+  // The selector preserves snapshot identity until the overscanned rows change.
+  const gridWindow = {
+    subscribe: viewport.subscribeScroll,
+    getSnapshot: () =>
+      selectGridMetrics({
+        scrollTop: viewport.scrollTop,
+        viewportHeight: viewport.viewportHeight,
+      }),
+  };
 
   return {
     activeStorageBarClass: getGalleryStoragePressureClass(library.storageInfo),
@@ -229,7 +234,8 @@ export function useGalleryDerivedState(props: {
     counts: filterState.counts,
     facets: filterState.facets,
     filteredItems: filterState.filteredItems,
-    gridMetrics,
+    gridWindow,
+    gridMetrics: gridWindow.getSnapshot(),
     selectedItems: selectionState.selectedItems,
     selectedSize: selectionState.selectedSize,
     trashSummary,
@@ -241,6 +247,7 @@ export function useGalleryDerivedState(props: {
     | 'counts'
     | 'facets'
     | 'filteredItems'
+    | 'gridWindow'
     | 'gridMetrics'
     | 'hasResultContext'
     | 'trashSummary'

@@ -133,6 +133,10 @@ interface GalleryAppDerivedState {
   visibleItems: GalleryItem[];
   gridWidth: number;
   gridMetrics: GalleryGridMetrics;
+  gridWindow?: {
+    subscribe: (notify: () => void) => () => void;
+    getSnapshot: () => GalleryGridMetrics & { visibleItems: GalleryItem[] };
+  };
 }
 
 export interface GalleryAppState {

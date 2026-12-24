@@ -68,7 +68,7 @@ export function buildGalleryListLayout(items: GalleryItem[]) {
       rowIndices.set(item.id, ++rowCount);
       rows.push(item);
       rowTops.push(top);
-      top += GALLERY_LIST_ROW_HEIGHT;
+      top += unit.kind === 'item' && item.kind === 'audio' ? 64 : GALLERY_LIST_ROW_HEIGHT;
       rowBottoms.push(top);
     }
     if (unit.kind === 'recording-group') top += 1 + 8;

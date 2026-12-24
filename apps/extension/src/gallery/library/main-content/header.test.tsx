@@ -41,6 +41,7 @@ vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => {
   };
 });
 
+import { GalleryResultActions } from './selection-bar';
 import { GalleryHeader, GalleryHeaderBanner } from './header';
 import { createMediaItem } from '../actions/test-support/index';
 
@@ -67,7 +68,11 @@ function clickButton(button: Element | null | undefined) {
   });
 }
 
-function renderHeader(props: Partial<Parameters<typeof GalleryHeader>[0]> = {}) {
+function renderHeader(
+  props: Partial<
+    Parameters<typeof GalleryHeader>[0] & Parameters<typeof GalleryResultActions>[0]
+  > = {}
+) {
   const headerProps = {
     resultActions: { visible: false, count: 0, disabled: false, onSelectAll: vi.fn() },
     allTags: [],
@@ -110,7 +115,12 @@ function renderHeader(props: Partial<Parameters<typeof GalleryHeader>[0]> = {}) 
   };
 
   act(() => {
-    root?.render(<GalleryHeader {...headerProps} />);
+    root?.render(
+      <>
+        <GalleryHeader {...headerProps} />
+        <GalleryResultActions {...headerProps} />
+      </>
+    );
   });
 
   return headerProps;
@@ -149,16 +159,16 @@ it('wires compact search, sort, and centered view-mode controls without manual r
 
   expect(container?.querySelector('header')?.className).toContain('min-h-12');
   expect(container?.querySelector('header')?.className).toContain('h-12');
-  expect(container?.querySelector('header')?.className).toContain('rounded-[4px]');
+  expect(container?.querySelector('header')?.className).not.toContain('border');
   expect(container?.querySelector('header')?.className).toContain('z-30');
   expect(container?.querySelector('header')?.className).not.toContain('px-3');
-  expect(segment?.className).toContain('lg:w-[19rem]');
+  expect(segment?.className).toContain('w-[var(--gallery-rail-width)]');
   expect(segment?.className).toContain('px-3');
   const controls = container?.querySelector('[data-ui="gallery.header.controls"]');
   const workspace = container?.querySelector('[data-ui="gallery.header.workspace"]');
   expect(controls?.className).toContain('flex-nowrap');
-  expect(controls?.className).toContain('shrink-0');
-  expect(workspace?.className).toContain('flex-nowrap');
+  expect(controls?.className).toContain('w-full');
+  expect(workspace?.className).toContain('flex-col');
   expect(container?.querySelector('[aria-label="gallery.app.refresh"]')).toBeNull();
   expect(input.closest('[data-ui="gallery.header.search"]')?.classList).toContain(
     'sniptale-inspector-search'
@@ -201,7 +211,10 @@ it('keeps Trash search, sort and all view controls without Library actions', () 
   expect(input?.placeholder).toBe('gallery.app.trashSearchPlaceholder');
   expect(container?.querySelector('[data-ui="test.sort"]')).not.toBeNull();
   expect(container?.querySelectorAll('[data-ui^="gallery.header.view-mode."]')).toHaveLength(3);
-  expect(container?.querySelector('[data-ui="gallery.header.storage"]')).toBeNull();
+  clickButton(container?.querySelector<HTMLButtonElement>('[data-primary-menu]'));
+  expect(container?.textContent).toContain('gallery.keyboard.title');
+  expect(container?.textContent).not.toContain('gallery.app.deleteAll');
+  expect(container?.textContent).not.toContain('gallery.app.importBackup');
   expect(container?.textContent).not.toContain('gallery.app.selectedPrefix');
   act(() => updateInputValue(input!, 'another'));
   expect(props.onSearchChange).toHaveBeenCalled();
@@ -233,12 +246,12 @@ it('keeps browsing controls on the right and adds selection actions on the left'
   expect(container?.textContent).toContain('gallery.app.selectedPrefix 1');
   expect(container?.querySelector('[data-ui="test.sort"]')).not.toBeNull();
   expect(container?.querySelector('[data-ui="gallery.header.workspace"]')).not.toBeNull();
-  expect(container?.querySelector('header')?.className).toContain('h-auto');
+  expect(container?.querySelector('header [data-ui="gallery.selection.toolbar"]')).toBeNull();
   expect(container?.querySelector('[data-ui="gallery.header.workspace"]')?.className).toContain(
-    'flex-wrap-reverse'
+    'flex-col'
   );
   expect(container?.querySelector('[data-ui="gallery.header.controls"]')?.className).toContain(
-    'shrink-0'
+    'w-full'
   );
 });
 
@@ -249,8 +262,9 @@ it('opens compact storage actions without a separate cleanup workflow', () => {
   );
 
   expect(storageButton?.className).toContain('h-8');
-  expect(storageButton?.className).toContain('w-40');
-  expect(storageButton?.textContent).toContain('/');
+  expect(storageButton?.hasAttribute('data-primary-menu')).toBe(true);
+  expect(storageButton?.textContent).toBe('');
+  expect(storageButton?.getAttribute('aria-label')).toBe('gallery.app.storageTools');
 
   clickButton(storageButton);
 
@@ -261,15 +275,13 @@ it('opens compact storage actions without a separate cleanup workflow', () => {
   expect(menu?.textContent).toContain('gallery.app.storageUsed');
   expect(menu?.textContent).toContain('gallery.app.storageAvailable');
 
-  expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(4);
+  expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(5);
   expect(menu?.textContent).toContain('gallery.app.importMediaFiles');
   const dangerSeparator = menu?.querySelector(
     '[data-ui="gallery.header.storage-menu-danger-separator"]'
   );
   expect(dangerSeparator?.getAttribute('role')).toBe('separator');
-  expect(dangerSeparator?.previousElementSibling?.textContent).toContain(
-    'gallery.app.importBackup'
-  );
+  expect(dangerSeparator?.previousElementSibling?.textContent).toContain('gallery.keyboard.title');
   expect(dangerSeparator?.nextElementSibling?.textContent).toContain('gallery.app.deleteAll');
   clickButton(exportButton);
 
@@ -291,12 +303,12 @@ it('exposes Web Snapshot as a distinct action in the Library import section', ()
     button.textContent?.includes('gallery.app.importWebSnapshot')
   );
   expect(menu?.textContent).toContain('gallery.app.importSection');
-  expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(5);
+  expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(6);
   clickButton(action);
   expect(onImportWebSnapshotClick).toHaveBeenCalledOnce();
 });
 
-it('removes low-usage storage progress from layout and centers the usage label', () => {
+it('shows storage progress only in the open menu above the threshold', () => {
   renderHeader({
     storageInfo: {
       usage: 24,
@@ -308,13 +320,9 @@ it('removes low-usage storage progress from layout and centers the usage label',
     },
   });
 
+  clickButton(container?.querySelector<HTMLButtonElement>('[data-primary-menu]'));
   expect(container?.querySelector('[data-ui="gallery.header.storage-progress"]')).toBeNull();
-  expect(container?.querySelector('[data-ui="gallery.header.storage-usage"]')?.className).toContain(
-    'justify-center'
-  );
-
   renderHeader();
-
   expect(container?.querySelector('[data-ui="gallery.header.storage-progress"]')).not.toBeNull();
 });
 
@@ -357,7 +365,7 @@ it('replaces Found with selection actions and restores it after deselection', ()
   renderHeader({ resultActions });
   const results = container?.querySelector('[data-ui="gallery.results.toolbar"]');
   expect(results?.textContent).toContain('gallery.app.facetResults: 7');
-  expect(container?.querySelector('header')?.className).toContain('h-auto');
+  expect(container?.querySelector('header [data-ui="gallery.selection.toolbar"]')).toBeNull();
   clickButton(results?.querySelector('button'));
   expect(resultActions.onSelectAll).toHaveBeenCalledOnce();
   const selectedItems = [createMediaItem({ id: 'selected' })];

@@ -57,9 +57,13 @@ export function GalleryImportDropTarget(props: GalleryImportDropTargetProps) {
       data-ui="gallery.page.root"
       className={
         'sniptale-extension-surface relative flex h-full min-h-0 w-full overflow-hidden ' +
-        'bg-[var(--sniptale-color-surface-canvas)] p-3 ' +
+        'bg-[var(--sniptale-color-surface-canvas)] pl-3 pt-1 ' +
         'text-[var(--sniptale-color-text-primary)]'
       }
+      onDragStartCapture={(event) => {
+        // Chromium can expose a dragged preview image as a new file on drop.
+        if (event.target instanceof HTMLImageElement) event.preventDefault();
+      }}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}

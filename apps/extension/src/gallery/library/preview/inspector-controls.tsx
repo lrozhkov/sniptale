@@ -29,7 +29,10 @@ export function PreviewInspectorControls(
     <>
       {!props.trashMode ? (
         <PreviewFloatingControl ariaLabel={inspectorLabel} onClick={props.onInspectorToggle}>
-          <InspectorIcon className="h-4 w-4" aria-hidden="true" />
+          <InspectorIcon
+            className={showWarning ? 'h-4 w-4 text-[var(--sniptale-color-danger)]' : 'h-4 w-4'}
+            aria-hidden="true"
+          />
         </PreviewFloatingControl>
       ) : null}
       <PreviewFloatingControl
@@ -37,7 +40,7 @@ export function PreviewInspectorControls(
         ariaLabel={translate('common.actions.close')}
         onClick={props.onClose}
       >
-        <X className="h-4 w-4" />
+        <X className="h-4 w-4" aria-hidden="true" />
       </PreviewFloatingControl>
     </>
   );

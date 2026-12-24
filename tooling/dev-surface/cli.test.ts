@@ -71,6 +71,7 @@ it.each([
 it('compares build and archive identity while permitting explicit page selection on one server', () => {
   const stored = { mode: 'source', fixtureDigest: 'archive', buildDir: undefined };
   expect(compatibleSurfaceServer(stored, { ...stored, profile: 'settings' })).toBe(true);
+  expect(compatibleSurfaceServer(stored, { ...stored, libraryDemo: true })).toBe(false);
   expect(compatibleSurfaceServer(stored, { ...stored, fixtureDigest: 'other' })).toBe(false);
   expect(compatibleSurfaceServer(stored, { ...stored, mode: 'built' })).toBe(false);
 });
@@ -475,4 +476,10 @@ it('refuses invalid --seed-archive inputs and harness built mode before starting
   ).rejects.toThrow('--seed-archive is only supported with a production dist build');
 
   expect(request).not.toHaveBeenCalled();
+});
+
+it('only adds demo materials to an explicit source library', () => {
+  expect(parseSurfaceArguments(['library', '--library-demo']).libraryDemo).toBe(true);
+  expect(() => parseSurfaceArguments(['library', '--mode', 'built', '--library-demo'])).toThrow();
+  expect(() => parseSurfaceArguments(['gallery-editor', '--library-demo'])).toThrow();
 });

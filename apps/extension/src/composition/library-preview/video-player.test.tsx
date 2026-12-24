@@ -1328,3 +1328,34 @@ it('updates selected speed and scale menu options, supports keyboard navigation,
     );
   });
 });
+
+it('keeps Space native in inputs and summaries and controls playback on player buttons', async () => {
+  mount();
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  act(() => root.render(<PreviewVideo src="blob:clip" spacePlayback="enabled" />));
+  const input = document.createElement('input');
+  input.type = 'text';
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Projects';
+  details.append(summary);
+  host.append(input, details);
+  const press = (target: HTMLElement) => {
+    target.focus();
+    const event = new KeyboardEvent('keydown', {
+      code: 'Space',
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => target.dispatchEvent(event));
+    return event;
+  };
+  expect(press(input).defaultPrevented).toBe(false);
+  expect(press(summary).defaultPrevented).toBe(false);
+  expect(play).not.toHaveBeenCalled();
+  await act(async () => {
+    expect(press(button('scale')).defaultPrevented).toBe(true);
+  });
+  expect(play).toHaveBeenCalledOnce();
+});

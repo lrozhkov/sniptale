@@ -340,7 +340,7 @@ function buildGalleryLayoutProps(props: GalleryAppBindingsProps) {
     onPendingExportClose: actions.backup.closePendingExport,
     onBackupExportConfirm: (
       options: Parameters<UseGalleryAppActionsResult['backup']['confirmExport']>[0]
-    ) => void actions.backup.confirmExport(options),
+    ) => actions.backup.confirmExport(options),
     onBackupExportInspect: (
       options: Parameters<UseGalleryAppActionsResult['backup']['inspectExport']>[0]
     ) => actions.backup.inspectExport(options),

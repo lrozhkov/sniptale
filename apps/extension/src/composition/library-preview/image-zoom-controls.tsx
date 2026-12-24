@@ -96,9 +96,7 @@ export function PreviewZoomControls(props: {
                 '--sniptale-range-thumb-size': '12px',
               } as CSSProperties
             }
-            className="min-w-0 flex-1 focus-visible:ring-2
-                focus-visible:ring-[var(--sniptale-color-accent)]
-                disabled:cursor-not-allowed disabled:opacity-40"
+            className="min-w-0 flex-1 disabled:cursor-not-allowed disabled:opacity-40"
           />
           <button
             type="button"

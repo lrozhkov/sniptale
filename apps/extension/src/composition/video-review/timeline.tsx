@@ -587,7 +587,7 @@ function ReviewTimelineSurface(
             reportHistoryRange();
           }}
           {...follow.interaction}
-          className={`w-full min-h-0 min-w-0 max-w-full overflow-auto overscroll-contain
+          className={`sniptale-scroll-compact w-full min-h-0 min-w-0 max-w-full overflow-auto overscroll-contain
           ${props.fillHeight ? 'flex-1' : ''}`}
         >
           <div

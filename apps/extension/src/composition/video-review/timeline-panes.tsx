@@ -161,7 +161,7 @@ export function ReviewTimelinePanes(props: {
             data-ui="gallery.videoReview.trackListViewport"
             onScroll={() => sync('labels')}
             inert={props.busy}
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+            className="sniptale-scroll-compact min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
           >
             <div
               ref={controls}

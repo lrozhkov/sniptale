@@ -1,5 +1,5 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Tag, X } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import { GalleryTagInput } from './input';
@@ -19,19 +19,33 @@ interface GalleryTagInputDisclosureProps {
 export function GalleryTagInputDisclosure(props: GalleryTagInputDisclosureProps) {
   const [expanded, setExpanded] = useState(false);
 
+  const trigger = useRef<HTMLSpanElement>(null);
+  const restore = useRef(false);
+  const close = () => {
+    restore.current = true;
+    setExpanded(false);
+  };
+  useLayoutEffect(() => {
+    if (!expanded && restore.current) {
+      restore.current = false;
+      trigger.current?.querySelector('button')?.focus({ preventScroll: true });
+    }
+  }, [expanded]);
   if (!expanded) {
     return (
-      <ProductActionButton
-        tone="secondary"
-        compact
-        type="button"
-        aria-label={translate('gallery.app.addTags')}
-        onClick={() => setExpanded(true)}
-        className="shrink-0"
-      >
-        <Tag className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>{translate('gallery.app.addTags')}</span>
-      </ProductActionButton>
+      <span className="contents" ref={trigger}>
+        <ProductActionButton
+          tone="secondary"
+          compact
+          type="button"
+          aria-label={translate('gallery.app.addTags')}
+          onClick={() => setExpanded(true)}
+          className="shrink-0"
+        >
+          <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{translate('gallery.app.addTags')}</span>
+        </ProductActionButton>
+      </span>
     );
   }
 
@@ -39,6 +53,13 @@ export function GalleryTagInputDisclosure(props: GalleryTagInputDisclosureProps)
     <div
       className={`flex min-w-0 items-start gap-1.5 ${props.expandedClassName ?? ''}`}
       data-ui="gallery.tag-editor"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+      }}
     >
       <div className="min-w-0 flex-1">
         <GalleryTagInput
@@ -46,7 +67,7 @@ export function GalleryTagInputDisclosure(props: GalleryTagInputDisclosureProps)
           autoFocus
           onSubmit={(tag) => {
             props.onSubmit(tag);
-            setExpanded(false);
+            close();
           }}
         />
       </div>
@@ -56,7 +77,7 @@ export function GalleryTagInputDisclosure(props: GalleryTagInputDisclosureProps)
         type="button"
         aria-label={translate('gallery.app.closeTagEditor')}
         title={translate('gallery.app.closeTagEditor')}
-        onClick={() => setExpanded(false)}
+        onClick={close}
         data-command-chrome="true"
         className="sniptale-dismiss-button h-8 w-8 min-w-8 shrink-0"
       >

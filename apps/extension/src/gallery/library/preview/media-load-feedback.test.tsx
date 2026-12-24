@@ -354,7 +354,7 @@ it('blocks requested-item actions and retained-frame zoom until presentation or 
   expect(
     Boolean(
       container
-        ?.querySelector('[data-ui="gallery.preview.inspectorContent"] input')
+        ?.querySelector('[data-ui="gallery.preview.inspectorHeader"] input')
         ?.closest('[inert]')
     )
   ).toBe(false);
@@ -364,7 +364,7 @@ it('blocks requested-item actions and retained-frame zoom until presentation or 
       {...createProps({ item: next, previewUrl: 'blob:b', previewRequestRevision: 2 })}
     />
   );
-  const filename = container?.querySelector('[data-ui="gallery.preview.inspectorContent"] input');
+  const filename = container?.querySelector('[data-ui="gallery.preview.inspectorHeader"] input');
   expect(filename).not.toBeNull();
   expect(filename?.closest('[inert]')).not.toBeNull();
   const image = container?.querySelector('img');

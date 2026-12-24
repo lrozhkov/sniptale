@@ -394,3 +394,30 @@ it('clears the tag draft without applying it and restores combobox focus', () =>
   act(() => apply?.click());
   expect(onSubmit).toHaveBeenCalledWith('beta');
 });
+
+it('moves from a new tag to explicit confirmation without applying it to the selection', () => {
+  const onSubmit = vi.fn();
+  act(() =>
+    root?.render(
+      <GalleryTagInput
+        allTags={[]}
+        explicitSubmit
+        value="new"
+        placeholder="Tag"
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+      />
+    )
+  );
+  const field = container!.querySelector('input')!;
+  act(() => field.focus());
+  for (const key of ['ArrowDown', 'Enter'])
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+  const apply = container!.querySelector<HTMLButtonElement>('[data-ui="gallery.tag.apply"]')!;
+  expect(document.activeElement).toBe(apply);
+  expect(onSubmit).not.toHaveBeenCalled();
+  act(() => apply.click());
+  expect(onSubmit).toHaveBeenCalledWith('new');
+});

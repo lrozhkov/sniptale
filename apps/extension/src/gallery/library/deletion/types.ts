@@ -1,6 +1,15 @@
 import type { GalleryItem } from '../items';
 
+export interface InlineDeletion {
+  description: string;
+  ready: boolean;
+  unlocked: boolean;
+  confirm: () => void;
+}
+
 export interface GalleryDeletionOpening {
+  inline?: (state: InlineDeletion | null) => void;
+  intent?: 'all' | 'trash' | 'permanent' | 'empty-trash';
   anchor: HTMLElement | null;
   keyboard: boolean;
 }

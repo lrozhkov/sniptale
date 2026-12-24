@@ -4,6 +4,10 @@ import type { GalleryAppState } from '../../state/types';
 export function isGalleryListInteractionEnabled(
   state: Pick<GalleryAppState, 'storage' | 'preview'>
 ): boolean {
+  return !state.preview.session.item && isGalleryWorkflowIdle(state);
+}
+
+export function isGalleryWorkflowIdle(state: Pick<GalleryAppState, 'storage'>): boolean {
   const storage = state.storage;
   return (
     !storage.isBusy &&
@@ -14,7 +18,6 @@ export function isGalleryListInteractionEnabled(
     !storage.pendingMediaImport &&
     !storage.pendingWebSnapshotImport &&
     !storage.pendingExport &&
-    !storage.activeImport &&
-    !state.preview.session.item
+    !storage.activeImport
   );
 }

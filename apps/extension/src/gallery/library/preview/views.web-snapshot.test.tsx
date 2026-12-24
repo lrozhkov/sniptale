@@ -106,7 +106,7 @@ it('renders web snapshot actions without image copy affordances', () => {
   expect(markup).toContain('gallery.preview.openSnapshot');
   expect(markup).toContain('gallery.preview.openSnapshotScreenshotInEditor');
   expect(markup).toContain('gallery.preview.download');
-  expect(markup).toContain('common.actions.delete');
+  expect(markup).toContain('gallery.app.trashAction');
   expect(markup).not.toContain('gallery.preview.copy');
   expect(markup).not.toContain('gallery.preview.openInEditor');
 });

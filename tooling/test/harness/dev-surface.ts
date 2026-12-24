@@ -1,3 +1,8 @@
+import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import type {
+  SyncProductRequest,
+  SyncProductResponse,
+} from '../../../apps/extension/src/contracts/messaging/contracts/runtime-message/sync-connection.types';
 import type { SniptaleHarnessBootstrap } from './browser-mocks/browser-mocks.types';
 import { prepareTranslations } from '../../../apps/extension/src/platform/i18n';
 import type { CatalogProfile } from '../../../apps/extension/src/platform/i18n/catalog-profiles';
@@ -29,6 +34,7 @@ type Inventory = {
 };
 type Imported = { image: string[]; gallery: string[]; video: string[]; scenario: string[] };
 export interface DevSurfaceConfig {
+  libraryDemo?: boolean;
   profile: Profile;
   id: string | null;
   locale: 'en' | 'ru';
@@ -125,7 +131,15 @@ export function parseDevSurfaceConfig(value: unknown, url: URL): DevSurfaceConfi
     throw new SurfacePreparationError('Development fixture configuration is invalid.');
   if (fixtureDigest !== null && !/^(?:sha256:)?[a-f0-9]{64}$/u.test(fixtureDigest))
     throw new SurfacePreparationError('Development fixture identity is invalid.');
-  return { profile, id, locale, theme, fixtureUrl, fixtureDigest };
+  return {
+    profile,
+    id,
+    locale,
+    theme,
+    fixtureUrl,
+    fixtureDigest,
+    ...(value['libraryDemo'] === true && profile === 'library' ? { libraryDemo: true } : {}),
+  };
 }
 function groupFor(profile: Profile): keyof Inventory | null {
   if (profile === 'image-editor') return 'image';
@@ -184,10 +198,51 @@ export async function prepareDevSurface(config: DevSurfaceConfig, ports: Surface
         : null,
   };
 }
+function libraryDemo(config: DevSurfaceConfig) {
+  return (
+    config.profile === 'library' &&
+    !config.id &&
+    (config.libraryDemo ||
+      (!config.fixtureUrl && new URL(location.href).searchParams.get('demo') === 'library'))
+  );
+}
+
+function demoCacheStatus({ command }: SyncProductRequest): SyncProductResponse {
+  if (command.kind !== 'cache-root-status')
+    return { success: false, error: 'Sync product command refused' };
+  return {
+    success: true,
+    result: {
+      kind: 'cache-root',
+      status: {
+        root: command.root,
+        configured: false,
+        pinned: false,
+        ready: false,
+        releaseAllowed: false,
+      },
+    },
+  };
+}
+
 async function prepareAdapters(config: DevSurfaceConfig) {
   let runtimeResponses: SniptaleHarnessBootstrap['runtimeResponses'];
   let installProfileMocks: (() => void) | undefined;
-  if (config.profile === 'settings') {
+  if (libraryDemo(config)) {
+    runtimeResponses = { [MessageType.SYNC_PRODUCT_COMMAND]: demoCacheStatus };
+    // Keep clipboard reads and binary writes isolated in the demo.
+    const clipboard = navigator.clipboard;
+    if (clipboard?.writeText) {
+      installProfileMocks = () => {
+        navigator.clipboard.writeText = async (text) => {
+          if (!navigator.userActivation.isActive) {
+            throw new DOMException('Gesture required', 'NotAllowedError');
+          }
+          await clipboard.writeText(text);
+        };
+      };
+    }
+  } else if (config.profile === 'settings') {
     // Show browser capability UI without probing the host's speech engine from the fixture.
     for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) {
       Object.defineProperty(window, name, { configurable: true, value: undefined });
@@ -461,7 +516,13 @@ export async function startDevSurface() {
       writeImported: (digest, imported) =>
         localStorage.setItem(`sniptale-dev-surface-fixture:${digest}`, JSON.stringify(imported)),
       setPage,
-      mount,
+      mount: async (profile) => {
+        if (libraryDemo(config)) {
+          const { seedLibraryDemo } = await import('./dev-surface-library');
+          await seedLibraryDemo(Boolean(config.libraryDemo));
+        }
+        await mount(profile);
+      },
     });
     Object.assign(status, prepared, { status: 'ready' });
     console.info('[dev-surface] Preparation ready.');

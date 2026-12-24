@@ -511,3 +511,64 @@ it('refuses direct local delete, restore, tag and zip commands for remote-only r
   expect(addMediaLibraryEntryTagsSafelyMock).not.toHaveBeenCalled();
   expect(getMediaAssetBlobMock).not.toHaveBeenCalled();
 });
+
+it('moves the explicit trash target without an intermediate menu or permanent check', async () => {
+  vi.clearAllMocks();
+  const { controller } = createController();
+  const item = createMediaItem({ entityId: 'original' });
+  await createDeleteManyAction(controller)([item], runBusyAction, {
+    anchor: null,
+    keyboard: false,
+    intent: 'trash',
+  });
+  expect(controller.state.storage.deletionRequest).toBeNull();
+  expect(moveLibraryItemsToTrashMock).toHaveBeenCalledExactlyOnceWith([
+    { kind: 'media', id: 'original' },
+  ]);
+  expect(listMediaAssetProjectUsageBatchMock).not.toHaveBeenCalled();
+  expect(deleteMediaLibraryAssetsBatchSafelyMock).not.toHaveBeenCalled();
+});
+
+it('requires confirmation for an explicit permanent request outside Trash', async () => {
+  vi.clearAllMocks();
+  const { controller } = createController();
+  await createDeleteManyAction(controller)([createMediaItem()], runBusyAction, {
+    anchor: null,
+    keyboard: false,
+    intent: 'permanent',
+  });
+  const request = controller.state.storage.deletionRequest;
+  expect(request?.moveToTrash).toBeNull();
+  expect(request?.preparePermanent).toBeTypeOf('function');
+  expect(deleteMediaLibraryAssetsBatchSafelyMock).not.toHaveBeenCalled();
+  expect(moveLibraryItemsToTrashMock).not.toHaveBeenCalled();
+});
+
+it('empties only the originally confirmed trash snapshot and rejects live targets', async () => {
+  vi.clearAllMocks();
+  const { controller } = createController();
+  const opening = {
+    anchor: null,
+    keyboard: false,
+    inline: vi.fn(),
+    intent: 'empty-trash' as const,
+  };
+  const empty = createDeleteManyAction(controller);
+  await empty([createMediaItem()], runBusyAction, opening);
+  expect(controller.state.storage.deletionRequest).toBeNull();
+  const lifecycle = { storageClass: 'library' as const, savedAt: 1, updatedAt: 2, trashedAt: 2 };
+  const targets = [createMediaItem({ id: 'old', entityId: 'old', lifecycle })];
+  await empty(targets, runBusyAction, opening);
+  const request = controller.state.storage.deletionRequest!;
+  expect(request.inline).toBe(opening.inline);
+  expect(request.moveToTrash).toBeNull();
+  listMediaAssetProjectUsageBatchMock.mockResolvedValueOnce(new Map());
+  const prepared = await request.preparePermanent();
+  targets.push(createMediaItem({ id: 'new', entityId: 'new', lifecycle }));
+  expect(deleteMediaLibraryAssetsBatchSafelyMock).not.toHaveBeenCalled();
+  expect(await prepared?.confirm?.()).toBe(true);
+  expect(deleteMediaLibraryAssetsBatchSafelyMock).toHaveBeenCalledExactlyOnceWith(
+    ['old'],
+    new Map([['old', []]])
+  );
+});

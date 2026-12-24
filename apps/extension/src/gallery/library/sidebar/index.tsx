@@ -1,8 +1,9 @@
+import { GalleryDeletionActions } from '../deletion/actions';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useId, useState, type ReactNode } from 'react';
 import {
+  ArrowLeft,
   Info,
-  Library,
   ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
@@ -14,18 +15,15 @@ import { formatNumber, getCurrentLocale, translate } from '../../../platform/i18
 import { formatBytes } from '../../../platform/i18n/format-bytes';
 import type { GallerySidebarProps } from './types';
 import type { GalleryTrashSummary } from '../types';
-import {
-  InspectorShellFrame,
-  InspectorShellPanel,
-  INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS,
-} from '@sniptale/ui/inspector-shell';
-import { GalleryFacetFilters, GalleryFolderList } from './sections';
+import { InspectorShellFrame, InspectorShellPanel } from '@sniptale/ui/inspector-shell';
+import { GalleryFacetFilters, GalleryFilterActions, GalleryFolderList } from './sections';
 import { TrashRetentionControls } from './trash-retention-controls';
 import { useTrashRetentionPolicy } from './trash-retention-state';
 
+const GALLERY_SIDEBAR_EXPANDED_WIDTH_CLASS = 'w-[var(--gallery-rail-width,244px)]';
+
 const gallerySidebarPanelClassName = [
-  'flex flex-col overflow-hidden rounded-[4px] border',
-  'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]',
+  'flex flex-col overflow-hidden rounded-[4px] border-0 !bg-transparent !shadow-none',
 ].join(' ');
 
 function GalleryTrashSummaryText({
@@ -47,7 +45,7 @@ function GalleryTrashSummaryText({
 
   return (
     <>
-      <span>
+      <span className={compact ? undefined : 'text-[var(--sniptale-color-text-primary)]'}>
         {compact ? null : `${translate('gallery.app.trashSummaryCount')}: `}
         {formatNumber(summary?.count ?? 0, undefined, getCurrentLocale())}
       </span>
@@ -56,16 +54,47 @@ function GalleryTrashSummaryText({
         <span title={translate('gallery.app.trashSizeExplanation')}>{sizeText}</span>
       ) : (
         <span
-          className="flex min-h-8 items-center gap-2"
+          className="flex items-center gap-1.5 text-xs leading-4 font-normal text-[var(--sniptale-color-text-muted)]"
           title={translate('gallery.app.trashSizeExplanation')}
         >
-          <Info size={14} aria-hidden="true" />
+          <Info size={13} className="shrink-0" aria-hidden="true" />
           <span>
             {translate('gallery.app.trashTotalSize')}: {sizeText}
           </span>
         </span>
       )}
     </>
+  );
+}
+
+function GalleryTrashReturnBar(props: {
+  busy?: boolean | undefined;
+  onTrashModeChange?: ((value: boolean) => void) | undefined;
+}) {
+  return (
+    <div
+      data-ui="gallery.trash.return"
+      className="shrink-0 border-b border-[var(--sniptale-color-border-subtle)] px-1 pt-1 pb-2"
+    >
+      <ProductActionButton
+        tone="secondary"
+        compact
+        type="button"
+        data-command-surface="field"
+        disabled={props.busy}
+        className="w-full min-w-0 !justify-start [&>.sniptale-command-content]:w-full"
+        aria-label={translate('gallery.app.returnToLibrary')}
+        onClick={() => props.onTrashModeChange?.(false)}
+      >
+        <span
+          className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap text-[13px]
+          leading-[18px] font-medium"
+        >
+          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">{translate('gallery.app.returnToLibrary')}</span>
+        </span>
+      </ProductActionButton>
+    </div>
   );
 }
 
@@ -79,15 +108,21 @@ export function GallerySidebar(props: GallerySidebarProps) {
   return (
     <InspectorShellFrame
       collapsed={compact}
-      expandedWidthClassName={INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS}
+      expandedWidthClassName={GALLERY_SIDEBAR_EXPANDED_WIDTH_CLASS}
       className="overflow-hidden border-r-0 bg-transparent"
       dataUi="gallery.sidebar.shell"
     >
       <InspectorShellPanel dataUi="gallery.sidebar.panel" className={gallerySidebarPanelClassName}>
+        {props.trashMode ? (
+          <GalleryTrashReturnBar busy={props.busy} onTrashModeChange={props.onTrashModeChange} />
+        ) : null}
         <div
           id={contentId}
           data-ui="gallery.sidebar.scroll"
-          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${compact ? 'p-1.5' : 'p-3'}`}
+          className={[
+            'sniptale-scroll-compact min-h-0 flex-1 overflow-y-auto overscroll-contain px-1',
+            compact ? 'py-1.5' : 'py-1 [scrollbar-gutter:stable]',
+          ].join(' ')}
         >
           {props.trashMode ? (
             <GalleryTrashControls {...props} />
@@ -100,11 +135,12 @@ export function GallerySidebar(props: GallerySidebarProps) {
             </>
           )}
         </div>
-        <GallerySidebarFooter
-          {...props}
-          compact={compact}
-          toggle={
-            !props.trashMode ? (
+        {!props.trashMode && props.countsKnown && !compact && <GalleryFilterActions {...props} />}
+        {!props.trashMode ? (
+          <GallerySidebarFooter
+            {...props}
+            compact={compact}
+            toggle={
               <ProductActionButton
                 tone="secondary"
                 compact
@@ -123,9 +159,9 @@ export function GallerySidebar(props: GallerySidebarProps) {
                   <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
                 )}
               </ProductActionButton>
-            ) : null
-          }
-        />
+            }
+          />
+        ) : null}
       </InspectorShellPanel>
     </InspectorShellFrame>
   );
@@ -150,7 +186,7 @@ function getTrashCountPresentation(
 function GallerySidebarFooter(
   props: Pick<
     GallerySidebarProps,
-    'busy' | 'trashMode' | 'countsKnown' | 'trashSummary' | 'onTrashModeChange'
+    'busy' | 'countsKnown' | 'trashSummary' | 'onTrashModeChange'
   > & { compact?: boolean; toggle?: ReactNode }
 ) {
   const sizeDescriptionId = useId();
@@ -158,7 +194,10 @@ function GallerySidebarFooter(
   return (
     <div
       data-ui="gallery.sidebar.footer"
-      className="flex shrink-0 items-center gap-2 border-t border-[var(--sniptale-color-border-soft)] p-2.5"
+      className={`flex shrink-0 items-center gap-1.5 border-t
+        border-[var(--sniptale-color-border-subtle)] px-1 pt-2 pb-1 ${
+          props.compact ? 'justify-center' : ''
+        }`}
     >
       <div hidden={props.compact} className="min-w-0 flex-1">
         <ProductActionButton
@@ -166,43 +205,27 @@ function GallerySidebarFooter(
           compact
           type="button"
           disabled={props.busy}
-          aria-describedby={props.trashMode ? undefined : sizeDescriptionId}
+          aria-describedby={sizeDescriptionId}
           className="w-full min-w-0 !justify-between [&>.sniptale-command-content]:w-full"
-          aria-label={
-            props.trashMode
-              ? translate('gallery.app.returnToLibrary')
-              : `${translate('gallery.app.trashTitle')}: ${countLabel}`
-          }
-          onClick={() => props.onTrashModeChange?.(!props.trashMode)}
+          aria-label={`${translate('gallery.app.trashTitle')}: ${countLabel}`}
+          onClick={() => props.onTrashModeChange?.(true)}
         >
           <span
             className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap text-[13px]
             leading-[18px] font-medium"
           >
-            {props.trashMode ? (
-              <Library className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            <span className="truncate">
-              {translate(
-                props.trashMode ? 'gallery.app.returnToLibrary' : 'gallery.app.trashTitle'
-              )}
-            </span>
+            <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{translate('gallery.app.trashTitle')}</span>
           </span>
-          {!props.trashMode ? (
-            <>
-              <span
-                data-ui="gallery.trash.footerCount"
-                title={countLabel}
-                aria-hidden="true"
-                className="max-w-24 shrink-0 truncate text-xs leading-4 font-normal tabular-nums
-                    text-[var(--sniptale-color-text-secondary)]"
-              >
-                {compactCount}
-              </span>
-            </>
-          ) : null}
+          <span
+            data-ui="gallery.trash.footerCount"
+            title={countLabel}
+            aria-hidden="true"
+            className="max-w-24 shrink-0 truncate text-xs leading-4 font-normal tabular-nums
+                text-[var(--sniptale-color-text-secondary)]"
+          >
+            {compactCount}
+          </span>
         </ProductActionButton>
       </div>
       {props.toggle}
@@ -218,12 +241,13 @@ function GallerySidebarFooter(
 
 function GalleryTrashControls(props: GallerySidebarProps) {
   const trashRetention = useTrashRetentionPolicy();
+  const empty = props.countsKnown && props.trashSummary?.count === 0;
   return (
-    <section className="flex flex-col gap-4 pb-3" aria-label={translate('gallery.app.trashTitle')}>
+    <section className="flex flex-col gap-3 pb-3" aria-label={translate('gallery.app.trashTitle')}>
       <div
         data-ui="gallery.trash.summary"
         role="status"
-        className="flex flex-col gap-1 text-[13px] leading-[18px] font-medium tabular-nums
+        className="flex flex-col gap-1 px-2 py-1.5 text-[13px] leading-[18px] font-medium tabular-nums
           text-[var(--sniptale-color-text-secondary)]"
       >
         {props.countsKnown ? (
@@ -232,94 +256,81 @@ function GalleryTrashControls(props: GallerySidebarProps) {
           translate('gallery.app.trashCountLoading')
         )}
       </div>
-      <div
-        data-ui="gallery.trash.selection"
-        className="space-y-2 border-t border-[var(--sniptale-color-border-soft)] pt-3"
-      >
-        <div className="flex items-center gap-2">
-          <p className="text-[13px] leading-[18px]" role="status">
-            {translate('gallery.app.selectedPrefix')}{' '}
-            {formatNumber(props.selectedCount ?? 0, undefined, getCurrentLocale())}
-          </p>
-          {props.selectedCount ? (
+      {!empty && (
+        <div
+          data-ui="gallery.trash.selection"
+          className="space-y-2 border-t border-[var(--sniptale-color-border-subtle)] pt-3"
+        >
+          <div className="flex min-h-8 items-center justify-between gap-2 px-2">
+            <p className="text-[13px] leading-[18px] font-medium tabular-nums" role="status">
+              {translate('gallery.app.selectedPrefix')}{' '}
+              {formatNumber(props.selectedCount ?? 0, undefined, getCurrentLocale())}
+            </p>
+            {props.selectedCount ? (
+              <ProductActionButton
+                tone="secondary"
+                compact
+                data-command-chrome="true"
+                type="button"
+                aria-label={translate('gallery.app.trashDeselectAll')}
+                title={translate('gallery.app.trashDeselectAll')}
+                disabled={props.busy}
+                className="sniptale-dismiss-button h-8 w-8 shrink-0"
+                onClick={props.onClearSelection}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </ProductActionButton>
+            ) : null}
+          </div>
+          <div className="flex flex-col gap-1.5">
             <ProductActionButton
               tone="secondary"
               compact
-              data-command-chrome="true"
               type="button"
-              aria-label={translate('gallery.app.trashDeselectAll')}
-              title={translate('gallery.app.trashDeselectAll')}
-              disabled={props.busy}
-              className="sniptale-dismiss-button h-8 w-8 shrink-0"
-              onClick={props.onClearSelection}
+              disabled={props.busy || !props.filteredItemCount || props.allFilteredSelected}
+              className="w-full !justify-start"
+              onClick={props.onSelectAll}
             >
-              <X className="h-4 w-4" aria-hidden="true" />
+              <ListChecks className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {translate('gallery.app.trashSelectAll')}
             </ProductActionButton>
-          ) : null}
+            <ProductActionButton
+              tone={props.selectedCount ? 'primary' : 'secondary'}
+              compact
+              type="button"
+              disabled={props.busy || !props.selectedCount}
+              className="w-full !justify-start"
+              onClick={props.onRestoreTrash}
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              {translate('gallery.app.restoreTrash')}
+            </ProductActionButton>
+          </div>
+          <div className="border-t border-[var(--sniptale-color-border-subtle)] pt-2">
+            <GalleryDeletionActions
+              sidebar
+              trashMode
+              disabled={props.busy || !props.selectedCount}
+              onDelete={(opening) => props.onDeleteTrash?.(opening)}
+            />
+          </div>
         </div>
-        <div className="flex flex-col gap-2">
-          <ProductActionButton
-            tone="secondary"
-            compact
-            type="button"
-            disabled={
-              props.busy ||
-              !props.filteredItemCount ||
-              (props.selectedCount ?? 0) >= props.filteredItemCount
-            }
-            className="w-full !justify-start"
-            onClick={props.onSelectAll}
-          >
-            <ListChecks className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {translate('gallery.app.trashSelectAll')}
-          </ProductActionButton>
-          <ProductActionButton
-            tone="secondary"
-            compact
-            type="button"
-            disabled={props.busy || !props.selectedCount}
-            className="w-full !justify-start"
-            onClick={props.onRestoreTrash}
-          >
-            <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            {translate('gallery.app.restoreTrash')}
-          </ProductActionButton>
-        </div>
-        <div className="border-t border-[var(--sniptale-color-border-soft)] pt-2">
-          <ProductActionButton
-            tone="danger"
-            compact
-            type="button"
-            disabled={props.busy || !props.selectedCount}
-            className="gallery-trash-danger w-full !justify-start"
-            onClick={(event) =>
-              props.onDeleteTrash?.({ anchor: event.currentTarget, keyboard: event.detail === 0 })
-            }
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-            {translate('gallery.app.permanentDelete')}
-          </ProductActionButton>
-        </div>
-      </div>
+      )}
       <TrashRetentionControls {...trashRetention} />
-      <div
-        data-ui="gallery.trash.empty"
-        className="border-t border-[var(--sniptale-color-border-soft)] pt-3"
-      >
-        <ProductActionButton
-          tone="danger"
-          compact
-          type="button"
-          disabled={props.busy || !props.trashSummary?.count}
-          className="gallery-trash-danger w-full !justify-start"
-          onClick={(event) =>
-            props.onEmptyTrash?.({ anchor: event.currentTarget, keyboard: event.detail === 0 })
-          }
+      {!empty && (
+        <div
+          data-ui="gallery.trash.empty"
+          className="border-t border-[var(--sniptale-color-border-subtle)] pt-3"
         >
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
-          {translate('gallery.app.emptyTrash')}
-        </ProductActionButton>
-      </div>
+          <GalleryDeletionActions
+            sidebar
+            trashMode
+            emptyTrash
+            disabled={props.busy || !props.trashSummary?.count}
+            onDelete={(opening) => props.onEmptyTrash?.(opening)}
+          />
+        </div>
+      )}
     </section>
   );
 }

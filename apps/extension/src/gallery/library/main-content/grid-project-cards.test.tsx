@@ -187,7 +187,8 @@ it.each(['compact-grid', 'large-grid', 'list'] as const)(
         (viewMode === 'list' ? button.textContent : button.getAttribute('aria-label')) ?? ''
       )
     );
-    expect(container!.querySelectorAll('[data-ui="gallery.videoReview.menu"]')).toHaveLength(1);
+    expect(container!.querySelectorAll('[data-ui="gallery.videoReview.menu"]')).toHaveLength(0);
+    expect(container!.querySelectorAll('[data-ui="gallery.videoReview.newTab"]')).toHaveLength(1);
     expect(actions).toHaveLength(2);
     if (viewMode === 'list') {
       const header = container!.querySelector<HTMLElement>('[data-ui="gallery.list.header"]');
@@ -232,6 +233,7 @@ it.each(['compact-grid', 'large-grid'] as const)(
     const filename = 'A very long project name that must not overlap its editor action.sniptale';
     const item = { ...reviewProject(), filename, unavailableReason: 'missing-source' as const };
     const onPreviewOpen = vi.fn();
+    const onToggleSelection = vi.fn();
     const onProjectOpen = vi.fn();
     act(() =>
       root?.render(
@@ -242,14 +244,14 @@ it.each(['compact-grid', 'large-grid'] as const)(
           gridWidth={220}
           onPreviewOpen={onPreviewOpen}
           onProjectOpen={onProjectOpen}
-          onToggleSelection={vi.fn()}
+          onToggleSelection={onToggleSelection}
           selectedIds={new Set()}
           viewMode={viewMode}
         />
       )
     );
     const name = [
-      ...(container?.querySelectorAll<HTMLButtonElement>(`button[title="${filename}"]`) ?? []),
+      ...(container?.querySelectorAll<HTMLElement>(`span[title="${filename}"]`) ?? []),
     ].at(-1);
     const editor = container?.querySelector<HTMLButtonElement>(
       `button[aria-label="${translate('gallery.preview.openReview')}"]`
@@ -263,9 +265,13 @@ it.each(['compact-grid', 'large-grid'] as const)(
     expect(editor?.title).toBe(translate('gallery.preview.projectUnavailable'));
     expect(container?.textContent).toContain(translate('gallery.preview.projectUnavailable'));
     act(() => {
-      name?.click();
+      container?.querySelector<HTMLButtonElement>('[data-ui="gallery.selection.caption"]')?.click();
+      container
+        ?.querySelector<HTMLButtonElement>('[data-ui="gallery.grid.thumbnail-viewport"] button')
+        ?.click();
       editor?.click();
     });
+    expect(onToggleSelection).toHaveBeenCalledWith(item.id, { shiftKey: false });
     expect(onPreviewOpen).toHaveBeenCalledWith(item);
     expect(onProjectOpen).not.toHaveBeenCalled();
   }

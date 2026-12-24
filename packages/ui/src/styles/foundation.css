@@ -25,6 +25,35 @@
   scrollbar-color: color-mix(in srgb, var(--sniptale-color-text-dim) 24%, transparent) transparent;
 }
 
+.sniptale-scroll-compact,
+.sniptale-scroll-compact-children * {
+  /* In Chromium both properties must be auto for the 6px scrollbar below to apply. */
+  @supports selector(::-webkit-scrollbar) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: var(--sniptale-color-border-soft);
+    border: 1px solid transparent;
+    background-clip: padding-box;
+    border-radius: var(--sniptale-editor-radius, 6px);
+  }
+  &::-webkit-scrollbar-thumb:hover,
+  &::-webkit-scrollbar-thumb:active {
+    background-color: var(--sniptale-color-text-secondary);
+  }
+  &::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
 /* Sniptale Toolbar Styles */
 .sniptale-app {
   position: fixed;

@@ -1,6 +1,9 @@
 import { ScenarioEditorIcon } from '@sniptale/ui/editor-chrome';
-import type { ReactNode } from 'react';
-import { ArrowUpRight, X } from 'lucide-react';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { useState, type ReactNode } from 'react';
+import { ArrowUpRight, Info, X } from 'lucide-react';
+import { PreviewFloatingControl } from '../../../composition/library-preview/preview-floating-control';
+import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { translate } from '../../../platform/i18n';
 import { openScenarioEditorPage } from '../../../platform/navigation/extension-pages/index';
 import type {
@@ -11,21 +14,18 @@ import { formatDate } from '../ui';
 import { ScenarioPreviewStepCard } from './scenario-step-card';
 import { ScenarioViewingActions } from './scenario-viewing-actions';
 import { useScenarioPreviewSteps } from './use-scenario-preview-steps';
+import './preview.css';
 
 interface GalleryScenarioPreviewPanelProps {
   project: ScenarioProjectSummary;
   onClose: () => void;
 }
 
-function ScenarioPreviewSurface(props: { children: ReactNode }) {
+function ScenarioPreviewSurface(props: { centered?: boolean; children: ReactNode }) {
   return (
     <div
-      className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto
-        bg-[radial-gradient(circle_at_top,
-          color-mix(in_srgb,var(--sniptale-color-accent-soft)_80%,transparent),
-          color-mix(in_srgb,var(--sniptale-color-surface-panel)_38%,var(--sniptale-color-surface-canvas)_62%)_40%,
-          var(--sniptale-color-surface-canvas)_100%)]
-        p-6"
+      className={`@container flex min-h-0 flex-1 justify-center overflow-y-auto
+        bg-[var(--sniptale-color-surface-canvas)] p-6 ${props.centered ? 'items-center' : 'items-start'}`}
     >
       {props.children}
     </div>
@@ -35,16 +35,16 @@ function ScenarioPreviewSurface(props: { children: ReactNode }) {
 function ScenarioPreviewEmptyState() {
   return (
     <div
-      className="flex h-[240px] w-full max-w-xl flex-col items-center justify-center rounded-[20px]
+      className="flex h-[240px] w-full max-w-xl flex-col items-center justify-center rounded-[6px]
         border border-dashed border-[var(--sniptale-color-border-soft)]
-        bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_82%,transparent)]
+        bg-[var(--sniptale-color-surface-panel)] px-6
         text-center text-[var(--sniptale-color-text-secondary)]"
     >
-      <ScenarioEditorIcon className="mb-4 h-8 w-8 text-[var(--sniptale-color-accent-emphasis)]" />
-      <div className="text-lg font-semibold text-[var(--sniptale-color-text-primary)]">
+      <ScenarioEditorIcon className="mb-3 h-7 w-7 text-[var(--sniptale-color-text-secondary)]" />
+      <div className="text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">
         {translate('gallery.app.scenarioProjectsTitle')}
       </div>
-      <div className="mt-2 max-w-sm text-sm leading-6">
+      <div className="mt-1.5 max-w-sm text-[13px] leading-[18px]">
         {translate('gallery.app.scenarioPreviewEmpty')}
       </div>
     </div>
@@ -52,8 +52,15 @@ function ScenarioPreviewEmptyState() {
 }
 
 function ScenarioPreviewStepsGrid(props: { recentSteps: ScenarioPreviewStep[] }) {
+  const gridClassName =
+    props.recentSteps.length === 1
+      ? 'grid w-full max-w-2xl grid-cols-1 items-start gap-4'
+      : props.recentSteps.length === 2
+        ? 'grid w-full max-w-5xl grid-cols-1 items-start gap-4 @xl:grid-cols-2'
+        : 'grid w-full max-w-5xl grid-cols-1 items-start gap-4 @xl:grid-cols-2 @5xl:grid-cols-3';
+
   return (
-    <div className="grid w-full max-w-5xl items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <div className={gridClassName}>
       {props.recentSteps.map((step) => (
         <ScenarioPreviewStepCard key={step.id} step={step} />
       ))}
@@ -65,10 +72,14 @@ function ScenarioPreviewHero(props: {
   recentSteps: ScenarioPreviewStep[];
   status: 'loading' | 'ready' | 'unavailable';
 }) {
+  const centered = props.status !== 'ready' || props.recentSteps.length === 0;
   return (
-    <ScenarioPreviewSurface>
+    <ScenarioPreviewSurface centered={centered}>
       {props.status !== 'ready' ? (
-        <p role="status">
+        <p
+          role="status"
+          className="text-center text-sm text-[var(--sniptale-color-text-secondary)]"
+        >
           {translate(
             props.status === 'loading' ? 'gallery.app.loading' : 'gallery.preview.unavailableGuide'
           )}
@@ -82,65 +93,45 @@ function ScenarioPreviewHero(props: {
   );
 }
 
-function ScenarioPreviewSummaryCard(props: { label: string; value: string | number }) {
-  return (
-    <div
-      className="rounded-[16px] border border-[var(--sniptale-color-border-soft)]
-        bg-[var(--sniptale-color-surface-panel)] px-3 py-3"
-    >
-      <div className="text-[var(--sniptale-color-text-muted)]">{props.label}</div>
-      <div className="mt-1 font-semibold text-[var(--sniptale-color-text-primary)]">
-        {props.value}
-      </div>
-    </div>
-  );
-}
-
 function ScenarioPreviewSidebarHeader(props: {
   onClose: () => void;
   project: ScenarioProjectSummary;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4">
-      <div>
-        <div
-          className="text-xs font-semibold uppercase tracking-[0.14em]
-            text-[var(--sniptale-color-text-muted-strong)]"
-        >
-          {translate('gallery.preview.inspector')}
-        </div>
-        <h2 className="mt-2 text-2xl font-semibold">{props.project.name}</h2>
-        <div className="mt-1 text-sm text-[var(--sniptale-color-text-muted)]">
+    <div
+      className="flex shrink-0 items-start justify-between gap-3 border-b
+      border-[var(--sniptale-color-border-subtle)] pb-3"
+    >
+      <div className="min-w-0">
+        <h2 className="break-words text-[14px] leading-5 font-medium">{props.project.name}</h2>
+        <div className="mt-0.5 text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate('gallery.app.updatedLabel')} {formatDate(props.project.updatedAt)}
         </div>
       </div>
-      <button
-        type="button"
+      <PreviewFloatingControl
+        dismiss
+        ariaLabel={translate('common.actions.close')}
         onClick={props.onClose}
-        className="sniptale-dismiss-button rounded-full border
-          p-2  transition"
       >
-        <X className="h-4 w-4" />
-      </button>
+        <X className="h-4 w-4" aria-hidden="true" />
+      </PreviewFloatingControl>
     </div>
   );
 }
 
 function ScenarioPreviewEditorButton(props: { projectId: string; disabled: boolean }) {
   return (
-    <button
+    <ProductActionButton
+      compact
+      tone="secondary"
       type="button"
       disabled={props.disabled}
       onClick={() => void openScenarioEditorPage(props.projectId)}
-      className="flex w-full items-center justify-center gap-2 rounded-[14px]
-        border border-[var(--sniptale-color-border-accent-soft)]
-        bg-[var(--sniptale-color-accent-soft)] px-4 py-3 text-sm font-semibold
-        text-[var(--sniptale-color-accent-emphasis)] transition
-        hover:border-[var(--sniptale-color-border-accent-strong)]"
+      className="gallery-preview-action"
     >
+      <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
       {translate('gallery.preview.openInEditor')}
-      <ArrowUpRight className="h-4 w-4" />
-    </button>
+    </ProductActionButton>
   );
 }
 
@@ -150,26 +141,43 @@ function ScenarioPreviewSidebar(props: {
   stepCount: number | null;
   canEdit: boolean;
 }) {
+  const [propertiesOpen, setPropertiesOpen] = useState(true);
   return (
     <aside
-      className="w-[388px] shrink-0 border-l border-[var(--sniptale-color-border-soft)]
-        bg-[linear-gradient(180deg,
-          color-mix(in_srgb,var(--sniptale-color-surface-panel)_96%,transparent)_0%,
-          color-mix(in_srgb,var(--sniptale-color-surface-canvas)_82%,transparent)_100%)]
-        p-5 text-[var(--sniptale-color-text-primary)]"
+      className="flex min-h-0 w-[360px] shrink-0 flex-col overflow-hidden border-l
+        border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]
+        p-3 text-[var(--sniptale-color-text-primary)]"
     >
       <ScenarioPreviewSidebarHeader project={props.project} onClose={props.onClose} />
-      <div className="mt-6 space-y-4">
-        <ScenarioPreviewSummaryCard
-          label={translate('gallery.app.scenarioStepCount')}
-          value={props.stepCount ?? '—'}
-        />
-        <ScenarioPreviewSummaryCard
-          label={translate('gallery.app.createdLabel')}
-          value={formatDate(props.project.createdAt)}
-        />
-        <ScenarioPreviewEditorButton projectId={props.project.id} disabled={!props.canEdit} />
-        {props.canEdit && <ScenarioViewingActions projectId={props.project.id} />}
+      <div className="mt-3 min-h-0 space-y-3 overflow-y-auto">
+        <div className="space-y-1">
+          <ScenarioPreviewEditorButton projectId={props.project.id} disabled={!props.canEdit} />
+          {props.canEdit && (
+            <ScenarioViewingActions projectId={props.project.id} layout="inspector" />
+          )}
+        </div>
+        <div className="border-t border-[var(--sniptale-color-border-subtle)] pt-2.5">
+          <InspectorDisclosureView
+            dataUi="gallery.preview.properties"
+            level="section"
+            icon={Info}
+            label={translate('gallery.preview.properties')}
+            open={propertiesOpen}
+            onOpenChange={setPropertiesOpen}
+            bodyClassName="gallery-preview-disclosure-body"
+          >
+            <dl className="gallery-preview-properties">
+              <div className="gallery-preview-property">
+                <dt>{translate('gallery.app.scenarioStepCount')}</dt>
+                <dd>{props.stepCount ?? '—'}</dd>
+              </div>
+              <div className="gallery-preview-property">
+                <dt>{translate('gallery.app.createdLabel')}</dt>
+                <dd>{formatDate(props.project.createdAt)}</dd>
+              </div>
+            </dl>
+          </InspectorDisclosureView>
+        </div>
       </div>
     </aside>
   );
@@ -181,14 +189,14 @@ export function GalleryScenarioPreviewPanel(props: GalleryScenarioPreviewPanelPr
 
   return (
     <div
-      className="fixed inset-0 z-40 flex
+      className="gallery-preview-panel fixed inset-0 z-40 flex
         bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-overlay)_72%,black_20%)]"
     >
-      <div className="flex min-h-0 flex-1 items-center justify-center px-5 py-5">
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-4">
         <div
-          className="flex h-full w-full max-w-7xl overflow-hidden rounded-[16px]
+          className="flex h-full w-full max-w-7xl overflow-hidden rounded-[8px]
             border border-[var(--sniptale-color-border-soft)]
-            bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_94%,transparent)]
+            bg-[var(--sniptale-color-surface-panel)]
             text-[var(--sniptale-color-text-primary)] shadow-sm"
         >
           <ScenarioPreviewHero recentSteps={recentSteps} status={status} />

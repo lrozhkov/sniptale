@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -104,9 +105,9 @@ it('describes a missing or unreadable source in the inspector and focuses it bef
   act(() => root.render(<PreviewReadFailure previewLoadStatus="error" onDelete={onDelete} />));
   expect(inspector.textContent).toContain('gallery.preview.mediaUnavailable');
   const deleteButton = inspector.querySelector('button');
-  expect(deleteButton?.textContent).toContain('common.actions.delete');
+  expect(deleteButton?.textContent).toContain('gallery.app.trashAction');
   act(() => deleteButton?.click());
-  expect(onDelete).toHaveBeenCalledWith({ anchor: deleteButton, keyboard: true });
+  expect(onDelete).toHaveBeenCalledWith({ anchor: deleteButton, keyboard: true, intent: 'trash' });
   act(() => root.render(<PreviewReadFailure previewLoadStatus="ready" onDelete={onDelete} />));
   expect(inspector.textContent).toBe('');
   act(() => root.unmount());
@@ -349,10 +350,14 @@ it('wires the complete screenshot action set', async () => {
     [...container.querySelectorAll('button')].forEach((button) => button.click());
   });
   expect(props.onCopy).toHaveBeenCalledOnce();
-  expect(props.onDelete).toHaveBeenCalledOnce();
+  expect(props.onDelete).toHaveBeenNthCalledWith(1, expect.objectContaining({ intent: 'trash' }));
+  expect(props.onDelete).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ intent: 'permanent' })
+  );
   expect(props.onDownload).toHaveBeenCalledOnce();
   expect(onDownloadOriginal).toHaveBeenCalledOnce();
-  expect(onResetChanges).toHaveBeenCalledOnce();
+  expect(onResetChanges).not.toHaveBeenCalled();
   expect(onRestoreOriginal).toHaveBeenCalledOnce();
   expect(onSaveCopy).toHaveBeenCalledOnce();
   await act(async () => root.unmount());
@@ -382,10 +387,10 @@ it('groups preview actions by intent in a single-column hierarchy', async () => 
     text.indexOf('gallery.preview.fileActions')
   );
   expect(text.indexOf('gallery.preview.fileActions')).toBeLessThan(
-    text.indexOf('gallery.preview.changeActions')
+    text.indexOf('gallery.preview.restoreOriginal')
   );
-  expect(text.indexOf('gallery.preview.changeActions')).toBeLessThan(
-    text.indexOf('common.actions.delete')
+  expect(text.indexOf('gallery.preview.restoreOriginal')).toBeLessThan(
+    text.indexOf('gallery.app.trashAction')
   );
   expect(container.querySelector('.grid-cols-2')).toBeNull();
   expect(container.querySelectorAll('button svg[aria-hidden="true"]')).toHaveLength(8);
@@ -510,16 +515,22 @@ it('disables promotion while the storage mutation is pending', async () => {
   await act(async () => root.unmount());
 });
 
-it('keeps navigation and file commands neutral with matching geometry', async () => {
+it('uses shared action tones and matching geometry for navigation and file commands', async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
-  await act(async () => root.render(<PreviewActions {...createProps()} />));
+  await act(async () =>
+    root.render(
+      <CommandPressScope value={true}>
+        <PreviewActions {...createProps()} />
+      </CommandPressScope>
+    )
+  );
   const commands = [...container.querySelectorAll('button')].filter(
-    (button) => button.textContent !== 'common.actions.delete'
+    (button) => button.textContent !== 'gallery.app.trashAction'
   );
   expect(commands.length).toBeGreaterThan(1);
   for (const command of commands) {
-    expect(command.className).not.toContain('hover:text-[var(--sniptale-color-accent-emphasis)]');
+    expect(command.getAttribute('data-command-tone')).toMatch(/^(primary|secondary)$/);
     expect(command.className).toContain('gallery-preview-action');
   }
   await act(async () => root.unmount());
@@ -634,14 +645,15 @@ it('keeps promotion and independent Delete available for temporary scenario expo
     container
       .querySelector('[data-ui="gallery.preview.lifecycle-actions"]')
       ?.querySelectorAll('button')
-  ).toHaveLength(1);
-  expect(container.textContent).toContain('common.actions.delete');
+  ).toHaveLength(2);
+  expect(container.textContent).toContain('gallery.app.permanentDelete');
+  expect(container.textContent).toContain('gallery.app.trashAction');
   await act(async () => save?.click());
   expect(onPromote).toHaveBeenCalledOnce();
   act(() => root.unmount());
 });
 
-it('offers draft reset for HTML filenames while export tags remain read-only', async () => {
+it('keeps HTML name reset out of file commands and export tags read-only', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -662,12 +674,11 @@ it('offers draft reset for HTML filenames while export tags remain read-only', a
       </>
     )
   );
-  const reset = [...container.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes('gallery.preview.resetChanges')
+  const reset = [...container.querySelectorAll('button')].find(
+    (button) => button.getAttribute('aria-label') === 'gallery.preview.resetChanges'
   );
-  expect(reset).toBeDefined();
-  await act(async () => reset?.click());
-  expect(onResetChanges).toHaveBeenCalledOnce();
+  expect(reset).toBeUndefined();
+  expect(onResetChanges).not.toHaveBeenCalled();
   expect(container.querySelector('input')).toBeNull();
   await act(async () => root.unmount());
 });
@@ -701,7 +712,7 @@ it('omits redundant headings for one file action and distinguishes save-copy fro
   expect(container.textContent).not.toContain('gallery.preview.fileActions');
   expect(container.querySelector('#preview-actions-heading')).toBeNull();
   expect(container.textContent).toContain('gallery.preview.download');
-  expect(container.textContent).toContain('common.actions.delete');
+  expect(container.textContent).toContain('gallery.app.trashAction');
   await act(async () => root.render(<PreviewActions {...props} onSaveCopy={vi.fn()} />));
   expect(container.querySelector('#preview-actions-heading')?.className).toContain(
     'gallery-preview-section-label'
@@ -747,7 +758,7 @@ it('uses the navigation icon on the separate tab controls for images and video',
   act(() => root.unmount());
 });
 
-it('resets unsaved quick-edit names without exposing media file commands', async () => {
+it('keeps quick-edit name reset and file commands out of the action list', async () => {
   const item = createQuickEditProjectGalleryItem({
     aggregateId: 'source',
     name: 'Saved edit',
@@ -767,12 +778,11 @@ it('resets unsaved quick-edit names without exposing media file commands', async
       <PreviewActions {...createProps()} item={item} hasChanges onResetChanges={onResetChanges} />
     )
   );
-  const reset = [...container.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes('gallery.preview.resetChanges')
+  const reset = [...container.querySelectorAll('button')].find(
+    (button) => button.getAttribute('aria-label') === 'gallery.preview.resetChanges'
   );
-  expect(reset).toBeDefined();
-  await act(async () => reset?.click());
-  expect(onResetChanges).toHaveBeenCalledOnce();
+  expect(reset).toBeUndefined();
+  expect(onResetChanges).not.toHaveBeenCalled();
   expect(container.textContent).not.toContain('gallery.preview.fileActions');
   await act(async () => root.unmount());
 });
@@ -930,6 +940,63 @@ it('looks up video projects on the connected server before opening Quick edit', 
     expect(onReview.mock.calls).toEqual([[]]);
   } finally {
     vi.unstubAllGlobals();
+    await act(async () => root.unmount());
+  }
+});
+
+it('collapses the tag editor on Escape without closing preview and restores focus to add-tags button', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onAddTag = vi.fn();
+  const baseProps = {
+    allTags: [],
+    item: createMediaItem(),
+    onAddTag,
+    onRemoveTag: vi.fn(),
+    onTagDraftChange: vi.fn(),
+    tagDraft: '',
+    tagDrafts: [] as string[],
+  };
+  try {
+    await act(async () => root.render(<PreviewTagEditor {...baseProps} />));
+    const addButton = () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="gallery.app.addTags"]');
+
+    await act(async () => addButton()?.click());
+    const input = container.querySelector<HTMLInputElement>('input');
+    expect(input).not.toBeNull();
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      input?.focus();
+      input?.dispatchEvent(escape);
+    });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(container.querySelector('input')).toBeNull();
+    expect(document.activeElement).toBe(addButton());
+
+    await act(async () => addButton()?.click());
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="gallery.app.closeTagEditor"]')
+        ?.click()
+    );
+    expect(container.querySelector('input')).toBeNull();
+    expect(document.activeElement).toBe(addButton());
+
+    await act(async () => root.render(<PreviewTagEditor {...baseProps} tagDraft="urgent" />));
+    await act(async () => addButton()?.click());
+    const submitInput = container.querySelector<HTMLInputElement>('input');
+    await act(async () => {
+      submitInput?.focus();
+      submitInput?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      );
+    });
+    expect(onAddTag).toHaveBeenCalledWith('urgent');
+    expect(container.querySelector('input')).toBeNull();
+    expect(document.activeElement).toBe(addButton());
+  } finally {
     await act(async () => root.unmount());
   }
 });

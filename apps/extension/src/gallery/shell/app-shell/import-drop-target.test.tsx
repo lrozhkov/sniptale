@@ -15,7 +15,7 @@ let root: Root | null = null;
 
 function dispatchDrag(
   target: Element,
-  type: 'dragenter' | 'dragleave' | 'dragover' | 'drop',
+  type: 'dragstart' | 'dragenter' | 'dragleave' | 'dragover' | 'drop',
   files: File[],
   types: string[] = ['Files']
 ) {
@@ -106,4 +106,17 @@ it('keeps the overlay visible across nested drag targets until the root is left'
 
   dispatchDrag(target, 'dragleave', []);
   expect(container?.querySelector('[data-ui="gallery.import-drop-target"]')).toBeNull();
+});
+
+it('stops internal image drags at their source without blocking text or external files', () => {
+  const onFilesDrop = vi.fn();
+  const target = renderTarget({ onFilesDrop });
+  const image = document.createElement('img');
+  target.appendChild(image);
+  expect(dispatchDrag(image, 'dragstart', [], ['text/uri-list']).event.defaultPrevented).toBe(true);
+  expect(dispatchDrag(target, 'dragstart', [], ['text/plain']).event.defaultPrevented).toBe(false);
+  expect(onFilesDrop).not.toHaveBeenCalled();
+  const file = new File(['image'], 'photo.png', { type: 'image/png' });
+  dispatchDrag(image, 'drop', [file]);
+  expect(onFilesDrop).toHaveBeenCalledWith([file]);
 });

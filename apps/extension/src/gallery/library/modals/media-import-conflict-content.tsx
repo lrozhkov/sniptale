@@ -37,21 +37,26 @@ export function MediaImportConflictModalContent(props: {
     <GalleryModalFrame
       title={translate('gallery.importModal.mediaConflictTitle')}
       description={translate('gallery.importModal.mediaConflictDescription')}
-      maxWidthClassName="max-w-lg"
+      maxWidthClassName="!max-w-lg"
       onClose={props.onClose}
     >
-      <div className="mt-4 rounded-[4px] border border-[var(--sniptale-color-border-soft)] px-3">
-        <div className="flex min-h-8 items-center justify-between gap-4 py-2 text-[13px] leading-[18px] font-medium">
+      <div
+        className="mt-3 rounded-[var(--sniptale-control-radius)] border
+        border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-muted)] px-3"
+      >
+        <div className="flex min-h-8 items-center justify-between gap-4 py-1.5 text-[13px] leading-[18px] font-medium">
           <span className="text-[var(--sniptale-color-text-secondary)]">
             {translate('gallery.importModal.mediaFilesSelected')}
           </span>
-          <span className="font-medium tabular-nums">{props.fileCount}</span>
+          <span className="font-medium tabular-nums text-[var(--sniptale-color-text-primary)]">
+            {props.fileCount}
+          </span>
         </div>
         <div className="border-t border-[var(--sniptale-color-border-soft)] py-2">
-          <div className="mb-1.5 text-xs font-semibold text-[var(--sniptale-color-text-primary)]">
+          <div className="mb-1.5 text-[12px] leading-4 font-semibold text-[var(--sniptale-color-text-primary)]">
             {translate('gallery.importModal.mediaExactMatches')} · {props.conflicts.length}
           </div>
-          <ul className="max-h-28 space-y-1 overflow-y-auto" role="list">
+          <ul className="sniptale-modal-scroll max-h-32 space-y-1 overflow-y-auto pr-1" role="list">
             {props.conflicts.map((conflict, index) => (
               <li
                 key={`${conflict.filename}-${conflict.size}-${index}`}
@@ -61,7 +66,7 @@ export function MediaImportConflictModalContent(props: {
                 <span className="min-w-0 break-words" title={conflict.filename}>
                   {conflict.filename}
                 </span>
-                <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-muted)]">
+                <span className="shrink-0 text-[12px] tabular-nums text-[var(--sniptale-color-text-muted)]">
                   {formatBytes(conflict.size)}
                 </span>
               </li>
@@ -70,11 +75,15 @@ export function MediaImportConflictModalContent(props: {
         </div>
       </div>
 
-      <div className="mt-4">
-        <span className="mb-1 block text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]">
+      <div className="mt-3.5">
+        <label
+          htmlFor="gallery-media-import-conflict-strategy"
+          className="mb-1 block text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]"
+        >
           {translate('gallery.importModal.conflictActionLabel')}
-        </span>
+        </label>
         <ProductSelect<MediaFileImportConflictStrategy>
+          id="gallery-media-import-conflict-strategy"
           aria-label={translate('gallery.importModal.conflictActionLabel')}
           value={strategy}
           controlSize="md"
@@ -83,12 +92,15 @@ export function MediaImportConflictModalContent(props: {
           options={STRATEGIES.map((value) => ({ value, label: getStrategyTitle(value) }))}
           onChange={setStrategy}
         />
-        <p className="mt-1.5 text-sm leading-5 font-normal text-[var(--sniptale-color-text-secondary)]">
+        <p className="mt-1.5 text-[12px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)]">
           {getStrategyDescription(strategy)}
         </p>
       </div>
 
-      <div className="mt-4 flex justify-end gap-2">
+      <div
+        className="sticky bottom-0 z-10 -mx-4 mt-4 flex shrink-0 flex-wrap items-center justify-end gap-2
+        bg-[var(--sniptale-color-surface-panel)] px-4 py-3"
+      >
         <ProductActionButton compact type="button" onClick={props.onClose} tone="secondary">
           {translate('common.actions.cancel')}
         </ProductActionButton>

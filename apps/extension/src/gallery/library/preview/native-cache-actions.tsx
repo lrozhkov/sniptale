@@ -1,3 +1,5 @@
+import { HardDrive } from 'lucide-react';
+import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { useSyncCacheFeedback, SyncCacheFeedback } from '../../../ui/sync-cache-feedback';
 import { subscribeToMediaHubEvents } from '../../../features/media-hub/events';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -51,6 +53,7 @@ function NativeRootCacheActions({
     cancelling,
     cancel: cancelObservation,
   } = useSyncCacheFeedback(active, (id) => client.cancel(id));
+  const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const request = useRef<{ id: string; kind: 'native' | 'native-release' } | null>(null);
@@ -212,87 +215,98 @@ function NativeRootCacheActions({
   };
   if (status && !status.configured) return null;
   return (
-    <section
-      aria-label={translate('shared.syncCache.title')}
-      aria-busy={busy}
-      className="space-y-2"
-    >
-      <h3 className="text-sm font-medium">{translate('shared.syncCache.title')}</h3>
-      {status ? (
-        <>
-          <p role="status" className="text-xs">
-            {translate(
-              status.pinned && !status.ready
-                ? 'shared.syncCache.pinPending'
-                : status.ready
-                  ? 'shared.syncCache.local'
-                  : 'shared.syncCache.remote'
-            )}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <ProductActionButton
-              compact
-              tone="secondary"
-              disabled={busy}
-              onClick={() => void command('pin')}
-            >
-              {translate(status.pinned ? 'shared.syncCache.unpin' : 'shared.syncCache.pin')}
-            </ProductActionButton>
-            {!status.ready ? (
+    <section aria-label={translate('shared.syncCache.title')} aria-busy={busy}>
+      <InspectorDisclosureView
+        dataUi="gallery.preview.nativeCache"
+        level="section"
+        icon={HardDrive}
+        label={translate('shared.syncCache.title')}
+        open={open}
+        onOpenChange={setOpen}
+        bodyClassName="gallery-preview-disclosure-body"
+      >
+        {status ? (
+          <>
+            <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+              {translate(
+                status.pinned && !status.ready
+                  ? 'shared.syncCache.pinPending'
+                  : status.ready
+                    ? 'shared.syncCache.local'
+                    : 'shared.syncCache.remote'
+              )}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
               <ProductActionButton
                 compact
                 tone="secondary"
                 disabled={busy}
-                onClick={() => void command('download')}
+                onClick={() => void command('pin')}
               >
-                {translate('shared.syncCache.download')}
+                {translate(status.pinned ? 'shared.syncCache.unpin' : 'shared.syncCache.pin')}
               </ProductActionButton>
+              {!status.ready ? (
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  disabled={busy}
+                  onClick={() => void command('download')}
+                >
+                  {translate('shared.syncCache.download')}
+                </ProductActionButton>
+              ) : null}
+              <ProductActionButton
+                compact
+                tone="secondary"
+                disabled={busy || !status.releaseAllowed}
+                onClick={() => void command('release')}
+              >
+                {translate('shared.syncCache.release')}
+              </ProductActionButton>
+            </div>
+            {!status.releaseAllowed ? (
+              <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                {translate('shared.syncCache.notPublished')}
+              </p>
             ) : null}
-            <ProductActionButton
-              compact
-              tone="secondary"
-              disabled={busy || !status.releaseAllowed}
-              onClick={() => void command('release')}
-            >
-              {translate('shared.syncCache.release')}
-            </ProductActionButton>
-          </div>
-          {!status.releaseAllowed ? (
-            <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('shared.syncCache.notPublished')}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-      {busy || (!status && !failed) ? (
-        <p role="status" className="text-xs">
-          {translate('shared.syncCache.preparing')}
-        </p>
-      ) : null}
-      {running ? (
-        <ProductActionButton compact tone="secondary" onClick={() => void cancel()}>
-          {translate('shared.syncCache.cancel')}
-        </ProductActionButton>
-      ) : null}
-      {failed ? (
-        <div className="space-y-2">
-          <p role="alert" className="text-xs">
-            {translate('shared.syncCache.prepareFailed')}
+          </>
+        ) : null}
+        {busy || (!status && !failed) ? (
+          <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+            {translate('shared.syncCache.preparing')}
           </p>
+        ) : null}
+        {running ? (
           <ProductActionButton
             compact
             tone="secondary"
-            onClick={() => void (request.current ? observe(request.current) : refresh())}
+            className="gallery-preview-action"
+            onClick={() => void cancel()}
           >
-            {translate('shared.syncCache.retry')}
+            {translate('shared.syncCache.cancel')}
           </ProductActionButton>
-        </div>
-      ) : null}
-      <SyncCacheFeedback
-        cancelRefused={cancelRefused}
-        releasedBytes={releasedBytes}
-        deferred={deferred}
-      />
+        ) : null}
+        {failed ? (
+          <div className="space-y-1.5">
+            <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
+              {translate('shared.syncCache.prepareFailed')}
+            </p>
+            <ProductActionButton
+              compact
+              tone="secondary"
+              className="gallery-preview-action"
+              onClick={() => void (request.current ? observe(request.current) : refresh())}
+            >
+              {translate('shared.syncCache.retry')}
+            </ProductActionButton>
+          </div>
+        ) : null}
+        <SyncCacheFeedback
+          cancelRefused={cancelRefused}
+          releasedBytes={releasedBytes}
+          deferred={deferred}
+        />
+      </InspectorDisclosureView>
     </section>
   );
 }

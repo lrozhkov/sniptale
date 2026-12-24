@@ -70,7 +70,7 @@ function PreviewVideoSource({
       if (spacePlayback === 'enabled') void player.togglePlayback();
     },
     ownsSpace,
-    'all-targets'
+    'native-controls'
   );
   const { video, container, duration, pending, buffering, error, toggleFullscreen } = player;
   const toggleFullscreenRef = useRef(toggleFullscreen);

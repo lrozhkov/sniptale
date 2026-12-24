@@ -9,6 +9,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewAnchor, ReviewAnnotation } from '../../features/video/review/types';
 import { ReviewTimelineHoverGuide } from './timeline-hover';
 import { ReviewTimeline } from './timeline';
+import {
+  SequenceControlsContext,
+  useReviewSequenceControls,
+  type Controls,
+} from './sequence-controls';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
 import { sameSequenceLayout, useSequenceLayout, useRangeRevision } from './use-sequence';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import type { ProjectStructure } from '../../features/video/review/montage/structure';
@@ -3645,4 +3653,498 @@ it('opens and focuses a marker name before persistence and reopens it without a 
     host.remove();
     vi.useRealTimers();
   }
+});
+
+it('handles time-plane keyboard stepping, pointer guards, fill height, and event lane toggles', () => {
+  const timelinePointer = {
+    capture: vi.fn(),
+    move: vi.fn(),
+    release: vi.fn(),
+    clear: vi.fn(),
+  };
+  const onSeek = vi.fn();
+  const onToggleFamily = vi.fn();
+  const markers: Parameters<typeof ReviewTimeline>[0]['markers'] = [
+    { ref: { kind: 'action', id: 'key-1' }, eventType: 'KEY', start: 1, end: 1.2 },
+    { ref: { kind: 'action', id: 'click-1' }, eventType: 'CLICK', start: 2, end: 2.1 },
+  ];
+  const baseProps: Parameters<typeof ReviewTimeline>[0] = {
+    duration: 10,
+    time: 4,
+    playing: false,
+    fillHeight: true,
+    keyboardEnabled: false,
+    mouseEnabled: true,
+    keyAnimations: [{ ...REVIEW_KEY_DEFAULT, id: 'key-1', enabled: true }],
+    selection: { kind: 'point', time: 4 },
+    annotations: [],
+    markers,
+    onSeek,
+    onSelect: vi.fn(),
+    onPlay: vi.fn(),
+    onMarker: vi.fn(),
+    onComment: vi.fn(),
+    onToggleFamily,
+  };
+  const render = (overrides: Partial<Parameters<typeof ReviewTimeline>[0]> = {}) =>
+    act(() =>
+      environment.root!.render(
+        <ReviewTimelinePointerCaptureContext.Provider value={timelinePointer}>
+          <ReviewTimeline {...baseProps} {...overrides} />
+        </ReviewTimelinePointerCaptureContext.Provider>
+      )
+    );
+  render();
+  const host = environment.host!;
+  const timeline = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timeline"]')!;
+  expect(timeline.className).toContain('h-full');
+  expect(
+    host.querySelector('[data-history-family="keyboard"] [data-animated="true"]')
+  ).not.toBeNull();
+
+  const keyboardToggle = host.querySelector<HTMLButtonElement>(
+    '[data-review-header-track="keyboard"] [aria-label="gallery.videoReview.historyEffectsEnabled"]'
+  )!;
+  const mouseToggle = host.querySelector<HTMLButtonElement>(
+    '[data-review-header-track="mouse"] [aria-label="gallery.videoReview.historyEffectsEnabled"]'
+  )!;
+  act(() => keyboardToggle.click());
+  act(() => mouseToggle.click());
+  expect(onToggleFamily.mock.calls).toEqual([['keyboard'], ['mouse']]);
+
+  const plane = planeWithMetrics(host);
+  timelinePointer.clear.mockClear();
+  act(() => {
+    plane.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+    );
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(timelinePointer.clear).toHaveBeenCalled();
+  expect(onSeek).toHaveBeenCalledTimes(1);
+  expect(onSeek.mock.calls[0]?.[0]).toBeGreaterThan(4);
+
+  act(() => {
+    plane.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+    );
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
+  });
+  expect(onSeek).toHaveBeenCalledTimes(2);
+  expect(onSeek.mock.calls[1]?.[0]).toBeLessThan(4);
+
+  act(() => {
+    plane.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+  });
+  expect(onSeek).toHaveBeenCalledTimes(2);
+
+  timelinePointer.clear.mockClear();
+  act(() => plane.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  expect(timelinePointer.clear).toHaveBeenCalledOnce();
+
+  timelinePointer.clear.mockClear();
+  act(() => plane.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 2 })));
+  expect(timelinePointer.clear).toHaveBeenCalledOnce();
+  expect(timelinePointer.capture).not.toHaveBeenCalled();
+
+  const mouseButton = host.querySelector<HTMLButtonElement>(
+    '[data-history-family="mouse"] button'
+  )!;
+  timelinePointer.clear.mockClear();
+  act(() =>
+    mouseButton.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: -10 })
+    )
+  );
+  expect(timelinePointer.clear).toHaveBeenCalledOnce();
+  expect(timelinePointer.capture).not.toHaveBeenCalled();
+
+  render({ actionsTrackVisible: false });
+  expect(host.querySelector('[data-review-track="keyboard"]')).toBeNull();
+  expect(host.querySelector('[data-review-track="mouse"]')).toBeNull();
+});
+
+it('renders sequence interval impact, pinned tracks, extended zoom, and double-click gap select', () => {
+  const base = sequenceFixture(10);
+  const [firstClip] = base.tracks[0]!.clips;
+  const sequence = {
+    ...base,
+    tracks: [
+      {
+        ...base.tracks[0]!,
+        clips: [
+          { ...firstClip!, id: 'a1', start: 0, sourceStart: 0, sourceEnd: 3 },
+          {
+            ...firstClip!,
+            id: 'a2',
+            occurrenceId: 'second',
+            start: 6,
+            sourceStart: 6,
+            sourceEnd: 10,
+          },
+        ],
+      },
+    ],
+  };
+  const advanced = createQuickEditAdvancedState();
+  const document = {
+    annotations: [],
+    edits: [],
+    canvasComments: [],
+    advancedContent: reviewAdvancedContentBaseline(advanced),
+    sequence,
+  };
+  const commands = createReviewCommandFixture(() => ({ duration: 10, time: 0, document }));
+  const selectInterval = vi.fn();
+  const resource = {
+    session: { getSnapshot: () => ({ document }), commitSequence: vi.fn() },
+    sequenceMedia: undefined,
+  } as unknown as Controls['resource'];
+  const cuts = {
+    mode: 'advanced',
+    sequence,
+    track: sequence.tracks[0]!,
+    blocked: false,
+    canApply: () => true,
+  } as unknown as Controls['cuts'];
+
+  function Harness() {
+    const controls = useReviewSequenceControls({
+      sequence,
+      resource,
+      commands,
+      cuts,
+      duration: 10,
+      time: 0,
+      active: true,
+      editing: false,
+      blocked: false,
+      selectedObject: false,
+      range: { start: 1, end: 4 },
+      selectTrack: vi.fn(),
+      selectInterval,
+      seek: vi.fn(),
+    });
+    return (
+      <SequenceControlsContext.Provider value={controls}>
+        <ReviewTimeline
+          duration={10}
+          time={0}
+          playing={false}
+          selection={{ kind: 'point', time: 0 }}
+          annotations={[]}
+          markers={[]}
+          stylePinned
+          trackOrder={['canvasGraphics', 'composition', 'style', 'source', 'mouse']}
+          canvasGraphicsTrack={<div data-test-canvas-graphics="" />}
+          onSeek={vi.fn()}
+          onSelect={vi.fn()}
+          onPlay={vi.fn()}
+          onMarker={vi.fn()}
+          onComment={vi.fn()}
+        />
+      </SequenceControlsContext.Provider>
+    );
+  }
+
+  act(() => environment.root!.render(<Harness />));
+  const host = environment.host!;
+  expect(host.querySelector('[data-test-canvas-graphics]')).not.toBeNull();
+  expect(host.querySelector('[data-review-cut-time]')).not.toBeNull();
+  expect(host.querySelector('[data-review-cut-preview]')).not.toBeNull();
+  expect(host.querySelector('[data-review-cut-shift]')).not.toBeNull();
+
+  const workspace = host.querySelector<HTMLElement>('[data-review-workspace]')!;
+  const plane = planeWithMetrics(host);
+  changeZoom(host, '25');
+  expect(workspace.style.width).toBe('200%');
+  expect(plane.style.getPropertyValue('--review-tail')).toContain('6%');
+
+  const clipRow = host.querySelector<HTMLElement>('[data-review-clip-row]')!;
+  act(() =>
+    clipRow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 180 }))
+  );
+  expect(selectInterval).toHaveBeenCalledExactlyOnceWith(3, 6);
+
+  act(() =>
+    clipRow.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 180, shiftKey: true })
+    )
+  );
+  expect(selectInterval).toHaveBeenCalledTimes(1);
+
+  const clipButton = clipRow.querySelector('button');
+  if (clipButton) {
+    act(() =>
+      clipButton.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 60 })
+      )
+    );
+  }
+  expect(selectInterval).toHaveBeenCalledTimes(1);
+});
+
+it('defers approved resize hover restore while busy and cancels it on scroll', async () => {
+  const onHoverTime = vi.fn();
+  const onResizePreviewTime = vi.fn();
+  const onResizePreviewRelease = vi.fn();
+  const deferred = () => Promise.withResolvers<boolean>();
+  let pending = deferred();
+  const cutEdit = {
+    id: 'cut-busy',
+    kind: 'cut' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+  };
+  const render = (busy: boolean) =>
+    renderTimeline({
+      duration: 10,
+      time: 1,
+      busy,
+      edits: [cutEdit],
+      onChangeEdit: () => pending.promise,
+      onHoverTime,
+      onResizePreviewTime,
+      onResizePreviewRelease,
+    });
+  const { host } = render(false);
+  const scrollport = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.timelineViewport"]'
+  )!;
+  Object.defineProperty(scrollport, 'clientWidth', { configurable: true, value: 1300 });
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+  vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(-gutter, 0, gutter + 1000, 120)
+  );
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const block = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.editBlock"]')!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const endHandle = block.querySelector<HTMLElement>('[data-edge="end"]')!;
+  const dispatch = async (target: Element, type: string, clientX: number, buttons: number) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      button: 0,
+      buttons,
+      clientX,
+      clientY: 20,
+      altKey: true,
+    });
+    Object.defineProperty(event, 'pointerId', { value: 9 });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+  };
+
+  await dispatch(endHandle, 'pointerdown', 600, 1);
+  await dispatch(block, 'pointermove', 700, 1);
+  // Capture delivers pointerup to the block even when the pointer is over the lane.
+  const hit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => lane });
+  try {
+    await dispatch(block, 'pointerup', 700, 0);
+  } finally {
+    if (hit) Object.defineProperty(document, 'elementFromPoint', hit);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
+  render(true);
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledExactlyOnceWith(7);
+  expect(onHoverTime).not.toHaveBeenCalledWith(7);
+
+  render(false);
+  expect(host.querySelector('[data-ui="gallery.videoReview.hoverTime"]')?.textContent).toBe('7.0');
+
+  pending = deferred();
+  onHoverTime.mockClear();
+  await dispatch(endHandle, 'pointerdown', 600, 1);
+  await dispatch(block, 'pointermove', 750, 1);
+  await dispatch(block, 'pointerup', 750, 0);
+  render(true);
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(2);
+
+  const viewport = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.timelineViewport"]'
+  )!;
+  act(() => viewport.dispatchEvent(new Event('scroll', { bubbles: true })));
+  expect(onHoverTime).toHaveBeenLastCalledWith(null);
+  onHoverTime.mockClear();
+  render(false);
+  expect(onHoverTime).not.toHaveBeenCalled();
+});
+
+it('maps freeze-mode hover, zoom anchor, range commits, comment resize, and marker updates', async () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 2,
+    frameTime: 0.98,
+    frameDuration: 0.04,
+  };
+  const note: ReviewAnnotation = {
+    id: 'range-note',
+    text: 'Range note',
+    anchor: { kind: 'range', start: 0.5, end: 2.5 },
+  };
+  const marker = {
+    ref: { kind: 'action' as const, id: 'click-hold' },
+    eventType: 'CLICK',
+    start: 2,
+    end: 2.5,
+  };
+  const onHoverTime = vi.fn();
+  const onPlaybackRange = vi.fn();
+  const onRangeCommit = vi.fn();
+  const onFocusRangeCommit = vi.fn();
+  const onFocusRangePreview = vi.fn();
+  const onMoveComment = vi.fn(async () => true);
+  const onMarker = vi.fn();
+  const updateInteraction = vi.fn();
+  const interactionEditor = {
+    update: updateInteraction,
+  } as unknown as Parameters<typeof ReviewTimeline>[0]['interactionEditor'];
+
+  const { host } = renderTimeline({
+    duration: 4,
+    time: 0,
+    edits: [freeze],
+    annotations: [note],
+    markers: [marker],
+    playbackRange: { start: 0.5, end: 2.5 },
+    zoomAnchor: { result: 2.5 },
+    sourceRangeTool: true,
+    onHoverTime,
+    onPlaybackRange,
+    onRangeCommit,
+    onMoveComment,
+    onMarker,
+    interactionEditor,
+  });
+
+  const viewport = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.timelineViewport"]'
+  )!;
+  const plane = planeWithMetrics(host);
+  changeZoom(host, '50');
+  expect(viewport.scrollLeft).toBeGreaterThan(0);
+  changeZoom(host, '0');
+
+  const sourceLane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  hoverAt(sourceLane, 200);
+  expect(onHoverTime).toHaveBeenLastCalledWith(1, 3);
+  act(() => plane.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
+  expect(onHoverTime).toHaveBeenLastCalledWith(null);
+
+  const clearRange = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.loopSummary"] button'
+  )!;
+  act(() => clearRange.click());
+  expect(onPlaybackRange).toHaveBeenCalledExactlyOnceWith(null);
+
+  dispatchPlane(plane, [
+    { type: 'pointerdown', x: 300 },
+    { type: 'pointermove', x: 350 },
+    { type: 'pointerup', x: 350 },
+  ]);
+  expect(onRangeCommit).toHaveBeenCalledExactlyOnceWith({ kind: 'range', start: 2.5, end: 3.25 });
+
+  const rail = host.querySelector<HTMLElement>('[data-review-task-rail]')!;
+  vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 600, 24));
+  const noteButton = rail.querySelector<HTMLButtonElement>('[data-marker-kind="range"]')!;
+  Object.assign(noteButton, { setPointerCapture: vi.fn() });
+  const endEdge = noteButton.querySelector<HTMLElement>('[data-task-edge="end"]')!;
+  dispatchPlane(endEdge, [
+    { type: 'pointerdown', x: 550 },
+    { type: 'pointermove', x: 600 },
+    { type: 'pointerup', x: 600 },
+  ]);
+  expect(onMoveComment).toHaveBeenCalledExactlyOnceWith(note, {
+    kind: 'range',
+    start: 0.5,
+    end: 3,
+  });
+
+  let dragTime = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => dragTime);
+  const mouseStrip = host.querySelector<HTMLElement>(
+    '[data-review-track="mouse"] [data-ui="gallery.videoReview.historyStrip"]'
+  )!;
+  vi.spyOn(mouseStrip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 28));
+  const markerButton = host.querySelector<HTMLButtonElement>(
+    '[data-review-track="mouse"] [data-review-action-key="telemetry:action:click-hold"]'
+  )!;
+  Object.assign(markerButton, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  act(() => markerButton.click());
+  expect(onMarker).toHaveBeenCalledExactlyOnceWith(marker);
+
+  for (const [type, x] of [
+    ['pointerdown', 400],
+    ['pointermove', 450],
+    ['pointerup', 450],
+  ] as const) {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
+    Object.defineProperty(event, 'pointerId', { value: 5 });
+    act(() => markerButton.dispatchEvent(event));
+    dragTime += 500;
+  }
+  clock.mockRestore();
+  expect(updateInteraction).toHaveBeenCalledOnce();
+  expect(updateInteraction.mock.calls[0]?.[0]).toMatchObject({
+    ref: marker.ref,
+    timeDomain: 'result',
+  });
+
+  renderTimeline({
+    duration: 4,
+    time: 0,
+    edits: [freeze],
+    annotations: [],
+    markers: [],
+    onFocusRangeCommit,
+    onFocusRangePreview,
+    zoomTrack: <div data-ui="gallery.videoReview.zoomLane" />,
+  });
+  const focusPlane = planeWithMetrics(host);
+  const zoomLane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.zoomLane"]')!;
+  dispatchPlane(zoomLane, [{ type: 'pointerdown', x: 300 }]);
+  dispatchPlane(focusPlane, [
+    { type: 'pointermove', x: 350 },
+    { type: 'pointerup', x: 350 },
+  ]);
+  expect(onFocusRangePreview).toHaveBeenCalledWith({ kind: 'range', start: 2.5, end: 3.25 });
+  expect(onFocusRangePreview).toHaveBeenLastCalledWith(null);
+  expect(onFocusRangeCommit).toHaveBeenCalledExactlyOnceWith({
+    kind: 'range',
+    start: 2.5,
+    end: 3.25,
+  });
 });

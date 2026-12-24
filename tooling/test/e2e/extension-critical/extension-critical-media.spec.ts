@@ -1238,6 +1238,14 @@ for (const variant of [
             .focus();
           await page.keyboard.press('Enter');
           const surface = page.locator('[data-ui="gallery.preview.surface"]');
+          const image = surface.locator('[data-ui="preview.media.scrollable"]');
+          await expect(image).toBeVisible();
+          expect(
+            await image.evaluate((node) => {
+              const media = node.closest('.gallery-preview-media');
+              return node.parentElement?.offsetWidth === media?.clientWidth;
+            })
+          ).toBe(true);
           const close = surface.getByRole('button', {
             name: label('common.actions.close'),
             exact: true,
@@ -1299,12 +1307,12 @@ for (const variant of [
           await row.scrollIntoViewIfNeeded();
           const bounds = (await row.boundingBox())!;
           const buttons = row.getByRole('button');
-          expect(await buttons.count()).toBe(draft ? 2 : 1);
+          expect(await buttons.count()).toBe(2);
           const first = (await buttons.first().boundingBox())!;
           const last = (await buttons.last().boundingBox())!;
           expect(first.x).toBeCloseTo(bounds.x, 1);
           expect(last.x + last.width).toBeCloseTo(bounds.x + bounds.width, 1);
-          if (draft) expect(first.width).toBeCloseTo(last.width, 1);
+          expect(first.width).toBeCloseTo(last.width, 1);
           expect(first.y + first.height).toBeLessThanOrEqual(720);
           const scroll = page.locator('[data-ui="gallery.preview.inspectorContent"]');
           for (const button of await buttons.all()) {
@@ -1332,7 +1340,7 @@ for (const variant of [
             await page.mouse.move(0, 0);
             await page.mouse.up();
             await expect(row).toBeVisible();
-            expect(await buttons.count()).toBe(draft ? 2 : 1);
+            expect(await buttons.count()).toBe(2);
           }
           await page
             .getByRole('dialog')
@@ -1530,32 +1538,21 @@ for (const variant of [
         await page.keyboard.press('Enter');
         const trigger = page
           .locator('[data-ui="gallery.preview.lifecycle-actions"]')
-          .getByRole('button', { name: label('common.actions.delete'), exact: true });
+          .getByRole('button', { name: label('gallery.app.permanentDelete'), exact: true });
         for (let attempt = 0; attempt < 2; attempt += 1) {
           await trigger.scrollIntoViewIfNeeded();
           await trigger.focus();
           await page.keyboard.press('Enter');
-          const choice = page.locator('[data-ui="gallery.deletion.menu"]');
-          await expect(choice).toBeVisible();
-          await expect(choice.getByRole('status')).toHaveCount(0);
-          await expect(
-            choice.getByRole('menuitem', { name: label('gallery.app.moveToTrash'), exact: true })
-          ).toBeFocused();
-          const permanent = choice.getByRole('menuitem', {
-            name: label('gallery.app.permanentDelete'),
-            exact: true,
-          });
-          await expect(permanent).not.toHaveAttribute('aria-describedby');
-          await permanent.click();
+          const choice = page.locator('[data-ui="gallery.deletion.notice"]');
           await expect(choice.getByRole('status')).toContainText(
             label('gallery.app.permanentDeleteConfirm')
           );
-          await expect(
-            choice.getByRole('menuitem', {
-              name: label('gallery.app.confirmPermanentDelete'),
-              exact: true,
-            })
-          ).toBeVisible();
+          const confirm = page.getByRole('button', {
+            name: label('gallery.app.confirmPermanentDelete'),
+            exact: true,
+          });
+          await expect(confirm).toBeVisible();
+          await expect(page.getByRole('alertdialog')).toHaveCount(0);
           const bounds = (await choice.boundingBox())!;
           expect(bounds.y).toBeGreaterThanOrEqual(0);
           expect(bounds.y + bounds.height).toBeLessThanOrEqual(720);
@@ -1723,9 +1720,10 @@ for (const variant of [
         const next = dialog.locator('[data-ui="gallery.preview.navigationZone.next"]');
         for (let index = 0; index < order.length; index++) {
           await expect(dialog).toHaveAttribute('aria-label', names[order[index]!]!);
-          await expect(
-            dialog.locator('[data-ui="gallery.preview.inspectorContent"] input').first()
-          ).toHaveValue(names[order[index]!]!);
+          await expect(dialog.locator('.gallery-preview-filename input')).toHaveAttribute(
+            'title',
+            names[order[index]!]!
+          );
           if (index === 0) await expect(previous).toBeDisabled();
           if (index < order.length - 1) {
             await dialog
@@ -1743,11 +1741,13 @@ for (const variant of [
         for (let index = order.length - 2; index >= 0; index--) {
           await previous.click();
           await expect(dialog).toHaveAttribute('aria-label', names[order[index]!]!);
-          await expect(
-            dialog.locator('[data-ui="gallery.preview.inspectorContent"] input').first()
-          ).toHaveValue(names[order[index]!]!);
+          await expect(dialog.locator('.gallery-preview-filename input')).toHaveAttribute(
+            'title',
+            names[order[index]!]!
+          );
         }
-        const idleShadow = await next.evaluate((node) => getComputedStyle(node).boxShadow);
+        const nextIcon = next.locator('.gallery-preview-navigation-button');
+        const idleOutline = await nextIcon.evaluate((node) => getComputedStyle(node).outlineStyle);
         for (const direction of ['next', 'previous'] as const) {
           const zone = direction === 'next' ? next : previous;
           if (direction === 'previous') await next.click();
@@ -1763,6 +1763,7 @@ for (const variant of [
             names[order[direction === 'next' ? 2 : 1]!]!
           );
           await expect(zone).toBeEnabled();
+          await expect(dialog).toHaveCSS('outline-style', 'none');
           expect.soft(await zone.evaluate((node) => node.matches(':focus-visible'))).toBe(false);
           expect
             .soft(await zone.evaluate((node) => getComputedStyle(node).boxShadow))
@@ -1774,9 +1775,9 @@ for (const variant of [
         }
         await expect(next).toBeFocused();
         expect(await next.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
-        const keyboardRing = await next.evaluate((node) => getComputedStyle(node).boxShadow);
-        expect(keyboardRing).not.toBe(idleShadow);
-        expect(keyboardRing).not.toBe('none');
+        const keyboardRing = await nextIcon.evaluate((node) => getComputedStyle(node).outlineStyle);
+        expect(keyboardRing).not.toBe(idleOutline);
+        expect(keyboardRing).toBe('solid');
         await dialog
           .getByRole('button', { name: label('common.actions.close'), exact: true })
           .click();

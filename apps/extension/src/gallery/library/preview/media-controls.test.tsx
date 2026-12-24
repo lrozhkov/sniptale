@@ -343,8 +343,9 @@ it('keeps adjacent navigation in the fixed toolbar and exposes video readiness',
     const zone = container?.querySelector<HTMLButtonElement>(
       `[data-ui="gallery.preview.navigationZone.${direction}"]`
     );
-    expect(zone?.className).toContain('h-full');
-    expect(zone?.className).toContain('w-8');
+    expect(zone?.className).toContain('self-stretch');
+    expect(zone?.className).toContain('row-start-2');
+    expect(zone?.className).toContain('gallery-preview-navigation-zone');
     expect(zone?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   }
   const video = container?.querySelector('video');
@@ -400,7 +401,7 @@ it('probes local video duration so the full timeline becomes seekable early', ()
   expect(container?.querySelector('[role="status"]')).toBeNull();
 });
 
-it('keeps the current image visible until the adjacent image is ready and slides it in', () => {
+it('keeps the previous image until ready and reveals the next in place in both directions', () => {
   const firstItem = createItem({ id: 'asset-1', filename: 'first.png' });
   const nextItem = createItem({ id: 'asset-2', filename: 'next.png' });
   const navigation = {
@@ -444,13 +445,8 @@ it('keeps the current image visible until the adjacent image is ready and slides
   act(() => PreviewImagePreloaderStub.instances.at(-1)?.complete());
   expect(container?.querySelector('img')?.getAttribute('src')).toBe('blob:next');
   expect(animateMock).toHaveBeenCalledWith(
-    expect.arrayContaining([
-      expect.objectContaining({
-        opacity: 0.82,
-        transform: 'translate3d(18px, 0, 0)',
-      }),
-    ]),
-    expect.objectContaining({ duration: 260 })
+    [{ opacity: 0.9 }, { opacity: 1 }],
+    expect.objectContaining({ duration: 120 })
   );
 
   renderNode(<PreviewMedia {...createProps({ item: firstItem, navigation, previewUrl: null })} />);
@@ -463,7 +459,7 @@ it('keeps the current image visible until the adjacent image is ready and slides
   expect(container?.querySelector('img')?.getAttribute('src')).toBe('blob:next');
   act(() => PreviewImagePreloaderStub.instances.at(-1)?.complete());
   expect(animateMock).toHaveBeenCalledWith(
-    expect.arrayContaining([expect.objectContaining({ transform: 'translate3d(-18px, 0, 0)' })]),
-    expect.objectContaining({ duration: 260 })
+    [{ opacity: 0.9 }, { opacity: 1 }],
+    expect.objectContaining({ duration: 120 })
   );
 });

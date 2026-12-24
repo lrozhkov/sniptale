@@ -13,6 +13,7 @@ interface PreviewNavigationProps {
 }
 
 export interface PreviewPanelProps {
+  selection?: { selected: boolean; toggle: () => void } | undefined;
   previewRequestRevision?: number | undefined;
   onPresented?: ((presentation: GalleryPreviewPresentation) => void) | undefined;
   initialMode?: 'edit';
