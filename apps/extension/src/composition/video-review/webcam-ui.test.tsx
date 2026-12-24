@@ -9,6 +9,7 @@ import {
 import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 import type { useReviewWebcamEditor } from './webcam-editor';
 import { isWebcamTransitionType, ReviewWebcamInspector } from './webcam-inspector';
+import { ReviewInspectorPresentation } from './inspector-sections';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { ReviewWebcamTrack } from './webcam-track';
 import { ReviewTimelineMagnets } from './timeline-magnets';
@@ -374,6 +375,70 @@ it('explains unavailable hide intervals and keeps hidden bounds on the timeline 
   editor.camera = undefined;
   act(render);
   expect(host.textContent).toBe('');
+});
+
+it('omits the no-op remove action at track root while preserving available track actions', () => {
+  editor.selection = { kind: 'none' };
+  render = () =>
+    root.render(
+      <ReviewWebcamInspector
+        editor={editor}
+        range={{ start: 4, end: 6 }}
+        renderSections={(sections) => (
+          <>
+            {sections.map((item) => (
+              <div key={item.id} data-section={item.id}>
+                {item.content}
+              </div>
+            ))}
+          </>
+        )}
+      />
+    );
+  act(render);
+  expect(field(label('removeEdit'))).toBeNull();
+  expect(field(label('webcamDisable'))).toBeNull();
+  click('webcamAddPosition');
+  expect(editor.addPosition).toHaveBeenCalledOnce();
+  click('webcamHideRange');
+  expect(editor.hide).toHaveBeenCalledWith({ start: 4, end: 6 });
+});
+
+it('renders webcam crop once in layout without duplicating it in appearance or all-sections mode', () => {
+  render = () => root.render(<ReviewWebcamInspector editor={editor} />);
+  act(render);
+  section('webcam-layout');
+  expect(
+    host.querySelectorAll('input[aria-label="videoEditor.sidebar.cameraCropZoom"]')
+  ).toHaveLength(1);
+  section('webcam-appearance');
+  expect(
+    host.querySelectorAll('input[aria-label="videoEditor.sidebar.cameraCropZoom"]')
+  ).toHaveLength(0);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropX')}"]`)).toHaveLength(0);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropY')}"]`)).toHaveLength(0);
+  act(() =>
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewWebcamInspector editor={editor} />
+      </ReviewInspectorPresentation>
+    )
+  );
+  expect(
+    host.querySelector(
+      '[data-section="webcam-layout"] input[aria-label="videoEditor.sidebar.cameraCropZoom"]'
+    )
+  ).not.toBeNull();
+  expect(
+    host.querySelector(
+      '[data-section="webcam-appearance"] input[aria-label="videoEditor.sidebar.cameraCropZoom"]'
+    )
+  ).toBeNull();
+  expect(
+    host.querySelectorAll('input[aria-label="videoEditor.sidebar.cameraCropZoom"]')
+  ).toHaveLength(1);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropX')}"]`)).toHaveLength(1);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropY')}"]`)).toHaveLength(1);
 });
 
 it('keeps camera markers on the source axis and does not create hide intervals through lane drags', () => {

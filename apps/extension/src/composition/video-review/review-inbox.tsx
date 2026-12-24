@@ -709,6 +709,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
     };
     const interrupted = job.state === 'working' && !!unavailable;
     const canEdit = job.state === 'draft' || job.state === 'check';
+    const hasInlineReopen = done || (job.state === 'check' && !!job.uncertain);
     const last = job.messages.at(-1);
     return (
       <article
@@ -769,9 +770,12 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
                   />
                 </>
               )}
-              {job.state !== 'draft' && job.state !== 'working' && job.state !== 'queued' && (
-                <Action actionKey="reopen" run={() => action(row, { kind: 'reopen' })} />
-              )}
+              {!hasInlineReopen &&
+                job.state !== 'draft' &&
+                job.state !== 'working' &&
+                job.state !== 'queued' && (
+                  <Action actionKey="reopen" run={() => action(row, { kind: 'reopen' })} />
+                )}
               <Action
                 actionKey={job.state === 'working' ? 'stopDelete' : 'remove'}
                 run={() => action(row, { kind: 'remove' })}

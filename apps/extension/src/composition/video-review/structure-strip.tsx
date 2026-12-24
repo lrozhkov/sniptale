@@ -14,10 +14,10 @@ import {
 } from 'react';
 import type { ReviewAnnotation } from '../../features/video/review/types';
 import { useReviewInbox, reviewAgentHint } from './review-inbox';
-import { GripVertical, Flag, Clapperboard, Plus, Rows3 } from 'lucide-react';
+import { GripVertical, Flag, Clapperboard, Plus, Rows3, Scissors } from 'lucide-react';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { ProjectMarker } from '../../features/video/review/montage/structure';
-import { useStructure, story, stamp, type StoryModel } from './project-structure';
+import { sceneCreation, useStructure, story, stamp, type StoryModel } from './project-structure';
 import { MarkerForm, Tool, SceneButton, Poster } from './structure-panel';
 
 export function StructureTools() {
@@ -763,6 +763,7 @@ export function StructureOverview() {
   }, [board]);
   if (!m?.scenes.length) return null;
   if (!m.board) return null;
+  const create = sceneCreation(m);
   return (
     <div
       className="story-board"
@@ -817,14 +818,8 @@ export function StructureOverview() {
           <time>{stamp(s.end - s.start)}</time>
         </SceneButton>
       ))}
-      <Tool
-        label={story('newScene')}
-        onClick={() => {
-          m.show('scenes');
-          m.storyboard(false);
-        }}
-      >
-        <Plus size={18} />
+      <Tool label={create.label} disabled={create.disabled} onClick={() => void create.run()}>
+        {create.split ? <Scissors size={18} /> : <Plus size={18} />}
       </Tool>
     </div>
   );

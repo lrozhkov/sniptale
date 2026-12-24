@@ -11,6 +11,8 @@ import type {
   ReviewSelection,
   ReviewSource,
 } from '../../features/video/review/types';
+import type { SequenceSound } from '../../features/video/review/montage/model';
+import { clipEnd } from '../../features/video/review/montage/clock';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
@@ -73,12 +75,27 @@ export type ReviewTrackItem = {
   label: string;
   detail: string;
   selection: ReviewSelection;
+  sequenceSound?: SequenceSound;
   timelineKey?: string;
   removable: boolean;
   inactive?: boolean;
   layerOrder?: number;
   layerPlane?: 'content' | 'viewport';
 };
+
+export function sequenceSoundLabel(
+  sound: SequenceSound,
+  sequence: NonNullable<ReviewDocument['sequence']>
+): string {
+  const index = sequence.sources.findIndex((source) => source.id === sound.sourceId);
+  const source = sequence.sources[index];
+  return source?.recording?.role === 'microphone'
+    ? translate('gallery.videoReview.sequenceSoundMic')
+    : translate('gallery.videoReview.sequenceSoundFrom').replace(
+        '{source}',
+        translate('gallery.videoReview.sequenceClip').replace('{number}', String(index + 1))
+      );
+}
 
 export function reviewFocusLabel(type: ReturnType<typeof quickEditFocusType>) {
   return translate(
@@ -307,7 +324,7 @@ export function reviewTrackItems(args: {
       })
     );
   }
-  if (track === 'voiceover' || track === 'music')
+  if (track === 'voiceover' || track === 'music') {
     rows = content.audio[track].map((clip) => {
       const audible =
         axis.audioTimeline && reviewAudioClipResultRange(clip, axis.audioTimeline, track);
@@ -337,6 +354,28 @@ export function reviewTrackItems(args: {
         inactive: !!clip.dormant || clip.muted,
       };
     });
+    if (document.sequence?.sounds.length) {
+      const sequence = document.sequence;
+      rows.push(
+        ...sequence.sounds
+          .filter((sound) => sound.lane === track)
+          .map((sound) => ({
+            id: sound.id,
+            start: sound.start,
+            end: clipEnd(sound),
+            label: sequenceSoundLabel(sound, sequence),
+            detail: sound.audio.muted
+              ? translate('gallery.videoReview.trackItemMuted')
+              : `${number(sound.audio.volume * 100)}%`,
+            selection: { kind: 'none' as const },
+            sequenceSound: sound,
+            timelineKey: `sound:${sound.id}`,
+            removable: false,
+            inactive: sound.audio.muted,
+          }))
+      );
+    }
+  }
   if (track === 'originalAudio')
     rows = [
       base({ kind: 'none' }),

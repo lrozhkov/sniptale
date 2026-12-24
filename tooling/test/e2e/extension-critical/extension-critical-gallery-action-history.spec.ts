@@ -107,9 +107,10 @@ for (const viewport of [
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
+      await expect(dialog.getByRole('button', { name: /Cursor idle/ })).toHaveCount(0);
       const signal = dialog
         .getByRole('button', {
-          name: /Cursor idle/,
+          name: /Action history · Typing/,
         })
         .first();
       await signal.focus();
@@ -131,26 +132,37 @@ for (const viewport of [
       for (const target of [523, 524, 525]) {
         const current = await width();
         const handle = (await resize.boundingBox())!;
-        await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
+        await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
         await page.mouse.down();
-        await page.mouse.move(handle.x + handle.width / 2 + current - target, handle.y + 12);
+        await page.mouse.move(
+          handle.x + handle.width / 2 + current - target,
+          handle.y + handle.height / 2
+        );
         await page.mouse.up();
         await expect.poll(width).toBe(target);
         const sections = properties.locator('[data-ui="gallery.videoReview.inspectorSections"]');
         const facts = sections.locator('[data-section="information"]');
-        const actions = sections.locator('[data-section="actions"]');
+        const audio = sections.locator('[data-section="action-audio"]');
         await expect(facts).toHaveCount(1);
-        await expect(actions).toHaveCount(1);
-        const owner = (await sections.boundingBox())!;
-        const first = (await facts.boundingBox())!;
-        const last = (await actions.boundingBox())!;
-        expect(
-          Math.abs(first.width - owner.width),
-          'one parameter group must use the full width'
-        ).toBeLessThanOrEqual(0.5);
-        expect(Math.abs(last.x - first.x)).toBeLessThanOrEqual(0.5);
-        expect(last.y).toBeGreaterThanOrEqual(first.y + first.height);
+        await expect(audio).toHaveCount(1);
+        const first = (await audio.boundingBox())!;
+        const last = (await facts.boundingBox())!;
+        expect(Math.abs(first.width - last.width)).toBeLessThanOrEqual(0.5);
+        if (target < 524) {
+          expect(Math.abs(last.x - first.x)).toBeLessThanOrEqual(0.5);
+          expect(last.y).toBeGreaterThanOrEqual(first.y + first.height);
+        } else {
+          expect(last.x).toBeGreaterThanOrEqual(first.x + first.width);
+          expect(Math.abs(last.y - first.y)).toBeLessThanOrEqual(0.5);
+        }
+        expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       }
+      const actions = dialog.locator('[data-ui="gallery.videoReview.inspectorActionTray"]');
+      await dialog.getByRole('button', { name: 'Actions', exact: true }).click();
+      await expect(actions).toBeVisible();
+      await expect(actions).toContainText('Cut from video');
+      await page.keyboard.press('Escape');
+      await expect(actions).toBeHidden();
       await scroll.evaluate((node) => {
         node.scrollTop = 0;
       });

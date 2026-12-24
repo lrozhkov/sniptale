@@ -10,7 +10,7 @@ import { sequenceFixture } from '../../features/video/review/montage/test-suppor
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { ReviewInspectorPresentation } from './inspector-sections';
-import { compositionKeyTime, ReviewSequencePositionButton } from './sequence-position';
+import { compositionKeyTime, ReviewSequencePositionButton, trackName } from './sequence-position';
 import { ReviewSequencePositionLane } from './sequence-position';
 import { ReviewToolbar } from './timeline-chrome';
 import { ReviewSelectionActionsSurface } from './selection-actions';
@@ -970,23 +970,48 @@ it('distinguishes inheriting the composition background from an explicitly disab
     await test.click('[data-layer=C]');
     await test.button('sequencePosition');
     await test.click('[role="tab"][aria-controls$="-sequence-background"]');
-    const selector =
-      '[role="switch"][aria-label="' +
-      translate('gallery.videoReview.sequenceBackgroundKey') +
-      '"]';
-    const inherited = () => test.host.querySelector(selector)?.getAttribute('aria-checked');
+    const mode = (label: string) =>
+      test.host.querySelector<HTMLButtonElement>(
+        `[data-background-inheritance-mode] button[aria-label="${label}"]`
+      );
+    const inheritButton = () => mode(translate('gallery.videoReview.sequenceDefaultLayout'));
+    const customButton = () => mode(translate('gallery.videoReview.styleModeCustom'));
     const inspector = () =>
       test.host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]');
-    expect(inherited()).toBe('true');
-    expect(inspector()).toBeNull();
-    await test.click(selector);
-    expect(inherited()).toBe('false');
-    expect(test.raw().composition!.points[0]?.background).toEqual({ enabled: false });
+    const fieldset = () => inspector()?.closest('fieldset');
+    expect(inheritButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(customButton()?.getAttribute('aria-pressed')).toBe('false');
+    expect(test.host.textContent).toContain(
+      translate('gallery.videoReview.sequenceBackgroundInherited')
+    );
     expect(inspector()).toBeTruthy();
-    await test.click(selector);
-    expect(inherited()).toBe('true');
+    expect(fieldset()?.disabled).toBe(true);
+    expect(fieldset()?.getAttribute('aria-disabled')).toBe('true');
+    expect(fieldset()?.className).toContain('opacity-75');
+    const historyCount = test.history().length;
+    await act(async () => {
+      inspector()!
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="${translate('gallery.videoReview.backgroundSolid')}"]`
+        )!
+        .click();
+    });
     expect(test.raw().composition!.points[0]).not.toHaveProperty('background');
-    expect(inspector()).toBeNull();
+    expect(test.history()).toHaveLength(historyCount);
+    await act(async () => customButton()!.click());
+    expect(inheritButton()?.getAttribute('aria-pressed')).toBe('false');
+    expect(customButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(test.raw().composition!.points[0]?.background).toEqual({ enabled: false });
+    expect(test.host.textContent).not.toContain(
+      translate('gallery.videoReview.sequenceBackgroundInherited')
+    );
+    expect(inspector()).toBeTruthy();
+    expect(fieldset()?.disabled).toBe(false);
+    await act(async () => inheritButton()!.click());
+    expect(inheritButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(test.raw().composition!.points[0]).not.toHaveProperty('background');
+    expect(inspector()).toBeTruthy();
+    expect(fieldset()?.disabled).toBe(true);
   } finally {
     await test.dispose();
   }
@@ -1178,14 +1203,20 @@ it('changes grid flow, spacing and per-video decoration without replacing the vi
     expect(test.raw().composition?.initial.padding).toBeUndefined();
     await test.click('[role="tab"][aria-controls$="-sequence-video"]');
     await test.named(translate('gallery.videoReview.sequenceFit'));
-    await test.named(translate('gallery.videoReview.sequenceVideoStyle'));
+    const resetDecoration = () =>
+      test.host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${translate('gallery.videoReview.sequenceDecorationReset')}"]`
+      );
+    expect(resetDecoration()?.disabled).toBe(true);
     await test.stepField(translate('gallery.videoReview.sequenceBorder'), 'increase');
+    expect(resetDecoration()?.disabled).toBe(false);
     await test.named(translate('gallery.videoReview.sequenceApplyAll'));
     const items = () => test.raw().composition!.initial.items;
     expect(items().filter((item) => item.border?.width === 1)).toHaveLength(3);
     await test.named(translate('gallery.videoReview.sequenceDecorationReset'));
     expect(items().find((item) => item.id === 'screen')?.border).toBeUndefined();
     expect(items().find((item) => item.id === 'C')?.border?.width).toBe(1);
+    expect(resetDecoration()?.disabled).toBe(true);
   } finally {
     await test.dispose();
   }
@@ -1341,11 +1372,15 @@ it('recovers from a missing point, edits timing durations, background fills and 
     await test.button('sequencePosition');
     await test.render(10);
     await test.button('sequencePosition');
-    const bgKey =
-      '[role="switch"][aria-label="' +
-      translate('gallery.videoReview.sequenceBackgroundKey') +
+    const bgInherit =
+      '[data-background-inheritance-mode] button[aria-label="' +
+      translate('gallery.videoReview.sequenceDefaultLayout') +
       '"]';
-    await test.click(bgKey);
+    const bgCustom =
+      '[data-background-inheritance-mode] button[aria-label="' +
+      translate('gallery.videoReview.styleModeCustom') +
+      '"]';
+    await test.click(bgCustom);
     await test.named(translate('gallery.videoReview.backgroundSolid'));
     expect(test.raw().composition!.points[1]?.background).toMatchObject({
       enabled: true,
@@ -1366,7 +1401,7 @@ it('recovers from a missing point, edits timing durations, background fills and 
       duration: 0.35,
     });
 
-    await test.click(bgKey);
+    await test.click(bgInherit);
     expect(test.raw().composition!.points[1]).not.toHaveProperty('background');
     expect(test.raw().composition!.points).toHaveLength(2);
 
@@ -1398,7 +1433,6 @@ it('brings a window to front, isolates it alone, and updates appearance and bord
     await test.named(translate('gallery.videoReview.sequenceShowAlone'));
     expect(test.raw().composition?.initial.soloId).toBe('C');
 
-    await test.named(translate('gallery.videoReview.sequenceVideoStyle'));
     await test.choose(
       translate('videoEditor.sidebar.cameraShape'),
       translate('videoEditor.sidebar.cameraShapeSoft')
@@ -1490,4 +1524,99 @@ it('edits presenter placement, split options, key timing, crop and appearance', 
   } finally {
     await plainView.dispose();
   }
+});
+
+it('omits the range-hide button without a selected range while keeping hidden ranges reversible', async () => {
+  const test = await mount(false, undefined, false, 'trimmed');
+  try {
+    expect(
+      test.host.querySelector(`[aria-label="${translate('gallery.videoReview.webcamHideRange')}"]`)
+    ).toBeNull();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'hidden',
+        trackId: 'screen',
+        before: null,
+        after: { start: 3, end: 5 },
+      });
+    });
+    expect(
+      test.host.querySelector(`[aria-label="${translate('gallery.videoReview.webcamHideRange')}"]`)
+    ).toBeNull();
+    const jump = [...test.host.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
+      item.textContent?.includes('0:03')
+    );
+    expect(jump).toBeDefined();
+    await act(async () => jump!.click());
+    expect(test.time()).toBe(3);
+    await test.named(translate('gallery.videoReview.sequenceShowVideo'));
+    expect(test.tracks()[0]?.hidden).toEqual([]);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('separates spacing from the carousel and shows both video sections', async () => {
+  const test = await mount(false, undefined, false, false, false, { allSections: true });
+  try {
+    await test.click('[data-base=screen]');
+    await test.layout(translate('gallery.videoReview.carousel'));
+    await test.disclosure(translate('gallery.videoReview.sequenceSpacing'));
+    await test.disclosure(translate('gallery.videoReview.carouselExtra'));
+    expect(
+      test.host
+        .querySelector(
+          `input[aria-label="${translate('gallery.videoReview.sequenceOuterPadding')}"]`
+        )
+        ?.closest('details:not([open]), [hidden]')
+    ).toBeNull();
+    expect(
+      test.host
+        .querySelector(`button[aria-label="${translate('gallery.videoReview.carouselRemove')}"]`)
+        ?.closest('details:not([open]), [hidden]')
+    ).toBeNull();
+
+    const videoSection = test.host.querySelector('[data-section="sequence-video"]')!;
+    expect(
+      [...videoSection.querySelectorAll('summary > h3')].map((heading) =>
+        heading.textContent?.trim()
+      )
+    ).toEqual([
+      translate('gallery.videoReview.sequenceVideoFrame'),
+      translate('gallery.videoReview.sequenceVideoStyle'),
+    ]);
+    expect(
+      videoSection.querySelector(
+        `[role="group"][aria-label="${translate('gallery.videoReview.sequenceVideo')}"]`
+      )
+    ).toBeNull();
+    const reset = () =>
+      videoSection.querySelector<HTMLButtonElement>(
+        `button[aria-label="${translate('gallery.videoReview.sequenceDecorationReset')}"]`
+      );
+    expect(reset()?.disabled).toBe(true);
+    await test.stepField(translate('gallery.videoReview.sequenceBorder'), 'increase');
+    expect(reset()?.disabled).toBe(false);
+    expect(
+      videoSection.querySelector('[data-ui="shared.ui.compact-inspector.color-field"]')?.textContent
+    ).toContain(translate('gallery.videoReview.borderColor'));
+    await test.named(translate('gallery.videoReview.sequenceDecorationReset'));
+    expect(reset()?.disabled).toBe(true);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('matches the webcam lane label unless the user named the track', () => {
+  const track = { id: 'camera', webcam: { enabled: true } };
+  const name = (entry: typeof track & { name?: string }) =>
+    trackName(
+      { sequence: { tracks: [entry] } } as unknown as Parameters<typeof trackName>[0],
+      entry.id
+    );
+  expect(name(track)).toBe(translate('gallery.videoReview.webcam'));
+  expect(name({ ...track, name: 'Presenter' })).toBe('Presenter');
+  expect(name({ ...track, webcam: { enabled: false } })).toBe(
+    translate('gallery.videoReview.sequenceTrack').replace('{number}', '1')
+  );
 });

@@ -200,6 +200,39 @@
 .review-history-results {
   flex: 1;
 }
+.review-history-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sniptale-color-text-secondary);
+}
+.review-history-empty-note {
+  color: var(--sniptale-color-text-muted);
+}
+.review-history-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.review-history-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: var(--sniptale-radius-sm);
+  border: 1px solid var(--sniptale-color-border-soft);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sniptale-color-text-secondary);
+}
 .review-history-filter-toggle {
   position: relative;
 }

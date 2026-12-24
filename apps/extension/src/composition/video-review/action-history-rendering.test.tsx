@@ -160,7 +160,9 @@ it('refreshes the memoized history filters on a real locale notification', async
     await act(async () =>
       root.render(
         <ReviewActionHistory
-          markers={[]}
+          markers={[
+            { ref: { kind: 'action', id: 'locale' }, eventType: 'CLICK', start: 1, end: 1 },
+          ]}
           animations={[]}
           busy={false}
           onSelect={vi.fn()}

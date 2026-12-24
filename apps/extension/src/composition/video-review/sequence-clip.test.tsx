@@ -1590,3 +1590,74 @@ it('renders basic mode summary and group lock or conflict notices in clip inspec
     await v.dispose();
   }
 });
+
+it('shows clip and group commands without duplicate toolbar actions or speed labels', async () => {
+  const view = await mount();
+  try {
+    await view.click('[data-review-video-clip]');
+    const panel = view.host.querySelector('[data-ui="gallery.videoReview.sequenceProperties"]')!;
+    const tray = panel.querySelector('[data-ui="gallery.videoReview.inspectorActionTray"]')!;
+    expect(tray).not.toBeNull();
+    expect(tray.querySelector('[data-selection-action]')).toBeNull();
+    expect(view.host.querySelectorAll('[data-selection-action=delete]')).toHaveLength(1);
+    expect(view.host.querySelectorAll('[data-selection-action=duplicate]')).toHaveLength(1);
+
+    const split = tray.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.sequenceSplit')}"]`
+    )!;
+    expect(split.textContent).toContain(translate('gallery.videoReview.sequenceSplit'));
+    expect(split.disabled).toBe(false);
+    await act(async () => split.click());
+    expect(view.clips().map((item) => item.start)).toEqual([0, 3]);
+
+    const ids = view.clips().map((item) => item.id);
+    await act(async () =>
+      view
+        .controls()
+        .focus.select('screen', ids[0]!, undefined, undefined, { ids, anchor: ids[0]! })
+    );
+    const groupTray = view.host.querySelector(
+      '[data-ui="gallery.videoReview.sequenceGroup"] [data-ui="gallery.videoReview.inspectorActionTray"]'
+    )!;
+    expect(groupTray).not.toBeNull();
+    const dupGroup = groupTray.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.duplicateAfterGroup')}"]`
+    )!;
+    expect(dupGroup.disabled).toBe(false);
+
+    await act(async () => {
+      await view.session.commitSequence({ kind: 'lock', trackId: 'screen', locked: true });
+    });
+    expect(
+      [...groupTray.querySelectorAll<HTMLButtonElement>('button')].every((btn) => btn.disabled)
+    ).toBe(true);
+  } finally {
+    await view.dispose();
+  }
+
+  const v = await linkedTimeline();
+  try {
+    const { controls, track, scene, host, render } = v;
+    const cuts = {
+      mode: 'advanced',
+      track,
+      sequence: scene,
+      spacing: 'free',
+      blocked: false,
+      pending: false,
+      duration: 12,
+      changeSpeed: vi.fn(),
+      changeSpeedAudio: vi.fn(),
+      updateHold: vi.fn(),
+    } as unknown as NonNullable<Controls['cuts']>;
+    await render(<ReviewSequenceClipInspector />, { ...controls, cuts });
+    expect(
+      host.querySelector(`input[aria-label="${translate('gallery.videoReview.speedRate')}"]`)
+    ).not.toBeNull();
+    expect(
+      host.querySelector(`input[aria-label="${translate('gallery.videoReview.speedMode')}"]`)
+    ).toBeNull();
+  } finally {
+    await v.dispose();
+  }
+});

@@ -107,6 +107,7 @@ function isOutlineDimension(templateId: string, controlId: string): boolean {
 }
 
 type Props = {
+  trackField?: ReactNode;
   editor: Editor;
   id: string;
   source: string | undefined;
@@ -151,9 +152,12 @@ export function ReviewAnnotationInspector(props: Props) {
               label: translate('gallery.videoReview.annotationName'),
               icon: AlertTriangle,
               content: (
-                <div className="review-inspector-notice" role="alert">
-                  {translate('gallery.videoReview.annotationSourceMissing')}
-                </div>
+                <>
+                  <div className="review-inspector-notice" role="alert">
+                    {translate('gallery.videoReview.annotationSourceMissing')}
+                  </div>
+                  {props.trackField}
+                </>
               ),
             },
             reviewInspectorActions(
@@ -421,6 +425,7 @@ function AnnotationParameters(
             label={translate('gallery.videoReview.clipLinks')}
             initiallyOpen
           >
+            {props.trackField}
             <InspectorTimingBindingField
               kind="effect"
               itemId={instance.id}
@@ -459,7 +464,7 @@ function AnnotationParameters(
                 });
               }}
             />
-            {!converted && (
+            {instance.graphicTrack !== null && !converted && (
               <div className="review-inspector-notice" role="status">
                 {translate('gallery.videoReview.annotationAttachmentUnavailable')}
               </div>

@@ -282,3 +282,46 @@ it('auditions the authored built-in processing before applying it to the clip', 
   expect(apply).toHaveBeenCalledOnce();
   expect(contexts[0]!.close).toHaveBeenCalledOnce();
 });
+
+it('shows only the named audio preset trigger and import when empty', async () => {
+  function Fixture() {
+    const presets = useAudioPresets('example', undefined);
+    return (
+      <>
+        <ReviewAudioPresetControls
+          {...presets}
+          audition={audition}
+          hasValue={false}
+          disabled={false}
+          onApply={apply}
+        />
+        {renderReviewAudioEffectAdd(
+          {
+            options: [{ value: 'delay', label: delay() }],
+            add,
+            disabled: false,
+          },
+          audition
+        )}
+      </>
+    );
+  }
+  await act(async () => root.render(<Fixture />));
+  const presetTrigger = button(translate('audioProcessing.presets.title'));
+  expect(presetTrigger.textContent).toBe(translate('audioProcessing.presets.title'));
+  expect(presetTrigger.querySelector('svg.lucide-plus')).toBeNull();
+  expect(presetTrigger.querySelector('svg.lucide-audio-lines')).not.toBeNull();
+
+  expect(button(translate('audioProcessing.presets.import'))).toBeDefined();
+  expect(button(translate('audioProcessing.presets.save'))).toBeUndefined();
+  expect(button(translate('audioProcessing.presets.rename'))).toBeUndefined();
+  expect(button(translate('audioProcessing.presets.remove'))).toBeUndefined();
+  expect(button(translate('audioProcessing.presets.export'))).toBeUndefined();
+
+  const addTrigger = button(translate('audioProcessing.addEffect'));
+  expect(addTrigger.querySelector('svg.lucide-plus')).not.toBeNull();
+
+  await click(presetTrigger);
+  await click(button(translate('common.actions.cancel')));
+  expect(document.activeElement).toBe(presetTrigger);
+});

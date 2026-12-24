@@ -535,6 +535,26 @@ function restoreFocusAfterKeyboardDraftCancel(origin: Element | null) {
   inspectorButton?.focus({ preventScroll: true });
 }
 
+export function useAddInteraction(
+  editor: ReviewInteractionEditor,
+  family: ReviewInteractionFamily | undefined,
+  onAdded: () => void,
+  range?: Extract<ReviewAnchor, { kind: 'range' }>
+) {
+  const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
+  if (!family) return undefined;
+  return () => {
+    if (family === 'keyboard') {
+      editor.startKeyboardDraft(range, () => {
+        multiSelection?.clear();
+        onAdded();
+      });
+    } else {
+      editor.add(family, range, undefined, onAdded);
+    }
+  };
+}
+
 export function ReviewInteractionAdd({
   editor,
   family,
@@ -546,36 +566,23 @@ export function ReviewInteractionAdd({
   range?: Extract<ReviewAnchor, { kind: 'range' }> | undefined;
   onAdded(): void;
 }) {
-  const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
-  if (family === 'keyboard')
-    return (
-      <ReviewButton
-        trackTool
-        data-ui="gallery.videoReview.addKeyPress"
-        label={translate('gallery.videoReview.addKeyPress')}
-        className={reviewIconButtonClassName}
-        disabled={!editor.insertionRange(range)}
-        toolbarLabel={translate('gallery.videoReview.addKeyPress')}
-        onClick={() =>
-          editor.startKeyboardDraft(range, () => {
-            multiSelection?.clear();
-            onAdded();
-          })
-        }
-      >
-        <Keyboard size={16} aria-hidden="true" />
-      </ReviewButton>
-    );
+  const add = useAddInteraction(editor, family, onAdded, range);
+  const keyboard = family === 'keyboard';
+  const label = translate(
+    keyboard ? 'gallery.videoReview.addKeyPress' : 'gallery.videoReview.addMousePress'
+  );
+  const Icon = keyboard ? Keyboard : Mouse;
   return (
     <ReviewButton
       trackTool
-      label={translate('gallery.videoReview.addMousePress')}
+      data-ui={keyboard ? 'gallery.videoReview.addKeyPress' : undefined}
+      label={label}
       className={reviewIconButtonClassName}
       disabled={!editor.insertionRange(range)}
-      toolbarLabel={translate('gallery.videoReview.addMousePress')}
-      onClick={() => editor.add(family, range, undefined, onAdded)}
+      toolbarLabel={label}
+      onClick={() => add?.()}
     >
-      <Mouse size={16} aria-hidden="true" />
+      <Icon size={16} aria-hidden="true" />
     </ReviewButton>
   );
 }

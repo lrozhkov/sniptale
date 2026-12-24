@@ -214,10 +214,11 @@ export function ReviewBackgroundInspector(props: {
       {activeBackground ? (
         <div className="min-w-0">
           <ReviewDetails
+            key={activeBackground.type === 'solid' ? 'solid' : 'dynamic'}
             level="section"
             preferenceId="gallery.videoReview.backgroundMotion"
             label={translate('editor.scene.backgroundMotion')}
-            initiallyOpen
+            initiallyOpen={activeBackground.type !== 'solid'}
           >
             <ReviewBackgroundMotionControls {...props} />
           </ReviewDetails>

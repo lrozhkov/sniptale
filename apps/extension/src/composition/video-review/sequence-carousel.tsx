@@ -20,7 +20,7 @@ import { useSequenceExecution } from './use-sequence';
 export type SchemePanel = 'order' | 'appearance' | 'spacing' | 'generation';
 export type SchemePanels = { active: SchemePanel | null; toggle(panel: SchemePanel): void };
 
-export function SchemeGroup({
+function SchemeGroup({
   panels,
   id,
   label,

@@ -651,6 +651,7 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
   reapply?: boolean;
   emptyValue?: string | undefined;
   emptyLabel?: string | undefined;
+  emptyIcon?: ReactNode;
   accessories?: {
     render(option: T): ReactNode;
     notice?: string | null;
@@ -790,6 +791,8 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
                 ? props.renderTriggerPreview(selected)
                 : props.renderPreview(selected, playing)}
             </span>
+          ) : props.emptyIcon !== undefined ? (
+            props.emptyIcon
           ) : (
             <Plus size={15} aria-hidden />
           )}

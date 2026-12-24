@@ -86,6 +86,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Diamond,
+  DiamondPlus,
   Move,
   Trash2,
   Copy,
@@ -701,6 +702,7 @@ export function ReviewZoomInspector(props: {
         onAddKey={props.onAddKey}
       />
     ) : null;
+  const canAddCameraKeyAtPlayhead = Boolean(props.canAddKey && props.onAddKey);
   const cameraSelectedKeyHeader =
     region.effect === '3d' && selectedKey ? (
       <section
@@ -733,15 +735,25 @@ export function ReviewZoomInspector(props: {
             <ReviewButton
               data-ui="gallery.videoReview.cameraPoseKey"
               data-keyframe-action="primary"
-              data-keyframe-state="on-key"
+              data-keyframe-state={canAddCameraKeyAtPlayhead ? 'between' : 'on-key'}
               className={reviewIconButtonClassName}
-              label={translate('gallery.videoReview.focusAddKey')}
-              aria-pressed
-              aria-description={selectedKeyLabel}
-              disabled={Boolean(props.busy) || !props.canAddKey || !props.onAddKey}
-              onClick={() => props.onAddKey?.()}
+              label={
+                canAddCameraKeyAtPlayhead
+                  ? translate('gallery.videoReview.focusAddKey')
+                  : (selectedKeyLabel ?? translate('gallery.videoReview.focusPoints'))
+              }
+              aria-pressed={!canAddCameraKeyAtPlayhead}
+              {...(canAddCameraKeyAtPlayhead && selectedKeyLabel
+                ? { 'aria-description': selectedKeyLabel }
+                : {})}
+              disabled={Boolean(props.busy) || !canAddCameraKeyAtPlayhead}
+              {...(canAddCameraKeyAtPlayhead ? { onClick: () => props.onAddKey?.() } : {})}
             >
-              <Diamond size={14} fill="currentColor" aria-hidden="true" />
+              {canAddCameraKeyAtPlayhead ? (
+                <DiamondPlus size={14} aria-hidden="true" />
+              ) : (
+                <Diamond size={14} fill="currentColor" aria-hidden="true" />
+              )}
             </ReviewButton>
             <ReviewButton
               data-keyframe-nav="next"
@@ -889,7 +901,12 @@ export function ReviewZoomInspector(props: {
     ? fitQuickEditZoomTransitions(props.spatialPreview)
     : undefined;
   const animationLabel = translate('videoEditor.sidebar.inspectorGroupAnimation');
-  const transitionLabel = translate('gallery.videoReview.focusKeyTransition');
+  const nextFocusKeyLabel = nextFocusKey
+    ? resolveFocusKeyLabel(region, nextFocusKey, target.selectedIndex + 1)
+    : null;
+  const transitionLabel = nextFocusKeyLabel
+    ? translate('gallery.videoReview.focusKeyTransitionTo').replace('{target}', nextFocusKeyLabel)
+    : translate('gallery.videoReview.focusKeyTransition');
   const animationContent = region.border ? (
     <ReviewBorderAnimation
       onPreview={props.onPreview}
@@ -1013,18 +1030,18 @@ export function ReviewZoomInspector(props: {
         </fieldset>
       </ReviewDetails>
     ) : null;
-  const cameraTimeContent =
-    region.effect === '3d' ? (
-      <CameraTiming
-        key={region.id}
-        region={region}
-        timingMap={map}
-        timingLocked={props.busy || props.timingLocked}
-        timingDuration={props.timingDuration}
-        timingGaps={props.timingGaps}
-        onCommitTiming={props.onCommitTiming}
-      />
-    ) : null;
+  const showTimingSection = region.effect === '3d' || Boolean(props.onCommitTiming);
+  const cameraTimeContent = showTimingSection ? (
+    <CameraTiming
+      key={region.id}
+      region={region}
+      timingMap={map}
+      timingLocked={props.busy || props.timingLocked}
+      timingDuration={props.timingDuration}
+      timingGaps={props.timingGaps}
+      onCommitTiming={props.onCommitTiming}
+    />
+  ) : null;
   const keyAnimation =
     drawerBoundaryAnimation || drawerSegmentAnimation ? (
       <ReviewInspectorColumns>
@@ -1116,7 +1133,7 @@ export function ReviewZoomInspector(props: {
       value={{ tool, onTool, resetTarget: null, contextualToolbar: region.effect === '3d' }}
     >
       <div data-ui="gallery.videoReview.zoomInspector" className="min-w-0 space-y-3">
-        {region.effect !== '3d' ? (
+        {!showTimingSection ? (
           <ReviewInterval
             start={sourceRange?.start ?? region.start}
             end={sourceRange?.end ?? region.end}
@@ -1195,7 +1212,7 @@ export function ReviewZoomInspector(props: {
                     </ReviewInspectorColumns>
                   ),
                 },
-                ...(region.effect === '3d'
+                ...(showTimingSection
                   ? [
                       {
                         id: 'time',
@@ -1443,6 +1460,16 @@ export function ReviewZoomInspector(props: {
                 content: animationContent,
                 allContent: allAnimationContent,
               },
+              ...(showTimingSection
+                ? [
+                    {
+                      id: 'time',
+                      label: translate('videoEditor.sidebar.inspectorGroupTiming'),
+                      icon: Clock3,
+                      content: cameraTimeContent,
+                    },
+                  ]
+                : []),
               reviewInspectorActions(
                 <ReviewFocusActions
                   region={region}

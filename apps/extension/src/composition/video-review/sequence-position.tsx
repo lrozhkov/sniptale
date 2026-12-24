@@ -28,8 +28,10 @@ export function trackName(controls: Controls, id: string) {
   if (slot >= 0)
     return translate('gallery.videoReview.fragmentSlot').replace('{number}', String(slot + 1));
   const number = controls.sequence.tracks.findIndex((entry) => entry.id === id) + 1;
+  const track = controls.sequence.tracks[number - 1];
+  if (!track?.name && track?.webcam?.enabled) return translate('gallery.videoReview.webcam');
   return (
-    controls.sequence.tracks[number - 1]?.name ??
+    track?.name ??
     translate('gallery.videoReview.sequenceTrack').replace('{number}', String(number))
   );
 }

@@ -450,6 +450,55 @@ it.each(['voiceover', 'music'] as const)(
   }
 );
 
+it('isolates voiceover and music lane mixers while keeping all active roles when unscoped', () => {
+  const clip = createQuickEditAudioClip({
+    id: 'a1',
+    assetId: 'asset:1',
+    timelineStart: 0,
+    duration: 4,
+    endMax: 10,
+  });
+  const audio = {
+    original: { muted: false, volume: 1 },
+    voiceover: [{ ...clip, id: 'vo' }],
+    music: [
+      { ...clip, id: 'm', role: 'music' as const },
+      { ...clip, id: 'fx', role: 'sfx' as const },
+      { ...clip, id: 'bg', role: 'ambience' as const },
+    ],
+  };
+  const visibleInputs = (lane: 'original' | 'voiceover' | 'music' | undefined) => {
+    act(() =>
+      root.render(
+        <ReviewSceneAudio
+          lane={lane}
+          audio={audio}
+          hasOriginalAudio
+          onOriginal={vi.fn()}
+          onLaneVolume={vi.fn()}
+        />
+      )
+    );
+    return Array.from(host.querySelectorAll<HTMLInputElement>('input[type="text"]')).map((input) =>
+      input.getAttribute('aria-label')
+    );
+  };
+  expect(visibleInputs(undefined)).toEqual([
+    'gallery.videoReview.audioOriginal',
+    'gallery.videoReview.audioVoiceover',
+    'gallery.videoReview.audioMusic',
+    'gallery.videoReview.audioSfx',
+    'gallery.videoReview.audioAmbience',
+  ]);
+  expect(visibleInputs('original')).toEqual(['gallery.videoReview.audioOriginal']);
+  expect(visibleInputs('voiceover')).toEqual(['gallery.videoReview.audioVoiceover']);
+  expect(visibleInputs('music')).toEqual([
+    'gallery.videoReview.audioMusic',
+    'gallery.videoReview.audioSfx',
+    'gallery.videoReview.audioAmbience',
+  ]);
+});
+
 it.each(['voiceover', 'music'] as const)('separates processing from %s level fields', (lane) => {
   const clip = createQuickEditAudioClip({
     id: 'effects',

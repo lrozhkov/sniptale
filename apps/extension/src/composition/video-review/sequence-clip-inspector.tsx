@@ -14,7 +14,12 @@ import {
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import type { Controls } from './sequence-controls';
 import { sequenceClipIdentity, useSourceNames } from './project-sources';
-import { ReviewInspectorColumns, ReviewInspectorSections } from './inspector-sections';
+import {
+  ReviewInspectorActionTray,
+  ReviewInspectorColumns,
+  ReviewInspectorSections,
+  reviewInspectorActions,
+} from './inspector-sections';
 import { ClipFadeField, SequenceJoinInspector, trackSeams } from './sequence-join';
 import { ReviewJoinFields } from './selected-properties';
 import { clipEnd } from '../../features/video/review/montage/clock';
@@ -25,7 +30,14 @@ import { ReviewSequenceClipTiming } from './sequence-editing';
 import { SequenceClipSound } from './sequence-audio';
 import { SequenceControlsContext } from './sequence-controls';
 import { clipCommands } from './sequence-clip';
-import { ClipIntervalStrip, ReviewInterval, reviewTimeLabel } from './controls';
+import {
+  ClipIntervalStrip,
+  ReviewButton,
+  ReviewInterval,
+  reviewDeleteButtonClassName,
+  reviewTextButtonClassName,
+  reviewTimeLabel,
+} from './controls';
 
 /** Selection and its inspector must describe the same item, including after Undo. */
 export function sequenceInspectorItem(
@@ -142,6 +154,29 @@ function ClipSummary({
 
 const clampValue = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
+function ClipActionButtons({ items }: Pick<ReturnType<typeof clipCommands>, 'items'>) {
+  return (
+    <>
+      {items.map((item) => {
+        const Icon = item.icon;
+        return (
+          <ReviewButton
+            key={item.label}
+            label={item.label}
+            className={item.destructive ? reviewDeleteButtonClassName : reviewTextButtonClassName}
+            disabled={item.disabled ?? false}
+            {...(item.preview ? { onFocus: item.preview, onPointerEnter: item.preview } : {})}
+            onClick={() => void item.run()}
+          >
+            <Icon size={15} aria-hidden />
+            <span>{item.label}</span>
+          </ReviewButton>
+        );
+      })}
+    </>
+  );
+}
+
 /** Numeric alternatives address the same clip and use the same commands as the timeline handles. */
 export function ReviewSequenceClipInspector() {
   const controls = useContext(SequenceControlsContext);
@@ -221,6 +256,11 @@ export function ReviewSequenceClipInspector() {
             {translate('gallery.videoReview.sequenceClipConflict')}
           </p>
         )}
+        <ReviewInspectorActionTray>
+          <div className="review-inspector-actions">
+            <ClipActionButtons items={actions.items} />
+          </div>
+        </ReviewInspectorActionTray>
       </div>
     );
   }
@@ -385,7 +425,7 @@ export function ReviewSequenceClipInspector() {
     <ReviewInspectorColumns>
       <PanelSection label={translate('gallery.videoReview.interval')}>
         <div className="sniptale-parameter-stack">
-          {clip.still && <ClipSummary controls={controls} clip={clip} />}
+          <ClipSummary controls={controls} clip={clip} />
           <ClipIntervalStrip
             start={clip.start}
             end={currentEnd}
@@ -489,12 +529,13 @@ export function ReviewSequenceClipInspector() {
                   icon: ScanLine,
                   content: (
                     <ReviewInspectorColumns>
-                      <div className="sniptale-parameter-stack">
-                        {row(fields[1]!)}
-                        {row(fields[2]!)}
-                        {row(fields[3]!)}
-                      </div>
-                      <ClipSummary controls={controls} clip={clip} />
+                      <PanelSection label={translate('videoEditor.sidebar.inspectorSourceBounds')}>
+                        <div className="sniptale-parameter-stack">
+                          {row(fields[1]!)}
+                          {row(fields[2]!)}
+                          {row(fields[3]!)}
+                        </div>
+                      </PanelSection>
                     </ReviewInspectorColumns>
                   ),
                 },
@@ -516,6 +557,7 @@ export function ReviewSequenceClipInspector() {
                 },
               ]
             : []),
+          reviewInspectorActions(<ClipActionButtons items={actions.items} />),
         ]}
       />
     </div>

@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { Check, Download, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, Download, Pencil, Save, Trash2, Upload, X } from 'lucide-react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { SelectField, TextField } from '../compact-inspector-controls';
@@ -38,16 +38,47 @@ export function AudioPresetControls(props: {
   reload(): Promise<void>;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const editingRoot = useRef<HTMLDivElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusPending = useRef(false);
   const [editing, setEditing] = useState<
     { kind: 'save' } | { kind: 'rename'; commit(name: string): Promise<boolean> } | null
   >(null);
   const [name, setName] = useState('');
   const selected = props.items.find((item) => item.id === props.selectedId);
   const disabled = props.disabled || props.busy;
+  const showUserActions = Boolean(selected?.isUser);
+  const showSecondaryActions = props.hasValue || showUserActions;
+
+  useLayoutEffect(() => {
+    if (editing || !restoreFocusPending.current) return;
+    restoreFocusPending.current = false;
+    const target = opener.current;
+    opener.current = null;
+    if (target && target.isConnected && !target.disabled) {
+      target.focus({ preventScroll: true });
+    }
+  }, [editing]);
+
+  const closeEditing = (restore: boolean) => {
+    restoreFocusPending.current = restore;
+    if (!restore) opener.current = null;
+    setEditing(null);
+  };
+
   const finish = async () => {
     const intent = editing;
-    if (intent && (await (intent.kind === 'rename' ? intent.commit(name) : props.save(name))))
-      setEditing((current) => (current === intent ? null : current));
+    if (!intent) return;
+    const ok = await (intent.kind === 'rename' ? intent.commit(name) : props.save(name));
+    if (!ok) return;
+    const shouldRestore =
+      document.activeElement !== null &&
+      (editingRoot.current?.contains(document.activeElement) ?? false);
+    restoreFocusPending.current = shouldRestore;
+    if (!shouldRestore) opener.current = null;
+    setEditing((current) => (current === intent ? null : current));
   };
 
   const options = props.items.map((item) => ({
@@ -62,72 +93,90 @@ export function AudioPresetControls(props: {
 
   return (
     <div className="min-w-0 space-y-1" data-ui="audio.preset-controls">
-      {props.renderSelect ? (
-        props.renderSelect({ options, value: props.selectedId, disabled, choose })
-      ) : (
-        <SelectField
-          label={translate('audioProcessing.presets.title')}
-          value={props.selectedId}
-          placeholder={translate('audioProcessing.presets.custom')}
-          disabled={disabled}
-          options={options}
-          onChange={choose}
-        />
-      )}
-      {props.modified ? (
-        <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
-          {translate('audioProcessing.presets.modified')}
-        </p>
-      ) : null}
-      <div className="flex min-w-0 flex-wrap items-center gap-1">
-        <EditorIconButton
-          title={translate('audioProcessing.presets.save')}
-          disabled={disabled || !props.hasValue || !props.canWrite}
-          onClick={() => {
-            setName('');
-            setEditing({ kind: 'save' });
-          }}
-        >
-          <Plus size={15} />
-        </EditorIconButton>
-        <EditorIconButton
-          title={translate('audioProcessing.presets.rename')}
-          disabled={disabled || !selected?.isUser || !props.canWrite}
-          onClick={() => {
-            setName(selected?.label ?? '');
-            if (selected) {
-              const id = selected.id;
-              setEditing({ kind: 'rename', commit: (name) => props.rename(id, name) });
-            }
-          }}
-        >
-          <Pencil size={15} />
-        </EditorIconButton>
-        <EditorIconButton
-          title={translate('audioProcessing.presets.remove')}
-          disabled={disabled || !selected?.isUser || selected.isDefault || !props.canWrite}
-          danger
-          onClick={() => {
-            if (selected) void props.remove(selected.id);
-          }}
-        >
-          <Trash2 size={15} />
-        </EditorIconButton>
-        <EditorIconButton
-          title={translate('audioProcessing.presets.export')}
-          disabled={disabled || !props.hasValue}
-          onClick={props.exportCurrent}
-        >
-          <Download size={15} />
-        </EditorIconButton>
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="min-w-0 flex-1">
+          {props.renderSelect ? (
+            props.renderSelect({ options, value: props.selectedId, disabled, choose })
+          ) : (
+            <SelectField
+              label={translate('audioProcessing.presets.title')}
+              value={props.selectedId}
+              placeholder={translate('audioProcessing.presets.custom')}
+              disabled={disabled}
+              options={options}
+              onChange={choose}
+            />
+          )}
+        </div>
         <EditorIconButton
           title={translate('audioProcessing.presets.import')}
           disabled={disabled || !props.canWrite}
           onClick={() => input.current?.click()}
         >
-          <Upload size={15} />
+          <Upload size={15} aria-hidden />
         </EditorIconButton>
       </div>
+      {props.modified ? (
+        <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
+          {translate('audioProcessing.presets.modified')}
+        </p>
+      ) : null}
+      {showSecondaryActions ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {props.hasValue ? (
+            <EditorIconButton
+              ref={saveButton}
+              title={translate('audioProcessing.presets.save')}
+              disabled={disabled || !props.canWrite}
+              onClick={() => {
+                opener.current = saveButton.current;
+                setName('');
+                setEditing({ kind: 'save' });
+              }}
+            >
+              <Save size={15} aria-hidden />
+            </EditorIconButton>
+          ) : null}
+          {showUserActions ? (
+            <EditorIconButton
+              ref={renameButton}
+              title={translate('audioProcessing.presets.rename')}
+              disabled={disabled || !props.canWrite}
+              onClick={() => {
+                opener.current = renameButton.current;
+                setName(selected?.label ?? '');
+                if (selected) {
+                  const id = selected.id;
+                  setEditing({ kind: 'rename', commit: (name) => props.rename(id, name) });
+                }
+              }}
+            >
+              <Pencil size={15} aria-hidden />
+            </EditorIconButton>
+          ) : null}
+          {showUserActions ? (
+            <EditorIconButton
+              title={translate('audioProcessing.presets.remove')}
+              disabled={disabled || Boolean(selected?.isDefault) || !props.canWrite}
+              danger
+              onClick={() => {
+                if (selected) void props.remove(selected.id);
+              }}
+            >
+              <Trash2 size={15} aria-hidden />
+            </EditorIconButton>
+          ) : null}
+          {props.hasValue ? (
+            <EditorIconButton
+              title={translate('audioProcessing.presets.export')}
+              disabled={disabled}
+              onClick={props.exportCurrent}
+            >
+              <Download size={15} aria-hidden />
+            </EditorIconButton>
+          ) : null}
+        </div>
+      ) : null}
       <input
         ref={input}
         className="sr-only"
@@ -142,7 +191,7 @@ export function AudioPresetControls(props: {
         }}
       />
       {editing ? (
-        <div className="min-w-0 space-y-1">
+        <div ref={editingRoot} className="min-w-0 space-y-1">
           <TextField
             label={translate('audioProcessing.presets.name')}
             value={name}
@@ -152,7 +201,7 @@ export function AudioPresetControls(props: {
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.stopPropagation();
-                setEditing(null);
+                closeEditing(true);
               }
             }}
           />
@@ -160,16 +209,16 @@ export function AudioPresetControls(props: {
             <EditorIconButton
               title={translate('audioProcessing.presets.cancel')}
               disabled={disabled}
-              onClick={() => setEditing(null)}
+              onClick={() => closeEditing(true)}
             >
-              <X size={15} />
+              <X size={15} aria-hidden />
             </EditorIconButton>
             <EditorIconButton
               title={translate('audioProcessing.presets.confirm')}
               disabled={disabled || !name.trim()}
               onClick={() => void finish()}
             >
-              <Check size={15} />
+              <Check size={15} aria-hidden />
             </EditorIconButton>
           </div>
         </div>

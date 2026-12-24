@@ -414,6 +414,14 @@ export function ReviewInspector(props: {
               event.shiftKey
             )
               return;
+            if (
+              recordingShown ||
+              !(event.target instanceof Node) ||
+              !inspectorRef.current?.contains(event.target) ||
+              inspectorRef.current.querySelector('.review-preset-host > *') ||
+              shouldIgnoreEscapeForBack(event.target)
+            )
+              return;
             if (shown === 'preview') {
               event.preventDefault();
               event.stopPropagation();
@@ -422,18 +430,13 @@ export function ReviewInspector(props: {
             }
             if (
               shown === 'selected' &&
-              !recordingShown &&
               !props.busy &&
               props.onProject &&
-              event.target instanceof Node &&
-              inspectorRef.current?.contains(event.target) &&
               hasValidListOrigin(
                 activeListOrigin.current,
                 props.listScope,
                 effectiveSelectionScopeKey
-              ) &&
-              !inspectorRef.current.querySelector('.review-preset-host > *') &&
-              !shouldIgnoreEscapeForBack(event.target)
+              )
             ) {
               event.preventDefault();
               event.stopPropagation();

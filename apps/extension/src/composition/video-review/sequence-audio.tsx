@@ -9,6 +9,7 @@ import {
   useReviewDragEscape,
   type ReviewRangeDragState,
 } from './timeline-drag';
+import { sequenceSoundLabel } from './track-items';
 import { ClipOwnerField } from './clip-owner-field';
 import {
   createContext,
@@ -560,16 +561,8 @@ export function useSequenceSounds(lane?: SequenceSound['lane']) {
 }
 
 function soundName(sound: SequenceSound, controls: Controls) {
-  const index = controls.sequence.sources.findIndex((source) => source.id === sound.sourceId);
-  const source = controls.sequence.sources[index];
-  const stem =
-    source?.recording?.role === 'microphone'
-      ? translate('gallery.videoReview.sequenceSoundMic')
-      : translate('gallery.videoReview.sequenceSoundFrom').replace(
-          '{source}',
-          translate('gallery.videoReview.sequenceClip').replace('{number}', String(index + 1))
-        );
-  return stem + ' · ' + reviewTimeLabel(sound.start) + '–' + reviewTimeLabel(clipEnd(sound));
+  const name = sequenceSoundLabel(sound, controls.sequence);
+  return name + ' · ' + reviewTimeLabel(sound.start) + '–' + reviewTimeLabel(clipEnd(sound));
 }
 
 type SoundDragEdge = 'start' | 'end' | 'move';
@@ -944,7 +937,7 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
   const controls = useContext(SequenceControlsContext);
   const selection = useContext(SequenceSoundSelection);
   const sounds = useSequenceSounds(lane);
-  const sound = sounds.find((item) => item.id === selection?.id) ?? sounds[0];
+  const sound = sounds.find((item) => item.id === selection?.id);
   const [cut, setCut] = useState<{ sound: SequenceSound; time: number }>();
   if (!controls || !selection || !sound) return null;
   const { start, audio } = sound;
@@ -974,15 +967,14 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
       },
     });
   return (
-    <div data-ui="gallery.videoReview.independentSound" className="min-w-0">
+    <div data-ui="gallery.videoReview.independentSound" className="review-inspector-columns">
       <ReviewDetails
         level="group"
-        label={translate('gallery.videoReview.sequenceSoundLevel')}
+        label={translate('videoEditor.sidebar.audioClipLabel')}
         preferenceId="sequence-sound:mixer"
         initiallyOpen
       >
         <div className="sniptale-parameter-stack">
-          <ClipOwnerField kind="sound" itemId={sound.id} disabled={disabled} />
           <SelectField
             className={reviewSelectFieldClassName}
             label={translate(
@@ -997,6 +989,7 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
               if (item) selection.open(item);
             }}
           />
+          <ClipOwnerField kind="sound" itemId={sound.id} disabled={disabled} />
           <ReviewMuteVolumeRow
             muted={audio.muted}
             disabled={disabled}

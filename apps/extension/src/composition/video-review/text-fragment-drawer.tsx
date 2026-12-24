@@ -129,7 +129,7 @@ export function ReviewTextFragmentDrawer(
   return (
     <ReviewInspectorDetailDrawer
       dataUi="gallery.videoReview.textPhraseDrawer"
-      parentTitle={translate('gallery.videoReview.trackTab')}
+      parentTitle={translate('gallery.videoReview.subtitlesTitle')}
       backLabel={translate('gallery.videoReview.textPhraseBack')}
       navLabel={translate('gallery.videoReview.textTrack')}
       previousLabel={translate('gallery.videoReview.textFragmentPrevious')}

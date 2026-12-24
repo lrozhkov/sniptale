@@ -1187,3 +1187,38 @@ it('hides phase tempo controls for unsupported custom templates even when reusin
   expect(host.querySelector('[data-annotation-phase-tempo="hold"]')).not.toBeNull();
   expect(host.querySelector('[data-annotation-phase-tempo="exit"]')).toBeNull();
 });
+
+it('places trackField inside Linked items and omits geometry attachment notice for canvas graphics', () => {
+  const value = fixture('title');
+  value.instance.graphicTrack = null;
+  value.editor.setGeometry({
+    ...geometry,
+    contentToViewport: [-2, 0.5, 0, 0, 2, 0, 0, 0, 1],
+    viewportToContent: [-0.5, 0.125, 0, 0, 0.5, 0, 0, 0, 1],
+  });
+  act(() =>
+    root.render(
+      <ReviewAnnotationInspector
+        trackField={<div data-test-track-field="transfer" />}
+        editor={value.editor}
+        id="selected"
+        source={value.source}
+        duration={4}
+        busy={false}
+      />
+    )
+  );
+  openSection('placement');
+  const slot = host.querySelector<HTMLElement>('[data-test-track-field="transfer"]');
+  expect(slot).not.toBeNull();
+  const linksGroup = slot!.closest('details');
+  expect(linksGroup?.querySelector('summary')?.textContent).toContain(
+    translate('gallery.videoReview.clipLinks')
+  );
+  const attachment = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+    (node) =>
+      node.getAttribute('aria-label') === translate('gallery.videoReview.annotationAttachment')
+  );
+  expect(attachment?.disabled).toBe(true);
+  expect(host.querySelector('.review-inspector-notice[role="status"]')).toBeNull();
+});

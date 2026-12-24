@@ -818,3 +818,29 @@ it('keeps tabs and the active panel disabled while acquisition is pending', asyn
   expectActiveSlot('Beginning', 'Ending');
   expectNoWrites();
 });
+
+it('lays out media bookend cards in shared two-column grid and keeps local errors by the file buttons', async () => {
+  retained();
+  props.error = 'File unreadable';
+  props.errorActions = <button type="button">Retry media</button>;
+  await render();
+  const activeSection = section('Beginning');
+  const columns = activeSection.querySelector<HTMLElement>('.review-inspector-columns')!;
+  expect(columns).not.toBeNull();
+  const disclosures = [
+    ...columns.querySelectorAll(':scope > div > [data-ui="gallery.videoReview.disclosure"]'),
+  ];
+  expect(disclosures).toHaveLength(3);
+  expect(columns.contains(button('Reset beginning', activeSection))).toBe(false);
+  const alert = activeSection.querySelector<HTMLElement>('[role="alert"]')!;
+  expect(disclosures[0]!.contains(alert)).toBe(true);
+  expect(disclosures[0]!.contains(button('From computer', activeSection))).toBe(true);
+  expect(alert.textContent).toContain('File unreadable');
+  expect(alert.textContent).toContain('Retry media');
+  act(() => {
+    button('From computer', activeSection).click();
+    button('Preview transition to video', activeSection).click();
+  });
+  expect(props.onChoose).toHaveBeenCalledExactlyOnceWith('intro', 'media', 'computer');
+  expect(props.onJoinPreview).toHaveBeenCalledExactlyOnceWith('intro', 'join');
+});

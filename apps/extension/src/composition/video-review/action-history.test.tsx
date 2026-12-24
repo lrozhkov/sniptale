@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewActionHistory } from './action-history';
@@ -9,7 +9,7 @@ import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click
 import { reviewActionAudioRefKey } from '../../features/video/review/advanced/action-audio';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 
-it('distinguishes empty capture, missing coverage and unavailable history', () => {
+it('distinguishes empty capture, missing coverage and unavailable history without cursor', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -34,17 +34,48 @@ it('distinguishes empty capture, missing coverage and unavailable history', () =
         )
       );
       const rows = host.querySelectorAll('[data-history-coverage-family]');
-      expect(rows).toHaveLength(3);
+      expect(Array.from(rows, (row) => row.getAttribute('data-history-coverage-family'))).toEqual([
+        'keyboard',
+        'mouse',
+      ]);
       expect(rows[0]?.getAttribute('data-history-coverage')).toBe('available');
       expect(rows[1]?.getAttribute('data-history-coverage')).toBe(pointer);
-      expect(rows[2]?.getAttribute('data-history-coverage')).toBe(pointer);
       const suffix =
         pointer === 'available' ? 'Empty' : pointer === 'unavailable' ? 'Unavailable' : 'Unknown';
-      expect(rows[2]?.textContent).toContain(`gallery.videoReview.historyCapture${suffix}`);
+      expect(rows[1]?.textContent).toContain(`gallery.videoReview.historyCapture${suffix}`);
+      expect(host.querySelector('[aria-label="gallery.videoReview.historySearch"]')).toBeNull();
+      expect(host.querySelector('[aria-label="gallery.videoReview.historyConfigure"]')).toBeNull();
     }
     act(() =>
       root.render(
         <ReviewActionHistory
+          family="keyboard"
+          markers={[]}
+          animations={[]}
+          busy={false}
+          captureCapabilities={{
+            version: 1,
+            pointer: 'unavailable',
+            keyboard: 'available',
+            wheel: 'unavailable',
+            coverage: 'document',
+          }}
+          onChange={vi.fn()}
+          onSelect={vi.fn()}
+        />
+      )
+    );
+    const keyRows = host.querySelectorAll('[data-history-coverage-family]');
+    expect(keyRows).toHaveLength(1);
+    expect(keyRows[0]?.getAttribute('data-history-coverage-family')).toBe('keyboard');
+    expect(keyRows[0]?.textContent).toBe('gallery.videoReview.historyCaptureEmpty');
+    expect(host.querySelector('[data-history-coverage-note="document"]')?.textContent).toBe(
+      'gallery.videoReview.historyKeyboardCoverage'
+    );
+    act(() =>
+      root.render(
+        <ReviewActionHistory
+          family="mouse"
           markers={[]}
           animations={[]}
           busy={false}
@@ -53,7 +84,12 @@ it('distinguishes empty capture, missing coverage and unavailable history', () =
         />
       )
     );
-    expect(host.querySelectorAll('[data-history-coverage="unknown"]')).toHaveLength(3);
+    const mouseRows = host.querySelectorAll('[data-history-coverage-family]');
+    expect(mouseRows).toHaveLength(1);
+    expect(mouseRows[0]?.getAttribute('data-history-coverage-family')).toBe('mouse');
+    expect(mouseRows[0]?.getAttribute('data-history-coverage')).toBe('unknown');
+    expect(mouseRows[0]?.textContent).toBe('gallery.videoReview.historyCaptureUnknown');
+    expect(host.querySelector('[data-history-coverage-note]')).toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
@@ -707,10 +743,12 @@ it('filters click targets without hiding recovery controls on an empty result', 
   }
 });
 
-it('ignores incompatible retained filters when displaying interval and keyboard event types', async () => {
+it('ignores incompatible retained filters and hides recorded cursor trajectory markers', async () => {
   const { queryHistory } = await import('./action-history-filters');
   const markers = [
+    { ref: { kind: 'action' as const, id: 'wheel' }, eventType: 'WHEEL', start: 1, end: 4 },
     { ref: { kind: 'signal' as const, id: 'idle' }, eventType: 'cursor-idle', start: 1, end: 4 },
+    { ref: { kind: 'cursor' as const, id: 'path' }, eventType: 'CURSOR', start: 1, end: 4 },
     {
       ref: { kind: 'action' as const, id: 'key' },
       eventType: 'KEY',
@@ -721,14 +759,23 @@ it('ignores incompatible retained filters when displaying interval and keyboard 
   ];
   const retained = {
     query: '',
-    type: 'cursor-idle',
+    type: 'WHEEL',
     targetType: 'button' as const,
     status: 'animated' as const,
     longer: 0,
   };
   expect(
     queryHistory(markers, new Map(), retained, [], new Map()).filtered.map((m) => m.ref.id)
-  ).toEqual(['idle']);
+  ).toEqual(['wheel']);
+  expect(
+    queryHistory(
+      markers,
+      new Map(),
+      { ...retained, type: 'all', status: 'all' },
+      [],
+      new Map()
+    ).filtered.map((m) => m.ref.id)
+  ).toEqual(['wheel', 'key']);
   expect(
     queryHistory(
       markers,
@@ -881,4 +928,136 @@ it('keeps additional mouse buttons distinct in labels and exact history filters'
     new Map()
   );
   expect(result.filtered.map((marker) => marker.ref.id)).toEqual(['5']);
+});
+
+it('shows archive loading, error, retry and manual add actions on single tracks without losing access', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const retry = vi.fn();
+  const onAdd = vi.fn();
+  const render = (patch: Partial<ComponentProps<typeof ReviewActionHistory>> = {}) =>
+    act(() =>
+      root.render(
+        <ReviewActionHistory
+          family="keyboard"
+          markers={[]}
+          animations={[]}
+          busy={false}
+          onAdd={onAdd}
+          onChange={vi.fn()}
+          onSelect={vi.fn()}
+          {...patch}
+        />
+      )
+    );
+  try {
+    render({ historyStatus: { initialLoading: true } });
+    expect(host.querySelector('[data-history-state="loading"]')?.textContent).toBe(
+      'gallery.videoReview.recordingHistoryLoading'
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.addKeyPress"]')).toBeNull();
+    render({ historyStatus: { failed: true, retry } });
+    expect(host.querySelector('[role="alert"][data-history-state="failed"]')?.textContent).toBe(
+      'gallery.videoReview.recordingHistoryFailed'
+    );
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.retry"]')!.click()
+    );
+    expect(retry).toHaveBeenCalledOnce();
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.addKeyPress"]')!.click()
+    );
+    expect(onAdd).toHaveBeenCalledOnce();
+    render({ family: 'mouse', canAdd: false, historyStatus: { incomplete: true, retry } });
+    expect(host.querySelector('[data-history-state="incomplete"]')?.textContent).toBe(
+      'gallery.videoReview.recordingHistoryIncomplete'
+    );
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.addMousePress"]')
+        ?.disabled
+    ).toBe(true);
+    render({
+      family: 'mouse',
+      markers: [{ ref: { kind: 'action', id: 'm1' }, eventType: 'CLICK', start: 1, end: 1 }],
+      historyStatus: { failed: true, retry },
+    });
+    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(
+      host.querySelector('.review-history-notice [aria-label="gallery.videoReview.retry"]')
+    ).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps active search recovery across empty updates and scopes type filters by family', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const markers: ReviewTelemetryMarker[] = [
+    { ref: { kind: 'action', id: 'k1' }, eventType: 'KEY', target: 'Ctrl+S', start: 1, end: 1 },
+    { ref: { kind: 'signal', id: 't1' }, eventType: 'typing', start: 2, end: 4 },
+    { ref: { kind: 'action', id: 'c1' }, eventType: 'CLICK', target: 'Save', start: 3, end: 3 },
+    { ref: { kind: 'action', id: 'w1' }, eventType: 'WHEEL', start: 4, end: 5 },
+  ];
+  const render = (patch: Partial<ComponentProps<typeof ReviewActionHistory>> = {}) =>
+    act(() =>
+      root.render(
+        <ReviewActionHistory
+          markers={markers}
+          animations={[]}
+          busy={false}
+          onChange={vi.fn()}
+          onSelect={vi.fn()}
+          {...patch}
+        />
+      )
+    );
+  const optionValues = () =>
+    Array.from(
+      host.querySelector<HTMLSelectElement>('[aria-label="gallery.videoReview.historyType"]')!
+        .options,
+      (option) => option.value
+    ).filter(Boolean);
+  try {
+    render();
+    expect(optionValues()).toEqual([
+      'all',
+      'clicks',
+      'keyboard',
+      'mouse',
+      'KEY',
+      'typing',
+      'WHEEL',
+    ]);
+    render({ family: 'keyboard' });
+    expect(optionValues()).toEqual(['all', 'KEY', 'typing']);
+    expect(host.querySelector('[aria-label="gallery.videoReview.targetType"]')).toBeNull();
+    render({ family: 'mouse' });
+    expect(optionValues()).toEqual(['all', 'clicks', 'WHEEL']);
+    const search = host.querySelector<HTMLInputElement>(
+      '[aria-label="gallery.videoReview.historySearch"]'
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        'Save'
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    render({ family: 'mouse', markers: [] });
+    expect(host.querySelector('[aria-label="gallery.videoReview.historySearch"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="gallery.videoReview.historyConfigure"]')).toBeNull();
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.historySearchClear"]')!
+        .click()
+    );
+    expect(host.querySelector('[aria-label="gallery.videoReview.historySearch"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

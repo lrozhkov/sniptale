@@ -38,10 +38,11 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { ProductInput } from '@sniptale/ui/product-form-controls';
+import { TextField } from '../../ui/compact-inspector-controls/text-field';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ReviewConfirmation } from './review-dialog';
 import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
+import { useReviewTrackListVisible } from './track-workspace';
 import {
   Check,
   ArrowDown,
@@ -113,6 +114,7 @@ import { translate } from '../../platform/i18n';
 import {
   ReviewButton,
   reviewCompactTrackButtonClassName,
+  reviewDeleteButtonClassName,
   reviewTimeLabel,
   reviewTimelineItemTone,
   reviewTimelineResizeHandleClassName,
@@ -293,30 +295,17 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
       ];
   const preview = (action: 'duplicate' | 'remove' | 'ripple') =>
     clipPreviewEvents(controls, track, clip, action);
-  const items: TrackMenuCommand[] = group
-    ? [
-        {
-          label: translate('gallery.videoReview.duplicateAfterGroup'),
-          icon: Copy,
-          disabled: blocked,
-          preview: preview('duplicate').onFocus,
-          run: duplicate,
-        },
-        {
-          label: translate('gallery.videoReview.sequenceGap'),
-          icon: Trash2,
-          disabled: blocked,
-          preview: preview('remove').onFocus,
-          run: () => remove(false),
-        },
-        {
-          label: translate('gallery.videoReview.sequenceRipple'),
-          icon: FoldHorizontal,
-          disabled: blocked,
-          preview: preview('ripple').onFocus,
-          run: () => remove(true),
-        },
-      ]
+  const duplicateAction: TrackMenuCommand = {
+    label: translate(
+      group ? 'gallery.videoReview.duplicateAfterGroup' : 'gallery.videoReview.sequenceDuplicate'
+    ),
+    icon: Copy,
+    disabled: blocked,
+    preview: preview('duplicate').onFocus,
+    run: duplicate,
+  };
+  const items: (TrackMenuCommand & { destructive?: boolean })[] = group
+    ? [duplicateAction]
     : [
         {
           label: translate('gallery.videoReview.sequenceSplit'),
@@ -324,13 +313,7 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
           disabled: blocked || time <= clip.start || time >= end,
           run: () => controls.apply({ kind: 'split', ...target, time }, at(time)),
         },
-        {
-          label: translate('gallery.videoReview.sequenceDuplicate'),
-          icon: Copy,
-          disabled: blocked,
-          preview: preview('duplicate').onFocus,
-          run: duplicate,
-        },
+        duplicateAction,
         ...(insert
           ? [
               {
@@ -343,21 +326,25 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
           : []),
         ...reorder,
         audioAction,
-        {
-          label: translate('gallery.videoReview.sequenceGap'),
-          icon: Trash2,
-          disabled: blocked,
-          preview: preview('remove').onFocus,
-          run: () => remove(false),
-        },
-        {
-          label: translate('gallery.videoReview.sequenceRipple'),
-          icon: FoldHorizontal,
-          disabled: blocked,
-          preview: preview('ripple').onFocus,
-          run: () => remove(true),
-        },
       ];
+  items.push(
+    {
+      label: translate('gallery.videoReview.sequenceGap'),
+      icon: Trash2,
+      destructive: true,
+      disabled: blocked,
+      preview: preview('remove').onFocus,
+      run: () => remove(false),
+    },
+    {
+      label: translate('gallery.videoReview.sequenceRipple'),
+      icon: FoldHorizontal,
+      destructive: true,
+      disabled: blocked,
+      preview: preview('ripple').onFocus,
+      run: () => remove(true),
+    }
+  );
   return {
     target,
     pick,
@@ -488,7 +475,7 @@ export function ReviewVideoTrackSettings({ controls, track }: Pick<Target, 'cont
   );
 }
 
-function VideoTrackName({ controls, track }: Pick<Target, 'controls' | 'track'>) {
+export function VideoTrackName({ controls, track }: Pick<Target, 'controls' | 'track'>) {
   const [draft, setDraft] = useState(track.name ?? '');
   const disabled = controls.blocked || track.locked;
   const label = translate('gallery.videoReview.sequenceTrackName');
@@ -498,55 +485,53 @@ function VideoTrackName({ controls, track }: Pick<Target, 'controls' | 'track'>)
       controls.apply({ kind: 'rename-track', trackId: track.id, name: draft });
   }
   return (
-    <div className="flex min-w-0 items-center gap-1">
-      <ProductInput
-        aria-label={label}
-        placeholder={label}
-        disabled={disabled}
-        maxLength={256}
-        value={draft}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Enter' || event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            if (event.key === 'Enter') save();
-            else setDraft(track.name ?? '');
-          }
-        }}
-      />
-      <ReviewButton
-        className={reviewCompactTrackButtonClassName}
-        label={translate('gallery.videoReview.sequenceRenameTrack')}
-        disabled={disabled || !changed}
-        onClick={save}
-      >
-        <Check size={14} aria-hidden />
-      </ReviewButton>
-      <RemoveVideoTrack controls={controls} track={track} />
-    </div>
+    <TextField
+      label={label}
+      placeholder={trackName(controls, track.id)}
+      disabled={disabled}
+      maxLength={256}
+      value={draft}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Enter' || event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === 'Enter') save();
+          else setDraft(track.name ?? '');
+        }
+      }}
+      trailingActions={
+        <ReviewButton
+          className={reviewCompactTrackButtonClassName}
+          label={translate('gallery.videoReview.sequenceRenameTrack')}
+          disabled={disabled || !changed}
+          onClick={save}
+        >
+          <Check size={14} aria-hidden />
+        </ReviewButton>
+      }
+    />
   );
 }
 
 export function VideoTrackActions({ controls }: Pick<Target, 'controls'>) {
-  const { track } = controls;
-  if (!track && !controls.failed) return null;
+  const visible = useReviewTrackListVisible();
+  if (!visible || !controls.failed) return null;
   return (
     <div className="flex shrink-0 flex-col gap-1 py-1">
-      {track && (
-        <VideoTrackName
-          key={JSON.stringify([track.id, track.name])}
-          controls={controls}
-          track={track}
-        />
-      )}
-      {controls.failed && <p role="alert">{translate('gallery.videoReview.sequenceFailed')}</p>}
+      <p role="alert" className="review-inspector-notice">
+        {translate('gallery.videoReview.sequenceFailed')}
+      </p>
     </div>
   );
 }
 
-function RemoveVideoTrack({ controls, track }: Pick<Target, 'controls' | 'track'>) {
+export function RemoveVideoTrack({
+  controls,
+  track,
+  variant = 'compact',
+}: Pick<Target, 'controls' | 'track'> & { variant?: 'compact' | 'row' }) {
   const trackId = track.id;
   const [removing, setRemoving] = useState<Controls['sequence'] | null>(null);
   const partners = removing ? positionPartners(removing, track) : [];
@@ -556,12 +541,17 @@ function RemoveVideoTrack({ controls, track }: Pick<Target, 'controls' | 'track'
     <>
       <ReviewButton
         data-ui="gallery.videoReview.sequenceRemoveTrack"
-        className={reviewCompactTrackButtonClassName}
+        className={
+          variant === 'row'
+            ? `${reviewDeleteButtonClassName} !w-full justify-start`
+            : reviewCompactTrackButtonClassName
+        }
         label={remove}
         disabled={controls.blocked || track.locked}
         onClick={() => setRemoving(controls.sequence)}
       >
-        <Trash2 size={14} aria-hidden />
+        <Trash2 size={variant === 'row' ? 15 : 14} aria-hidden />
+        {variant === 'row' && <span>{remove}</span>}
       </ReviewButton>
       {removing && (
         <ReviewConfirmation cancel={close} title={remove}>

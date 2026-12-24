@@ -95,6 +95,10 @@ export function ReviewWebcamInspector({
   if (!camera) return null;
   const hideRange = editor.hideRange ?? (editor.authoredHiddenRanges ? null : range);
   const positionTime = editor.addPositionTime;
+  const canRemoveSelection =
+    editor.selection.kind === 'webcam' ||
+    editor.selection.kind === 'webcam-position' ||
+    editor.selection.kind === 'webcam-hidden';
   const actions = reviewInspectorActions(
     <>
       {!editor.hidden ? (
@@ -133,25 +137,27 @@ export function ReviewWebcamInspector({
           </ReviewButton>
         </>
       ) : null}
-      <ReviewButton
-        selectionAction="delete"
-        label={translate(
-          editor.selection.kind === 'webcam'
-            ? 'gallery.videoReview.webcamDisable'
-            : 'gallery.videoReview.removeEdit'
-        )}
-        onClick={editor.remove}
-        className={`${reviewDeleteButtonClassName} !w-full justify-start`}
-      >
-        <Trash2 size={15} aria-hidden="true" />
-        <span>
-          {translate(
+      {canRemoveSelection ? (
+        <ReviewButton
+          selectionAction="delete"
+          label={translate(
             editor.selection.kind === 'webcam'
               ? 'gallery.videoReview.webcamDisable'
               : 'gallery.videoReview.removeEdit'
           )}
-        </span>
-      </ReviewButton>
+          onClick={editor.remove}
+          className={`${reviewDeleteButtonClassName} !w-full justify-start`}
+        >
+          <Trash2 size={15} aria-hidden="true" />
+          <span>
+            {translate(
+              editor.selection.kind === 'webcam'
+                ? 'gallery.videoReview.webcamDisable'
+                : 'gallery.videoReview.removeEdit'
+            )}
+          </span>
+        </ReviewButton>
+      ) : null}
     </>
   );
   const render =
@@ -214,19 +220,7 @@ export function ReviewWebcamInspector({
               id: 'webcam-appearance',
               label: translate('videoEditor.effectsLibrary.objectAppearance'),
               icon: Palette,
-              content: (
-                <div className="sniptale-parameter-stack">
-                  <WebcamAppearance editor={editor} />
-                  <ReviewDetails
-                    level="group"
-                    preferenceId="gallery.videoReview.webcamCrop"
-                    label={translate('gallery.videoReview.sequenceFrameCrop')}
-                    initiallyOpen
-                  >
-                    <WebcamCrop editor={editor} />
-                  </ReviewDetails>
-                </div>
-              ),
+              content: <WebcamAppearance editor={editor} />,
             },
             {
               id: 'webcam-timing',

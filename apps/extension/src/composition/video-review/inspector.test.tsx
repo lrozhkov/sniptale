@@ -1540,6 +1540,15 @@ it('focuses Back after pointer open and preserves valid origins across Preview',
     const previewPanel = host.querySelector<HTMLElement>(
       '[data-ui="gallery.videoReview.previewInspector"]'
     )!;
+    const quality = previewPanel.querySelector('button')!;
+    quality.setAttribute('aria-expanded', 'true');
+    await act(async () => {
+      quality.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('preview');
+    quality.removeAttribute('aria-expanded');
     await act(async () => {
       previewPanel.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })

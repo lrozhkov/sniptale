@@ -31,11 +31,15 @@ vi.mock('../../platform/i18n', async (importOriginal) => ({
   translate: (key: string) =>
     key === 'gallery.videoReview.intervalSeconds'
       ? '{value} s'
-      : key === 'shared.ui.numericIncrease'
-        ? '{field} increase'
-        : key === 'shared.ui.numericDecrease'
-          ? '{field} decrease'
-          : key,
+      : key === 'gallery.videoReview.focusKey'
+        ? 'gallery.videoReview.focusKey:{number}'
+        : key === 'gallery.videoReview.focusKeyTransitionTo'
+          ? 'gallery.videoReview.focusKeyTransitionTo:{target}'
+          : key === 'shared.ui.numericIncrease'
+            ? '{field} increase'
+            : key === 'shared.ui.numericDecrease'
+              ? '{field} decrease'
+              : key,
 }));
 
 let root: Root;
@@ -2253,4 +2257,236 @@ it('clears camera reveal requests after handling so returning to the tab keeps f
   // Clicking the same chip again still reveals and focuses the field.
   await act(async () => targetXChip().click());
   expect(document.activeElement).toBe(secondTargetX);
+});
+
+it('respects locks, gaps and source mapping in 2D focus timing', async () => {
+  const field = (label: string) =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const onCommitTiming = vi.fn();
+  const timingMap = buildReviewTimeMap(10, []);
+  const openTimeTab = async () => {
+    const tab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-time"]')!;
+    expect(tab).not.toBeNull();
+    await act(async () => tab.click());
+  };
+
+  // Unkeyed 2D zoom with timing support replaces the read-only interval with the editable Time tab.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={region}
+        timingMap={timingMap}
+        timingDuration={10}
+        onCommitTiming={onCommitTiming}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.interval"]')).toBeNull();
+  await openTimeTab();
+  const startInput = field('gallery.videoReview.rangeStart');
+  const durationInput = field('gallery.videoReview.zoomTransitionDuration');
+  expect(startInput.disabled).toBe(false);
+  expect(durationInput.disabled).toBe(false);
+  await type(startInput, '3');
+  await commit(startInput);
+  expect(onCommitTiming).toHaveBeenLastCalledWith({ start: 3, end: 5 }, 'move');
+  await type(durationInput, '3.5');
+  await commit(durationInput);
+  expect(onCommitTiming).toHaveBeenLastCalledWith({ start: 2, end: 5.5 }, 'end');
+
+  // Keyed 2D zoom also exposes the editable Time tab.
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    keys: [
+      { id: 'start', at: 0, family: 'zoom', transform: region.transform },
+      { id: 'end', at: 1, family: 'zoom', transform: region.transform },
+    ],
+  };
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        timingMap={timingMap}
+        timingDuration={10}
+        onCommitTiming={onCommitTiming}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.interval"]')).toBeNull();
+  await openTimeTab();
+  const keyedStart = field('gallery.videoReview.rangeStart');
+  await type(keyedStart, '1');
+  await commit(keyedStart);
+  expect(onCommitTiming).toHaveBeenLastCalledWith({ start: 1, end: 3 }, 'move');
+
+  // Track lock blocks timing edits.
+  onCommitTiming.mockClear();
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={region}
+        timingMap={timingMap}
+        timingDuration={10}
+        timingLocked
+        onCommitTiming={onCommitTiming}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  await openTimeTab();
+  expect(field('gallery.videoReview.rangeStart').disabled).toBe(true);
+  expect(field('gallery.videoReview.zoomTransitionDuration').disabled).toBe(true);
+
+  // Spanning a track gap blocks timing edits and shows the gap notice.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={region}
+        timingMap={timingMap}
+        timingDuration={10}
+        timingGaps={[{ start: 2.5, end: 3 }]}
+        onCommitTiming={onCommitTiming}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  await openTimeTab();
+  expect(field('gallery.videoReview.rangeStart').disabled).toBe(true);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    'gallery.videoReview.focusTimingGap'
+  );
+
+  // Recording-anchored region without a time map stays blocked.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={{ ...region, sourceAnchor: { start: 2, end: 4 } }}
+        timingDuration={10}
+        onCommitTiming={onCommitTiming}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  await openTimeTab();
+  expect(field('gallery.videoReview.rangeStart').disabled).toBe(true);
+  expect(onCommitTiming).not.toHaveBeenCalled();
+});
+
+it('aligns 3D key button accessible name and action with on-key vs addable playhead state', async () => {
+  const onAddKey = vi.fn();
+  const pose = {
+    enabled: true,
+    rotateX: 10,
+    rotateY: 15,
+    rotateZ: 0,
+    strength: 0.5,
+    camera: defaultVirtualCamera(),
+  };
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    effect: '3d',
+    perspective: pose,
+    keys: [
+      { id: 'start', at: 0, family: '3d', perspective: pose },
+      { id: 'mid', at: 0.5, family: '3d', perspective: pose },
+      { id: 'end', at: 1, family: '3d', perspective: pose },
+    ],
+  };
+  const render = (canAddKey: boolean) =>
+    act(async () =>
+      root.render(
+        <ReviewZoomInspector
+          region={keyed}
+          selectedKeyId="mid"
+          canAddKey={canAddKey}
+          onAddKey={onAddKey}
+          onSelectKey={vi.fn()}
+          onClearKey={vi.fn()}
+          onChange={vi.fn()}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      )
+    );
+  const diamond = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.cameraPoseKey"]')!;
+
+  await render(false);
+  expect(diamond().dataset['keyframeState']).toBe('on-key');
+  expect(diamond().getAttribute('aria-label')).toBe('gallery.videoReview.focusKey:1');
+  expect(diamond().getAttribute('aria-pressed')).toBe('true');
+  expect(diamond().hasAttribute('aria-description')).toBe(false);
+  expect(diamond().disabled).toBe(true);
+  await act(async () => diamond().click());
+  expect(onAddKey).not.toHaveBeenCalled();
+
+  await render(true);
+  expect(diamond().dataset['keyframeState']).toBe('between');
+  expect(diamond().getAttribute('aria-label')).toBe('gallery.videoReview.focusAddKey');
+  expect(diamond().getAttribute('aria-pressed')).toBe('false');
+  expect(diamond().getAttribute('aria-description')).toBe('gallery.videoReview.focusKey:1');
+  expect(diamond().disabled).toBe(false);
+  await act(async () => diamond().click());
+  expect(onAddKey).toHaveBeenCalledOnce();
+});
+
+it('names the outgoing key transition section with the next key target', async () => {
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    keys: [
+      { id: 'start', at: 0, family: 'zoom', transform: region.transform },
+      { id: 'middle', at: 0.5, family: 'zoom', transform: region.transform },
+      { id: 'end', at: 1, family: 'zoom', transform: region.transform },
+    ],
+  };
+  const render = (selectedKeyId: string) =>
+    act(async () =>
+      root.render(
+        <ReviewZoomInspector
+          region={keyed}
+          selectedKeyId={selectedKeyId}
+          onSelectKey={vi.fn()}
+          onClearKey={vi.fn()}
+          onChange={vi.fn()}
+          onChangeKeyTransition={vi.fn()}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      )
+    );
+  const segmentFieldset = () =>
+    host.querySelector<HTMLFieldSetElement>(
+      '[data-ui="gallery.videoReview.focusKeySegmentAnimation"]'
+    );
+
+  await render('start');
+  expect(segmentFieldset()?.getAttribute('aria-label')).toBe(
+    'gallery.videoReview.focusKeyTransitionTo:gallery.videoReview.focusKey:1'
+  );
+  expect(segmentFieldset()?.closest('details')?.querySelector('summary')?.textContent).toContain(
+    'gallery.videoReview.focusKeyTransitionTo:gallery.videoReview.focusKey:1'
+  );
+
+  await render('middle');
+  expect(segmentFieldset()?.getAttribute('aria-label')).toBe(
+    'gallery.videoReview.focusKeyTransitionTo:gallery.videoReview.focusKeyEnd'
+  );
+  expect(segmentFieldset()?.closest('details')?.querySelector('summary')?.textContent).toContain(
+    'gallery.videoReview.focusKeyTransitionTo:gallery.videoReview.focusKeyEnd'
+  );
+
+  await render('end');
+  expect(segmentFieldset()).toBeNull();
 });

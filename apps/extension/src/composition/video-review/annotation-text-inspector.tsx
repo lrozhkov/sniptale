@@ -37,6 +37,7 @@ import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import { ReviewTextPresetPreview } from './preset-preview';
 
 type Props = {
+  trackField?: ReactNode;
   editor: ReturnType<typeof useReviewAnnotationEffects>;
   clip: ReviewAnnotationTextClip;
   history?: Parameters<typeof useReviewAnnotationTextTemplates>[3];
@@ -46,6 +47,7 @@ type Props = {
 };
 
 export function ReviewAnnotationTextInspector({
+  trackField,
   editor,
   clip,
   history,
@@ -146,6 +148,7 @@ export function ReviewAnnotationTextInspector({
       icon: Move,
       content: (
         <ReviewAnnotationTextPlacement
+          trackField={trackField}
           editor={editor}
           clip={visible}
           time={time}
@@ -241,13 +244,14 @@ export function ReviewAnnotationTextInspector({
 }
 
 function ReviewAnnotationTextPlacement({
+  trackField,
   editor,
   clip: authored,
   time = authored.start,
   segments,
   disabled,
   binding,
-}: Pick<Props, 'editor' | 'clip' | 'time' | 'segments'> & {
+}: Pick<Props, 'trackField' | 'editor' | 'clip' | 'time' | 'segments'> & {
   disabled: boolean;
   binding: ReactNode;
 }) {
@@ -298,6 +302,7 @@ function ReviewAnnotationTextPlacement({
         label={translate('gallery.videoReview.clipLinks')}
         initiallyOpen
       >
+        {trackField}
         {binding}
         <SelectField<string>
           className={reviewSelectFieldClassName}
@@ -363,7 +368,7 @@ function ReviewAnnotationTextPlacement({
             });
           }}
         />
-        {!converted && (
+        {clip.graphicTrack !== null && !converted && (
           <div className="review-inspector-notice" role="status">
             {translate('gallery.videoReview.annotationAttachmentUnavailable')}
           </div>

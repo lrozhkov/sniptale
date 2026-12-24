@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import {
   ArrowDownRight,
   ArrowDownToLine,
@@ -154,6 +161,8 @@ async function playAudioExample(
 
 function AudioPresetField<T extends ReviewPresetOption>(props: {
   label: string;
+  emptyLabel?: string | undefined;
+  emptyIcon?: ReactNode;
   value: string | null;
   disabled: boolean;
   options: readonly T[];
@@ -274,6 +283,8 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
   return (
     <ReviewPresetField
       label={props.label}
+      emptyLabel={props.emptyLabel}
+      emptyIcon={props.emptyIcon}
       disabled={props.disabled}
       value={props.value}
       options={props.options}
@@ -459,6 +470,8 @@ export function ReviewAudioPresetControls(
         <AudioPresetField
           audition={props.audition}
           label={translate('audioProcessing.presets.title')}
+          emptyLabel={translate('audioProcessing.presets.title')}
+          emptyIcon={<AudioLines size={15} aria-hidden />}
           value={value || null}
           reapply={props.modified}
           disabled={disabled}

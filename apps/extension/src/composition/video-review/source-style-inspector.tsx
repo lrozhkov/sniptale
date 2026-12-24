@@ -154,6 +154,10 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
   const [localTab, setLocalTab] = useState<ReviewSourceStyleTab>(props.defaultTab ?? 'background');
   const [headerGroupOpen, setHeaderGroupOpen] = useState(true);
   const [filterGroupOpen, setFilterGroupOpen] = useState(true);
+  const [revealedFilter, setRevealedFilter] = useState<{
+    scope: string | undefined;
+    id: string;
+  } | null>(null);
   const disabled = Boolean(props.disabled);
   const filterCount = props.sourceFilters?.filters.length ?? 0;
   const inheritBackground = Boolean(props.inheritance?.background);
@@ -168,6 +172,13 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
       ? `${props.headerIdentity}:inherit`
       : props.headerIdentity
     : undefined;
+  const filterScope = props.headerIdentity
+    ? inheritFilters
+      ? `${props.headerIdentity}:inherit`
+      : props.headerIdentity
+    : undefined;
+  const revealedFilterId =
+    revealedFilter && revealedFilter.scope === filterScope ? revealedFilter.id : undefined;
 
   const backgroundContent = (
     <div data-style-tab="background" className="sniptale-parameter-stack">
@@ -295,9 +306,21 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
         >
           <SourceImageFilterFields
             value={props.sourceFilters}
+            revealId={revealedFilterId}
             disabled={filtersDisabled}
             onChange={(next) => {
-              if (!disabled && !inheritFilters) props.onSourceFiltersChange?.(next);
+              if (filtersDisabled) return;
+              const previousIds = new Set(
+                (props.sourceFilters?.filters ?? []).map((entry) => entry.id)
+              );
+              const added = next?.filters.find((entry) => !previousIds.has(entry.id));
+              if (added) setRevealedFilter({ scope: filterScope, id: added.id });
+              else if (
+                revealedFilterId &&
+                !next?.filters.some((entry) => entry.id === revealedFilterId)
+              )
+                setRevealedFilter(null);
+              props.onSourceFiltersChange?.(next);
             }}
             renderAdd={({ options, disabled: addDisabled, add }) => (
               <ReviewPresetField

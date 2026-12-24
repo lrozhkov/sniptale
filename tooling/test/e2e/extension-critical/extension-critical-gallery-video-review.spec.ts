@@ -5087,6 +5087,10 @@ test('manages video lanes separately from project settings', async ({ page }, in
     const name = page.getByRole('textbox', {
       name: label('gallery.videoReview.sequenceTrackName'),
     });
+    const trackTab = page.getByRole('tab', {
+      name: label('gallery.videoReview.trackTab'),
+      exact: true,
+    });
     const headers = page.locator('[data-review-header-owner]:not([data-review-header-detail])');
     await headers.locator('[data-review-track-select]').click();
     await expect(headers.locator('[data-review-track-select]')).toHaveAttribute(
@@ -5096,6 +5100,8 @@ test('manages video lanes separately from project settings', async ({ page }, in
     await expect(page.getByRole('tab', { name: label('gallery.videoReview.canvas') })).toHaveCount(
       0
     );
+    await expect(name).toHaveCount(0);
+    await expect(ui('sequenceRemoveTrack')).toHaveCount(0);
     const listWidth = () => ui('trackListViewport').evaluate((node) => node.clientWidth);
     const normalWidth = await listWidth();
     await ui('trackSettings').click();
@@ -5107,6 +5113,10 @@ test('manages video lanes separately from project settings', async ({ page }, in
     await ui('trackControlsMore').click();
     await ui('trackControlsMenu').getByRole('menuitem', addTrack).click();
     await expect(headers).toHaveCount(2);
+    await expect(name).toHaveCount(0);
+    await expect(ui('sequenceRemoveTrack')).toHaveCount(0);
+    await trackTab.click();
+    await expect(trackTab).toHaveAttribute('aria-selected', 'true');
     await name.fill('Отмена');
     await name.press('Escape');
     await expect(name).toHaveValue('');
@@ -5130,6 +5140,7 @@ test('manages video lanes separately from project settings', async ({ page }, in
     await page.screenshot({ path: info.outputPath('settings.png'), fullPage: false });
     await expect(ui('inspectorBack')).toHaveCount(0);
     await ui('previewInspector').press('Escape');
+    await expect(trackTab).toHaveAttribute('aria-selected', 'true');
     await expect(name).toHaveValue('Камера');
     await ui('sequenceRemoveTrack').click();
     await expect(page.getByRole('alertdialog')).toContainText('Камера');

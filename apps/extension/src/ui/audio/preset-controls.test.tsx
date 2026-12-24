@@ -216,3 +216,78 @@ it('forwards file import, deletion, export and retry to their supplied owners', 
   );
   expect(props.reload).toHaveBeenCalledOnce();
 });
+
+it('hides inactive preset actions when empty and keeps import beside the selector', () => {
+  const { host, props, click } = render({ hasValue: false, selectedId: '' });
+  const importButton = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="audioProcessing.presets.import"]'
+  );
+  expect(importButton).not.toBeNull();
+  expect(importButton!.disabled).toBe(false);
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.save"]')).toBeNull();
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.rename"]')).toBeNull();
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.remove"]')).toBeNull();
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.export"]')).toBeNull();
+
+  const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const clickSpy = vi.spyOn(fileInput, 'click');
+  click('import');
+  expect(clickSpy).toHaveBeenCalledOnce();
+
+  const file = new File(['{}'], 'empty-import.json', { type: 'application/json' });
+  Object.defineProperty(fileInput, 'files', { value: [file] });
+  act(() => fileInput.dispatchEvent(new Event('change', { bubbles: true })));
+  expect(props.importFile).toHaveBeenCalledExactlyOnceWith(file);
+  expect(fileInput.value).toBe('');
+});
+
+it('shows only save and export alongside import for non-user presets with a value', () => {
+  const { host } = render({ hasValue: true, selectedId: 'builtin:speech', error: 'write' });
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.import"]')).not.toBeNull();
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.save"]')).not.toBeNull();
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.export"]')).not.toBeNull();
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.rename"]')).toBeNull();
+  expect(host.querySelector('button[aria-label="audioProcessing.presets.remove"]')).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    'audioProcessing.presets.writeFailed'
+  );
+  expect(
+    [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'audioProcessing.presets.retry'
+    )
+  ).toBeUndefined();
+});
+
+it('restores focus to the opener when cancelling or confirming preset name editing', async () => {
+  const { host, click } = render({ selectedId: 'user-1' });
+  const saveButton = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="audioProcessing.presets.save"]'
+  )!;
+  click('save');
+  const saveInput = host.querySelector<HTMLInputElement>(
+    'input[aria-label="audioProcessing.presets.name"]'
+  )!;
+  act(() => saveInput.focus());
+  act(() =>
+    saveInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  );
+  expect(document.activeElement).toBe(saveButton);
+
+  const renameButton = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="audioProcessing.presets.rename"]'
+  )!;
+  click('rename');
+  const renameInput = host.querySelector<HTMLInputElement>(
+    'input[aria-label="audioProcessing.presets.name"]'
+  )!;
+  act(() => {
+    renameInput.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      renameInput,
+      'Updated'
+    );
+    renameInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => click('confirm'));
+  expect(document.activeElement).toBe(renameButton);
+});

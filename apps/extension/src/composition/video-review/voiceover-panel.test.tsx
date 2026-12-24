@@ -27,7 +27,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-const renderRecording = (isOpen: boolean) => {
+const renderRecording = (isOpen: boolean, maximumDuration?: number) => {
   const onClose = vi.fn();
   const onSave = vi.fn(async () => undefined);
   act(() => {
@@ -35,6 +35,7 @@ const renderRecording = (isOpen: boolean) => {
       <ReviewVoiceoverRecording
         isOpen={isOpen}
         playhead={3}
+        maximumDuration={maximumDuration}
         onClose={onClose}
         onSyncStart={vi.fn(async () => undefined)}
         onSyncStop={vi.fn()}
@@ -66,6 +67,33 @@ it('shows a non-modal inspector with an optional visible duration cap', () => {
   expect(limit.getAttribute('aria-checked')).toBe('false');
   expect(modal!.querySelector('input[type="number"]')).toBeNull();
   expect(modal!.textContent).not.toContain('videoEditor.app.recordAudioLimit');
+});
+
+it('shows the available interval limit and validates user choices against maximumDuration', () => {
+  renderRecording(true, 12);
+  const input = host.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const start = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+    button.textContent?.includes('videoEditor.app.recordAudioStart')
+  )!;
+  expect(input.value).toBe('12');
+  expect(input.max).toBe('12');
+  expect(start.disabled).toBe(false);
+  const setNumber = (value: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  setNumber('15');
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    'videoEditor.app.recordAudioLimitInvalid'
+  );
+  expect(start.disabled).toBe(true);
+  setNumber('5');
+  expect(input.value).toBe('5');
+  expect(input.getAttribute('aria-invalid')).toBe('false');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(start.disabled).toBe(false);
 });
 
 it('offers a visible video playback choice before capture and keeps the placement visible', () => {

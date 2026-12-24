@@ -908,7 +908,7 @@ export function ReviewShapeInspector({
               ) : (
                 <ReviewDetails
                   preferenceId="annotation.live.box"
-                  label={translate('gallery.videoReview.annotationAttachment')}
+                  label={translate('gallery.videoReview.annotationGeometry')}
                   initiallyOpen
                 >
                   {full}
@@ -1048,6 +1048,7 @@ export function ReviewShapeInspector({
                   <>
                     {field('width')}
                     {field('height')}
+                    {visible.kind === 'rectangle' && field('radius')}
                   </>
                 )}
               </ReviewDetails>
@@ -1092,7 +1093,6 @@ export function ReviewShapeInspector({
                 {field('x')}
                 {field('y')}
                 {field('rotation')}
-                {visible.kind === 'rectangle' && field('radius')}
               </>
             )}
           </ReviewDetails>

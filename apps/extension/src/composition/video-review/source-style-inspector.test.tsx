@@ -17,6 +17,8 @@ import { translate } from '../../platform/i18n';
 import { ReviewSceneProperties } from './advanced-panels';
 import { ReviewInspectorPresentation } from './inspector-sections';
 import { ReviewPresetDrawerHost } from './preset-drawer';
+import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { SequenceStyleActions } from './sequence-style-actions';
 import { ReviewSourceStyleInspector, type ReviewSourceStyleTab } from './source-style-inspector';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
@@ -301,8 +303,11 @@ it('preserves existing filters and active Filter tab after closing or applying t
 
   expect(onSourceFiltersChange).toHaveBeenCalledTimes(1);
   expect(styleTabs(host)[2]!.getAttribute('aria-selected')).toBe('true');
-  expect(host.querySelector('[data-source-filter-id="existing-sepia"]')).not.toBeNull();
-  expect(host.querySelectorAll('[data-source-filter-id]')).toHaveLength(2);
+  const stages = [...host.querySelectorAll<HTMLElement>('[data-source-filter-id]')];
+  expect(stages).toHaveLength(2);
+  expect(stages[0]!.getAttribute('data-source-filter-id')).toBe('existing-sepia');
+  expect(stages[0]!.querySelector<HTMLDetailsElement>('details')!.open).toBe(false);
+  expect(stages[1]!.querySelector<HTMLDetailsElement>('details')!.open).toBe(true);
   expect(document.activeElement).toBe(addTrigger);
 });
 
@@ -638,4 +643,102 @@ it('exposes family modes and both transitions for selected Style intervals', asy
       '[data-section="background"], [data-section="header"], [data-section="filter"], [data-section="transitions"]'
     )
   ).toHaveLength(4);
+});
+
+it('allows only partial style replacement and applies the confirmed overlap', async () => {
+  const track = {
+    id: 'track-1',
+    locked: false,
+    styles: [{ id: 'style-1', start: 2, end: 6, appearance: {} }],
+  };
+  const sequence = { tracks: [track] };
+  host.dataset['ui'] = 'gallery.videoReview.dialog';
+  const apply = vi.fn();
+  const select = vi.fn();
+  const makeControls = (time: number, range: { start: number; end: number } | null) =>
+    ({
+      track,
+      sequence,
+      blocked: false,
+      time,
+      range,
+      apply,
+      commands: {
+        capture: () => ({
+          document: { sequence },
+          position: { resultTime: time },
+          playbackRange: range ? { ...range, result: range } : null,
+          timelineSelection: range ? { kind: 'range', ...range } : { kind: 'point', time },
+        }),
+      },
+    }) as unknown as Controls;
+
+  const renderActions = (time: number, range: { start: number; end: number } | null) => (
+    <SequenceControlsContext value={makeControls(time, range)}>
+      <SequenceStyleActions id="style-1" select={select} disabled={false} />
+    </SequenceControlsContext>
+  );
+
+  // Non-overlapping range disables the button instead of triggering a silent no-op.
+  await act(async () => root.render(renderActions(1, { start: 7, end: 9 })));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(true);
+
+  // Range fully covering the style disables the button even when the playhead is inside.
+  await act(async () => root.render(renderActions(4, { start: 1, end: 7 })));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(true);
+
+  // Playhead strictly inside with no range enables the button.
+  await act(async () => root.render(renderActions(4, null)));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(false);
+
+  // With no selection, the playhead sets the start and the style sets the end.
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceReplaceStyle').click());
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceSeparateStyle').click());
+  expect(apply).toHaveBeenCalledWith(
+    expect.objectContaining({ style: expect.objectContaining({ start: 4, end: 6 }) }),
+    expect.any(Function)
+  );
+  apply.mockClear();
+
+  track.locked = true;
+  await act(async () => root.render(renderActions(4, null)));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(true);
+  expect(findButton(host, 'gallery.videoReview.sequenceSplitStyle').disabled).toBe(true);
+  track.locked = false;
+
+  // Partial overlap enables the button and clicking opens the confirmation modal.
+  await act(async () => root.render(renderActions(1, { start: 1, end: 4 })));
+  const replaceButton = findButton(host, 'gallery.videoReview.sequenceReplaceStyle');
+  expect(replaceButton.disabled).toBe(false);
+  await act(async () => replaceButton.click());
+  const dialog = host.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  await act(async () => findButton(dialog!, 'gallery.videoReview.startBack').click());
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(apply).not.toHaveBeenCalled();
+  await act(async () => replaceButton.click());
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceSeparateStyle').click());
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(apply).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: 'style',
+      trackId: track.id,
+      style: { id: expect.any(String), start: 2, end: 4, appearance: {} },
+      replace: true,
+    },
+    expect.any(Function)
+  );
+  expect(select).not.toHaveBeenCalled();
+  const [command, accepted] = apply.mock.calls[0]!;
+  accepted();
+  expect(select).toHaveBeenCalledWith(command.style.id);
+
+  await act(async () => root.render(renderActions(4, null)));
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceSplitStyle').click());
+  expect(apply).toHaveBeenLastCalledWith({
+    kind: 'split-style',
+    trackId: track.id,
+    styleId: 'style-1',
+    time: 4,
+  });
 });

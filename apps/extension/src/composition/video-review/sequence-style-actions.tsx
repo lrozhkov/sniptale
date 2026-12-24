@@ -15,6 +15,17 @@ import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { SequenceControlsContext } from './sequence-controls';
 
 type Section = { start: number; end: number };
+
+function replaceSection(
+  style: Section,
+  range: Section | null | undefined,
+  time: number | null | undefined
+): Section | null {
+  const start = Math.max(style.start, range?.start ?? time ?? style.start);
+  const end = Math.min(style.end, range?.end ?? style.end);
+  return start < end && (start > style.start || end < style.end) ? { start, end } : null;
+}
+
 export function SequenceStyleActions({
   id,
   select,
@@ -37,6 +48,7 @@ export function SequenceStyleActions({
   const replace = translate('gallery.videoReview.sequenceReplaceStyle');
   const blocked = disabled || controls.blocked || track.locked;
   const inside = (time: number) => style.start < time && time < style.end;
+  const section = replaceSection(style, controls.range, controls.time);
   const close = () => {
     const anchor = dialog?.anchor;
     const editor = anchor?.closest<HTMLElement>('[data-ui="gallery.videoReview.dialog"]');
@@ -59,10 +71,8 @@ export function SequenceStyleActions({
       context.playbackRange?.result ??
       context.playbackRange ??
       (context.timelineSelection.kind === 'range' ? context.timelineSelection : null);
-    const start = Math.max(style.start, range?.start ?? context.position.resultTime ?? style.start);
-    const end = Math.min(style.end, range?.end ?? style.end);
-    if (start < end && (start > style.start || end < style.end))
-      setDialog({ context, section: { start, end }, anchor });
+    const next = replaceSection(style, range, context.position.resultTime);
+    if (next) setDialog({ context, section: next, anchor });
   }
   return (
     <>
@@ -81,7 +91,7 @@ export function SequenceStyleActions({
       </ReviewButton>
       <ReviewButton
         label={replace}
-        disabled={blocked || (!inside(controls.time) && !controls.range)}
+        disabled={blocked || !section}
         className={`${reviewTextButtonClassName} !w-full justify-start`}
         onClick={(event) => open(event.currentTarget)}
       >

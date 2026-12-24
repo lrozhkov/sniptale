@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, MousePointer2, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MousePointer2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   CameraFollowMovementChoice,
   CameraFollowZoneChoice,
@@ -607,7 +607,10 @@ export function ReviewCursorPathSettings(props: {
         className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
         disabled={props.disabled}
         onClick={() => props.onChange(undefined)}
-      />
+      >
+        <RotateCcw size={14} aria-hidden />
+        {translate('videoEditor.sidebar.cursorFocusReset')}
+      </ReviewButton>
     </fieldset>
   );
 }
@@ -715,16 +718,18 @@ export function ReviewCameraFollowSettings(props: {
           ? number('minimumScale', 'videoEditor.sidebar.cameraMinimumScale', 1, 4)
           : null}
       </ReviewDetails>
-      <ReviewButton
-        label={label(
-          props.global
-            ? 'videoEditor.sidebar.cameraResetDefaults'
-            : 'videoEditor.sidebar.cameraResetPolicy'
-        )}
-        className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
-        disabled={props.inherited || props.disabled}
-        onClick={props.onReset}
-      />
+      {(!props.global || !props.inherited) && (
+        <ReviewButton
+          label={label(
+            props.global
+              ? 'videoEditor.sidebar.cameraResetDefaults'
+              : 'videoEditor.sidebar.cameraResetPolicy'
+          )}
+          className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
+          disabled={props.inherited || props.disabled}
+          onClick={props.onReset}
+        />
+      )}
     </fieldset>
   );
 }

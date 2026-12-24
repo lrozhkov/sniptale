@@ -157,7 +157,7 @@ function PresetCard<T extends ReviewPresetOption>(props: {
 export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Props<T>) {
   const locale = useAppLocale();
   const applyLabel = props.applyLabel ?? translate('gallery.videoReview.presetDrawerApply');
-  const backLabel = props.backCloses ? translate('common.actions.cancel') : applyLabel;
+  const backLabel = translate('common.actions.cancel');
   const titleId = useId();
   const categoriesId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -222,11 +222,10 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
           type="button"
           tone="utility"
           size="compact"
-          className="review-preset-apply"
+          className="review-preset-back"
           aria-label={backLabel}
           title={backLabel}
-          disabled={!props.backCloses && !props.canApply}
-          onClick={() => (props.backCloses ? props.onCancel() : props.onApply(props.draft))}
+          onClick={props.onCancel}
         >
           <ArrowLeft size={16} aria-hidden="true" />
         </ContentToolbarButton>
@@ -242,6 +241,20 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
                 .replace('{total}', total.toLocaleString(locale))
             : total.toLocaleString(locale)}
         </span>
+        {!props.backCloses && (
+          <ContentToolbarButton
+            type="button"
+            tone="utility"
+            size="compact"
+            className="review-preset-apply"
+            aria-label={applyLabel}
+            title={applyLabel}
+            disabled={!props.canApply}
+            onClick={() => props.onApply(props.draft)}
+          >
+            <Check size={16} aria-hidden="true" />
+          </ContentToolbarButton>
+        )}
         {props.headerActions}
       </header>
       <div className="review-preset-chrome">

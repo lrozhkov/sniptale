@@ -1,8 +1,10 @@
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
 import {
   HistoryFilters,
+  hasActiveHistoryFilters,
   queryHistory,
   historySelectableKey,
+  type HistoryFamily,
   type HistoryFilterValues,
 } from './action-history-filters';
 import { reviewActionAudioTarget } from '../../features/video/review/action-audio';
@@ -21,7 +23,7 @@ import {
 } from '../../features/video/project/action-feedback/key-animation';
 import { reviewKeySections } from './key-animation-fields';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Keyboard, Mouse, RotateCcw } from 'lucide-react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { RecordingTelemetryCapabilities } from '../../features/video/project/types';
@@ -37,13 +39,24 @@ import { HistorySelection, ReviewHistoryRow } from './action-history-list';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import './action-history.css';
 
+type ReviewActionHistoryStatus = {
+  initialLoading?: boolean | undefined;
+  failed?: boolean | undefined;
+  incomplete?: boolean | undefined;
+  retry?: (() => void) | undefined;
+};
+
 /** Search and selection belong to this inspector, independently of recorded project facts. */
 type ReviewActionHistoryProps = {
+  family?: HistoryFamily | undefined;
+  historyStatus?: ReviewActionHistoryStatus | null | undefined;
   captureCapabilities?: RecordingTelemetryCapabilities | null | undefined;
   markers: readonly ReviewTelemetryMarker[];
   animations: readonly ReviewClickAnimation[];
   keyAnimations?: readonly ReviewKeyAnimation[];
   actionAudio?: readonly ReviewActionAudioSetting[];
+  onAdd?: (() => void) | undefined;
+  canAdd?: boolean | undefined;
   onAudioChange?(
     targets: readonly ReviewActionAudioTarget[],
     patch: ReviewActionAudioPatch | null
@@ -86,18 +99,18 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
     () => new Map((props.keyAnimations ?? []).map((item) => [item.id, item])),
     [props.keyAnimations]
   );
-  const { ids, filtered, matching, checked, elementMarkers } = queryHistory(
-    props.markers,
-    settings,
-    filters,
-    selected,
-    keySettings
-  );
+  const { ids, filtered, matching, checked, elementMarkers, visibleCount, normalizedFilters } =
+    queryHistory(props.markers, settings, filters, selected, keySettings, props.family);
   const { selectedKeys, keyIds, clickIds, audioTargets } = historyPresentationTargets(
     props.markers,
     ids
   );
   const hidden = ids.length - checked;
+  const hasActiveFilters = hasActiveHistoryFilters(normalizedFilters);
+  const showToolbar = visibleCount > 0 || hasActiveFilters;
+  const showSelection = visibleCount > 0 || ids.length > 0;
+  const showArchiveNotice =
+    visibleCount > 0 && Boolean(props.historyStatus?.failed || props.historyStatus?.incomplete);
   const changeView = (next: boolean) => {
     const scroll = list.current;
     if (next) restoration.current.top = scroll?.scrollTop ?? 0;
@@ -136,72 +149,85 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
         </div>
       ) : (
         <>
-          <div className="review-history-toolbar space-y-2">
-            <HistoryFilters
-              expanded={filtersExpanded}
-              onToggle={() => setFiltersExpanded((value) => !value)}
-              markers={props.markers}
-              elementMarkers={elementMarkers}
-              value={filters}
-              onChange={(patch) => {
-                setFilters((current) => ({ ...current, ...patch }));
-                setCount(50);
-              }}
-            />
-            <HistorySelection
-              count={ids.length}
-              hidden={hidden}
-              matching={matching.size}
-              checked={checked}
-              navigationRef={navigation}
-              onToggle={(value) =>
-                setSelected((current) =>
-                  value
-                    ? [...new Set([...current, ...matching])]
-                    : current.filter((id) => !matching.has(id))
-                )
-              }
-              onClear={() => setSelected([])}
-              onConfigure={() => changeView(true)}
-            />
-          </div>
+          {showToolbar ? (
+            <div className="review-history-toolbar space-y-2">
+              <HistoryFilters
+                family={props.family}
+                expanded={filtersExpanded}
+                onToggle={() => setFiltersExpanded((value) => !value)}
+                markers={props.markers}
+                elementMarkers={elementMarkers}
+                value={filters}
+                onChange={(patch) => {
+                  setFilters((current) => ({ ...current, ...patch }));
+                  setCount(50);
+                }}
+              />
+              {showSelection ? (
+                <HistorySelection
+                  count={ids.length}
+                  hidden={hidden}
+                  matching={matching.size}
+                  checked={checked}
+                  navigationRef={navigation}
+                  onToggle={(value) =>
+                    setSelected((current) =>
+                      value
+                        ? [...new Set([...current, ...matching])]
+                        : current.filter((id) => !matching.has(id))
+                    )
+                  }
+                  onClear={() => setSelected([])}
+                  onConfigure={() => changeView(true)}
+                />
+              ) : null}
+            </div>
+          ) : null}
           <div
             ref={list}
             className="review-history-results"
             data-ui="gallery.videoReview.historyResults"
           >
+            {showArchiveNotice && props.historyStatus ? (
+              <HistoryArchiveNotice status={props.historyStatus} />
+            ) : null}
             {!filtered.length ? (
               <HistoryEmptyState
-                searched={props.markers.length > 0}
+                family={props.family}
+                searched={visibleCount > 0}
                 capabilities={props.captureCapabilities}
+                status={props.historyStatus}
+                onAdd={props.onAdd}
+                canAdd={props.canAdd}
               />
-            ) : null}
-            <ol className="space-y-1">
-              {filtered.slice(0, count).map((marker) => (
-                <ReviewHistoryRow
-                  key={`${marker.ref.kind}:${marker.ref.id}`}
-                  marker={marker}
-                  keyStyle={isReviewKey(marker) ? keySettings.get(marker.ref.id) : undefined}
-                  style={isReviewClick(marker) ? settings.get(marker.ref.id) : undefined}
-                  selected={selectedKeys.has(historySelectableKey(marker) ?? '')}
-                  active={
-                    props.activeRef?.kind === marker.ref.kind &&
-                    props.activeRef.id === marker.ref.id
-                  }
-                  onSelect={(trigger, keyboard) => {
-                    if (props.onOpenItem) props.onOpenItem(marker, trigger, keyboard);
-                    else props.onSelect(marker);
-                  }}
-                  onCheck={(value) => {
-                    const key = historySelectableKey(marker);
-                    if (key === null) return;
-                    setSelected((current) =>
-                      value ? [...new Set([...current, key])] : current.filter((id) => id !== key)
-                    );
-                  }}
-                />
-              ))}
-            </ol>
+            ) : (
+              <ol className="space-y-1">
+                {filtered.slice(0, count).map((marker) => (
+                  <ReviewHistoryRow
+                    key={`${marker.ref.kind}:${marker.ref.id}`}
+                    marker={marker}
+                    keyStyle={isReviewKey(marker) ? keySettings.get(marker.ref.id) : undefined}
+                    style={isReviewClick(marker) ? settings.get(marker.ref.id) : undefined}
+                    selected={selectedKeys.has(historySelectableKey(marker) ?? '')}
+                    active={
+                      props.activeRef?.kind === marker.ref.kind &&
+                      props.activeRef.id === marker.ref.id
+                    }
+                    onSelect={(trigger, keyboard) => {
+                      if (props.onOpenItem) props.onOpenItem(marker, trigger, keyboard);
+                      else props.onSelect(marker);
+                    }}
+                    onCheck={(value) => {
+                      const key = historySelectableKey(marker);
+                      if (key === null) return;
+                      setSelected((current) =>
+                        value ? [...new Set([...current, key])] : current.filter((id) => id !== key)
+                      );
+                    }}
+                  />
+                ))}
+              </ol>
+            )}
             {count < filtered.length ? (
               <ReviewButton
                 className={`${reviewTextButtonClassName} review-history-more mt-1`}
@@ -391,40 +417,148 @@ function HistoryAnimationFields(props: {
   );
 }
 
-/** Empty search results and missing capture coverage communicate different facts. */
+/** Archive errors stay visible even when manual or partial events are already listed. */
+function HistoryArchiveNotice({ status }: { status: ReviewActionHistoryStatus }) {
+  const failed = Boolean(status.failed);
+  return (
+    <div
+      className="review-history-notice"
+      role={failed ? 'alert' : 'status'}
+      data-history-state={failed ? 'failed' : 'incomplete'}
+    >
+      <span className="min-w-0 flex-1">
+        {translate(
+          failed
+            ? 'gallery.videoReview.recordingHistoryFailed'
+            : 'gallery.videoReview.recordingHistoryIncomplete'
+        )}
+      </span>
+      {status.retry ? (
+        <ReviewButton
+          className={reviewTextButtonClassName}
+          label={translate('gallery.videoReview.retry')}
+          onClick={status.retry}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** Empty search results, archive states and capture coverage communicate different facts. */
 function HistoryEmptyState(props: {
+  family: HistoryFamily | undefined;
   searched: boolean;
   capabilities: RecordingTelemetryCapabilities | null | undefined;
+  status: ReviewActionHistoryStatus | null | undefined;
+  onAdd: (() => void) | undefined;
+  canAdd: boolean | undefined;
 }) {
+  if (props.searched) {
+    return (
+      <p
+        role="status"
+        className="px-2 py-1 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+      >
+        {translate('gallery.videoReview.historyEmpty')}
+      </p>
+    );
+  }
+  const addLabel =
+    props.family === 'keyboard'
+      ? translate('gallery.videoReview.insertKeyPress')
+      : translate('gallery.videoReview.insertMouseClick');
+  const addButton =
+    !props.status?.initialLoading && props.onAdd && props.family ? (
+      <ReviewButton
+        data-ui={
+          props.family === 'keyboard'
+            ? 'gallery.videoReview.addKeyPress'
+            : 'gallery.videoReview.addMousePress'
+        }
+        className={reviewTextButtonClassName}
+        label={addLabel}
+        disabled={props.canAdd === false}
+        onClick={props.onAdd}
+      >
+        {props.family === 'keyboard' ? (
+          <Keyboard size={14} aria-hidden="true" />
+        ) : (
+          <Mouse size={14} aria-hidden="true" />
+        )}
+        <span>{addLabel}</span>
+      </ReviewButton>
+    ) : null;
+  if (props.status?.initialLoading) {
+    return (
+      <div className="review-history-empty" data-ui="gallery.videoReview.historyEmpty">
+        <p role="status" data-history-state="loading">
+          {translate('gallery.videoReview.recordingHistoryLoading')}
+        </p>
+      </div>
+    );
+  }
+  if (props.status?.failed || props.status?.incomplete) {
+    const failed = Boolean(props.status.failed);
+    return (
+      <div className="review-history-empty" data-ui="gallery.videoReview.historyEmpty">
+        <p role={failed ? 'alert' : 'status'} data-history-state={failed ? 'failed' : 'incomplete'}>
+          {translate(
+            failed
+              ? 'gallery.videoReview.recordingHistoryFailed'
+              : 'gallery.videoReview.recordingHistoryIncomplete'
+          )}
+        </p>
+        {props.status.retry || addButton ? (
+          <div className="review-history-empty-actions">
+            {props.status.retry ? (
+              <ReviewButton
+                className={reviewTextButtonClassName}
+                label={translate('gallery.videoReview.retry')}
+                onClick={props.status.retry}
+              />
+            ) : null}
+            {addButton}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+  const families = props.family ? ([props.family] as const) : (['keyboard', 'mouse'] as const);
+  const showKeyboardNote =
+    props.family === 'keyboard' &&
+    props.capabilities?.coverage === 'document' &&
+    reviewHistoryCaptureStatus(props.capabilities, 'keyboard') !== 'unavailable';
   return (
-    <p
-      role="status"
-      className="px-2 py-1 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
-    >
-      {props.searched ? (
-        translate('gallery.videoReview.historyEmpty')
-      ) : (
-        <span className="flex flex-col gap-1" data-ui="gallery.videoReview.historyCoverage">
-          {(['keyboard', 'mouse', 'cursor'] as const).map((family) => {
-            const status = reviewHistoryCaptureStatus(props.capabilities, family);
-            const label =
-              family === 'keyboard'
-                ? 'gallery.videoReview.historyKeyboard'
-                : family === 'mouse'
-                  ? 'gallery.videoReview.historyMouse'
-                  : 'gallery.videoReview.historyCursor';
-            return (
-              <span
-                key={family}
-                data-history-coverage-family={family}
-                data-history-coverage={status}
-              >
-                {translate(label)} · {translate(reviewHistoryCaptureLabel(status))}
-              </span>
-            );
-          })}
-        </span>
-      )}
-    </p>
+    <div className="review-history-empty" data-ui="gallery.videoReview.historyEmpty">
+      <div
+        role="status"
+        className="flex flex-col gap-1"
+        data-ui="gallery.videoReview.historyCoverage"
+      >
+        {families.map((itemFamily) => {
+          const status = reviewHistoryCaptureStatus(props.capabilities, itemFamily);
+          const statusText = translate(reviewHistoryCaptureLabel(status));
+          const prefix =
+            itemFamily === 'keyboard'
+              ? translate('gallery.videoReview.historyKeyboard')
+              : translate('gallery.videoReview.historyMouse');
+          return (
+            <span
+              key={itemFamily}
+              data-history-coverage-family={itemFamily}
+              data-history-coverage={status}
+            >
+              {props.family ? statusText : `${prefix} · ${statusText}`}
+            </span>
+          );
+        })}
+        {showKeyboardNote ? (
+          <span className="review-history-empty-note" data-history-coverage-note="document">
+            {translate('gallery.videoReview.historyKeyboardCoverage')}
+          </span>
+        ) : null}
+      </div>
+      {addButton ? <div className="review-history-empty-actions">{addButton}</div> : null}
+    </div>
   );
 }

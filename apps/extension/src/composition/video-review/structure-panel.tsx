@@ -30,7 +30,7 @@ import {
   Trash2,
   Focus,
   PanelTop,
-  Columns2,
+  Scissors,
   ChevronRight,
   Check,
   Link2,
@@ -44,6 +44,7 @@ import { ReviewInspectorColumns } from './inspector-sections';
 import {
   ReviewButton,
   reviewIconButtonClassName,
+  reviewTextButtonClassName,
   reviewNeutralCompactTrackButtonClassName,
 } from './controls';
 import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
@@ -806,21 +807,6 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
                 <button
                   type="button"
                   className="story-action"
-                  disabled={m.busy}
-                  onClick={() =>
-                    void m.save({
-                      scenes: m.scenes.map((v) =>
-                        chosen.includes(v) ? { ...v, excluded: !s.excluded } : v
-                      ),
-                    })
-                  }
-                >
-                  {s.excluded ? <Eye size={15} /> : <EyeOff size={15} />}
-                  {story(s.excluded ? 'restore' : 'exclude')}
-                </button>
-                <button
-                  type="button"
-                  className="story-action"
                   disabled={m.gap || m.busy}
                   onClick={() => void m.operate('duplicate', span)}
                 >
@@ -996,7 +982,7 @@ function Chapters({ model: m, times = false }: { model: StoryModel; times?: bool
             ]}
           />
           <Section group label={story('chapterItems')} expanded>
-            <div className="story-chapter-list">
+            <div>
               {[
                 ...(source === 'markers'
                   ? []
@@ -1062,7 +1048,7 @@ function Chapters({ model: m, times = false }: { model: StoryModel; times?: bool
         <>
           {!times && (
             <strong>
-              {story('duration')} · {rows.length}
+              {story('chapters')} · {rows.length}
             </strong>
           )}
           <textarea
@@ -1226,11 +1212,11 @@ export function StructurePanel({
                   <ReviewButton
                     label={create.label}
                     title={create.split && !m.canSplit ? story('splitInside') : create.label}
-                    className="min-w-0 flex-1"
+                    className={reviewTextButtonClassName + ' min-w-0 flex-1 justify-start'}
                     disabled={create.disabled}
                     onClick={() => void create.run()}
                   >
-                    {create.split ? <Columns2 size={15} /> : <Plus size={16} />}
+                    {create.split ? <Scissors size={15} /> : <Plus size={16} />}
                     {create.label}
                   </ReviewButton>
                   {!create.fromRange && m.free(m.clipRange) && (
@@ -1328,6 +1314,7 @@ export function StructurePanel({
               <>
                 <ReviewButton
                   label={story('add')}
+                  className={reviewTextButtonClassName + ' w-full justify-start'}
                   disabled={m.busy}
                   aria-keyshortcuts="M"
                   onClick={() => m.addMarker()}

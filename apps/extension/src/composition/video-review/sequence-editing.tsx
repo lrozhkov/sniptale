@@ -21,12 +21,14 @@ import { translate } from '../../platform/i18n';
 import { NumericRow, ToggleField, SegmentedRow } from '../../ui/compact-inspector-controls';
 import {
   ReviewButton,
+  ReviewInterval,
   reviewDeleteButtonClassName,
   reviewIconButtonClassName,
   reviewTextButtonClassName,
   reviewTimeLabel,
   reviewTimelineItemTone,
 } from './controls';
+import { ReviewInspectorActionTray } from './inspector-sections';
 import { ReviewFreezeDuration, ReviewSpeedOptions } from './edit-actions';
 import { LinkedScope } from './sequence-operation';
 import {
@@ -139,6 +141,7 @@ function CutProperties({
   );
   return (
     <div className="sniptale-parameter-stack">
+      <ReviewInterval timeBasis="result" start={range.start} end={range.end} />
       {cut.requested &&
         (cut.requested.start !== range.start || cut.requested.end !== range.end) && (
           <span className="text-xs text-[var(--sniptale-color-text-secondary)]">
@@ -161,6 +164,7 @@ function CutProperties({
           precision={3}
           disabled={editing.blocked}
           onPreviewValue={(value) => setPreview({ ...range, [edge]: value })}
+          onCancelValue={() => setPreview(null)}
           onCommitValue={(value) => {
             setPreview(null);
             if (value !== range[edge])
@@ -168,28 +172,32 @@ function CutProperties({
           }}
         />
       ))}
-      <ReviewButton
-        label={label}
-        className={reviewTextButtonClassName}
-        disabled={editing.blocked}
-        onClick={() => void editing.recut(clip, range, next)}
-      >
-        {next === 'background' ? (
-          <SquareDashed size={15} aria-hidden />
-        ) : (
-          <Scissors size={15} aria-hidden />
-        )}
-        <span>{label}</span>
-      </ReviewButton>
-      <ReviewButton
-        label={translate('gallery.videoReview.sequenceRestoreCut')}
-        className={reviewTextButtonClassName}
-        disabled={editing.blocked}
-        onClick={() => void editing.restore(clip)}
-      >
-        <RotateCcw size={15} aria-hidden />
-        <span>{translate('gallery.videoReview.sequenceRestoreCut')}</span>
-      </ReviewButton>
+      <ReviewInspectorActionTray>
+        <div className="review-inspector-actions">
+          <ReviewButton
+            label={label}
+            className={reviewTextButtonClassName}
+            disabled={editing.blocked}
+            onClick={() => void editing.recut(clip, range, next)}
+          >
+            {next === 'background' ? (
+              <SquareDashed size={15} aria-hidden />
+            ) : (
+              <Scissors size={15} aria-hidden />
+            )}
+            <span>{label}</span>
+          </ReviewButton>
+          <ReviewButton
+            label={translate('gallery.videoReview.sequenceRestoreCut')}
+            className={reviewTextButtonClassName}
+            disabled={editing.blocked}
+            onClick={() => void editing.restore(clip)}
+          >
+            <RotateCcw size={15} aria-hidden />
+            <span>{translate('gallery.videoReview.sequenceRestoreCut')}</span>
+          </ReviewButton>
+        </div>
+      </ReviewInspectorActionTray>
     </div>
   );
 }
@@ -354,7 +362,6 @@ export function ReviewSequenceClipTiming({
         minimum={minimum}
         onDraft={(value) => setDraft(value === null ? null : { id: clip.id, rate: value })}
         layout="inspector"
-        rateLabel={translate('gallery.videoReview.speedMode')}
         rate={staged?.rate ?? clip.rate}
         audio={clip.audio?.speedMode ?? 'speed'}
         busy={editing.blocked}
@@ -456,9 +463,11 @@ function intervalScope(editing: SequenceEditing, range: SequenceRange) {
 export function ReviewSequenceIntervalActions({
   editing,
   range,
+  showLabels = false,
 }: {
   editing: SequenceEditing;
   range: SequenceRange;
+  showLabels?: boolean;
 }) {
   const selection = { kind: 'range', start: range.start, end: range.end } as const;
   const scope = intervalScope(editing, range);
@@ -478,12 +487,13 @@ export function ReviewSequenceIntervalActions({
   };
   const cut = translate('gallery.videoReview.sequenceRippleCut');
   const background = translate('gallery.videoReview.sequenceBackground');
+  const buttonClass = showLabels ? reviewTextButtonClassName : reviewIconButtonClassName;
   return (
     <>
       <ReviewButton
         label={cut}
-        className={reviewIconButtonClassName + ' review-inspector-danger'}
-        data-ui="gallery.videoReview.sequenceCut"
+        className={buttonClass + ' review-inspector-danger'}
+        data-ui={showLabels ? undefined : 'gallery.videoReview.sequenceCut'}
         {...events('ripple')}
         aria-keyshortcuts="C"
         title={
@@ -497,11 +507,12 @@ export function ReviewSequenceIntervalActions({
         onClick={() => void editing.apply('cut', selection)}
       >
         <Scissors size={16} aria-hidden />
+        {showLabels && <span>{cut}</span>}
       </ReviewButton>
       <ReviewButton
         label={background}
-        className={reviewIconButtonClassName}
-        data-ui="gallery.videoReview.sequenceBackground"
+        className={buttonClass}
+        data-ui={showLabels ? undefined : 'gallery.videoReview.sequenceBackground'}
         {...events('remove')}
         title={
           background +
@@ -514,6 +525,7 @@ export function ReviewSequenceIntervalActions({
         onClick={() => void editing.apply('background', selection)}
       >
         <SquareDashed size={16} aria-hidden />
+        {showLabels && <span>{background}</span>}
       </ReviewButton>
     </>
   );
@@ -580,6 +592,11 @@ export function ReviewSequenceIntervalProperties({
       ) : !scope || track?.locked ? (
         <div className="px-2 py-2 text-xs tabular-nums">{interval(range)}</div>
       ) : null}
+      <ReviewInspectorActionTray>
+        <div className="review-inspector-actions">
+          <ReviewSequenceIntervalActions editing={editing} range={range} showLabels />
+        </div>
+      </ReviewInspectorActionTray>
     </>
   );
 }
@@ -640,9 +657,6 @@ function IntervalSpeed({
       data-ui="gallery.videoReview.sequenceSpeed"
       className="sniptale-parameter-stack p-2 text-xs"
     >
-      <div className="tabular-nums text-[var(--sniptale-color-text-secondary)]">
-        {interval(range)}
-      </div>
       <SpeedSpacingField editing={editing} />
       <ReviewSpeedOptions
         layout="inspector"

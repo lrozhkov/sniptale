@@ -361,6 +361,7 @@ it('edits independent sound boundaries, selects a split part and removes just th
   await test.click('[data-review-sound="' + last.id + '"]');
   await test.click('[aria-label="' + translate('gallery.videoReview.sequenceSoundRemove') + '"]');
   expect(test.current().sounds.map((s) => s.start)).toEqual([3.5]);
+  expect(test.host.querySelector('[data-ui="gallery.videoReview.independentSound"]')).toBeNull();
   expect(test.current().tracks[1]!.clips[0]).toEqual(clip);
 });
 

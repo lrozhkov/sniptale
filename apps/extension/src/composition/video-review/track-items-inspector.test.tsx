@@ -6,11 +6,13 @@ import { expect, it, vi } from 'vitest';
 import { ReviewTrackItemsInspector as TrackItemsSurface } from './track-items-inspector';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { PendingFocusOwners } from './sequence-rows';
 import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { SequenceSoundSelection } from './sequence-audio';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
 function ReviewTrackItemsInspector(
@@ -162,6 +164,7 @@ it('navigates source and authored rows, filters, pages and removes through the a
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(host.querySelectorAll('[data-track-item]')).toHaveLength(0);
+    expect(host.querySelector('input[type="search"]')).toBe(search);
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '');
       search.dispatchEvent(new Event('input', { bubbles: true }));
@@ -279,6 +282,7 @@ it('navigates source and authored rows, filters, pages and removes through the a
     expect(host.textContent).not.toContain('12.0');
     render('music');
     expect(host.textContent).toContain('gallery.videoReview.trackItemsEmpty');
+    expect(host.querySelector('.review-track-items-toolbar')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -740,6 +744,385 @@ it('moves checked graphic layers together and keeps content and screen stacks se
     expect(host.querySelector('[draggable="true"]')).toBeNull();
   } finally {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hides empty track actions and preserves search, selection, cursor and sequence flows', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const documentState: {
+    advancedContent: ReturnType<typeof createQuickEditAdvancedState>;
+    edits: never[];
+    annotations: never[];
+    canvasComments: never[];
+    sequence?: ReturnType<typeof sequenceFixture>;
+  } = {
+    advancedContent: advanced,
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+  };
+  const makeProps = () =>
+    ({
+      state: {
+        advanced: documentState.advancedContent,
+        activeSelection: { kind: 'none' },
+        snapshot: { document: documentState, snapshot: { workspace: {} } },
+        video: { current: { pause: vi.fn() } },
+        seek: vi.fn(),
+        setActiveSelection: vi.fn(),
+        beforeAction: (action: () => void) => action(),
+        canStart: () => true,
+        editing: { exporter: { phase: 'idle' } },
+        annotationEffects: { pending: false, flush: vi.fn() },
+        flushAdvanced: vi.fn(),
+        run: async (action: () => Promise<void>) => action(),
+        session: { getSnapshot: () => ({ document: documentState }), commit: vi.fn() },
+      },
+      resource: {
+        source: { duration: 30, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+        filename: 'demo.mp4',
+      },
+      audio: { assets: new Map() },
+      navigation: { shown: 'track', setSection: vi.fn() },
+    }) as unknown as Omit<Parameters<typeof ReviewTrackItemsInspector>[0], 'track'>;
+  const setSearch = (value: string) => {
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        value
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    // 1. Empty cursorMotion track (recorded trajectory is hidden) omits toolbar, divider, and selection.
+    act(() =>
+      root.render(
+        <ReviewTrackItemsInspector {...makeProps()} key="cursor-empty" track="cursorMotion" />
+      )
+    );
+    expect(host.querySelector('.review-track-items-toolbar')).toBeNull();
+    expect(host.querySelector('input[type="search"]')).toBeNull();
+    expect(host.querySelector('.review-history-selection')).toBeNull();
+    expect(host.textContent).not.toContain('gallery.videoReview.historySelected');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'gallery.videoReview.trackItemsEmpty'
+    );
+
+    // 2. Added cursorMotion drawing tool renders list, keeps search on 0 matches, and manages selection.
+    documentState.advancedContent = {
+      ...createQuickEditAdvancedState(),
+      cursorMotions: [
+        {
+          id: 'cursor-1',
+          start: 1,
+          end: 3,
+          enabled: true,
+          shape: 'arrow',
+          size: 32,
+          color: '#000000',
+          outline: '#ffffff',
+          shadow: false,
+          easing: 'linear',
+          points: [
+            { id: 'p1', at: 0, x: 0.2, y: 0.3 },
+            { id: 'p2', at: 1, x: 0.8, y: 0.7 },
+          ],
+        },
+      ],
+    };
+    act(() =>
+      root.render(
+        <ReviewTrackItemsInspector {...makeProps()} key="cursor-filled" track="cursorMotion" />
+      )
+    );
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(1);
+    expect(host.querySelector('.review-track-items-toolbar')).not.toBeNull();
+    expect(host.querySelector('.review-history-selection')?.hasAttribute('data-empty')).toBe(true);
+
+    // Active query with 0 matches keeps search open and hides empty selection block.
+    setSearch('no-match');
+    expect(host.querySelector('.review-track-items-toolbar')?.getAttribute('data-query')).toBe(
+      'true'
+    );
+    expect(host.querySelector('input[type="search"]')).not.toBeNull();
+    expect(host.querySelector('.review-history-selection')).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'gallery.videoReview.trackItemsNoMatches'
+    );
+
+    // Active selection stays available even when a search query has 0 matches.
+    setSearch('');
+    act(() => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click());
+    expect(host.querySelector('.review-history-selection')?.hasAttribute('data-empty')).toBe(false);
+    setSearch('no-match');
+    expect(host.querySelector('.review-history-selection')).not.toBeNull();
+    expect(host.querySelector('.review-history-selection')?.hasAttribute('data-empty')).toBe(false);
+
+    // 3. Non-removable-only track (originalAudio without ranges) shows search but omits selection block.
+    act(() =>
+      root.render(
+        <ReviewTrackItemsInspector {...makeProps()} key="audio-base" track="originalAudio" />
+      )
+    );
+    expect(host.querySelector('input[type="search"]')).not.toBeNull();
+    expect(host.querySelector('.review-history-selection')).toBeNull();
+    expect(host.textContent).not.toContain('gallery.videoReview.historySelected');
+
+    // 4. Empty sequence (no sources) omits toolbar and selection.
+    const emptySequence = { ...sequenceFixture(), sources: [], tracks: [], sounds: [] };
+    documentState.sequence = emptySequence;
+    act(() =>
+      root.render(<ReviewTrackItemsInspector {...makeProps()} key="seq-empty" track="source" />)
+    );
+    expect(host.querySelector('.review-track-items-toolbar')).toBeNull();
+    expect(host.querySelector('.review-history-selection')).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'gallery.videoReview.trackItemsEmpty'
+    );
+
+    // 5. Sequence with unavailable source keeps search and replacement action without duplicating filter logic.
+    const unavailableSequence = sequenceFixture();
+    documentState.sequence = unavailableSequence;
+    const unavailableError = new Error('missing');
+    unavailableError.name = 'ReviewSequenceMediaUnavailable';
+    const unavailableControls = {
+      track: { ...unavailableSequence.tracks[0]!, id: 'other-track', clips: [] },
+      clip: null,
+      blocked: false,
+      select: vi.fn(),
+      focus: {},
+      resource: {
+        session: { getSnapshot: () => ({ document: documentState }) },
+        sequenceMedia: {
+          bind: () => ({
+            read: async () => {
+              throw unavailableError;
+            },
+            release: vi.fn(),
+          }),
+        },
+      },
+    } as unknown as Controls;
+    await act(async () => {
+      root.render(
+        <SequenceControlsContext.Provider value={unavailableControls}>
+          <ReviewTrackItemsInspector {...makeProps()} key="seq-missing" track="source" />
+        </SequenceControlsContext.Provider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('.review-track-items-toolbar')).not.toBeNull();
+    expect(host.querySelector('input[type="search"]')).not.toBeNull();
+    expect(host.querySelector('.review-history-selection')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.projectSource"]')).not.toBeNull();
+    expect(host.textContent).toContain('gallery.videoReview.sequenceMissingSource');
+    expect(
+      host.querySelector('[data-ui="gallery.videoReview.sequenceReplaceSource"]')
+    ).not.toBeNull();
+
+    setSearch('no-match');
+    expect(host.querySelector('[data-ui="gallery.videoReview.projectSource"]')).toBeNull();
+    expect(host.querySelector('input[type="search"]')).not.toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'gallery.videoReview.trackItemsNoMatches'
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('lists sequence sounds on voiceover and music, filters them, and opens via SequenceSoundSelection', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 1;
+  });
+  vi.stubGlobal('CSS', { escape: (value: string) => value });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const baseSequence = sequenceFixture();
+  const micSound = {
+    id: 'shared-id',
+    lane: 'voiceover' as const,
+    sourceId: 'mic-source',
+    start: 1,
+    sourceStart: 0,
+    sourceEnd: 3,
+    rate: 1,
+    holds: [],
+    offset: 0,
+    audio: { volume: 1, muted: false },
+    gains: [],
+  };
+  const musicSound = {
+    id: 'music-1',
+    lane: 'music' as const,
+    sourceId: 'A',
+    start: 2,
+    sourceStart: 0,
+    sourceEnd: 2,
+    rate: 1,
+    holds: [],
+    offset: 0,
+    audio: { volume: 0.5, muted: false },
+    gains: [],
+  };
+  const sequence = {
+    ...baseSequence,
+    sources: [
+      ...baseSequence.sources,
+      {
+        ...baseSequence.sources[0]!,
+        id: 'mic-source',
+        assetId: 'bytes-mic',
+        recording: { id: 'rec-1', groupId: 'grp-1', role: 'microphone' as const },
+      },
+    ],
+    sounds: [micSound, musicSound],
+  };
+  const advanced = createQuickEditAdvancedState();
+  const documentState = {
+    advancedContent: advanced,
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    sequence,
+  };
+  const openSound = vi.fn();
+  const setActiveSelection = vi.fn();
+  const setSection = vi.fn();
+  const commit = vi.fn(async (operation) => {
+    if (operation.target === 'advancedContent') documentState.advancedContent = operation.after;
+  });
+  const makeProps = () =>
+    ({
+      state: {
+        advanced: documentState.advancedContent,
+        activeSelection: { kind: 'none' },
+        snapshot: { document: documentState, snapshot: { workspace: {} } },
+        video: { current: { pause: vi.fn() } },
+        seek: vi.fn(),
+        setActiveSelection,
+        beforeAction: (action: () => void) => action(),
+        canStart: () => true,
+        editing: { exporter: { phase: 'idle' } },
+        annotationEffects: { pending: false, flush: vi.fn() },
+        flushAdvanced: vi.fn(),
+        run: async (action: () => Promise<void>) => action(),
+        session: { getSnapshot: () => ({ document: documentState }), commit },
+      },
+      resource: {
+        source: { duration: 12, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+        filename: 'demo.mp4',
+      },
+      audio: { assets: new Map([['asset-vo', { filename: 'take.webm' }]]) },
+      navigation: { shown: 'track', setSection },
+    }) as unknown as Omit<Parameters<typeof ReviewTrackItemsInspector>[0], 'track'>;
+  const setSearch = (value: string) => {
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        value
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    // 1. Voiceover with only a microphone sequence sound is non-empty, omits batch selection, and opens via context.
+    act(() =>
+      root.render(
+        <SequenceSoundSelection.Provider value={{ id: micSound.id, open: openSound }}>
+          <ReviewTrackItemsInspector {...makeProps()} key="vo-only-seq" track="voiceover" />
+        </SequenceSoundSelection.Provider>
+      )
+    );
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(1);
+    expect(host.querySelector('[data-track-item="shared-id"]')?.getAttribute('data-active')).toBe(
+      'true'
+    );
+    expect(host.querySelector('.review-track-items-toolbar')).not.toBeNull();
+    expect(host.querySelector('.review-history-selection')).toBeNull();
+    expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.review-track-items-open')!.click()
+    );
+    expect(openSound).toHaveBeenCalledWith(micSound);
+    expect(setActiveSelection).not.toHaveBeenCalled();
+    expect(setSection).not.toHaveBeenCalled();
+
+    setSearch('no-match');
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(0);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'gallery.videoReview.trackItemsNoMatches'
+    );
+
+    // 2. Colliding ID with a regular voiceover clip keeps unique keys and batch-deletes only the regular clip.
+    documentState.advancedContent = {
+      ...createQuickEditAdvancedState(),
+      audio: {
+        ...createQuickEditAdvancedState().audio,
+        voiceover: [
+          createQuickEditAudioClip({
+            id: 'shared-id',
+            assetId: 'asset-vo',
+            timelineStart: 0,
+            duration: 1,
+            endMax: 12,
+          }),
+        ],
+      },
+    };
+    act(() =>
+      root.render(
+        <SequenceSoundSelection.Provider value={{ id: undefined, open: openSound }}>
+          <ReviewTrackItemsInspector {...makeProps()} key="vo-mixed" track="voiceover" />
+        </SequenceSoundSelection.Provider>
+      )
+    );
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(2);
+    expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(2); // select-all + 1 regular clip
+    act(() => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[0]!.click());
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.trackItemsDeleteSelected"]'
+        )!
+        .click()
+    );
+    expect(documentState.advancedContent.audio.voiceover).toEqual([]);
+    expect(documentState.sequence.sounds).toHaveLength(2);
+
+    // 3. Music lane lists only the music sequence sound.
+    act(() =>
+      root.render(
+        <SequenceSoundSelection.Provider value={{ id: undefined, open: openSound }}>
+          <ReviewTrackItemsInspector {...makeProps()} key="music-seq" track="music" />
+        </SequenceSoundSelection.Provider>
+      )
+    );
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(1);
+    expect(host.querySelector('[data-track-item="music-1"]')).not.toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.review-track-items-open')!.click()
+    );
+    expect(openSound).toHaveBeenLastCalledWith(musicSound);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

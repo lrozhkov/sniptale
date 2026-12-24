@@ -244,3 +244,36 @@ it('keeps upload and retry actions available in the active library', async () =>
   expect(editor.retryMuted).toHaveBeenCalledOnce();
   expect(editor.selectComputer).toHaveBeenCalledWith(request, expect.any(File));
 });
+
+it('keeps error recovery actions inside the local file alert next to source buttons', async () => {
+  editor.settings.introControl = {
+    mode: 'media',
+    plain: editor.settings.fadeIn,
+    media: editor.settings.fadeIn,
+  };
+  editor = {
+    ...editor,
+    error: 'Audio codec unavailable',
+    canRetry: true,
+    audioUnsupported: true,
+  };
+  await render();
+  const alert = host.querySelector<HTMLElement>('[role="alert"]')!;
+  const bookendCard = button('From computer').closest('[data-ui="gallery.videoReview.disclosure"]');
+  expect(bookendCard?.contains(alert)).toBe(true);
+  expect(alert.textContent).toContain('Audio codec unavailable');
+  const retry = [...alert.querySelectorAll<HTMLButtonElement>('button')].find(
+    (node) => node.textContent === 'Retry'
+  )!;
+  const retryMuted = [...alert.querySelectorAll<HTMLButtonElement>('button')].find(
+    (node) => node.textContent === 'Add without sound'
+  )!;
+  expect(retry).toBeDefined();
+  expect(retryMuted).toBeDefined();
+  await act(async () => {
+    retry.click();
+    retryMuted.click();
+  });
+  expect(editor.retry).toHaveBeenCalledOnce();
+  expect(editor.retryMuted).toHaveBeenCalledOnce();
+});

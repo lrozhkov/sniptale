@@ -61,6 +61,7 @@ import {
   changeRecordedActionAudio,
   auditionRecordedActionAudio,
 } from './action-presentation';
+import { useAddInteraction } from './interaction-editor';
 import { ReviewActionHistory } from './action-history';
 import { ReviewIntervalMap } from './interval-timing';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
@@ -151,6 +152,7 @@ type ReviewInspectorModel = {
   };
   cursorFocusPath: CursorFocusPath;
   cursorFocusKeys: readonly CursorFocusTimelineKey[];
+  historyStatus?: ComponentProps<typeof ReviewActionHistory>['historyStatus'];
   cursorHistory?:
     | {
         capability: ReviewCursorHistoryCapability;
@@ -329,8 +331,8 @@ const TRACK_SECTION_SHORT_LABEL_KEYS: Readonly<Record<string, TranslationKey>> =
   'audio-effects': 'videoEditor.effectsLibrary.objectProcessing',
   'role-processing': 'videoEditor.effectsLibrary.objectProcessing',
   'cursor-appearance': 'videoEditor.effectsLibrary.objectAppearance',
-  'cursor-path': 'gallery.videoReview.cursorMotionPathTitle',
-  captions: 'gallery.videoReview.subtitlesTitle',
+  'cursor-path': 'gallery.videoReview.cameraTab',
+  captions: 'gallery.videoReview.captionDisplayTab',
   recognition: 'audioProcessing.presets.speech',
   'webcam-timing': 'videoEditor.sidebar.inspectorGroupTiming',
 };
@@ -556,11 +558,7 @@ export function ReviewInspectorBinding({
       navigation={navigation}
     />
   );
-  const openHistorySelection = (
-    _selection: ReviewInspectorModel['activeSelection'],
-    trigger?: HTMLElement,
-    keyboard = false
-  ) => {
+  const openHistorySelection = (trigger?: HTMLElement, keyboard = false) => {
     if (trigger && navigation.openFromList) navigation.openFromList(trigger, { keyboard });
     else navigation.setSection('selected');
   };
@@ -710,6 +708,7 @@ export function ReviewInspectorBinding({
               id={workspaceId}
               track={inspectorTrack}
               styleLane={styleLane}
+              canvasGraphics={state.editors.annotationEffects.canvasActive}
               onSectionSlot={setTrackHeaderSectionHost}
             />
           }
@@ -1031,11 +1030,7 @@ function ReviewRecordedHistory({
 }: {
   family?: 'keyboard' | 'mouse' | undefined;
   state: ReviewInspectorAccess;
-  onSelection(
-    selection: ReviewInspectorModel['activeSelection'],
-    trigger?: HTMLElement,
-    keyboard?: boolean
-  ): void;
+  onSelection(trigger?: HTMLElement, keyboard?: boolean): void;
 }) {
   const latest = useRef({ state, onSelection });
   latest.current = { state, onSelection };
@@ -1062,8 +1057,8 @@ function ReviewRecordedHistory({
       state.commands.activation.admit(context, (captured) => {
         const selection = { kind: 'telemetry' as const, ref: marker.ref };
         state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
-        if (trigger) onSelection(selection, trigger, keyboard);
-        else onSelection(selection);
+        if (trigger) onSelection(trigger, keyboard);
+        else onSelection();
       });
     };
     return {
@@ -1098,9 +1093,21 @@ function ReviewRecordedHistory({
         : projectedMarkers,
     [family, projectedMarkers, sequence, video]
   );
+  const editor = state.editors.interactionEditor;
+  const emptyFamily = !markers.length && editor ? family : undefined;
+  const add = useAddInteraction(editor, emptyFamily, () => onSelection());
   return (
     <ReviewActionHistory
       {...commands}
+      family={family}
+      historyStatus={state.model.historyStatus}
+      onAdd={add}
+      canAdd={
+        !!emptyFamily &&
+        !!editor.insertionRange() &&
+        !state.model.busy &&
+        state.output.phase === 'idle'
+      }
       captureCapabilities={state.model.projected.captureCapabilities}
       markers={markers}
       activeRef={
@@ -1455,18 +1462,16 @@ function ReviewSelectionBinding({
     );
     if (clip)
       return (
-        <>
-          {target}
-          <ReviewAnnotationTextInspector
-            time={position.resultTime}
-            segments={state.model.segments}
-            key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
-            clip={clip}
-            editor={state.editors.annotationEffects}
-            history={state.session.getSnapshot().snapshot.workspace}
-            busy={state.model.busy || state.output.phase !== 'idle'}
-          />
-        </>
+        <ReviewAnnotationTextInspector
+          trackField={target}
+          time={position.resultTime}
+          segments={state.model.segments}
+          key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
+          clip={clip}
+          editor={state.editors.annotationEffects}
+          history={state.session.getSnapshot().snapshot.workspace}
+          busy={state.model.busy || state.output.phase !== 'idle'}
+        />
       );
     const instance = state.editors.annotationEffects.lane?.instances.find(
       (item) => item.id === selection.id
@@ -1475,24 +1480,20 @@ function ReviewSelectionBinding({
       (item) => item.id === instance?.snapshotId
     );
     return (
-      <>
-        {target}
-        <ReviewAnnotationInspector
-          key={`${state.model.workspace.sourceAssetId}:${state.model.activeSelection.id}`}
-          editor={state.editors.annotationEffects}
-          id={state.model.activeSelection.id}
-          source={snapshot?.source}
-          sourceDigest={snapshot?.sha256}
-          snapshot={snapshot}
-          history={state.session.getSnapshot().snapshot.workspace}
-          duration={
-            instance?.timeDomain === 'result'
-              ? state.model.resultDuration
-              : resource.source.duration
-          }
-          busy={state.model.busy || state.output.phase !== 'idle'}
-        />
-      </>
+      <ReviewAnnotationInspector
+        trackField={target}
+        key={`${state.model.workspace.sourceAssetId}:${state.model.activeSelection.id}`}
+        editor={state.editors.annotationEffects}
+        id={state.model.activeSelection.id}
+        source={snapshot?.source}
+        sourceDigest={snapshot?.sha256}
+        snapshot={snapshot}
+        history={state.session.getSnapshot().snapshot.workspace}
+        duration={
+          instance?.timeDomain === 'result' ? state.model.resultDuration : resource.source.duration
+        }
+        busy={state.model.busy || state.output.phase !== 'idle'}
+      />
     );
   }
   if (state.model.activeSelection.kind === 'text')

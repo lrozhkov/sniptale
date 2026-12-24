@@ -391,6 +391,10 @@ it('selects a newly created video lane and returns to it from project settings',
     act(async () =>
       host.querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`)!.click()
     );
+  const tab = (id: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-ui="gallery.videoReview.trackWorkspace"] [role="tab"][aria-controls$="-${id}"]`
+    );
   await act(async () => state().setMode('basic'));
   await act(async () => state().setMode('advanced'));
   await addLaneFromMenu();
@@ -398,11 +402,39 @@ it('selects a newly created video lane and returns to it from project settings',
   expect(sequence.tracks).toHaveLength(2);
   const second = sequence.tracks[1]!;
   expect(state().sequenceSelection.trackId).toBe(second.id);
+  expect(host.querySelector('[data-ui="gallery.videoReview.sequenceRemoveTrack"]')).toBeNull();
+  expect(
+    host.querySelector(`[aria-label="${translate('gallery.videoReview.sequenceTrackName')}"]`)
+  ).toBeNull();
+  expect(tab('track-timing')?.getAttribute('aria-label')).toBe(
+    translate('gallery.videoReview.trackTab')
+  );
+  await act(async () => tab('track-timing')!.click());
+  expect(tab('track-timing')?.getAttribute('aria-selected')).toBe('true');
+  const nameInput = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.sequenceTrackName')}"]`
+  )!;
+  expect(nameInput).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      nameInput,
+      'Draft lane'
+    );
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => tab('list')!.click());
+  await act(async () => tab('track-timing')!.click());
+  expect(
+    host.querySelector<HTMLInputElement>(
+      `input[aria-label="${translate('gallery.videoReview.sequenceTrackName')}"]`
+    )?.value
+  ).toBe('Draft lane');
   expect(host.querySelector('[data-ui="gallery.videoReview.projectSettings"]')).toBeNull();
   await click('previewSettings');
   expect(host.querySelector('[data-ui="gallery.videoReview.projectWorkspace"]')).not.toBeNull();
   await dismissSettings(host);
   expect(state().sequenceSelection.trackId).toBe(second.id);
+  expect(tab('track-timing')?.getAttribute('aria-selected')).toBe('true');
   await click('sequenceRemoveTrack');
   await act(async () =>
     document
@@ -432,13 +464,19 @@ it('can add a video lane after removing the last one while detached audio remain
         .querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`)!
         .click()
     );
+  const trackTab = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.trackWorkspace"] [role="tab"][aria-controls$="-track-timing"]'
+    );
   const current = () => loaded.session.getSnapshot().document.sequence!;
   const sounds = current().sounds;
   expect(sounds).toHaveLength(1);
+  await act(async () => trackTab()!.click());
   await click('sequenceRemoveTrack');
   await click('sequenceDeleteTrack');
   expect(current().tracks).toHaveLength(0);
   expect(host.querySelector('[data-ui="gallery.videoReview.sequenceRemoveTrack"]')).toBeNull();
+  expect(trackTab()).toBeNull();
   await addLaneFromMenu();
   expect(current().tracks).toHaveLength(1);
   expect(current().sounds).toEqual(sounds);

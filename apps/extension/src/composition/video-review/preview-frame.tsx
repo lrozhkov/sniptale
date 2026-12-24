@@ -11,6 +11,7 @@ import {
 import { Maximize, Settings, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { PreviewMonitorControls } from './preview-monitor-controls';
+import { StructureOpen } from './project-structure';
 import { ReviewHostContext } from './review-host';
 import { useLibraryFullscreen } from '../library-preview/viewport';
 import { VideoControls } from '../library-preview/video-controls';
@@ -48,6 +49,7 @@ type PreviewFrameProps = {
 
 function usePreviewFullscreen(onOpenPreviewSettings: PreviewFrameProps['onOpenPreviewSettings']) {
   const [failed, setFailed] = useState(false);
+  const dismissStructure = useContext(StructureOpen);
   const opening = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -63,7 +65,10 @@ function usePreviewFullscreen(onOpenPreviewSettings: PreviewFrameProps['onOpenPr
     setFailed(false);
     try {
       if (fullscreen.fullscreen && !(await fullscreen.exitFullscreenForHandoff())) return;
-      if (mounted.current) onOpenPreviewSettings?.(trigger);
+      if (mounted.current && onOpenPreviewSettings) {
+        dismissStructure?.(null);
+        onOpenPreviewSettings(trigger);
+      }
     } finally {
       opening.current = false;
     }

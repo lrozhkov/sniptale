@@ -158,12 +158,14 @@ export function GraphicTransfer({
     {
       id: null,
       name: translate('gallery.videoReview.sequenceCanvas'),
-      locked: lane.canvasGraphics?.locked,
+      locked: !!lane.canvasGraphics?.locked,
+      hidden: false,
     },
     ...sequence.tracks.map((track) => ({
       id: track.id,
       name: trackName(controls, track.id),
-      locked: track.locked || !track.visible,
+      locked: track.locked,
+      hidden: !track.visible,
     })),
   ];
   const current = targets.findIndex((entry) => entry.id === owner);
@@ -173,6 +175,7 @@ export function GraphicTransfer({
     editor.pending ||
     !!editor.gestureId ||
     !!targets[current]?.locked ||
+    !!targets[current]?.hidden ||
     monitor?.view?.trackId != null ||
     !output ||
     !item.enabled ||
@@ -182,9 +185,17 @@ export function GraphicTransfer({
     !disabled && output && owner !== undefined
       ? graphicPlane(execution, time, output, owner)
       : undefined;
+  const blockedReason =
+    busy || editor.pending || !!editor.gestureId
+      ? undefined
+      : targets[current]?.locked
+        ? translate('gallery.videoReview.trackEditBlocked')
+        : targets[current]?.hidden || (!disabled && output && owner !== undefined && !source)
+          ? translate('gallery.videoReview.graphicWithoutVideo')
+          : undefined;
   const options = targets.map((target, index) => {
     const destination =
-      source && output && !target.locked && index !== current
+      source && output && !target.locked && !target.hidden && index !== current
         ? graphicPlane(execution, time, output, target.id)
         : undefined;
     return {
@@ -198,7 +209,7 @@ export function GraphicTransfer({
     <>
       <SelectField
         className={reviewSelectFieldClassName}
-        label={translate('gallery.videoReview.trackTab')}
+        label={translate('gallery.videoReview.graphicTarget')}
         value={String(current)}
         options={options}
         disabled={!source}
@@ -217,9 +228,11 @@ export function GraphicTransfer({
           });
         }}
       />
-      {failed === id && (
+      {(failed === id || blockedReason) && (
         <div className="review-inspector-notice" role="status">
-          {translate('gallery.videoReview.annotationAttachmentUnavailable')}
+          {failed === id
+            ? translate('gallery.videoReview.annotationAttachmentUnavailable')
+            : blockedReason}
         </div>
       )}
     </>

@@ -15,6 +15,7 @@ import type {
   QuickEditWindowHeader,
 } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
+import { ReviewSequenceContext } from './use-sequence';
 const acquisition = vi.hoisted(() => ({ acquire: vi.fn() }));
 vi.mock('../../workflows/browser-frame/favicon', () => ({
   acquireWindowHeaderFavicon: acquisition.acquire,
@@ -394,5 +395,107 @@ it('cancels a favicon request when switching projects with the same URL', async 
   } finally {
     act(() => root.unmount());
     host.remove();
+  }
+});
+
+it('scopes ReviewSceneAudio roles by lane while keeping all roles in the general mixer', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const audio = createQuickEditAdvancedState().audio;
+  const baseClip = {
+    id: 'm',
+    assetId: 'm',
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 4,
+    volume: 0.8,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  audio.voiceover = [{ ...baseClip, id: 'vo', assetId: 'vo' }];
+  audio.music = [
+    baseClip,
+    { ...baseClip, id: 'fx', role: 'sfx' },
+    { ...baseClip, id: 'bg', role: 'ambience' },
+  ];
+  const execution = {
+    sequence: {
+      sounds: [
+        { id: 'mic-1', lane: 'voiceover' },
+        { id: 'bgm-1', lane: 'music' },
+      ],
+    },
+  } as never;
+  const onOriginal = vi.fn();
+  const onLaneVolume = vi.fn();
+  const onRoleMode = vi.fn();
+  const labels = () =>
+    Array.from(host.querySelectorAll<HTMLInputElement>('input[type="text"]')).map((input) =>
+      input.getAttribute('aria-label')
+    );
+  const renderLane = async (
+    lane: 'original' | 'voiceover' | 'music' | undefined,
+    hasOriginalAudio = true
+  ) => {
+    await act(async () =>
+      root.render(
+        <ReviewSequenceContext.Provider value={execution}>
+          <ReviewSceneAudio
+            audio={audio}
+            lane={lane}
+            hasOriginalAudio={hasOriginalAudio}
+            onOriginal={onOriginal}
+            onLaneVolume={onLaneVolume}
+            onRoleMode={onRoleMode}
+          />
+        </ReviewSequenceContext.Provider>
+      )
+    );
+  };
+  try {
+    await renderLane(undefined);
+    expect(labels()).toEqual([
+      translate('gallery.videoReview.audioOriginal'),
+      translate('gallery.videoReview.audioVoiceover'),
+      translate('gallery.videoReview.audioMusic'),
+      translate('gallery.videoReview.audioSfx'),
+      translate('gallery.videoReview.audioAmbience'),
+    ]);
+
+    await renderLane('original');
+    expect(labels()).toEqual([translate('gallery.videoReview.audioOriginal')]);
+
+    await renderLane('original', false);
+    expect(host.querySelector('[data-ui="gallery.videoReview.sceneAudio"]')).toBeNull();
+
+    await renderLane('voiceover');
+    expect(labels()).toEqual([translate('gallery.videoReview.audioVoiceover')]);
+
+    await renderLane('music');
+    expect(labels()).toEqual([
+      translate('gallery.videoReview.audioMusic'),
+      translate('gallery.videoReview.audioSfx'),
+      translate('gallery.videoReview.audioAmbience'),
+    ]);
+
+    // Voiceover sequence sound alone must not leak into the music lane mixer when audio.music is empty.
+    audio.voiceover = [];
+    audio.music = [];
+    await renderLane('music');
+    expect(labels()).toEqual([translate('gallery.videoReview.audioMusic')]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
   }
 });

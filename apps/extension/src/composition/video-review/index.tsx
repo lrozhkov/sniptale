@@ -509,6 +509,9 @@ type ReviewInspectorHostProps = {
   playing: boolean;
   cursorFocusPath: ReviewInspectorBindingProps['model']['cursorFocusPath'];
   cursorFocusKeys: ReviewInspectorBindingProps['model']['cursorFocusKeys'];
+  historyInitialLoading: boolean;
+  historyFailed: boolean;
+  historyIncomplete: boolean;
   cursorHistoryCapability: NonNullable<
     ReviewInspectorBindingProps['model']['cursorHistory']
   >['capability'];
@@ -1449,6 +1452,15 @@ function ReviewEditorContent({
       playing: state.playing,
       cursorFocusPath: state.cursorFocusPath,
       cursorFocusKeys: state.cursorFocusKeys,
+      historyStatus:
+        state.history.initialLoading || state.history.failed || state.history.incomplete
+          ? {
+              initialLoading: state.history.initialLoading,
+              failed: state.history.failed,
+              incomplete: state.history.incomplete,
+              retry: state.history.retry,
+            }
+          : undefined,
       cursorHistory: {
         capability: state.cursorHistoryCapability,
         retry: state.history.retry,
@@ -1635,7 +1647,7 @@ function ReviewEditorContent({
       open(sound: SequenceSound) {
         const current = latestTimelineHandlers.current;
         current.state.pause();
-        current.trackNavigation.openTrack(sound.lane, 'audio');
+        current.trackNavigation.openTrack(sound.lane, 'sound-clip');
         setPickedSound(sound);
       },
     }),
@@ -2352,7 +2364,7 @@ function ReviewEditorContent({
                   <ReviewFragmentQuickPreviewDialog preview={quickPreview} />
                   <InsertMonitorContext.Provider value={insertMonitorContext}>
                     <div
-                      ref={panels.container}
+                      ref={panels.attachContainer}
                       data-ui="gallery.videoReview.workspace"
                       onPointerDownCapture={(event) => {
                         if (
@@ -2559,6 +2571,9 @@ function ReviewEditorContent({
                                 playing={state.playing}
                                 cursorFocusPath={state.cursorFocusPath}
                                 cursorFocusKeys={state.cursorFocusKeys}
+                                historyInitialLoading={state.history.initialLoading}
+                                historyFailed={state.history.failed}
+                                historyIncomplete={state.history.incomplete}
                                 cursorHistoryCapability={state.cursorHistoryCapability}
                                 projectedMarkers={state.projected.markers}
                                 captureCapabilities={state.projected.captureCapabilities}

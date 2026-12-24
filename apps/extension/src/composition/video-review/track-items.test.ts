@@ -7,6 +7,7 @@ import { loadQuickEditAdvancedContentState } from '../../features/video/review/a
 import { removeReviewTrackItems, reviewTrackItems } from './track-items';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 
 it('lists held Music on its authored source range after Cut', () => {
   const advancedContent = createQuickEditAdvancedContent();
@@ -483,4 +484,101 @@ it('distinguishes a live source area from a rectangle in the track list', () => 
     translate('gallery.videoReview.liftRegion'),
   ]);
   expect(rows('zoom')).toEqual([]);
+});
+
+it('lists independent sequence sounds on their matching lane alongside regular audio clips', () => {
+  const advancedContent = createQuickEditAdvancedContent();
+  advancedContent.audio.voiceover = [
+    createQuickEditAudioClip({
+      id: 'shared-id',
+      assetId: 'asset-vo',
+      timelineStart: 0,
+      duration: 1,
+      endMax: 10,
+    }),
+  ];
+  const baseSequence = sequenceFixture();
+  const micSound = {
+    id: 'shared-id',
+    lane: 'voiceover' as const,
+    sourceId: 'mic-source',
+    start: 1.5,
+    sourceStart: 0,
+    sourceEnd: 3,
+    rate: 1,
+    holds: [],
+    offset: 0,
+    audio: { volume: 0.8, muted: false },
+    gains: [],
+  };
+  const musicSound = {
+    id: 'music-sound',
+    lane: 'music' as const,
+    sourceId: 'A',
+    start: 2,
+    sourceStart: 0,
+    sourceEnd: 2.5,
+    rate: 1,
+    holds: [],
+    offset: 0,
+    audio: { volume: 1, muted: true },
+    gains: [],
+  };
+  const sequence = {
+    ...baseSequence,
+    sources: [
+      ...baseSequence.sources,
+      {
+        ...baseSequence.sources[0]!,
+        id: 'mic-source',
+        assetId: 'bytes-mic',
+        recording: { id: 'rec-1', groupId: 'grp-1', role: 'microphone' as const },
+      },
+    ],
+    sounds: [micSound, musicSound],
+  };
+  const document = { advancedContent, annotations: [], canvasComments: [], edits: [], sequence };
+  const common = {
+    document,
+    source: { duration: 10, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+    filename: 'capture.mp4',
+    assets: new Map([['asset-vo', { filename: 'take.webm' }]]),
+    snapshots: [],
+    locale: 'en' as const,
+  };
+
+  expect(reviewTrackItems({ ...common, track: 'voiceover' })).toEqual([
+    expect.objectContaining({
+      id: 'shared-id',
+      label: 'take.webm',
+      timelineKey: 'audio:shared-id',
+      removable: true,
+      selection: { kind: 'audio', lane: 'voiceover', id: 'shared-id' },
+    }),
+    expect.objectContaining({
+      id: 'shared-id',
+      start: 1.5,
+      end: 4.5,
+      label: translate('gallery.videoReview.sequenceSoundMic'),
+      detail: '80%',
+      timelineKey: 'sound:shared-id',
+      removable: false,
+      inactive: false,
+      selection: { kind: 'none' },
+      sequenceSound: micSound,
+    }),
+  ]);
+  expect(reviewTrackItems({ ...common, track: 'music' })).toEqual([
+    expect.objectContaining({
+      id: 'music-sound',
+      start: 2,
+      end: 4.5,
+      detail: translate('gallery.videoReview.trackItemMuted'),
+      timelineKey: 'sound:music-sound',
+      removable: false,
+      inactive: true,
+      selection: { kind: 'none' },
+      sequenceSound: musicSound,
+    }),
+  ]);
 });

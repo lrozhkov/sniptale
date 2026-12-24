@@ -122,79 +122,85 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
   useEffect(() => {
     if (!enabled) finish(true);
   }, [enabled, finish]);
-  useEffect(() => {
-    if (!ready) return;
-    const node = container.current;
-    if (!node) return;
-    let observedToolbar: HTMLElement | null = null;
-    let observedViewport: HTMLElement | null = null;
-    const measure = () => {
-      const style = getComputedStyle(node);
-      const toolbar =
-        timeline.current?.querySelector<HTMLElement>(
-          '[data-ui="gallery.videoReview.timelineChrome"]'
-        ) ?? null;
-      if (toolbar !== observedToolbar) {
-        if (observedToolbar) observer.unobserve?.(observedToolbar);
-        observedToolbar = toolbar;
-        if (observedToolbar) observer.observe(observedToolbar);
-      }
-      const viewport =
-        timeline.current?.querySelector<HTMLElement>(
-          '[data-ui="gallery.videoReview.timelineViewport"]'
-        ) ?? null;
-      if (viewport !== observedViewport) {
-        if (observedViewport) observer.unobserve?.(observedViewport);
-        observedViewport = viewport;
-        if (observedViewport) observer.observe(observedViewport);
-      }
-      const next = {
-        width:
-          node.clientWidth -
-          parseFloat(style.paddingLeft || '0') -
-          parseFloat(style.paddingRight || '0') -
-          (parseFloat(style.columnGap) || 0),
-        height:
-          node.clientHeight -
-          parseFloat(style.paddingTop || '0') -
-          parseFloat(style.paddingBottom || '0') -
-          (parseFloat(style.rowGap) || 0),
-        timeline: timeline.current?.getBoundingClientRect().height ?? 140,
-        toolbar: toolbar ? Math.ceil(toolbar.getBoundingClientRect().height) : 0,
-        speed: Math.ceil(
-          toolbar?.querySelector('[data-ui="key-speed-graph"]')?.getBoundingClientRect().height ?? 0
-        ),
-        scrollbar: viewport
-          ? Math.max(0, Math.ceil(viewport.offsetHeight - viewport.clientHeight))
-          : 0,
+  // Mode switches can replace the workspace without unmounting this hook.
+  const attachContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      container.current = node;
+      if (!node || !ready) return;
+      let observedToolbar: HTMLElement | null = null;
+      let observedViewport: HTMLElement | null = null;
+      const measure = () => {
+        if (container.current !== node || !node.clientWidth || !node.clientHeight) return;
+        const style = getComputedStyle(node);
+        const toolbar =
+          timeline.current?.querySelector<HTMLElement>(
+            '[data-ui="gallery.videoReview.timelineChrome"]'
+          ) ?? null;
+        if (toolbar !== observedToolbar) {
+          if (observedToolbar) observer.unobserve?.(observedToolbar);
+          observedToolbar = toolbar;
+          if (observedToolbar) observer.observe(observedToolbar);
+        }
+        const viewport =
+          timeline.current?.querySelector<HTMLElement>(
+            '[data-ui="gallery.videoReview.timelineViewport"]'
+          ) ?? null;
+        if (viewport !== observedViewport) {
+          if (observedViewport) observer.unobserve?.(observedViewport);
+          observedViewport = viewport;
+          if (observedViewport) observer.observe(observedViewport);
+        }
+        const next = {
+          width:
+            node.clientWidth -
+            parseFloat(style.paddingLeft || '0') -
+            parseFloat(style.paddingRight || '0') -
+            (parseFloat(style.columnGap) || 0),
+          height:
+            node.clientHeight -
+            parseFloat(style.paddingTop || '0') -
+            parseFloat(style.paddingBottom || '0') -
+            (parseFloat(style.rowGap) || 0),
+          timeline: timeline.current?.getBoundingClientRect().height ?? 140,
+          toolbar: toolbar ? Math.ceil(toolbar.getBoundingClientRect().height) : 0,
+          speed: Math.ceil(
+            toolbar?.querySelector('[data-ui="key-speed-graph"]')?.getBoundingClientRect().height ??
+              0
+          ),
+          scrollbar: viewport
+            ? Math.max(0, Math.ceil(viewport.offsetHeight - viewport.clientHeight))
+            : 0,
+        };
+        // The inspector can stay memoized while the other row changes height.
+        const height = next.height - next.timeline + 'px';
+        if (node.style.getPropertyValue('--review-preview-height') !== height)
+          node.style.setProperty('--review-preview-height', height);
+        setFrame((old) =>
+          old.width === next.width &&
+          old.height === next.height &&
+          old.timeline === next.timeline &&
+          old.toolbar === next.toolbar &&
+          old.speed === next.speed &&
+          old.scrollbar === next.scrollbar
+            ? old
+            : next
+        );
       };
-      // The inspector can stay memoized while the other row changes height.
-      const height = next.height - next.timeline + 'px';
-      if (node.style.getPropertyValue('--review-preview-height') !== height)
-        node.style.setProperty('--review-preview-height', height);
-      setFrame((old) =>
-        old.width === next.width &&
-        old.height === next.height &&
-        old.timeline === next.timeline &&
-        old.toolbar === next.toolbar &&
-        old.speed === next.speed &&
-        old.scrollbar === next.scrollbar
-          ? old
-          : next
-      );
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    if (timeline.current) observer.observe(timeline.current);
-    measure();
-    const cancel = () => finish(true);
-    window.addEventListener('blur', cancel);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('blur', cancel);
-      finish(false);
-    };
-  }, [finish, ready]);
+      const observer = new ResizeObserver(measure);
+      observer.observe(node);
+      if (timeline.current) observer.observe(timeline.current);
+      measure();
+      const cancel = () => finish(true);
+      window.addEventListener('blur', cancel);
+      return () => {
+        container.current = null;
+        observer.disconnect();
+        window.removeEventListener('blur', cancel);
+        finish(false);
+      };
+    },
+    [finish, ready]
+  );
   const update = (
     panel: Panel,
     value: number | null,
@@ -288,6 +294,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
   };
   return {
     container,
+    attachContainer,
     timeline,
     inspectorWidth,
     timelineHeight,

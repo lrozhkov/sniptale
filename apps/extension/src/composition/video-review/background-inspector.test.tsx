@@ -510,6 +510,72 @@ it('adapts background motion choices while retaining speed and intensity', async
   expect(change).toHaveBeenCalledTimes(3);
 });
 
+it('collapses background motion by default for solid fills and opens it for gradient fills', async () => {
+  const change = vi.fn();
+  const findMotionDetails = () =>
+    [
+      ...host.querySelectorAll<HTMLDetailsElement>(
+        'details[data-ui="gallery.videoReview.disclosure"]'
+      ),
+    ].find((details) =>
+      details.querySelector('summary')?.textContent?.includes('editor.scene.backgroundMotion')
+    );
+
+  await act(async () =>
+    root.render(
+      <ReviewBackgroundInspector
+        background={{ enabled: true, type: 'solid', color: '#000000ff', layout }}
+        onChange={change}
+      />
+    )
+  );
+  const solidDetails = findMotionDetails()!;
+  expect(solidDetails).not.toBeUndefined();
+  expect(solidDetails.open).toBe(false);
+  await act(async () => {
+    solidDetails.open = true;
+    solidDetails.dispatchEvent(new Event('toggle'));
+  });
+  expect(solidDetails.open).toBe(true);
+  expect(solidDetails.textContent).toContain('editor.scene.backgroundMotionSolidHint');
+
+  await act(async () =>
+    root.render(
+      <ReviewBackgroundInspector
+        background={{
+          enabled: true,
+          type: 'gradient',
+          gradient: {
+            type: 'linear',
+            angle: 90,
+            stops: [
+              { id: 'a', color: '#111318ff', position: 0, midpoint: 0.5 },
+              { id: 'b', color: '#2b2f3aff', position: 1, midpoint: 0.5 },
+            ],
+            interpolation: 'srgb',
+            repeat: { enabled: false, span: 1 },
+          },
+          layout,
+          motion: { mode: 'drift', speed: 40, intensity: 60 },
+        }}
+        onChange={change}
+      />
+    )
+  );
+  const gradientDetails = findMotionDetails()!;
+  expect(gradientDetails).not.toBeUndefined();
+  expect(gradientDetails.open).toBe(true);
+  expect(
+    gradientDetails.querySelector('[aria-label="editor.scene.backgroundMotion"]')
+  ).not.toBeNull();
+  expect(
+    gradientDetails.querySelector('input[aria-label="editor.scene.backgroundMotionSpeed"]')
+  ).not.toBeNull();
+  expect(
+    gradientDetails.querySelector('input[aria-label="editor.scene.backgroundMotionIntensity"]')
+  ).not.toBeNull();
+});
+
 function mockChoiceWidth() {
   let width = 2000;
   const callbacks = new Set<() => void>();

@@ -339,6 +339,19 @@ function mountStructure(options: MountOptions = {}) {
   };
 }
 
+it('splits at the playhead from the storyboard and selects the new scene', async () => {
+  const ctx = mountStructure({ duration: 8, time: 2, scenes: [scene('a', 'Intro', 0, 8)] });
+  act(() => ctx.model.storyboard(true));
+  const split = ctx.host.querySelector<HTMLButtonElement>(`.story-board [aria-label="${P}split"]`);
+  expect(split).not.toBeNull();
+  await act(async () => split!.click());
+  expect(ctx.model.scenes.map(({ start, end }) => [start, end])).toEqual([
+    [0, 2],
+    [2, 8],
+  ]);
+  expect(ctx.model.selected).toEqual([ctx.model.scenes[1]!.id]);
+});
+
 it('splits, toggles scene selection, renames with Tab/Enter/Escape, and routes Escape and tabs', async () => {
   const ctx = mountStructure({
     duration: 8,
@@ -463,7 +476,7 @@ it('drives single-scene and multi-scene SceneForm actions, scope, merge, remove 
   act(() => ctx.host.querySelector<HTMLButtonElement>(`[aria-label="${P}selectRange"]`)!.click());
   expect(ctx.select).toHaveBeenLastCalledWith({ start: 0, end: 3 });
 
-  // Toggle chapter off and back on, exclude via toolbar and restore via Options section.
+  // Toggle chapter off and back on, and toggle exclude/restore via the single toolbar button.
   const chapterBtn = () =>
     ctx.host.querySelector<HTMLButtonElement>(
       `[aria-label="${P}chapterOn"], [aria-label="${P}chapterOff"]`
@@ -473,18 +486,32 @@ it('drives single-scene and multi-scene SceneForm actions, scope, merge, remove 
   await act(async () => chapterBtn().click());
   expect(ctx.model.scenes[0]!.chapter).toBe(true);
 
+  const actionByText = (text: string) =>
+    [...ctx.host.querySelectorAll<HTMLButtonElement>('.story-form button.story-action')].find((b) =>
+      b.textContent?.includes(text)
+    )!;
+  const excludeToggleButtons = () =>
+    ctx.host.querySelectorAll<HTMLButtonElement>(
+      `.story-form [aria-label="${P}exclude"], .story-form [aria-label="${P}restore"]`
+    );
+  expect(excludeToggleButtons()).toHaveLength(1);
+  expect(actionByText(`${P}exclude`)).toBeUndefined();
+  expect(actionByText(`${P}restore`)).toBeUndefined();
+
   await act(async () =>
     ctx.host
       .querySelector<HTMLButtonElement>(`.story-note-tools [aria-label="${P}exclude"]`)!
       .click()
   );
   expect(ctx.model.scenes[0]!.excluded).toBe(true);
+  expect(excludeToggleButtons()).toHaveLength(1);
+  expect(actionByText(`${P}restore`)).toBeUndefined();
 
-  const actionByText = (text: string) =>
-    [...ctx.host.querySelectorAll<HTMLButtonElement>('.story-form button.story-action')].find((b) =>
-      b.textContent?.includes(text)
-    )!;
-  await act(async () => actionByText(`${P}restore`).click());
+  await act(async () =>
+    ctx.host
+      .querySelector<HTMLButtonElement>(`.story-note-tools [aria-label="${P}restore"]`)!
+      .click()
+  );
   expect(ctx.model.scenes[0]!.excluded).toBe(false);
 
   // Scope toggles update scopeLabel.
@@ -542,6 +569,20 @@ it('drives single-scene and multi-scene SceneForm actions, scope, merge, remove 
   );
   act(() => ctx.host.querySelector<HTMLButtonElement>(`[aria-label="${P}editGroup · 2"]`)!.click());
   expect(ctx.host.querySelector('.story-meta')?.textContent).toContain(`${P}scenes · 2`);
+  expect(excludeToggleButtons()).toHaveLength(1);
+  expect(actionByText(`${P}exclude`)).toBeUndefined();
+  await act(async () =>
+    ctx.host
+      .querySelector<HTMLButtonElement>(`.story-note-tools [aria-label="${P}exclude"]`)!
+      .click()
+  );
+  expect(ctx.model.scenes.slice(0, 2).every((v) => v.excluded)).toBe(true);
+  await act(async () =>
+    ctx.host
+      .querySelector<HTMLButtonElement>(`.story-note-tools [aria-label="${P}restore"]`)!
+      .click()
+  );
+  expect(ctx.model.scenes.slice(0, 2).every((v) => !v.excluded)).toBe(true);
   await act(async () => actionByText(`${P}merge`).click());
   expect(ctx.model.scenes).toHaveLength(2);
   expect(ctx.model.scenes[0]).toMatchObject({ id: 's1', start: 0, end: 6 });
@@ -899,4 +940,21 @@ it('navigates markers in both directions with wraparound and respects a busy edi
   ctx.update({ busy: true });
   navigate('ArrowRight');
   expect(ctx.seek).toHaveBeenCalledTimes(4);
+});
+
+it('renders chapter count with chapters label and without nested chapter list scroll', () => {
+  const ctx = mountStructure({
+    duration: 10,
+    scenes: [scene('s1', 'Intro', 0, 4, { chapter: true }), scene('s2', 'Body', 4, 10)],
+    markers: [marker('m1', 6, 'Key moment', { chapter: true })],
+  });
+  ctx.openPanel();
+  act(() => ctx.host.querySelector<HTMLButtonElement>('#structure-test-chapters-tab')!.click());
+
+  const details = ctx.host.querySelector<HTMLElement>('.structure-panel .story-details')!;
+  const headings = [...details.querySelectorAll('strong')].map((el) => el.textContent);
+  expect(headings).toContain(`${P}chapters · 2`);
+  expect(headings.some((text) => text?.includes(`${P}duration`))).toBe(false);
+  expect(details.querySelector('.story-chapter-list')).toBeNull();
+  expect(details.querySelectorAll('.story-row')).toHaveLength(3);
 });

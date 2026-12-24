@@ -3,7 +3,7 @@ import type { TranslationDictionary } from '../../platform/i18n/types';
 import { PresentationMediaFields } from '../../ui/presentation-media-fields';
 import { PresentationFadeFields } from '../../ui/presentation-fade-fields';
 import { FolderOpen, Library, LogIn, LogOut, Play, RotateCcw } from 'lucide-react';
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
 import {
   parseQuickEditPresentationSettings,
   presentationEdgeControl,
@@ -35,6 +35,7 @@ export interface ReviewPresentationInspectorProps {
   slotModes: Record<SlotName, Mode>;
   pending?: boolean;
   error?: string | null;
+  errorActions?: ReactNode;
   onChange(settings: Settings): void;
   onPreview(settings: Settings | null): void;
   onMode(slot: SlotName, mode: Mode): void;
@@ -69,11 +70,6 @@ export function ReviewPresentationInspector(props: ReviewPresentationInspectorPr
       className="m-0 flex min-w-0 max-w-full flex-col gap-2 border-0 p-0"
       data-ui="gallery.videoReview.presentationInspector"
     >
-      {props.error && (
-        <p role="alert" className="review-inspector-notice">
-          {props.error}
-        </p>
-      )}
       <ReviewInspectorSectionNavigation
         id={id}
         value={activeSlot}
@@ -96,6 +92,23 @@ export function ReviewPresentationInspector(props: ReviewPresentationInspectorPr
         <Bookend {...props} slot={activeSlot} />
       </div>
     </fieldset>
+  );
+}
+
+function PresentationErrorNotice({
+  error,
+  actions,
+}: {
+  error?: string | null | undefined;
+  actions?: ReactNode;
+}) {
+  if (!error && !actions) return null;
+  if (!error) return <div className="flex flex-wrap items-center gap-2">{actions}</div>;
+  return (
+    <div role="alert" className="review-inspector-notice flex flex-col items-start gap-2">
+      <p className="m-0">{error}</p>
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+    </div>
   );
 }
 
@@ -131,6 +144,9 @@ function Bookend(props: ReviewPresentationInspectorProps & { slot: SlotName }) {
           props.onChange(patch({ ...control, mode }))
         }
       />
+      {control.mode !== 'media' && (
+        <PresentationErrorNotice error={props.error} actions={props.errorActions} />
+      )}
       {control.mode === 'fade' && (
         <ReviewDetails
           label={label(props.slot === 'intro' ? 'presentationFadeIn' : 'presentationFadeOut')}
@@ -141,49 +157,52 @@ function Bookend(props: ReviewPresentationInspectorProps & { slot: SlotName }) {
         </ReviewDetails>
       )}
       {control.mode === 'media' && (
-        <>
-          <ReviewDetails
-            label={label('presentationBookend')}
-            preferenceId={`presentation.${props.slot}.bookend`}
-            initiallyOpen
-          >
-            <div className="sniptale-parameter-stack">
-              <div className="grid grid-cols-2 gap-2">
-                <ReviewButton
-                  label={label('presentationComputer')}
-                  className="w-full"
-                  onClick={() => props.onChoose(props.slot, 'media', 'computer')}
-                >
-                  <FolderOpen size={14} className="shrink-0" aria-hidden="true" />
-                  <span>{label('presentationComputer')}</span>
-                </ReviewButton>
-                <ReviewButton
-                  label={label('presentationLibrary')}
-                  className="w-full"
-                  onClick={() => props.onChoose(props.slot, 'media', 'library')}
-                >
-                  <Library size={14} className="shrink-0" aria-hidden="true" />
-                  <span>{label('presentationLibrary')}</span>
-                </ReviewButton>
+        <div className={media ? 'review-inspector-columns' : 'sniptale-parameter-stack'}>
+          <div className="min-w-0">
+            <ReviewDetails
+              label={label('presentationBookend')}
+              preferenceId={`presentation.${props.slot}.bookend`}
+              initiallyOpen
+            >
+              <div className="sniptale-parameter-stack">
+                <div className="grid min-w-0 grid-cols-2 gap-1.5">
+                  <ReviewButton
+                    label={label('presentationComputer')}
+                    className="w-full"
+                    onClick={() => props.onChoose(props.slot, 'media', 'computer')}
+                  >
+                    <FolderOpen size={14} className="shrink-0" aria-hidden="true" />
+                    <span>{label('presentationComputer')}</span>
+                  </ReviewButton>
+                  <ReviewButton
+                    label={label('presentationLibrary')}
+                    className="w-full"
+                    onClick={() => props.onChoose(props.slot, 'media', 'library')}
+                  >
+                    <Library size={14} className="shrink-0" aria-hidden="true" />
+                    <span>{label('presentationLibrary')}</span>
+                  </ReviewButton>
+                </div>
+                <PresentationErrorNotice error={props.error} actions={props.errorActions} />
+                {media && slot.mode !== 'none' && props.output && (
+                  <ReviewPresentationMediaPreview
+                    pending={props.pending}
+                    slot={slot}
+                    output={props.output}
+                    onAudio={onAudio}
+                  />
+                )}
+                {media && (
+                  <BookendFields
+                    {...adapted}
+                    hasAudio={audio?.assetId === assetId && audio?.available === true}
+                  />
+                )}
               </div>
-              {media && slot.mode !== 'none' && props.output && (
-                <ReviewPresentationMediaPreview
-                  pending={props.pending}
-                  slot={slot}
-                  output={props.output}
-                  onAudio={onAudio}
-                />
-              )}
-              {media && (
-                <BookendFields
-                  {...adapted}
-                  hasAudio={audio?.assetId === assetId && audio?.available === true}
-                />
-              )}
-            </div>
-          </ReviewDetails>
+            </ReviewDetails>
+          </div>
           {media && (
-            <>
+            <div className="sniptale-parameter-stack min-w-0">
               <ReviewDetails
                 label={label(
                   props.slot === 'intro' ? 'presentationJoinIntro' : 'presentationJoinOutro'
@@ -199,9 +218,9 @@ function Bookend(props: ReviewPresentationInspectorProps & { slot: SlotName }) {
               >
                 <FadeFields {...props} control={control} patch={patch} media />
               </ReviewDetails>
-            </>
+            </div>
           )}
-        </>
+        </div>
       )}
       {control.mode !== 'none' && (
         <ReviewButton

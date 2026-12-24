@@ -52,12 +52,14 @@ function setup(initialReady = true, withToolbar = false) {
   host.open = true;
   document.body.append(host);
   const root = createRoot(host);
+  let generation = 0;
   function Harness({ enabled, ready }: { enabled: boolean; ready: boolean }) {
     const layout = useReviewPanelLayout(enabled, ready);
     if (!ready) return null;
     return (
       <div
-        ref={layout.container}
+        key={generation}
+        ref={layout.attachContainer}
         data-container
         style={{
           gridTemplateColumns: `1fr ${layout.inspectorWidth}px`,
@@ -114,6 +116,10 @@ function setup(initialReady = true, withToolbar = false) {
     key,
     pointer,
     render,
+    replaceWorkspace() {
+      generation++;
+      render();
+    },
     measure: () => act(() => measure()),
     get container() {
       return host.querySelector<HTMLDivElement>('[data-container]')!;
@@ -441,6 +447,26 @@ it('reserves the expanded graph above the track budget and restores the preferre
     fixture.frame.toolbar = 41;
     fixture.measure();
     expect(fixture.handle('timeline').getAttribute('aria-valuenow')).toBe('120');
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+it('observes the replacement workspace and keeps the requested inspector width', () => {
+  const fixture = setup();
+  try {
+    fixture.key('inspector', 'End');
+    const original = fixture.container;
+    expect(fixture.container.style.gridTemplateColumns).toBe('1fr 742px');
+    fixture.frame.width = 1060;
+    fixture.replaceWorkspace();
+    expect(fixture.container).not.toBe(original);
+    expect(fixture.observe).toHaveBeenCalledWith(fixture.container);
+    expect(fixture.handle('inspector').getAttribute('aria-valuemax')).toBe('548');
+    expect(fixture.container.style.gridTemplateColumns).toBe('1fr 548px');
+    fixture.frame.width = 1500;
+    fixture.measure();
+    expect(fixture.container.style.gridTemplateColumns).toBe('1fr 742px');
   } finally {
     fixture.cleanup();
   }

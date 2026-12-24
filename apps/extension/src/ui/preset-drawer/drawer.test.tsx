@@ -636,7 +636,7 @@ describe('Gallery preset drawer', () => {
     expect(document.activeElement).not.toBe(openerA);
   });
 
-  it('uses a header arrow with the existing preset selection and Apply and Cancel actions', () => {
+  it('keeps Back separate from Apply and cancels the draft with or without a selection', () => {
     act(() =>
       root.render(
         <ReviewPresetDrawerHost scope="header-arrow">
@@ -660,8 +660,10 @@ describe('Gallery preset drawer', () => {
 
     expect(headerApply.getAttribute('aria-label')).toBe('gallery.videoReview.presetDrawerApply');
     expect(headerApply.getAttribute('title')).toBe('gallery.videoReview.presetDrawerApply');
-    expect(headerApply.querySelector('svg.lucide-arrow-left')).not.toBeNull();
-    expect(headerApply.querySelector('svg.lucide-check')).toBeNull();
+    const back = select<HTMLButtonElement>('.review-preset-header .review-preset-back');
+    expect(back.querySelector('svg.lucide-arrow-left')).not.toBeNull();
+    expect(back.disabled).toBe(false);
+    expect(headerApply.querySelector('svg.lucide-check')).not.toBeNull();
     expect(headerApply.disabled).toBe(true);
     expect(footerApply.disabled).toBe(true);
 
@@ -672,6 +674,15 @@ describe('Gallery preset drawer', () => {
     expect(footerApply.disabled).toBe(false);
 
     click(cancel);
+    expect(host.querySelector('.review-preset-drawer')).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+
+    click(byLabel('Add annotation'));
+    click(select<HTMLButtonElement>('.review-preset-header .review-preset-back'));
+    expect(host.querySelector('.review-preset-drawer')).toBeNull();
+    click(byLabel('Add annotation'));
+    click(card('3'));
+    click(select<HTMLButtonElement>('.review-preset-header .review-preset-back'));
     expect(host.querySelector('.review-preset-drawer')).toBeNull();
     expect(apply).not.toHaveBeenCalled();
 
@@ -694,5 +705,39 @@ describe('Gallery preset drawer', () => {
     });
     expect(apply).toHaveBeenCalledTimes(3);
     expect(apply).toHaveBeenLastCalledWith(options[6]);
+  });
+
+  it('renders optional emptyIcon and emptyLabel while keeping default Plus fallback for other callers', () => {
+    act(() =>
+      root.render(
+        <ReviewPresetDrawerHost scope="empty-trigger">
+          <ReviewPresetField
+            label="Default empty"
+            value={null}
+            options={options}
+            onChange={apply}
+            renderPreview={preview}
+          />
+          <ReviewPresetField
+            label="Audio preset"
+            emptyLabel="Sound preset"
+            emptyIcon={<span data-test-empty-icon />}
+            value={null}
+            options={options}
+            onChange={apply}
+            renderPreview={preview}
+          />
+        </ReviewPresetDrawerHost>
+      )
+    );
+
+    const defaultTrigger = byLabel('Default empty');
+    expect(defaultTrigger.querySelector('svg.lucide-plus')).not.toBeNull();
+    expect(defaultTrigger.textContent).toBe('gallery.videoReview.presetDrawerChoose');
+
+    const customTrigger = byLabel('Audio preset');
+    expect(customTrigger.querySelector('svg.lucide-plus')).toBeNull();
+    expect(customTrigger.querySelector('[data-test-empty-icon]')).not.toBeNull();
+    expect(customTrigger.textContent).toBe('Sound preset');
   });
 });
