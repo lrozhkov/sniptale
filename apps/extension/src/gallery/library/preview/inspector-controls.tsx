@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import { PanelRightClose, PanelRightOpen, TriangleAlert, X } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import { PreviewFloatingControl } from '../../../composition/library-preview/preview-floating-control';
 import type { PreviewPanelProps } from './types';
 
-export function PreviewInspectorControls(
+export const PreviewInspectorControls = memo(function PreviewInspectorControls(
   props: Pick<
     PreviewPanelProps,
     'inspectorCollapsed' | 'onClose' | 'onInspectorToggle' | 'previewLoadStatus' | 'trashMode'
@@ -44,4 +45,4 @@ export function PreviewInspectorControls(
       </PreviewFloatingControl>
     </>
   );
-}
+});

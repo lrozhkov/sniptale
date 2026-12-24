@@ -882,3 +882,25 @@ it('focuses the preview, traps Tab and preserves focus on navigation', () => {
   render({ ...props, item: createMediaItem({ id: 'asset-2', filename: 'next.png' }) });
   expect(document.activeElement).toBe(close);
 });
+
+it('keeps window commands mounted and calls the latest handlers after navigating', () => {
+  const first = createProps({ item: createMediaItem({ id: 'first' }) });
+  render(first);
+  const buttons = () =>
+    container!.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.preview.windowControls"] button'
+    );
+  const original = buttons();
+  const next = createProps({ item: createMediaItem({ id: 'next' }) });
+  render(next);
+  expect(buttons()[0]).toBe(original[0]);
+  expect(buttons()[1]).toBe(original[1]);
+  act(() => {
+    original[0]!.click();
+    original[1]!.click();
+  });
+  expect(first.onInspectorToggle).not.toHaveBeenCalled();
+  expect(first.onClose).not.toHaveBeenCalled();
+  expect(next.onInspectorToggle).toHaveBeenCalledOnce();
+  expect(next.onClose).toHaveBeenCalledOnce();
+});

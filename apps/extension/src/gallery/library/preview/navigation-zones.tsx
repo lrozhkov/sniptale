@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
@@ -12,13 +13,32 @@ export function PreviewNavigationZone({
 }) {
   const previous = direction === 'previous';
   const disabled = previous ? !navigation.hasPrevious : !navigation.hasNext;
+  return (
+    <NavigationButton
+      previous={previous}
+      disabled={disabled}
+      onNavigate={previous ? navigation.onPrevious : navigation.onNext}
+    />
+  );
+}
+
+const NavigationButton = memo(function NavigationButton({
+  previous,
+  disabled,
+  onNavigate,
+}: {
+  previous: boolean;
+  disabled: boolean;
+  onNavigate: () => void;
+}) {
+  const direction = previous ? 'previous' : 'next';
   const label = translate(previous ? 'gallery.preview.previous' : 'gallery.preview.next');
 
   const press = useCommandPress({
     disabled,
     onClick: (event) => {
       if (event.detail > 0) event.currentTarget.blur();
-      (previous ? navigation.onPrevious : navigation.onNext)();
+      onNavigate();
     },
   });
 
@@ -37,15 +57,13 @@ export function PreviewNavigationZone({
         border-0 bg-transparent p-0 focus-visible:z-30 focus-visible:outline-none
         disabled:cursor-default`}
     >
-      <span className="sniptale-command-content">
-        <span className="gallery-preview-navigation-button">
-          {previous ? (
-            <ChevronLeft aria-hidden="true" size={26} strokeWidth={1.8} />
-          ) : (
-            <ChevronRight aria-hidden="true" size={26} strokeWidth={1.8} />
-          )}
-        </span>
+      <span className="gallery-preview-navigation-button">
+        {previous ? (
+          <ChevronLeft aria-hidden="true" size={26} strokeWidth={1.8} />
+        ) : (
+          <ChevronRight aria-hidden="true" size={26} strokeWidth={1.8} />
+        )}
       </span>
     </button>
   );
-}
+});

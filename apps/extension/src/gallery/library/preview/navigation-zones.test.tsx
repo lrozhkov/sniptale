@@ -48,6 +48,7 @@ it('uses the existing navigation callbacks and native disabled boundaries', () =
   expect(previous?.getAttribute('aria-label')).toBe('gallery.preview.previous');
   expect(next?.getAttribute('aria-label')).toBe('gallery.preview.next');
   expect(next?.className).toContain('row-start-2');
+  expect(next?.querySelector('.sniptale-command-content')).toBeNull();
 
   act(() => {
     previous?.click();

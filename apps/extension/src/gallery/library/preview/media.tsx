@@ -1,6 +1,5 @@
-import { GallerySelectionButton } from '../main-content/selection-button';
 import { AudioPreviewPlayer } from '../audio-transport';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Square, SquareCheck } from 'lucide-react';
 import { useRef, type ReactNode, type RefObject } from 'react';
 import { DelayedLoadingFallback } from '@sniptale/ui/loading-delay';
 import { translate } from '../../../platform/i18n';
@@ -81,13 +80,26 @@ function PreviewMediaControls(
       <div className="flex shrink-0 items-center gap-2">
         <PreviewNavigationControls navigation={props.navigation} />
         {props.selection && (
-          <GallerySelectionButton
-            alwaysVisible
-            selected={props.selection.selected}
-            disabled={props.selectionPending}
-            label={translate('gallery.app.selectItem')}
-            onClick={props.selection.toggle}
-          />
+          <div className="flex items-center gap-2">
+            {props.navigation && (
+              <span
+                aria-hidden="true"
+                className="h-4 w-px bg-[var(--sniptale-color-border-soft)]"
+              />
+            )}
+            <PreviewFloatingControl
+              ariaLabel={translate('gallery.app.selectItem')}
+              pressed={props.selection.selected}
+              disabled={props.selectionPending}
+              onClick={props.selection.toggle}
+            >
+              {props.selection.selected ? (
+                <SquareCheck size={18} aria-hidden="true" />
+              ) : (
+                <Square size={18} aria-hidden="true" />
+              )}
+            </PreviewFloatingControl>
+          </div>
         )}
       </div>
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">

@@ -14,13 +14,17 @@
 
 .gallery-preview-navigation-previous {
   grid-column: 1;
+  margin-left: 10px;
 }
 
 .gallery-preview-navigation-next {
   grid-column: 3;
+  margin-right: 10px;
 }
 
 .gallery-preview-navigation-zone {
+  /* Leave the native scrollbars accessible without moving controls between media. */
+  margin-bottom: 10px;
   min-height: 0;
   background: transparent;
 }
@@ -35,14 +39,6 @@
   pointer-events: none;
 }
 
-.gallery-preview-media:has([data-ui='preview.media.scrollable']) .gallery-preview-navigation-zone {
-  margin-bottom: 10px;
-}
-
-.gallery-preview-media:has([data-ui='preview.media.scrollable']) .gallery-preview-navigation-next {
-  margin-right: 10px;
-}
-
 .gallery-preview-navigation-button {
   display: grid;
   place-items: center;
@@ -50,6 +46,7 @@
   height: 60px;
   border-radius: var(--sniptale-control-radius);
   color: var(--sniptale-color-text-secondary);
+  flex-shrink: 0;
   pointer-events: none;
   opacity: 0;
   transition:

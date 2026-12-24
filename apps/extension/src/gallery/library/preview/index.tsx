@@ -11,7 +11,7 @@ import { BadgeCheck, Info, Pencil, Undo2 } from 'lucide-react';
 import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { InspectorFieldClear } from '../../../ui/compact-inspector-controls/text-field';
 import { hasGalleryKeyboardLayer } from '../keyboard/context';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { clearGalleryQuickEditUrl, setGalleryQuickEditUrl } from '../../platform/browser-driver';
 import { VideoReview } from '../../../composition/video-review';
 import { translate } from '../../../platform/i18n';
@@ -640,11 +640,26 @@ function usePreviewMediaDuration(
   return { inspectorItem, onVideoDuration: handleVideoDuration };
 }
 
+function usePreviewCommands({ onClose, onInspectorToggle, navigation }: PreviewPanelProps) {
+  const latest = useRef({ onClose, onInspectorToggle, navigation });
+  useLayoutEffect(() => {
+    latest.current = { onClose, onInspectorToggle, navigation };
+  }, [onClose, onInspectorToggle, navigation]);
+  const [commands] = useState(() => ({
+    close: () => latest.current.onClose(),
+    toggle: () => latest.current.onInspectorToggle(),
+    next: () => latest.current.navigation?.onNext(),
+    previous: () => latest.current.navigation?.onPrevious(),
+  }));
+  return commands;
+}
+
 /** Preview-only layout; the parent owns editor mode and keyboard/focus lifecycle. */
 function PreviewPanelSurface(
   props: PreviewPanelProps & { returning: boolean; onReview(projectId?: string): void }
 ) {
   const { returning, onReview, ...panel } = props;
+  const commands = usePreviewCommands(props);
   const { item, previewUrl, onPresented } = panel;
   const { onInspectorToggle } = props;
   const inspectorCollapsed = !props.trashMode && props.inspectorCollapsed;
@@ -831,7 +846,15 @@ function PreviewPanelSurface(
               onPresented={handlePresented}
               onVideoDuration={onVideoDuration}
               inspectorCollapsed={inspectorCollapsed}
-              {...(props.navigation ? { navigation: props.navigation } : {})}
+              {...(props.navigation
+                ? {
+                    navigation: {
+                      ...props.navigation,
+                      onNext: commands.next,
+                      onPrevious: commands.previous,
+                    },
+                  }
+                : {})}
             />
           )}
           {inspectorCollapsed ? null : (
@@ -844,9 +867,15 @@ function PreviewPanelSurface(
           )}
           <div
             data-ui="gallery.preview.windowControls"
-            className="absolute right-3 top-1.5 z-20 flex items-center gap-1"
+            className="absolute right-3 top-0 z-20 flex h-12 items-center gap-1"
           >
-            <PreviewInspectorControls {...panel} inspectorCollapsed={inspectorCollapsed} />
+            <PreviewInspectorControls
+              inspectorCollapsed={inspectorCollapsed}
+              trashMode={Boolean(props.trashMode)}
+              previewLoadStatus={inspectorCollapsed ? props.previewLoadStatus : undefined}
+              onInspectorToggle={commands.toggle}
+              onClose={commands.close}
+            />
           </div>
         </div>
       </div>
