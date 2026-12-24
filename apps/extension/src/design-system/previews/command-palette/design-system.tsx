@@ -3,6 +3,7 @@ import type { AppLocale } from '../../../platform/i18n';
 import { createTranslator } from '../../../platform/i18n';
 import {
   DesignSystemFloatingPreviewFrame,
+  DialogExample,
   designSystemPreview,
   type DesignSystemVariantPreview,
 } from '../support/provider';
@@ -49,24 +50,34 @@ export function buildCommandPaletteSharedPreviews(locale: AppLocale): DesignSyst
       'shared.ui.command-palette',
       'default',
       <DesignSystemFloatingPreviewFrame minHeight={420}>
-        <CommandPalette
-          isOpen
-          onClose={() => undefined}
-          actions={buildPreviewActions(locale)}
-          dataUi="shared.ui.command-palette.preview"
-        />
+        <DialogExample locale={locale}>
+          {(close) => (
+            <CommandPalette
+              autoFocus={false}
+              isOpen
+              onClose={close}
+              actions={buildPreviewActions(locale)}
+              dataUi="shared.ui.command-palette.preview"
+            />
+          )}
+        </DialogExample>
       </DesignSystemFloatingPreviewFrame>
     ),
     designSystemPreview(
       'shared.ui.command-palette',
       'empty',
       <DesignSystemFloatingPreviewFrame minHeight={320}>
-        <CommandPalette
-          isOpen
-          onClose={() => undefined}
-          actions={[]}
-          dataUi="shared.ui.command-palette.preview.empty"
-        />
+        <DialogExample locale={locale}>
+          {(close) => (
+            <CommandPalette
+              autoFocus={false}
+              isOpen
+              onClose={close}
+              actions={[]}
+              dataUi="shared.ui.command-palette.preview.empty"
+            />
+          )}
+        </DialogExample>
       </DesignSystemFloatingPreviewFrame>
     ),
   ];

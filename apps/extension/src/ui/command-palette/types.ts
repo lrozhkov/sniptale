@@ -30,6 +30,7 @@ export interface LocalizedCommandPaletteGroup {
 }
 
 export interface CommandPaletteProps {
+  autoFocus?: boolean;
   isOpen: boolean;
   actions: readonly CommandPaletteAction[];
   onClose: () => void;

@@ -31,7 +31,8 @@ export function InspectorShellHeaderSegment({
       data-ui={dataUi ?? 'shared.ui.inspector-shell-header-segment'}
       className={cx(
         'flex min-w-0 shrink-0 items-center overflow-hidden border-r',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_88%,transparent)]',
+        'border-[color:var(--sniptale-control-edge)]',
+        'font-[family-name:var(--sniptale-font-interface)]',
         'transition-[width,padding,border-color] duration-200',
         INSPECTOR_SHELL_FIXED_HEADER_CLASS_NAME,
         collapsed ? collapsedWidthClassName : expandedWidthClassName,

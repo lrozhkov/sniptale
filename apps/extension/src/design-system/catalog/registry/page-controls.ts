@@ -1,14 +1,13 @@
 import type { DesignSystemEntryKind, DesignSystemEntryScope } from './types';
 
-type DesignSystemPageNavigationId = 'overview' | 'tokens' | 'shared-catalog' | 'product-catalog';
+type DesignSystemPageNavigationId = 'overview' | 'tokens' | 'components';
 
 type DesignSystemPageUsageMode = 'any' | 'all';
 
 type DesignSystemPageLabelKey =
   | 'designSystem.page.navOverview'
   | 'designSystem.page.navTokens'
-  | 'designSystem.page.navSharedCatalog'
-  | 'designSystem.page.navProductCatalog'
+  | 'designSystem.page.componentsTitle'
   | 'designSystem.page.filterAllScopes'
   | 'designSystem.page.scopeSharedLabel'
   | 'designSystem.page.scopeProductLabel'
@@ -28,8 +27,7 @@ export type DesignSystemPageNavigationMeta = {
     DesignSystemPageLabelKey,
     | 'designSystem.page.navOverview'
     | 'designSystem.page.navTokens'
-    | 'designSystem.page.navSharedCatalog'
-    | 'designSystem.page.navProductCatalog'
+    | 'designSystem.page.componentsTitle'
   >;
 };
 
@@ -80,16 +78,10 @@ export const DESIGN_SYSTEM_PAGE_NAVIGATION: DesignSystemPageNavigationMeta[] = [
     labelKey: 'designSystem.page.navTokens',
   },
   {
-    actionId: 'design-system-nav-shared-catalog',
-    hash: '#shared-catalog',
-    id: 'shared-catalog',
-    labelKey: 'designSystem.page.navSharedCatalog',
-  },
-  {
-    actionId: 'design-system-nav-product-catalog',
-    hash: '#product-catalog',
-    id: 'product-catalog',
-    labelKey: 'designSystem.page.navProductCatalog',
+    actionId: 'design-system-nav-components',
+    hash: '#components',
+    id: 'components',
+    labelKey: 'designSystem.page.componentsTitle',
   },
 ];
 

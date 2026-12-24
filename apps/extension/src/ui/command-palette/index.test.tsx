@@ -112,7 +112,8 @@ function expectControllerHooksCalled(onClose: () => void) {
   expect(mocks.useCommandPaletteControllerMock).toHaveBeenCalledWith(
     [mocks.primaryAction, mocks.secondaryAction],
     true,
-    'palette-key'
+    'palette-key',
+    true
   );
   expect(mocks.useCommandPaletteSelectActionMock).toHaveBeenCalledWith({
     onClose,

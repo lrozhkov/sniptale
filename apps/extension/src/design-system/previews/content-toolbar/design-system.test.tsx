@@ -34,7 +34,7 @@ describe('buildContentToolbarSharedPreviews', () => {
       root?.render(previews[0]!.preview);
     });
 
-    expect(previews).toHaveLength(8);
+    expect(previews).toHaveLength(1);
     expect(previews[0]).toEqual(
       expect.objectContaining({
         componentId: 'shared.ui.content-toolbar',
@@ -42,6 +42,19 @@ describe('buildContentToolbarSharedPreviews', () => {
         previewId: 'shared.ui.content-toolbar.shell',
       })
     );
+    const buttons = () => Array.from(container!.querySelectorAll('button'));
+    const click = (i: number) => act(() => buttons()[i]!.click());
+    expect(buttons()).toHaveLength(4);
+    click(0);
+    expect(buttons()[0]?.getAttribute('aria-pressed')).toBe('true');
+    click(1);
+    expect(buttons()[1]?.getAttribute('aria-pressed')).toBe('true');
+    click(2);
+    expect(buttons()[0]?.getAttribute('aria-pressed')).toBe('true');
+    click(3);
+    expect(buttons()).toHaveLength(1);
+    click(0);
+    expect(buttons()).toHaveLength(4);
     expect(container?.innerHTML).toContain('shared.ui.content-toolbar');
   });
 });

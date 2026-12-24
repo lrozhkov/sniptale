@@ -157,6 +157,47 @@ describe('ContentPopoverAdapter', () => {
     expect(popover?.style.width).toBe('360px');
   });
 
+  it('forwards maxWidth to the zoom surface so narrow containers do not overflow', () => {
+    act(() => {
+      root?.render(
+        <ContentPopoverAdapter
+          isOpen
+          anchorEl={anchorEl}
+          portalTarget={portalTarget}
+          style={{ position: 'relative', width: 340, maxWidth: '100%' }}
+        >
+          <div>Responsive content</div>
+        </ContentPopoverAdapter>
+      );
+    });
+
+    const popover = portalTarget?.querySelector<HTMLElement>(
+      '[data-ui="shared.ui.content-popover"]'
+    );
+    expect(popover?.parentElement?.style.maxWidth).toBe('100%');
+    expect(popover?.style.width).toBe('340px');
+    expect(popover?.style.maxWidth).toBe('100%');
+  });
+
+  it('stops click and mousedown propagation from leaking to host-page listeners', () => {
+    const hostClick = vi.fn();
+    const hostMouseDown = vi.fn();
+    const host = document.createElement('div');
+    if (!portalTarget) throw new Error('Missing portal');
+    host.append(portalTarget);
+    host.addEventListener('click', hostClick);
+    host.addEventListener('mousedown', hostMouseDown);
+
+    renderPopover(true);
+    const content = portalTarget?.querySelector<HTMLElement>('[data-testid="popover-content"]');
+    expect(content).toBeTruthy();
+    content?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    content?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(hostMouseDown).not.toHaveBeenCalled();
+    expect(hostClick).not.toHaveBeenCalled();
+  });
+
   it('returns null when the popover is closed', () => {
     renderPopover(false);
 

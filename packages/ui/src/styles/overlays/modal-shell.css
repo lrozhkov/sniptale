@@ -10,7 +10,7 @@
 
 .sniptale-modal {
   background: color-mix(in srgb, var(--sniptale-color-surface-panel) 99%, transparent);
-  border: 1px solid color-mix(in srgb, var(--sniptale-color-border-soft) 84%, transparent);
+  border: 1px solid var(--sniptale-control-edge);
   box-shadow: 0 20px 44px color-mix(in srgb, var(--sniptale-color-overlay) 20%, transparent);
 }
 
@@ -21,7 +21,8 @@
 }
 
 .sniptale-modal :is(input, textarea, select, [contenteditable]),
-.sniptale-modal [contenteditable] * {
+.sniptale-modal [contenteditable] *,
+.sniptale-modal [role='alert'] {
   user-select: text;
   -webkit-user-select: text;
 }
@@ -30,8 +31,8 @@
 .sniptale-modal-header-sm,
 .sniptale-modal-footer,
 .sniptale-modal-footer-sm {
-  border-color: color-mix(in srgb, var(--sniptale-color-border-soft) 72%, transparent);
-  background: color-mix(in srgb, var(--sniptale-color-surface-panel) 99%, transparent);
+  border: 0;
+  background: transparent;
 }
 
 .sniptale-modal-body,

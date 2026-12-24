@@ -7,6 +7,7 @@ import {
   normalizeQuery,
   resolveRecentProjects,
   withSearchableProjectPickerDataUiPrefix,
+  withSearchableProjectPickerDisabled,
   withSearchableProjectPickerOptionalProps,
 } from './helpers';
 
@@ -37,6 +38,9 @@ describe('searchable project picker optional prop helpers', () => {
     expect(withSearchableProjectPickerDataUiPrefix('picker')).toEqual({
       dataUiPrefix: 'picker',
     });
+    expect(withSearchableProjectPickerDisabled(undefined)).toEqual({});
+    expect(withSearchableProjectPickerDisabled(true)).toEqual({ disabled: true });
+    expect(withSearchableProjectPickerDisabled(false)).toEqual({ disabled: false });
     expect(buildSearchableProjectPickerDataUi(undefined, 'project')).toBeUndefined();
     expect(buildSearchableProjectPickerDataUi('picker', 'project')).toBe('picker.project');
   });

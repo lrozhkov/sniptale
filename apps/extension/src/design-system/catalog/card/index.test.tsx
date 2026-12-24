@@ -19,9 +19,6 @@ vi.mock('./sections', () => ({
   DesignSystemCatalogHeader: (props: { scopeLabel: string }) => (
     <div data-testid="catalog-header">{props.scopeLabel}</div>
   ),
-  DesignSystemCatalogSummarySection: () => <div data-testid="catalog-summary" />,
-  DesignSystemCatalogSourceFilesSection: () => <div data-testid="catalog-source-files" />,
-  DesignSystemCatalogUsageSection: () => <div data-testid="catalog-usage" />,
   DesignSystemCatalogVariantsSection: () => <div data-testid="catalog-variants" />,
 }));
 
@@ -66,7 +63,7 @@ describe('design-system catalog card', () => {
     );
   });
 
-  it('renders the catalog header and details grid for the expanded entry content', async () => {
+  it('renders the catalog header and live variants without the code and usage section', async () => {
     await act(async () => {
       root?.render(
         <div>
@@ -77,9 +74,8 @@ describe('design-system catalog card', () => {
     });
 
     expect(container?.querySelectorAll('[data-testid="catalog-header"]')).toHaveLength(1);
-    expect(container?.querySelectorAll('[data-testid="catalog-summary"]')).toHaveLength(2);
-    expect(container?.querySelectorAll('[data-testid="catalog-source-files"]')).toHaveLength(2);
-    expect(container?.querySelectorAll('[data-testid="catalog-usage"]')).toHaveLength(2);
     expect(container?.querySelectorAll('[data-testid="catalog-variants"]')).toHaveLength(2);
+    expect(container?.querySelector('.component-reference')).toBeNull();
+    expect(container?.textContent).not.toContain('designSystem.page.implementationTitle');
   });
 });

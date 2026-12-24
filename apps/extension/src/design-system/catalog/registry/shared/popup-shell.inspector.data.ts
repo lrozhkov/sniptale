@@ -4,7 +4,7 @@ import type { DesignSystemRegistryEntry } from '../types';
 export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_INSPECTOR_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'shared.ui.inspector-shell',
-    labelRu: 'Shell инспектора',
+    labelRu: 'Панель инспектора',
     labelEn: 'Inspector shell',
     kind: 'composition',
     scope: 'shared-ui',
@@ -14,60 +14,40 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_INSPECTOR_REGISTRY: DesignSystemRe
       'apps/extension/src/design-system/previews/inspector-shell/design-system.tsx',
     ],
     descriptionRu:
-      'Общий каркас боковых инспекторов для editor и video-editor с frame, panel и header actions.',
+      'Общий каркас сворачиваемой боковой панели инспектора и библиотеки: заголовок, рамка ширины, внутренняя панель и действия сворачивания.',
     descriptionEn:
-      'Shared sidebar shell for editor and video-editor inspectors with frame, panel, and header actions.',
+      'Shared collapsible sidebar shell used by the image editor inspector and library sidebar, combining header segment, frame, panel, and header actions.',
     variants: [
       variant(
-        'frame',
-        'Frame',
-        'Frame',
-        'Внешний контейнер, управляющий шириной и состоянием collapse.',
-        'Outer container that controls width and collapsed state.',
+        'collapsible-panel',
+        'Сворачиваемая панель инспектора',
+        'Collapsible inspector panel',
+        'Связная боковая панель с заголовком, сворачиванием в компактную полосу и рабочими действиями разделов.',
+        'Cohesive collapsible sidebar with synced header segment, compact icon rail when collapsed, and working section actions.',
         [
-          'Рендерится через `InspectorShellFrame`.',
-          'Ширина задаётся `expandedWidthClassName` и `collapsedWidthClassName`.',
+          'Объединяет `InspectorShellHeaderSegment`, `InspectorShellHeaderAction`, `InspectorShellFrame` и `InspectorShellPanel`.',
+          'Переключение сворачивания синхронно меняет ширину заголовка и панели без потери активного раздела.',
         ],
         [
-          'Rendered with `InspectorShellFrame`.',
-          'Width is driven by `expandedWidthClassName` and `collapsedWidthClassName`.',
-        ]
-      ),
-      variant(
-        'panel',
-        'Panel',
-        'Panel',
-        'Внутренняя стеклянная панель с layout для хедера и контента.',
-        'Inner glass panel that hosts header and content layout.',
-        [
-          'Рендерится через `InspectorShellPanel`.',
-          'Используется как полноразмерный flex-column shell.',
-        ],
-        ['Rendered with `InspectorShellPanel`.', 'Used as a full-size flex-column shell.']
-      ),
-      variant(
-        'header-action',
-        'Header action',
-        'Header action',
-        'Унифицированная кнопка для collapse и secondary actions в хедере инспектора.',
-        'Unified button for collapse and secondary actions in the inspector header.',
-        [
-          'Рендерится через `InspectorShellHeaderAction`.',
-          'Обязательно задавать `title` для `aria-label`.',
-        ],
-        [
-          'Rendered with `InspectorShellHeaderAction`.',
-          'Always provide `title` for the `aria-label`.',
+          'Combines `InspectorShellHeaderSegment`, `InspectorShellHeaderAction`, `InspectorShellFrame`, and `InspectorShellPanel`.',
+          'Collapsing synchronizes header and sidebar widths while preserving the active section state.',
         ]
       ),
     ],
     usageContexts: [
       usage(
         'editor.inspector.sidebar-shell',
-        'Редактор изображения > Инспектор > Shell',
-        'Image editor > Inspector > Shell',
-        ['apps/extension/src/editor/inspector/sidebar/index.tsx']
+        'Редактор изображения > Инспектор > Панель',
+        'Image editor > Inspector > Panel',
+        [
+          'apps/extension/src/editor/inspector/sidebar/index.tsx',
+          'apps/extension/src/editor/workspace/toolbar/inspector-summary.tsx',
+        ]
       ),
+      usage('gallery.library.sidebar-shell', 'Библиотека > Боковая панель', 'Library > Sidebar', [
+        'apps/extension/src/gallery/library/sidebar/index.tsx',
+        'apps/extension/src/gallery/library/main-content/header.tsx',
+      ]),
     ],
     status: 'active',
     previewFidelity: 'canonical',

@@ -6,19 +6,8 @@ export {
   COMPACT_INSPECTOR_INTERACTIVE_CONTROL_VISIBLE_CLASS_NAME,
   resolveCompactInspectorInteractiveControlStyle,
 } from './interactive-control-style';
-export {
-  CompactColorOption,
-  CompactInput,
-  CompactRange,
-  CompactSelect,
-  CompactTextarea,
-} from './primitives';
-export type {
-  CompactColorOptionProps,
-  CompactSelectOption,
-  CompactSelectProps,
-  CompactTextareaProps,
-} from './primitives';
+export { CompactInput, CompactRange, CompactSelect, CompactTextarea } from './primitives';
+export type { CompactSelectOption, CompactSelectProps, CompactTextareaProps } from './primitives';
 export { CollapsibleSection, InspectorPanel, PanelHeader, PanelSection } from './layout';
 export type {
   CollapsibleSectionProps,

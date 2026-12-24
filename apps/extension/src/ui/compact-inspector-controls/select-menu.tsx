@@ -14,7 +14,6 @@ import { mergeFloatingInteractionLayerStyle } from '@sniptale/ui/floating-intera
 import { FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE } from '@sniptale/ui/floating-interactions/ownership';
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
 import { cx } from './shared';
-import { useInspectorLayout } from './layout';
 import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import type { CompactSelectOption } from '@sniptale/ui/compact-inspector-controls/select-types';
 
@@ -54,7 +53,6 @@ export function CompactSelectMenu<T extends string>({
   theme,
   value,
 }: CompactSelectMenuProps<T>): ReactNode {
-  const inspector = useInspectorLayout();
   const containedMenuRef = useFloatingSurfaceWheelContainment(menuRef);
   const selectedIndex = options.findIndex((option) => option.value === value);
   useLayoutEffect(() => {
@@ -81,12 +79,8 @@ export function CompactSelectMenu<T extends string>({
       onMouseDown={stopCompactSelectMenuEventPropagation}
       onClick={stopCompactSelectMenuEventPropagation}
       className={cx(
-        'fixed z-[2147483647] max-h-52 overflow-y-auto overscroll-contain rounded-[9px] border p-1',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_86%,transparent)]',
-        'bg-[color:var(--sniptale-color-surface-canvas)]',
-        'shadow-[var(--sniptale-shadow-floating-strong)]',
-        menuClassName,
-        inspector && 'sniptale-parameter-menu'
+        'fixed z-[2147483647] max-h-52 overflow-y-auto overscroll-contain',
+        menuClassName
       )}
     >
       {options.map((option, index) => (

@@ -40,9 +40,9 @@ describe('ProductGlass buttons', () => {
     expect(markup).toContain('sniptale-glass-chip--active');
     expect(markup).toContain('sniptale-glass-mini-button--active');
     expect(markup).toContain('sniptale-glass-switch--on');
-    expect(markup).toContain('sniptale-glass-range');
+    expect(markup).toContain('sniptale-range sniptale-glass-range');
     expect(markup).toContain('sniptale-glass-range-meta');
-    expect(markup).toContain('sniptale-glass-input');
+    expect(markup).toContain('sniptale-input sniptale-glass-input');
     expect(markup).toContain('sniptale-glass-bold-button--active');
     expect(markup).toContain('sniptale-glass-destructive');
     expect(markup).not.toContain('data-command-property');

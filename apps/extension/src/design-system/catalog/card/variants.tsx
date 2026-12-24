@@ -1,14 +1,9 @@
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { Info } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { AppLocale } from '../../../platform/i18n';
 import { translate } from '../../../platform/i18n';
 import type { DesignSystemRegistryEntry } from '../registry/types';
-import {
-  NOTE_ITEM_CLASS,
-  PREVIEW_PANEL_CLASS,
-  SECTION_LABEL_CLASS,
-  SECTION_SURFACE_CLASS,
-  STATUS_BADGE_CLASS,
-} from './constants';
 import { localize } from '../localization';
 
 export function DesignSystemCatalogVariantsSection(props: {
@@ -17,10 +12,8 @@ export function DesignSystemCatalogVariantsSection(props: {
   previewMap: Map<string, ReactNode>;
 }) {
   return (
-    <section className="space-y-4">
-      <div className={SECTION_LABEL_CLASS}>
-        {translate('designSystem.page.variantsTitle', props.locale)}
-      </div>
+    <section className="component-variants">
+      <div className="sr-only">{translate('designSystem.page.variantsTitle', props.locale)}</div>
       {props.entry.variants.map((variant) => (
         <DesignSystemCatalogVariantCard
           key={variant.variantId}
@@ -48,44 +41,26 @@ function DesignSystemCatalogVariantCard(props: {
   }
 
   return (
-    <section className={SECTION_SURFACE_CLASS}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="text-base font-semibold text-[var(--sniptale-color-text-primary-strong)]">
-            {localize(props.locale, props.variant.labelRu, props.variant.labelEn)}
-          </div>
-          <div className="mt-1 text-sm leading-6 text-[var(--sniptale-color-text-secondary)]">
-            {localize(props.locale, props.variant.descriptionRu, props.variant.descriptionEn)}
-          </div>
-        </div>
-        <div className={STATUS_BADGE_CLASS}>{props.variant.variantId}</div>
+    <section className="component-example">
+      <h3>{localize(props.locale, props.variant.labelRu, props.variant.labelEn)}</h3>
+      <div className="component-sample">
+        <CommandPressScope value={true}>{preview}</CommandPressScope>
       </div>
-
-      <div className={PREVIEW_PANEL_CLASS}>{preview}</div>
-
-      <DesignSystemVariantTechnicalNotes
-        locale={props.locale}
-        notes={
-          props.locale === 'ru' ? props.variant.technicalNotesRu : props.variant.technicalNotesEn
-        }
-      />
+      <details>
+        <summary aria-label={translate('designSystem.page.technicalDetailsTitle', props.locale)}>
+          <Info size={15} aria-hidden />
+        </summary>
+        <p>{localize(props.locale, props.variant.descriptionRu, props.variant.descriptionEn)}</p>
+        <code>{props.variant.variantId}</code>
+        <ul>
+          {(props.locale === 'ru'
+            ? props.variant.technicalNotesRu
+            : props.variant.technicalNotesEn
+          ).map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      </details>
     </section>
-  );
-}
-
-function DesignSystemVariantTechnicalNotes(props: { locale: AppLocale; notes: string[] }) {
-  return (
-    <div className="mt-4">
-      <div className={SECTION_LABEL_CLASS}>
-        {translate('designSystem.page.technicalDetailsTitle', props.locale)}
-      </div>
-      <ul className="mt-3 space-y-2 text-sm leading-6 text-[var(--sniptale-color-text-secondary)]">
-        {props.notes.map((note) => (
-          <li key={note} className={NOTE_ITEM_CLASS}>
-            {note}
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

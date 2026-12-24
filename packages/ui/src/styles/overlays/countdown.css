@@ -39,23 +39,19 @@
     var(--sniptale-color-accent) 6%
   );
   border: 1px solid
-    color-mix(in srgb, var(--sniptale-color-accent) 24%, var(--sniptale-color-border-soft) 76%);
-  border-radius: 16px;
-  box-shadow:
-    0 16px 40px color-mix(in srgb, var(--sniptale-color-shadow-strong) 26%, transparent),
-    0 3px 10px color-mix(in srgb, var(--sniptale-color-shadow-strong) 14%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 8%, transparent);
-  font-family: var(--sniptale-font-sans);
+    color-mix(in srgb, var(--sniptale-color-accent) 24%, var(--sniptale-control-edge) 76%);
+  border-radius: var(--sniptale-radius-md);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--sniptale-color-shadow-strong) 22%, transparent);
+  font-family: var(--sniptale-font-interface);
   pointer-events: none;
 }
 
 .sniptale-countdown-toast::before {
   position: absolute;
-  inset: 9px auto 9px 0;
+  inset: 8px auto 8px 0;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 2px 2px 0;
   background: var(--sniptale-color-accent);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--sniptale-color-accent) 46%, transparent);
   content: '';
 }
 
@@ -77,64 +73,63 @@
 .sniptale-countdown-label,
 .sniptale-countdown-suffix {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--sniptale-font-weight-interface-emphasis);
   letter-spacing: 0.02em;
   color: var(--sniptale-color-text-secondary);
 }
 
 .sniptale-countdown-number {
   min-width: 40px;
-  border-radius: 10px;
+  border-radius: var(--sniptale-control-radius);
   border: 1px solid
-    color-mix(in srgb, var(--sniptale-color-accent) 18%, var(--sniptale-color-border-soft) 82%);
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 88%,
-    var(--sniptale-color-accent-soft) 12%
-  );
+    color-mix(in srgb, var(--sniptale-color-accent) 24%, var(--sniptale-control-edge) 76%);
+  background: var(--sniptale-color-field);
   padding: 5px 10px;
   font-size: 24px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--sniptale-color-accent);
   text-align: center;
   line-height: 1;
 }
 
 .sniptale-countdown-cancel {
-  width: 34px;
-  height: 34px;
+  width: var(--sniptale-control-height);
+  height: var(--sniptale-control-height);
   flex-shrink: 0;
-  border-radius: 10px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 92%,
-    var(--sniptale-color-surface-panel) 8%
-  );
+  border-radius: var(--sniptale-control-radius);
+  border: 1px solid var(--sniptale-control-edge);
+  background: var(--sniptale-color-field);
   color: var(--sniptale-color-text-secondary);
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   pointer-events: auto;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease,
-    transform 120ms ease;
+    background-color var(--sniptale-control-hover-duration, 120ms) ease,
+    border-color var(--sniptale-control-hover-duration, 120ms) ease,
+    color var(--sniptale-control-hover-duration, 120ms) ease;
 }
 
 .sniptale-countdown-cancel:hover {
-  background: color-mix(in srgb, var(--sniptale-color-danger-soft) 88%, white 12%);
+  background: var(--sniptale-color-danger-soft);
   border-color: color-mix(
     in srgb,
-    var(--sniptale-color-danger) 24%,
-    var(--sniptale-color-border-soft) 76%
+    var(--sniptale-color-danger) 40%,
+    var(--sniptale-control-edge) 60%
   );
   color: var(--sniptale-color-danger);
 }
 
+.sniptale-countdown-cancel:focus-visible {
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: 2px;
+  border-color: var(--sniptale-control-focus-edge);
+}
+
 .sniptale-countdown-cancel:active {
-  transform: scale(0.96);
+  background: color-mix(in srgb, var(--sniptale-color-danger) 22%, var(--sniptale-color-field));
 }
 
 .sniptale-pulse {
@@ -152,5 +147,16 @@
 
   100% {
     transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-countdown-toast-container,
+  .sniptale-pulse {
+    animation-duration: 1ms;
+  }
+
+  .sniptale-countdown-cancel {
+    transition-duration: 0ms;
   }
 }

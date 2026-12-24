@@ -1,3 +1,4 @@
+import { buildCatalogPages } from './catalog-pages';
 import type { AppLocale } from '../../../platform/i18n';
 import type { DesignSystemRegistryEntry } from '../../catalog/registry/types';
 import { DESIGN_SYSTEM_REGISTRY } from '../../catalog/registry';
@@ -9,7 +10,8 @@ export function filterDesignSystemEntries(
   filters: DesignSystemPageFilters,
   normalizedQuery: string
 ): DesignSystemRegistryEntry[] {
-  return DESIGN_SYSTEM_REGISTRY.filter((entry) => {
+  const entries = DESIGN_SYSTEM_REGISTRY.filter((entry) => {
+    if (entry.status !== 'active' || entry.previewFidelity !== 'canonical') return false;
     if (filters.scopeFilter !== 'all' && entry.scope !== filters.scopeFilter) {
       return false;
     }
@@ -22,13 +24,31 @@ export function filterDesignSystemEntries(
       return false;
     }
 
-    if (normalizedQuery === '') {
-      return true;
-    }
-
-    return buildSearchableFields(locale, entry).some((field) =>
+    return true;
+  });
+  if (!normalizedQuery) return entries;
+  const page = buildCatalogPages(entries).find(({ labelRu, labelEn }) =>
+    [labelRu, labelEn].some((label) => label.toLowerCase() === normalizedQuery)
+  );
+  if (page) return page.entries;
+  const matching = entries.filter((entry) =>
+    buildSearchableFields(locale, entry).some((field) =>
       field.toLowerCase().includes(normalizedQuery)
+    )
+  );
+  return matching.map((entry) => {
+    if (
+      [entry.componentId, entry.labelRu, entry.labelEn].some((field) =>
+        field.toLowerCase().includes(normalizedQuery)
+      )
+    )
+      return entry;
+    const variants = entry.variants.filter((variant) =>
+      [variant.variantId, variant.labelRu, variant.labelEn].some((field) =>
+        field.toLowerCase().includes(normalizedQuery)
+      )
     );
+    return variants.length ? { ...entry, variants } : entry;
   });
 }
 
@@ -46,13 +66,15 @@ function matchesUsageFilters(
 function buildSearchableFields(locale: AppLocale, entry: DesignSystemRegistryEntry): string[] {
   return [
     entry.componentId,
-    localize(locale, entry.labelRu, entry.labelEn),
+    entry.labelRu,
+    entry.labelEn,
     localize(locale, entry.descriptionRu, entry.descriptionEn),
     entry.source,
     ...entry.sourceFiles,
     ...entry.variants.flatMap((variant) => [
       variant.variantId,
-      localize(locale, variant.labelRu, variant.labelEn),
+      variant.labelRu,
+      variant.labelEn,
       localize(locale, variant.descriptionRu, variant.descriptionEn),
       ...(locale === 'ru' ? variant.technicalNotesRu : variant.technicalNotesEn),
     ]),

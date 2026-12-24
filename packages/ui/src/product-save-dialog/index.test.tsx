@@ -237,5 +237,40 @@ describe('ProductSaveDialog', () => {
     act(() => preset.dispatchEvent(click));
     expect(onChoosePreset).toHaveBeenCalledTimes(1);
     expect(onChoosePreset.mock.calls[0]?.[1].nativeEvent).toBe(click);
+    const closeButton = container.querySelector<HTMLButtonElement>('.sniptale-modal-close');
+    expect(closeButton?.getAttribute('data-command-chrome')).toBe('true');
+    expect(container.querySelector('.sniptale-save-dialog-adopted')).toBeNull();
+  });
+
+  it('closes on Escape and reflects optional destination selection state', () => {
+    const onClose = vi.fn();
+    renderDialog(
+      createDialogProps({
+        onClose,
+        presetItems: [
+          {
+            id: 'preset-1',
+            title: 'Downloads',
+            path: '/home/demo/Downloads',
+            selected: true,
+          },
+        ],
+        systemFolderSelected: false,
+      })
+    );
+
+    const dialog = container?.querySelector<HTMLDivElement>('[role="dialog"]');
+    const preset = container?.querySelector<HTMLButtonElement>('.sniptale-save-dialog-item');
+    const system = container?.querySelector<HTMLButtonElement>('.sniptale-save-dialog-system');
+
+    expect(preset?.getAttribute('data-selected')).toBe('true');
+    expect(preset?.getAttribute('aria-pressed')).toBe('true');
+    expect(system?.getAttribute('data-selected')).toBeNull();
+    expect(system?.getAttribute('aria-pressed')).toBe('false');
+
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

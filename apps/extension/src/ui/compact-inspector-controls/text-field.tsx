@@ -226,3 +226,27 @@ function assignTextFieldRef(
     ref.current = node;
   }
 }
+
+export function renderProjectSearchField(props: {
+  searchId: string;
+  searchPlaceholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  dataUiPrefix?: string;
+}) {
+  return (
+    <TextField
+      id={props.searchId}
+      label={props.searchPlaceholder}
+      placeholder=""
+      value={props.value}
+      onChange={(event) => props.onChange(event.currentTarget.value)}
+      autoComplete="off"
+      autoCorrect="off"
+      autoCapitalize="none"
+      spellCheck={false}
+      aria-autocomplete="none"
+      data-ui={props.dataUiPrefix && `${props.dataUiPrefix}.search-input`}
+    />
+  );
+}

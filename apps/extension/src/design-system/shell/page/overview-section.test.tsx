@@ -4,12 +4,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DESIGN_SYSTEM_REGISTRY } from '../../catalog/registry';
 import { DesignSystemOverviewSection } from './overview-section';
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/i18n')>()),
-  translate: (key: string) => key,
+  translate: (key: string, locale: string) => `${locale}.${key}`,
 }));
 
 let container: HTMLDivElement | null = null;
@@ -31,26 +30,12 @@ describe('DesignSystemOverviewSection', () => {
     container = null;
   });
 
-  it('renders catalog coverage stats without obsolete hero copy', async () => {
+  it('describes the live catalog without usage estimates', async () => {
     await act(async () => {
-      root?.render(
-        <DesignSystemOverviewSection
-          filteredEntriesCount={3}
-          filteredVariants={5}
-          filteredUsageContexts={8}
-          totalVariants={13}
-          totalUsageContexts={21}
-        />
-      );
+      root?.render(<DesignSystemOverviewSection title="Catalog" locale="en" />);
     });
-
-    expect(container?.querySelector('#overview')).not.toBeNull();
-    expect(container?.textContent).toContain('designSystem.page.catalogStatsTitle');
-    expect(container?.textContent).not.toContain('designSystem.page.badge');
-    expect(container?.textContent).not.toContain('designSystem.page.title');
-    expect(container?.textContent).not.toContain('designSystem.page.description');
-    expect(container?.textContent).toContain(`3/${DESIGN_SYSTEM_REGISTRY.length}`);
-    expect(container?.textContent).toContain('5/13');
-    expect(container?.textContent).toContain('8/21');
+    expect(container?.querySelector('#overview h1')?.textContent).toBe('Catalog');
+    expect(container?.textContent).toContain('en.designSystem.page.catalogStatsDescription');
+    expect(container?.textContent).not.toContain('designSystem.page.usageCoverageLabel');
   });
 });

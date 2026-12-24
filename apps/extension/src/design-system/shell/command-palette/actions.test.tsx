@@ -64,6 +64,7 @@ function createFilterState(): DesignSystemPageState {
 
 function createCatalogState() {
   return {
+    pages: [],
     filteredEntries: [],
     filteredEntriesCount: 0,
     filteredUsageContexts: 0,
@@ -118,7 +119,7 @@ it('routes navigation and filter actions through the narrow state slice', () => 
     state,
   });
 
-  findAction(actions, 'design-system-nav-product-catalog')?.onSelect();
+  findAction(actions, 'design-system-nav-components')?.onSelect();
   findAction(actions, 'design-system-theme-dark')?.onSelect();
   findAction(actions, 'design-system-scope-product')?.onSelect();
   findAction(actions, 'design-system-kind-feedback')?.onSelect();
@@ -126,7 +127,7 @@ it('routes navigation and filter actions through the narrow state slice', () => 
   findAction(actions, 'design-system-clear-filters')?.onSelect();
   findAction(actions, 'design-system-usage-usage-1')?.onSelect();
 
-  expect(window.location.hash).toBe('#product-catalog');
+  expect(window.location.hash).toBe('#components');
   expect(setPreviewTheme).toHaveBeenCalledWith('dark');
   expect(state.setScopeFilter).toHaveBeenCalledWith('product-ui');
   expect(state.setKindFilter).toHaveBeenCalledWith('feedback');

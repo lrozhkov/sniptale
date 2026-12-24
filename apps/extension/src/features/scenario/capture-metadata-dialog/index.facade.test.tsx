@@ -10,11 +10,19 @@ vi.mock('../../../platform/i18n', async (importOriginal) => ({
 }));
 
 vi.mock('@sniptale/ui/product-modal', () => ({
-  ProductModal: (props: { children: React.ReactNode }) => <div>{props.children}</div>,
+  ProductModal: (props: {
+    children: React.ReactNode;
+    dialogClassName?: string;
+    labelledBy?: string;
+  }) => (
+    <div data-dialog-class={props.dialogClassName} aria-labelledby={props.labelledBy}>
+      {props.children}
+    </div>
+  ),
   ProductModalBody: (props: { children: React.ReactNode; className?: string }) => (
     <div data-class={props.className}>{props.children}</div>
   ),
-  ProductModalHeader: (props: { title: string }) => <div>{props.title}</div>,
+  ProductModalHeader: (props: { title: React.ReactNode }) => <div>{props.title}</div>,
 }));
 
 const view = {
@@ -45,6 +53,8 @@ describe('ScenarioCaptureMetadataDialog facade', () => {
     );
 
     expect(markup).toContain('scenario.common.metadata.title');
+    expect(markup).toContain('data-dialog-class="sniptale-compact-workspace"');
+    expect(markup).toContain('aria-labelledby=');
     expect(markup).toContain('data-class="grid gap-3"');
     expect(markup).toContain('scenario.common.metadata.groups.capture');
     expect(markup).toContain('scenario.common.metadata.values.surfaceVisible');

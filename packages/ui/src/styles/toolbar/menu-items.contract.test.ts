@@ -10,8 +10,12 @@ const toolbarMenuItemsStylesheet = readFileSync(
 describe('toolbar-menu-items contract', () => {
   it('keeps selectable menu rows, copy, and badge chrome on the items owner', () => {
     expect(toolbarMenuItemsStylesheet).toContain('.sniptale-popover-item {');
+    expect(toolbarMenuItemsStylesheet).toContain('border-radius: var(--sniptale-control-radius);');
+    expect(toolbarMenuItemsStylesheet).toContain('font-family: var(--sniptale-font-interface);');
     expect(toolbarMenuItemsStylesheet).toContain('.sniptale-popover-item-selected {');
     expect(toolbarMenuItemsStylesheet).toContain('.sniptale-toolbar-menu-item-badge {');
+    expect(toolbarMenuItemsStylesheet).toContain('border: 1px solid var(--sniptale-control-edge);');
+    expect(toolbarMenuItemsStylesheet).toContain('background: var(--sniptale-color-field);');
     expect(toolbarMenuItemsStylesheet).toContain('.sniptale-popover-divider {');
   });
 

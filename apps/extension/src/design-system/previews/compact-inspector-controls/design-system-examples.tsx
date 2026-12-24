@@ -1,117 +1,185 @@
+import { Palette, SlidersHorizontal } from 'lucide-react';
+import { InspectorPreviewFrame, LocalPreviewState } from './parameters';
 import { translate, type AppLocale } from '../../../platform/i18n';
-import { DesignSystemFloatingPreviewFrame } from '../support/provider';
-import {
-  CompactColorOption,
-  ColorField,
-  InspectorPanel,
-  NumericRow,
-  PanelHeader,
-  PresetList,
-} from '../../../ui/compact-inspector-controls/index';
+import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
+import { ColorField, NumericRow, PresetList } from '../../../ui/compact-inspector-controls/index';
+
+function toSentenceCase(value: string): string {
+  if (!value) return value;
+  return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+}
+
+function PresetLinePreview({ dashed }: { dashed?: boolean }) {
+  return (
+    <svg width="44" height="14" viewBox="0 0 44 14" fill="none" aria-hidden="true">
+      <line
+        x1="2"
+        y1="7"
+        x2="42"
+        y2="7"
+        stroke="currentColor"
+        strokeWidth={dashed ? 2.5 : 1.75}
+        strokeLinecap="round"
+        strokeDasharray={dashed ? '6 4' : undefined}
+      />
+    </svg>
+  );
+}
 
 export function renderReferencePanelPreview(locale: AppLocale) {
-  const lineSection = translate('designSystem.page.compactInspectorPreviewLineSection', locale);
-  const strokeColorSection = translate(
-    'designSystem.page.compactInspectorPreviewStrokeColorSection',
+  const lineSection = toSentenceCase(
+    translate('designSystem.page.compactInspectorPreviewLineSection', locale)
+  );
+  const strokeColorLabel = translate(
+    'designSystem.page.compactInspectorPreviewStrokeColor',
     locale
   );
+  const strokeWidthLabel = translate(
+    'designSystem.page.compactInspectorPreviewStrokeWidth',
+    locale
+  );
+  const opacityLabel = translate('designSystem.page.compactInspectorPreviewOpacity', locale);
+
   return (
-    <DesignSystemFloatingPreviewFrame minHeight={260} className="justify-start">
-      <div className="sniptale-ai-modal-root sniptale-theme-dark w-full max-w-[320px] rounded-[16px] p-3">
-        <InspectorPanel className="space-y-4 bg-[color:var(--sniptale-color-surface-panel)]">
-          <div className="space-y-2">
-            <PanelHeader>{lineSection}</PanelHeader>
-            <NumericRow
-              label={translate('designSystem.page.compactInspectorPreviewStrokeWidth', locale)}
-              value={8}
-              unit="px"
-              min={0}
-              max={48}
-              onPreviewValue={() => undefined}
-              onCommitValue={() => undefined}
-              scrub={{ min: 0, max: 48, step: 1 }}
-            />
-          </div>
-          <div className="space-y-2">
-            <PanelHeader>{strokeColorSection}</PanelHeader>
-            <ColorField
-              label={translate('designSystem.page.compactInspectorPreviewStrokeColor', locale)}
-              title={translate('designSystem.page.compactInspectorPreviewStrokeColor', locale)}
-              value="#F8FAFC"
-              onChange={() => undefined}
-            />
-            <NumericRow
-              label={translate('designSystem.page.compactInspectorPreviewOpacity', locale)}
-              value={100}
-              unit="%"
-              min={0}
-              max={100}
-              onPreviewValue={() => undefined}
-              onCommitValue={() => undefined}
-              scrub={{ min: 0, max: 100, step: 1 }}
-            />
-          </div>
-        </InspectorPanel>
+    <InspectorPreviewFrame minHeight={260}>
+      <div className="sniptale-parameter-stack w-full max-w-[340px]">
+        <LocalPreviewState<boolean> initialValue={true}>
+          {(lineOpen = true, setLineOpen) => (
+            <LocalPreviewState<number> initialValue={8}>
+              {(width = 8, setWidth) => (
+                <InspectorDisclosureView
+                  dataUi="gallery.videoReview.disclosure"
+                  level="section"
+                  variant="structural"
+                  icon={SlidersHorizontal}
+                  label={lineSection}
+                  summary={`${width} px`}
+                  summaryLayout="inline"
+                  open={lineOpen}
+                  onOpenChange={setLineOpen}
+                  bodyClassName="sniptale-parameter-stack"
+                >
+                  <NumericRow
+                    appearance="plain"
+                    rangePresentation="field"
+                    label={strokeWidthLabel}
+                    value={width}
+                    unit="px"
+                    min={0}
+                    max={48}
+                    onPreviewValue={setWidth}
+                    onCommitValue={setWidth}
+                    onCancelValue={(origin) => {
+                      if (origin !== null) setWidth(origin);
+                    }}
+                    scrub={{ min: 0, max: 48, step: 1 }}
+                  />
+                </InspectorDisclosureView>
+              )}
+            </LocalPreviewState>
+          )}
+        </LocalPreviewState>
+        <LocalPreviewState<boolean> initialValue={true}>
+          {(colorOpen = true, setColorOpen) => (
+            <LocalPreviewState<string> initialValue="#5985A3">
+              {(color = '#5985A3', setColor) => (
+                <LocalPreviewState<number> initialValue={100}>
+                  {(opacity = 100, setOpacity) => (
+                    <InspectorDisclosureView
+                      dataUi="gallery.videoReview.disclosure"
+                      level="section"
+                      variant="structural"
+                      icon={Palette}
+                      label={strokeColorLabel}
+                      summary={`${opacity}%`}
+                      summaryLayout="inline"
+                      open={colorOpen}
+                      onOpenChange={setColorOpen}
+                      bodyClassName="sniptale-parameter-stack"
+                    >
+                      <ColorField
+                        triggerVariant="swatch"
+                        label={strokeColorLabel}
+                        title={strokeColorLabel}
+                        value={color}
+                        onChange={setColor}
+                      />
+                      <NumericRow
+                        appearance="plain"
+                        rangePresentation="field"
+                        label={opacityLabel}
+                        value={opacity}
+                        unit="%"
+                        min={0}
+                        max={100}
+                        onPreviewValue={setOpacity}
+                        onCommitValue={setOpacity}
+                        onCancelValue={(origin) => {
+                          if (origin !== null) setOpacity(origin);
+                        }}
+                        scrub={{ min: 0, max: 100, step: 1 }}
+                      />
+                    </InspectorDisclosureView>
+                  )}
+                </LocalPreviewState>
+              )}
+            </LocalPreviewState>
+          )}
+        </LocalPreviewState>
       </div>
-    </DesignSystemFloatingPreviewFrame>
+    </InspectorPreviewFrame>
   );
 }
 
 export function renderPresetListPreview(locale: AppLocale) {
   return (
-    <DesignSystemFloatingPreviewFrame minHeight={220} className="justify-start">
-      <div className="sniptale-ai-modal-root w-full max-w-[340px]">
-        <PresetList
-          emptyLabel={translate('designSystem.page.compactInspectorPreviewEmptyTemplates', locale)}
-          groups={[
-            {
-              id: 'system',
-              label: translate('designSystem.page.compactInspectorPreviewSystemGroup', locale),
-              templates: [
+    <InspectorPreviewFrame minHeight={220}>
+      <div className="w-full max-w-[340px]">
+        <LocalPreviewState<'line' | 'accent'> initialValue="line">
+          {(selectedId = 'line', setSelectedId) => (
+            <PresetList
+              emptyLabel={translate(
+                'designSystem.page.compactInspectorPreviewEmptyTemplates',
+                locale
+              )}
+              groups={[
                 {
-                  id: 'line',
-                  label: translate('designSystem.page.compactInspectorPreviewThinLine', locale),
-                  selected: true,
-                  onApply: () => undefined,
+                  id: 'system',
+                  label: toSentenceCase(
+                    translate('designSystem.page.compactInspectorPreviewSystemGroup', locale)
+                  ),
+                  templates: [
+                    {
+                      id: 'line',
+                      label: translate('designSystem.page.compactInspectorPreviewThinLine', locale),
+                      preview: <PresetLinePreview />,
+                      system: true,
+                      selected: selectedId === 'line',
+                      onApply: () => setSelectedId('line'),
+                    },
+                  ],
                 },
-              ],
-            },
-            {
-              id: 'user',
-              label: translate('designSystem.page.compactInspectorPreviewUserGroup', locale),
-              templates: [
                 {
-                  id: 'accent',
-                  label: translate('designSystem.page.compactInspectorPreviewAccent', locale),
-                  onApply: () => undefined,
+                  id: 'user',
+                  label: toSentenceCase(
+                    translate('designSystem.page.compactInspectorPreviewUserGroup', locale)
+                  ),
+                  templates: [
+                    {
+                      id: 'accent',
+                      label: translate('designSystem.page.compactInspectorPreviewAccent', locale),
+                      preview: <PresetLinePreview dashed />,
+                      system: false,
+                      selected: selectedId === 'accent',
+                      onApply: () => setSelectedId('accent'),
+                    },
+                  ],
                 },
-              ],
-            },
-          ]}
-        />
+              ]}
+            />
+          )}
+        </LocalPreviewState>
       </div>
-    </DesignSystemFloatingPreviewFrame>
-  );
-}
-
-export function renderCompactColorOptionPreview(locale: AppLocale) {
-  const warmAccent = translate('designSystem.page.compactInspectorPreviewWarmAccent', locale);
-  const deepBlue = translate('designSystem.page.compactInspectorPreviewDeepBlue', locale);
-  return (
-    <DesignSystemFloatingPreviewFrame minHeight={124} className="justify-start">
-      <div className="sniptale-ai-modal-root flex w-full max-w-[320px] items-center gap-3">
-        <CompactColorOption
-          aria-label={warmAccent}
-          title={warmAccent}
-          style={{ backgroundColor: '#f97316' }}
-        />
-        <CompactColorOption
-          aria-label={deepBlue}
-          title={deepBlue}
-          active
-          style={{ backgroundColor: '#2563eb' }}
-        />
-      </div>
-    </DesignSystemFloatingPreviewFrame>
+    </InspectorPreviewFrame>
   );
 }

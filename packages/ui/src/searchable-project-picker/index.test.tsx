@@ -215,3 +215,31 @@ it('keeps controlled query authority with the caller when a custom search field 
   expect(container?.querySelector('input')?.value).toBe('Alpha');
   expect(props.onCreateProject).not.toHaveBeenCalled();
 });
+
+it('disables project rows and create action when disabled and omits icons in compact presentation', async () => {
+  const props = renderPicker({
+    disabled: true,
+    presentation: 'compact',
+  });
+  const searchInput = container?.querySelector<HTMLInputElement>(
+    '[data-ui="shared.project-picker.search-input"]'
+  );
+  const rowButton = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="shared.project-picker.project"]'
+  );
+
+  expect(rowButton?.disabled).toBe(true);
+  expect(rowButton?.querySelector('svg')).toBeNull();
+
+  await updateTextInput(searchInput, 'Fresh project');
+  const createButton = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="shared.project-picker.create-button"]'
+  );
+  expect(createButton?.disabled).toBe(true);
+  act(() => {
+    rowButton?.click();
+    createButton?.click();
+  });
+  expect(props.onSelectProject).not.toHaveBeenCalled();
+  expect(props.onCreateProject).not.toHaveBeenCalled();
+});

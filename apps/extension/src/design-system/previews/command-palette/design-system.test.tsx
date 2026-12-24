@@ -133,10 +133,13 @@ describe('buildCommandPaletteSharedPreviews', () => {
     const { defaultProps, emptyProps } = getPaletteProps();
 
     expectDefaultPreviewProps(defaultProps);
-    triggerPreviewCallbacks(defaultProps, emptyProps);
 
     expect(emptyProps.dataUi).toBe('shared.ui.command-palette.preview.empty');
     expect(emptyProps.actions).toEqual([]);
+    expectRenderedPreviewCounts();
+    triggerPreviewCallbacks(defaultProps, emptyProps);
+    expect(container?.querySelectorAll('button')).toHaveLength(2);
+    act(() => container?.querySelectorAll('button').forEach((button) => button.click()));
     expectRenderedPreviewCounts();
   });
 });

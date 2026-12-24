@@ -1,6 +1,6 @@
+import { renderProjectSearchField } from '../../../../ui/compact-inspector-controls/text-field';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useState } from 'react';
-import { TextField } from '../../../../ui/compact-inspector-controls/text-field';
 import { SearchableProjectPicker } from '@sniptale/ui/searchable-project-picker';
 import { translate } from '../../../../platform/i18n';
 
@@ -83,48 +83,22 @@ export function ScenarioSidebarProjectPicker(
   return (
     <div
       data-ui="content.scenario.sidebar.project-picker"
-      className="min-h-0 rounded-[4px] border border-[var(--sniptale-color-border-soft)] p-2
-        [&_[data-ui$='project-list']]:max-h-[148px] [&_[data-ui$='project-list']]:gap-1"
+      className="min-h-0 rounded-[var(--sniptale-radius-md)] border border-[var(--sniptale-control-edge)]
+        bg-[var(--sniptale-color-surface-panel)] p-2
+        [&_[data-ui$='project-list']]:max-h-[148px]"
     >
       <SearchableProjectPicker
         activeProjectId={props.projectId}
         allProjectsLabel={translate('scenario.content.allProjects')}
         createButtonLabel={translate('scenario.content.createProject')}
         dataUiPrefix="content.scenario.sidebar.project-picker"
+        disabled={busy}
         emptyLabel={translate('scenario.content.noProject')}
         noResultsLabel={translate('scenario.content.noProjectResults')}
         onCreateProject={() => run(() => props.onCreateProject(query))}
+        renderSearchField={renderProjectSearchField}
         onSearchQueryChange={setQuery}
         onSelectProject={(projectId) => void run(() => props.onProjectSelect(projectId))}
-        renderSearchField={({ onChange, searchId, searchPlaceholder, value, dataUiPrefix }) => (
-          <TextField
-            id={searchId}
-            label={searchPlaceholder}
-            value={value}
-            onChange={(event) => onChange(event.currentTarget.value)}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            aria-autocomplete="none"
-            data-ui={`${dataUiPrefix}.search-input`}
-          />
-        )}
-        renderProjectRow={({ active, dataUi, onSelect, project }) => (
-          <ProductActionButton
-            tone="toggle"
-            active={active}
-            type="button"
-            data-ui={dataUi}
-            onClick={onSelect}
-            disabled={busy}
-            aria-pressed={active}
-            title={project.name}
-            className="min-w-0 w-full !justify-start disabled:opacity-50"
-          >
-            <span className="truncate">{project.name}</span>
-          </ProductActionButton>
-        )}
         presentation="compact"
         projects={props.projects}
         recentProjectsLabel={translate('scenario.content.recentProjects')}

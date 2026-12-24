@@ -50,6 +50,24 @@ describe('toolbar-shell button contract', () => {
     expect(toolbarShellButtonStylesheet).toMatch(
       /\.sniptale-toggle\[data-active='true'\],[\s\S]*?background:\s*transparent;[\s\S]*?box-shadow:\s*none;/
     );
+    expect(toolbarShellButtonStylesheet).toContain(
+      'border-radius: var(--sniptale-control-radius);'
+    );
+    expect(toolbarShellButtonStylesheet).toContain('border-color: var(--sniptale-control-edge);');
+    expect(toolbarShellButtonStylesheet).toContain(
+      'border-color: var(--sniptale-control-focus-edge);'
+    );
+    expect(toolbarShellButtonStylesheet).toContain(
+      'stroke-width: var(--sniptale-control-icon-stroke);'
+    );
+    expect(toolbarShellButtonStylesheet).toContain(
+      'stroke-width: var(--sniptale-control-icon-stroke-hover);'
+    );
+    expect(toolbarShellButtonStylesheet).toContain(
+      'stroke-width: var(--sniptale-control-icon-stroke-active);'
+    );
+    expect(toolbarShellButtonStylesheet).not.toContain('white 16%');
+    expect(toolbarShellButtonStylesheet).not.toContain('border-radius: 4px;');
   });
 });
 

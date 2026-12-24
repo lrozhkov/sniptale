@@ -22,6 +22,7 @@ export type SearchableProjectPickerContentProps = SearchableProjectPickerOptiona
   activeProjectId: string | null;
   canCreateFromQuery: boolean;
   createButtonLabel: string;
+  disabled?: boolean;
   emptyLabel: string;
   listLabel: string;
   noResultsLabel: string;
@@ -53,5 +54,6 @@ export type SearchableProjectPickerCreateProjectProps = {
   canCreate: boolean;
   createButtonLabel: string;
   dataUiPrefix?: string;
+  disabled?: boolean;
   onCreateProject: () => Promise<void> | void;
 };

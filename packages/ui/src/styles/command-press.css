@@ -60,7 +60,9 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
     font: var(--sniptale-control-font-weight) 13px / 18px var(--sniptale-font-interface) !important;
   }
 
-  button[data-command-press][data-command-tone]:where(:not([data-segment-face])) {
+  button[data-command-press][data-command-tone]:where(
+      :not([data-segment-face], [data-command-surface='field'])
+    ) {
     border-color: transparent !important;
     background: transparent !important;
     color: var(--sniptale-color-text-primary) !important;
@@ -88,6 +90,17 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
       var(--sniptale-color-text-secondary) 18%,
       var(--sniptale-color-surface-panel)
     ) !important;
+  }
+
+  button[data-command-surface='field']:is(:enabled, :disabled) {
+    border: 1px solid var(--sniptale-control-edge) !important;
+    border-radius: var(--sniptale-control-radius) !important;
+    background: var(--sniptale-color-field) !important;
+  }
+
+  button[data-command-surface='field'][aria-pressed]:enabled:hover {
+    border-color: var(--sniptale-color-border-strong) !important;
+    background: var(--sniptale-color-surface-hover) !important;
   }
 
   button[data-command-press][data-command-tone='toggle'] {

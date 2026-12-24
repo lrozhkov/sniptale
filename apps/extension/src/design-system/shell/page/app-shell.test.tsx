@@ -15,10 +15,6 @@ vi.mock('./filter-sections', () => ({
   DesignSystemFiltersSection: () => <div data-testid="filters-section" />,
 }));
 
-vi.mock('./navigation-rail', () => ({
-  DesignSystemNavigationRail: () => <div data-testid="navigation-rail" />,
-}));
-
 vi.mock('./overview-section', () => ({
   DesignSystemOverviewSection: () => <div data-testid="overview-section" />,
 }));
@@ -28,8 +24,8 @@ vi.mock('./catalog-sections', () => ({
 }));
 
 vi.mock('./catalog-explorer', () => ({
-  DesignSystemCatalogExplorerSection: (props: { sectionId: string }) => (
-    <div data-testid={`explorer-${props.sectionId}`}>{props.sectionId}</div>
+  DesignSystemCatalogExplorerSection: (props: { children: React.ReactNode }) => (
+    <div data-testid="explorer">{props.children}</div>
   ),
 }));
 
@@ -81,9 +77,20 @@ async function verifyCompactWorkspaceShell() {
   });
 
   expect(container?.querySelector('[data-testid="filters-section"]')).not.toBeNull();
-  expect(container?.querySelector('[data-testid="navigation-rail"]')).not.toBeNull();
+  expect(container?.querySelector('[data-testid="explorer"]')).not.toBeNull();
+  expect(container?.querySelector('[data-testid="overview-section"]')).toBeNull();
+  expect(container?.querySelector('a[href$="#overview"]')).not.toBeNull();
+  await act(async () => {
+    window.location.hash = 'overview';
+    window.dispatchEvent(new Event('hashchange'));
+  });
   expect(container?.querySelector('[data-testid="overview-section"]')).not.toBeNull();
   expect(container?.querySelector('[data-testid="token-groups"]')).not.toBeNull();
-  expect(container?.querySelector('[data-testid="explorer-shared-catalog"]')).not.toBeNull();
-  expect(container?.querySelector('[data-testid="explorer-product-catalog"]')).not.toBeNull();
+  expect(container?.querySelector('[data-testid="explorer"]')).toBeNull();
+  expect(container?.querySelector('a[href$="#components"]')).not.toBeNull();
+  await act(async () => {
+    window.location.hash = '';
+    window.dispatchEvent(new Event('hashchange'));
+  });
+  expect(container?.querySelector('[data-testid="explorer"]')).not.toBeNull();
 }

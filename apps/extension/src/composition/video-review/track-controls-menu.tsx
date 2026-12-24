@@ -312,7 +312,8 @@ export function ReviewTrackControlsDropdown(props: {
             >
               <ProductDropdownMenu
                 id={id}
-                className="review-utility-menu review-track-menu"
+                variant="commands"
+                className="review-track-menu"
                 role="menu"
                 aria-label={props.label}
                 data-ui={props.menuDataUi}
@@ -322,9 +323,7 @@ export function ReviewTrackControlsDropdown(props: {
                   command ? (
                     <Fragment key={command.label}>
                       {command.section && (
-                        <ProductDropdownSectionLabel className="review-menu-section">
-                          {command.section}
-                        </ProductDropdownSectionLabel>
+                        <ProductDropdownSectionLabel>{command.section}</ProductDropdownSectionLabel>
                       )}
                       <ProductDropdownItem
                         role={command.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}

@@ -9,5 +9,7 @@ describe('glass.step-badge contract', () => {
     expect(glassStepBadgeStylesheet).toContain('.sniptale-step-badge-anchor-dot {');
     expect(glassStepBadgeStylesheet).toContain('.sniptale-step-badge-chip {');
     expect(glassStepBadgeStylesheet).toContain('.sniptale-step-badge-input {');
+    expect(glassStepBadgeStylesheet).toContain('font-family: var(--sniptale-font-interface);');
+    expect(glassStepBadgeStylesheet).toContain('font: var(--sniptale-control-value-font);');
   });
 });

@@ -12,5 +12,6 @@ describe('ai-modal footer contract', () => {
     expect(aiModalFooterStylesheet).toContain('.sniptale-ai-modal-token-text,');
     expect(aiModalFooterStylesheet).toContain('.sniptale-ai-model-selector-trigger {');
     expect(aiModalFooterStylesheet).toContain('.sniptale-ai-model-selector-section-label {');
+    expect(aiModalFooterStylesheet).toContain('var(--sniptale-font-interface)');
   });
 });

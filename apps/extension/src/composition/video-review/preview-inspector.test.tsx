@@ -140,6 +140,7 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
       'button[data-ui="gallery.videoReview.previewShowFrameRate"]'
     )!;
     expect(showFrameRate).not.toBeNull();
+    expect(showFrameRate.getAttribute('data-command-surface')).toBe('field');
     expect(showFrameRate.getAttribute('aria-label')).toBe(
       'gallery.videoReview.previewShowFrameRate'
     );

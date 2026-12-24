@@ -80,7 +80,15 @@
   display: grid;
   align-items: center;
   border-radius: 0 var(--sniptale-control-radius) var(--sniptale-control-radius) 0;
-  border-inline-start: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+}
+.alpha-value::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -1px;
+  width: 1px;
+  background: var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  pointer-events: none;
 }
 .alpha-value:is(:hover, :focus-within) {
   background: var(--sniptale-alpha-hover, transparent);
@@ -120,10 +128,12 @@
   cursor: text;
 }
 .alpha-value .numeric-editor .number-readout > input {
-  flex: 0 0 calc(3ch + 3px);
-  inline-size: calc(3ch + 3px);
-  min-inline-size: calc(3ch + 3px);
+  flex: none;
+  field-sizing: content;
+  inline-size: auto;
+  min-inline-size: 1ch;
   max-inline-size: calc(3ch + 3px);
+  cursor: text;
   box-shadow: none;
   text-align: end;
 }

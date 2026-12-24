@@ -9,13 +9,8 @@ import {
 } from '../../catalog/registry/page-controls';
 import type { AppTheme } from '../../../ui/theme';
 import { localize } from '../../catalog/localization';
-import { DesignSystemThemeChips, FilterChip, ResultBadge, ToolbarButton } from './primitives';
+import { DesignSystemThemeChips, FilterChip, ToolbarButton } from './primitives';
 import type { DesignSystemPageState } from './state';
-
-const FILTERS_SECTION_CLASS =
-  'sticky top-4 z-40 rounded-[16px] border border-[var(--sniptale-color-border-soft)] ' +
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_90%,var(--sniptale-color-surface-canvas)_10%)] ' +
-  'px-4 py-4 shadow-sm backdrop-blur-sm';
 
 const FILTER_PANEL_CLASS =
   'mt-4 rounded-[16px] border border-[var(--sniptale-color-border-soft)] ' +
@@ -31,7 +26,7 @@ export function DesignSystemFiltersSection(props: {
   state: DesignSystemPageState;
 }) {
   return (
-    <section className={FILTERS_SECTION_CLASS}>
+    <section className="component-filters">
       <DesignSystemWorkspaceRow
         locale={props.locale}
         previewTheme={props.previewTheme}
@@ -56,7 +51,7 @@ function DesignSystemWorkspaceRow(props: {
 }) {
   const searchLabel = translate('designSystem.page.searchPlaceholder', props.locale);
   return (
-    <div className="grid gap-3 xl:grid-cols-[minmax(0,1.4fr)_auto_auto] xl:items-center">
+    <div className="component-search">
       <SearchField
         label={searchLabel}
         placeholder={searchLabel}
@@ -65,11 +60,7 @@ function DesignSystemWorkspaceRow(props: {
         disableTextAssistance
       />
 
-      <div className="flex flex-wrap items-center gap-3">
-        <ResultBadge
-          label={translate('designSystem.page.resultsLabel', props.locale)}
-          value={props.state.filteredEntriesCount}
-        />
+      <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-2">
           <ToolbarButton
             label={translate(

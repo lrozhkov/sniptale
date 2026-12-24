@@ -4,7 +4,7 @@ import { usage, variant } from '../helpers';
 export const PRODUCT_DESIGN_SYSTEM_MODAL_SHELL_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'product.ui.modal-shell',
-    labelRu: 'Modal shell',
+    labelRu: 'Диалоговое окно',
     labelEn: 'Modal shell',
     kind: 'surface',
     scope: 'product-ui',
@@ -12,31 +12,27 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_SHELL_REGISTRY: DesignSystemRegistryEnt
     sourceFiles: [
       '@sniptale/ui/product-modal',
       'apps/extension/src/design-system/previews/product-modal/design-system.tsx',
-      '@sniptale/ui/product-modal',
       '@sniptale/ui/product-modal/actions',
-      'apps/extension/src/design-system/previews/product-modal/design-system.tsx',
       '@sniptale/ui/product-save-dialog',
       'apps/extension/src/design-system/previews/product-save-dialog/design-system.tsx',
-      '@sniptale/ui/product-save-dialog',
       '@sniptale/ui/product-save-dialog/sections',
       '@sniptale/ui/product-save-dialog/types',
-      'apps/extension/src/design-system/previews/product-save-dialog/design-system.tsx',
       '@sniptale/ui/styles/ai-modal',
       '@sniptale/ui/styles/overlays',
       '@sniptale/ui/styles/overlays/modal-shell',
       '@sniptale/ui/styles/overlays/save-dialog',
     ],
     descriptionRu:
-      'Базовая matte-neutral modal-поверхность продукта с backdrop, секциями хедера/тела/футера и close action.',
+      'Базовое диалоговое окно продукта с подложкой, заголовком, основной областью, нижней панелью и кнопкой закрытия.',
     descriptionEn:
       'Base matte-neutral modal surface with a backdrop, header/body/footer sections, and a close action.',
     variants: [
       variant(
         'default',
-        'Default',
-        'Default',
-        'Основной modal shell для длинных форм и экспортных flows.',
-        'Primary modal shell for long forms and export flows.',
+        'Замена стиля',
+        'Replace style',
+        'Стандартное диалоговое окно для форм, настроек и экспорта.',
+        'Standard modal dialog for longer forms and export tasks.',
         [
           'Использует `.sniptale-modal` и `.sniptale-modal-backdrop`.',
           'Обычно комбинируется с `.sniptale-modal-header`, `.sniptale-modal-body`, `.sniptale-modal-footer`.',
@@ -50,10 +46,10 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_SHELL_REGISTRY: DesignSystemRegistryEnt
       ),
       variant(
         'compact',
-        'Compact',
-        'Compact',
-        'Уплотнённая версия для confirm/form overlays малого размера.',
-        'Denser version for smaller confirm and form overlays.',
+        'Переименование клипа',
+        'Rename clip',
+        'Компактный вариант для небольших форм и подтверждений.',
+        'Denser version for smaller confirm and form dialogs.',
         [
           'Использует `.sniptale-modal-header-sm`, `.sniptale-modal-body-sm`, `.sniptale-modal-footer-sm`.',
           'Подходит для редакторов сущностей и confirm-потоков.',
@@ -65,10 +61,10 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_SHELL_REGISTRY: DesignSystemRegistryEnt
       ),
       variant(
         'save-dialog',
+        'Сохранение',
         'Save dialog',
-        'Save dialog',
-        'Специализированный shell для выбора сохранения и списков шаблонов.',
-        'Specialized shell for save-choice flows and preset lists.',
+        'Диалог выбора папки сохранения и списка шаблонов.',
+        'Specialized dialog for save destination choices and preset lists.',
         [
           'Использует `.sniptale-save-dialog` и сопутствующие элементы из overlays.',
           'Сохраняет общий modal contract, но расширяет контентный layout.',
@@ -80,27 +76,27 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_SHELL_REGISTRY: DesignSystemRegistryEnt
       ),
     ],
     usageContexts: [
-      usage('content.ai.modal', 'Контент > AI modal', 'Content > AI modal', [
-        'apps/extension/src/content/overlay/ai/modal/shell/index.tsx',
+      usage('content.ai.modal', 'Страница > Окно ИИ', 'Content > AI dialog', [
+        'apps/extension/src/content/overlay/ai/modal/shell/dialog.tsx',
       ]),
       usage(
         'settings.ai-provider.modal',
-        'Настройки > AI providers > Form modal',
-        'Settings > AI providers > Form modal',
+        'Настройки > Подключения ИИ > Форма',
+        'Settings > AI connections > Form modal',
         ['apps/extension/src/settings/sections/ai/connections/surface/modals.tsx']
       ),
       usage(
         'settings.viewport.modal',
-        'Настройки > Viewport preset editor',
+        'Настройки > Редактор размеров экрана',
         'Settings > Viewport preset editor',
         ['apps/extension/src/settings/sections/capture/screen-sizes/editor/index.tsx']
       ),
       usage(
         'content.template-editor.modal',
-        'Контент > Template editor > Modal',
+        'Страница > Редактор шаблонов > Диалог',
         'Content > Template editor > Modal',
         [
-          '../../../../features/prompt-templates/editor/index.tsx',
+          'apps/extension/src/features/prompt-templates/editor/index.tsx',
           'apps/extension/src/content/overlay/ai/modal/shell/dialog.tsx',
           'apps/extension/src/settings/sections/ai/prompts/templates/content.tsx',
         ]

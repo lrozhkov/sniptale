@@ -20,74 +20,6 @@
   user-select: text;
 }
 
-/* Portaled dialogs carry the surface role; edge drawers retain their explicit radius. */
-.sniptale-compact-workspace.sniptale-modal,
-.sniptale-compact-workspace .sniptale-modal {
-  border-radius: 8px;
-  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
-}
-.sniptale-compact-workspace :is(.sniptale-modal-header, .sniptale-modal-header-sm) {
-  padding: 12px 16px;
-}
-.sniptale-compact-workspace :is(.sniptale-modal-body, .sniptale-modal-body-sm) {
-  padding: 12px 16px;
-  gap: 12px;
-}
-.sniptale-compact-workspace :is(.sniptale-modal-footer, .sniptale-modal-footer-sm) {
-  padding: 8px 16px;
-  gap: 8px;
-}
-.sniptale-compact-workspace
-  :is(.sniptale-modal-title, .sniptale-modal-title-sm, .sniptale-confirm-title) {
-  font: var(--sniptale-font-weight-interface-heading) 14px / 20px var(--sniptale-font-interface);
-}
-.sniptale-compact-workspace .sniptale-confirm-message {
-  font: 400 14px / 20px var(--sniptale-font-interface);
-}
-
-/* Both native confirmations and portaled alert dialogs share one compact surface. */
-.sniptale-modal.sniptale-compact-workspace:is([role='alertdialog'], [role='alertdialog'] *) {
-  .sniptale-modal-header-sm,
-  .sniptale-modal-footer-sm {
-    border: 0;
-    background: transparent;
-  }
-  .sniptale-modal-body-sm {
-    gap: 8px;
-    padding-block: 0;
-  }
-  .sniptale-modal-body-sm :is(p, .sniptale-confirm-message) {
-    font: 400 13px / 19px var(--sniptale-font-interface);
-    color: var(--sniptale-color-text-secondary);
-    overflow-wrap: anywhere;
-  }
-  .sniptale-modal-body-sm p[role='alert'] {
-    color: var(--sniptale-color-danger);
-  }
-  .sniptale-modal-footer-sm {
-    padding-block: 16px;
-  }
-  .sniptale-modal-footer-sm button {
-    min-width: 80px;
-  }
-  @layer utilities {
-    .sniptale-modal-footer-sm [data-command-tone='secondary'] {
-      border-color: var(--sniptale-color-border-soft) !important;
-    }
-    .sniptale-modal-footer-sm [data-command-tone='danger'] {
-      color: color-mix(
-        in srgb,
-        var(--sniptale-color-danger) 72%,
-        var(--sniptale-color-text-primary)
-      ) !important;
-      background: color-mix(in srgb, var(--sniptale-color-danger) 14%, transparent) !important;
-    }
-    .sniptale-modal-footer-sm [data-command-tone='danger']:enabled:hover {
-      background: color-mix(in srgb, var(--sniptale-color-danger) 24%, transparent) !important;
-    }
-  }
-}
-
 /* Field components own input, commit and popup behavior. */
 .sniptale-inspector-surface {
   container: inspector-surface / inline-size;
@@ -242,30 +174,6 @@
   color: var(--sniptale-color-text-primary-strong);
 }
 
-.sniptale-inspector-surface .sniptale-glass-switch {
-  flex: none;
-  width: 32px;
-  height: 20px;
-  min-height: 20px;
-  background: var(--sniptale-color-surface-input);
-}
-.sniptale-inspector-surface .sniptale-glass-switch-thumb {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-.sniptale-inspector-surface .sniptale-glass-switch--on {
-  background: var(--sniptale-color-accent);
-  border-color: var(--sniptale-color-accent);
-  box-shadow: none;
-}
-:is(
-  .sniptale-inspector-surface .sniptale-glass-switch,
-  .sniptale-compact-switch,
-  .sniptale-compact-switches .sniptale-product-toggle
-):disabled {
-  opacity: 0.4;
-}
 .sniptale-inspector-surface
   [data-ui='shared.ui.paint-selector'][data-trigger-variant='default']
   [data-ui='shared.ui.paint-selector.trigger'] {
@@ -731,84 +639,6 @@
   outline: none;
 }
 
-.sniptale-compact-workspace
-  :is(
-    .sniptale-inspector-surface .sniptale-glass-switch,
-    .sniptale-compact-switch,
-    .sniptale-compact-switches .sniptale-product-toggle
-  ) {
-  position: relative;
-  display: block;
-  width: 40px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  transform: none;
-}
-.sniptale-compact-workspace
-  :is(
-    .sniptale-inspector-surface .sniptale-glass-switch,
-    .sniptale-compact-switch,
-    .sniptale-compact-switches .sniptale-product-toggle
-  )::before {
-  content: '';
-  position: absolute;
-  inset-inline: 12px;
-  top: calc(50% - 1px);
-  height: 2px;
-  border-radius: 1px;
-  background: var(--sniptale-color-text-dim);
-}
-.sniptale-compact-workspace
-  :is(
-    .sniptale-inspector-surface .sniptale-glass-switch--on,
-    .sniptale-compact-switch.sniptale-glass-switch--on,
-    .sniptale-compact-switches .sniptale-product-toggle-checked
-  )::before {
-  background: var(--sniptale-color-accent);
-}
-.sniptale-compact-workspace
-  :is(
-    .sniptale-inspector-surface .sniptale-glass-switch,
-    .sniptale-compact-switch,
-    .sniptale-compact-switches .sniptale-product-toggle
-  )
-  :is(.sniptale-glass-switch-thumb, .sniptale-product-toggle-thumb) {
-  position: absolute;
-  top: calc(50% - 8px);
-  inset-inline-start: 4px;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--sniptale-color-text-muted);
-  border-radius: 50%;
-  background: var(--sniptale-color-toggle-thumb);
-  box-shadow: none;
-  transform: translateX(0);
-  transition: transform 110ms var(--sniptale-ease-standard);
-}
-.sniptale-compact-workspace
-  :is(
-    .sniptale-inspector-surface .sniptale-glass-switch--on,
-    .sniptale-compact-switch.sniptale-glass-switch--on,
-    .sniptale-compact-switches .sniptale-product-toggle-checked
-  )
-  :is(.sniptale-glass-switch-thumb, .sniptale-product-toggle-thumb) {
-  transform: translateX(16px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .sniptale-compact-workspace
-    :is(
-      .sniptale-inspector-surface .sniptale-glass-switch,
-      .sniptale-compact-switch,
-      .sniptale-compact-switches .sniptale-product-toggle
-    )
-    :is(.sniptale-glass-switch-thumb, .sniptale-product-toggle-thumb) {
-    transition: none;
-  }
-}
 .sniptale-compact-workspace .sniptale-parameter-stack > :is(details, button):not(:first-child) {
   margin-block-start: 4px;
 }
@@ -1065,12 +895,6 @@
   height: var(--sniptale-parameter-control-height);
   min-height: var(--sniptale-parameter-control-height);
 }
-.sniptale-compact-workspace .sniptale-parameter-row .sniptale-glass-switch::before {
-  top: calc(50% - 1px);
-}
-.sniptale-compact-workspace .sniptale-parameter-row .sniptale-glass-switch-thumb {
-  top: calc(50% - 8px);
-}
 
 .sniptale-compact-workspace .sniptale-status-parameter > .sniptale-parameter-name {
   color: var(--sniptale-color-text-primary);
@@ -1079,41 +903,6 @@
 
 .sniptale-compact-workspace .sniptale-parameter-dependents .sniptale-parameter-name {
   padding-inline-start: 8px;
-}
-
-/* Keep the activation area, keyboard behavior and accessible name of the switch. */
-button.sniptale-glass-switch[role='switch'][data-state-label] {
-  display: block;
-  flex: none;
-  width: 40px;
-  height: var(--sniptale-parameter-control-height, 32px);
-  min-height: var(--sniptale-parameter-control-height, 32px);
-  padding: 0;
-  border: 0;
-  border-radius: var(--sniptale-control-radius);
-  background: transparent;
-  box-shadow: none;
-}
-button.sniptale-glass-switch[role='switch'][data-state-label]::before,
-button.sniptale-glass-switch[data-state-label] .sniptale-glass-switch-thumb {
-  display: none;
-}
-button.sniptale-glass-switch[role='switch'][data-state-label]::after {
-  content: attr(data-state-label);
-  display: grid;
-  place-items: center;
-  height: 26px;
-  border-radius: var(--sniptale-control-radius);
-  background: var(--sniptale-color-field);
-  color: var(--sniptale-color-text-secondary);
-  font: 500 12px / 16px var(--sniptale-font-interface);
-}
-button.sniptale-glass-switch[data-state-label][aria-checked='true']::after {
-  background: var(--sniptale-color-accent-soft);
-  color: var(--sniptale-color-accent);
-}
-button.sniptale-glass-switch[data-state-label]:enabled:hover::after {
-  box-shadow: inset 0 0 0 1px var(--sniptale-color-field-focus);
 }
 
 .sniptale-switch-with-status {
@@ -1715,9 +1504,9 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
   ),
   .sniptale-numeric-value:not(.sniptale-framed-stepper)
     .sniptale-numeric-entry:has(> input:focus-visible:not([data-pointer-focus])),
-  [data-ui='shared.ui.color-selector.value-editor']:has(
-    > input:focus-visible:not([data-pointer-focus])
-  ),
+  [data-ui='shared.ui.color-selector.value-editor']:not(.inspector-hex-editor):has(
+      > input:focus-visible:not([data-pointer-focus])
+    ),
   .sniptale-text-value:has(> input.sniptale-input-compact:focus-visible),
   .sniptale-inspector-search:has(> input:focus-visible:not([data-pointer-focus])),
   .sniptale-select-search:has(> input:focus-visible:not([data-pointer-focus])),
@@ -1738,6 +1527,7 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
 
 :is(
     .sniptale-numeric-entry,
+    .alpha-value .number-readout,
     [data-ui='shared.ui.color-selector.value-editor'],
     .sniptale-text-value:has(> input.sniptale-input-compact),
     .sniptale-inspector-search,

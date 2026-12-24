@@ -1,7 +1,10 @@
-import { startTransition, useEffect, useState } from 'react';
+import { startTransition, useEffect, useMemo, useState } from 'react';
 import type { DesignSystemRegistryEntry } from '../../catalog/registry/types';
 
+import { buildCatalogPages, type CatalogPage } from './catalog-pages';
+
 interface DesignSystemPageExplorerState {
+  pages: CatalogPage[];
   expandedEntryId: string | null;
   setExpandedEntryId: (componentId: string) => void;
   isFilterPanelOpen: boolean;
@@ -12,29 +15,29 @@ interface DesignSystemPageExplorerState {
 export function useDesignSystemPageExplorerState(
   filteredEntries: DesignSystemRegistryEntry[]
 ): DesignSystemPageExplorerState {
-  const [expandedEntryId, setExpandedEntryIdState] = useState<string | null>(
-    filteredEntries[0]?.componentId ?? null
-  );
+  const pages = useMemo(() => buildCatalogPages(filteredEntries), [filteredEntries]);
+  const [expandedEntryId, setExpandedEntryIdState] = useState<string | null>(pages[0]?.id ?? null);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
 
   useEffect(() => {
-    if (filteredEntries.length === 0) {
+    if (pages.length === 0) {
       startTransition(() => {
         setExpandedEntryIdState(null);
       });
       return;
     }
 
-    if (filteredEntries.some((entry) => entry.componentId === expandedEntryId)) {
+    if (pages.some((entry) => entry.id === expandedEntryId)) {
       return;
     }
 
     startTransition(() => {
-      setExpandedEntryIdState(filteredEntries[0]!.componentId);
+      setExpandedEntryIdState(pages[0]!.id);
     });
-  }, [expandedEntryId, filteredEntries]);
+  }, [expandedEntryId, pages]);
 
   return {
+    pages,
     expandedEntryId,
     setExpandedEntryId: (componentId) => setExpandedEntryIdState(componentId),
     isFilterPanelOpen,

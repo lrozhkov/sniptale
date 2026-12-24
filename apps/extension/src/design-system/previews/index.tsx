@@ -7,9 +7,6 @@ import { buildContentSizeTooltipSharedPreviews } from './content-size-tooltip/de
 import { buildContentToolbarSharedPreviews } from './content-toolbar/design-system';
 import { buildAnnotatableImageSurfaceSharedPreviews } from './annotatable-image-surface/design-system';
 import { buildEditorChromeSharedPreviews } from './editor-chrome/design-system';
-import { buildExpiredOverlaySharedPreviews } from './expired-overlay/design-system';
-import { buildGlassPopoverSharedPreviews } from './glass-popover/design-system';
-import { buildGlassSelectSharedPreviews } from './glass-select/design-system';
 import { buildInspectorShellSharedPreviews } from './inspector-shell/design-system';
 import { buildProductConfirmDialogPreviews } from './product-feedback/confirm-dialog/design-system';
 import { buildProductDropdownMenuPreviews } from './product-menus/dropdown/design-system';
@@ -37,9 +34,6 @@ export function buildDesignSystemVariantPreviewMap(locale: AppLocale): Map<strin
       ...buildContentToolbarSharedPreviews(locale),
       ...buildAnnotatableImageSurfaceSharedPreviews(locale),
       ...buildEditorChromeSharedPreviews(locale),
-      ...buildExpiredOverlaySharedPreviews(locale),
-      ...buildGlassPopoverSharedPreviews(locale),
-      ...buildGlassSelectSharedPreviews(locale),
       ...buildInspectorShellSharedPreviews(locale),
       ...buildProductConfirmDialogPreviews(locale),
       ...buildProductDropdownMenuPreviews(locale),

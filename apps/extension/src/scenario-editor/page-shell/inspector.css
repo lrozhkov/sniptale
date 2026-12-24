@@ -311,17 +311,6 @@
 .guide-inspector-panel .tour-object-destructive-actions > .scenario-inspector-action-danger {
   margin-top: 0;
 }
-.guide-inspector-panel .sniptale-input,
-.guide-inspector-panel .sniptale-textarea {
-  border-radius: var(--sniptale-radius-sm);
-  font-size: 13px;
-  line-height: 18px;
-}
-.guide-inspector-panel .sniptale-input {
-  height: 32px;
-  min-height: 32px;
-  padding: 6px 8px;
-}
 .guide-inspector-panel .tour-layout-setting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 6.25rem;

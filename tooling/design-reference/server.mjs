@@ -94,25 +94,12 @@ export function createDesignReferenceServer({ root = repositoryRoot } = {}) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { runSurfaceCli } = await import('../dev-surface/cli.mjs');
   const args = process.argv.slice(2);
-  const port =
-    args.length === 0 ? 8780 : args[0] === '--port' && args.length === 2 ? Number(args[1]) : NaN;
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error('Use --port with an integer from 0 to 65535.');
-  }
-  const { build } = await import('vite');
-  await build({
-    configFile: resolve(repositoryRoot, 'tooling/design-reference/pickers/vite.config.ts'),
-  });
-  const server = createDesignReferenceServer();
-  server.on('error', (error) => {
-    process.stderr.write(`Design reference server: ${error.message}\n`);
-    process.exitCode = 1;
-  });
-  server.listen(port, '127.0.0.1', () => {
-    process.stdout.write(
-      `Design reference: http://127.0.0.1:${server.address().port}/tooling/design-reference/\n`
-    );
-  });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close());
+  await runSurfaceCli([
+    'components',
+    ...(!args.includes('--port') ? ['--port', '8791'] : []),
+    ...(!args.includes('--locale') ? ['--locale', 'ru'] : []),
+    ...args,
+  ]);
 }

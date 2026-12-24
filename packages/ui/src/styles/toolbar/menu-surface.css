@@ -17,7 +17,7 @@
   flex-direction: column;
   gap: 10px;
   z-index: 2147483647;
-  animation: popoverFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: popoverFadeIn var(--sniptale-duration-fast) cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sniptale-toolbar-menu--compact {
@@ -44,7 +44,9 @@
 
 .sniptale-toolbar-menu-title {
   padding: 0 2px;
+  font-family: var(--sniptale-font-interface);
   font-size: 12px;
+  font-weight: var(--sniptale-font-weight-interface-emphasis);
   line-height: 1.35;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -60,7 +62,7 @@
 
 .sniptale-toolbar-menu-group-hint {
   font-size: 11px;
-  font-weight: 400;
+  font-weight: var(--sniptale-font-weight-interface);
   line-height: 1.35;
   letter-spacing: 0;
   text-transform: none;
@@ -70,8 +72,8 @@
 .sniptale-toolbar-menu-detail {
   margin: 2px;
   padding: 7px 8px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 62%, transparent);
+  border-radius: var(--sniptale-control-radius);
+  background: var(--sniptale-color-field);
   font-size: 11px;
   line-height: 1.35;
   color: var(--sniptale-color-text-secondary);

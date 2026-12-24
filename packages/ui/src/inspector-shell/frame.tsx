@@ -34,8 +34,9 @@ export function InspectorShellFrame({
       data-ui={dataUi ?? 'shared.ui.inspector-shell-frame'}
       className={cx(
         'flex min-h-0 shrink-0 border-r',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_88%,transparent)]',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_92%,transparent)]',
+        'border-[color:var(--sniptale-control-edge)]',
+        'bg-[var(--sniptale-color-surface-canvas)]',
+        'font-[family-name:var(--sniptale-font-interface)]',
         'transition-[width,border-color,background-color] duration-200',
         collapsed ? collapsedWidthClassName : expandedWidthClassName,
         className
@@ -48,6 +49,7 @@ export function InspectorShellFrame({
 
 export interface InspectorShellPanelProps {
   children: ReactNode;
+  id?: string;
   style?: CSSProperties;
   className?: string;
   dataUi?: string;
@@ -55,16 +57,19 @@ export interface InspectorShellPanelProps {
 
 export function InspectorShellPanel({
   children,
+  id,
   style,
   className,
   dataUi,
 }: InspectorShellPanelProps) {
   return (
     <div
+      id={id}
       data-ui={dataUi ?? 'shared.ui.inspector-shell-panel'}
       style={style}
       className={cx(
         'flex min-h-0 w-full flex-col',
+        'font-[family-name:var(--sniptale-font-interface)]',
         [
           INSPECTOR_PANEL_BACKGROUND_CLASS_NAME,
           'shadow-[inset_-1px_0_0_color-mix(in_srgb,var(--sniptale-color-border-subtle)_28%,transparent)]',
@@ -82,6 +87,9 @@ export interface InspectorShellHeaderActionProps {
   onClick: () => void;
   children: ReactNode;
   variant?: 'compact' | 'surface';
+  disabled?: boolean;
+  'aria-expanded'?: boolean;
+  'aria-controls'?: string;
   className?: string;
   dataUi?: string;
 }
@@ -91,6 +99,9 @@ export function InspectorShellHeaderAction({
   onClick,
   children,
   variant = 'compact',
+  disabled,
+  'aria-expanded': ariaExpanded,
+  'aria-controls': ariaControls,
   className,
   dataUi,
 }: InspectorShellHeaderActionProps) {
@@ -99,22 +110,36 @@ export function InspectorShellHeaderAction({
       type="button"
       title={title}
       aria-label={title}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
+      disabled={disabled}
       onClick={onClick}
       data-ui={dataUi ?? 'shared.ui.inspector-shell-header-action'}
       className={cx(
-        'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] transition',
+        [
+          'inline-flex h-[var(--sniptale-control-height)] w-[var(--sniptale-control-height)]',
+          'shrink-0 cursor-pointer items-center justify-center',
+          'rounded-[var(--sniptale-control-radius)] outline-none',
+          'font-[family-name:var(--sniptale-font-interface)]',
+          'transition-[background-color,border-color,color,opacity] duration-150',
+          'focus-visible:border-[color:var(--sniptale-control-focus-edge)]',
+          'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2',
+          'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]',
+          'disabled:cursor-not-allowed disabled:opacity-50',
+        ].join(' '),
         variant === 'compact'
           ? [
-              'bg-transparent text-[var(--sniptale-color-text-muted-strong)]',
-              'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_68%,transparent)]',
+              'border border-transparent bg-transparent text-[var(--sniptale-color-text-secondary)]',
+              'hover:border-[color:var(--sniptale-control-edge)]',
+              'hover:bg-[var(--sniptale-color-surface-hover)]',
               'hover:text-[var(--sniptale-color-text-primary)]',
             ].join(' ')
           : [
-              'border border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_92%,transparent)]',
+              'border border-[color:var(--sniptale-control-edge)]',
               INSPECTOR_ACTION_BACKGROUND_CLASS_NAME,
               'text-[var(--sniptale-color-text-secondary)]',
-              'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-border-strong)_74%,transparent)]',
-              'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_72%,transparent)]',
+              'hover:border-[color:var(--sniptale-control-focus-edge)]',
+              'hover:bg-[var(--sniptale-color-field-hover)]',
               'hover:text-[var(--sniptale-color-text-primary)]',
             ].join(' '),
         className

@@ -53,9 +53,19 @@ function resolvePositionerStyle(style?: CSSProperties): CSSProperties {
   };
 }
 
-function resolveZoomSurfaceStyle(theme: 'light' | 'dark' | null, width?: CSSProperties['width']) {
-  const style = width === undefined ? undefined : ({ width } satisfies CSSProperties);
-  return resolvePopoverStyle(theme, style);
+function resolveZoomSurfaceStyle(
+  theme: 'light' | 'dark' | null,
+  width?: CSSProperties['width'],
+  maxWidth?: CSSProperties['maxWidth']
+) {
+  const style: CSSProperties = {};
+  if (width !== undefined) {
+    style.width = width;
+  }
+  if (maxWidth !== undefined) {
+    style.maxWidth = maxWidth;
+  }
+  return resolvePopoverStyle(theme, Object.keys(style).length > 0 ? style : undefined);
 }
 
 export function ContentPopoverAdapter({
@@ -89,7 +99,7 @@ export function ContentPopoverAdapter({
             )}
             data-ui={dataUi ?? 'shared.ui.content-popover'}
             data-theme={portalTheme ?? undefined}
-            style={resolveZoomSurfaceStyle(portalTheme, style?.width)}
+            style={resolveZoomSurfaceStyle(portalTheme, style?.width, style?.maxWidth)}
             onMouseDown={stopPopoverEventPropagation}
             onClick={stopPopoverEventPropagation}
           >

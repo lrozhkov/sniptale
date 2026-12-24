@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import type { AppLocale } from '../../../platform/i18n';
 import type { CSSProperties, ReactNode } from 'react';
 
 export interface DesignSystemVariantPreview {
@@ -33,11 +36,7 @@ export function DesignSystemFloatingPreviewFrame({
   minHeight = 240,
   className = '',
 }: DesignSystemFloatingPreviewFrameProps) {
-  const resolvedClassName = [
-    'sniptale-ai-modal-root',
-    'sniptale-design-system-floating-preview',
-    className,
-  ]
+  const resolvedClassName = ['sniptale-design-system-floating-preview', className]
     .filter(Boolean)
     .join(' ');
 
@@ -54,4 +53,21 @@ export function designSystemPreview(
   preview: ReactNode
 ): DesignSystemVariantPreview {
   return { previewId: `${componentId}.${variantId}`, componentId, variantId, preview };
+}
+
+export function DialogExample({
+  locale,
+  children,
+}: {
+  locale: AppLocale;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  return open ? (
+    children(() => setOpen(false))
+  ) : (
+    <ProductActionButton compact tone="secondary" onClick={() => setOpen(true)}>
+      {locale === 'ru' ? 'Открыть снова' : 'Reopen dialog'}
+    </ProductActionButton>
+  );
 }

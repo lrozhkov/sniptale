@@ -12,6 +12,16 @@ describe('glass.popover-foundation contract', () => {
     expect(glassPopoverFoundationStylesheet).toContain('.sniptale-glass-popover {');
     expect(glassPopoverFoundationStylesheet).toContain('.sniptale-glass-section {');
     expect(glassPopoverFoundationStylesheet).toContain('.sniptale-glass-arrow-grid {');
+    expect(glassPopoverFoundationStylesheet).toContain(
+      'border: 1px solid var(--sniptale-control-edge);'
+    );
+    expect(glassPopoverFoundationStylesheet).toContain('border-radius: var(--sniptale-radius-md);');
+    expect(glassPopoverFoundationStylesheet).toContain(
+      'font-family: var(--sniptale-font-interface);'
+    );
+    expect(glassPopoverFoundationStylesheet).toContain(
+      'background: var(--sniptale-color-surface-muted);'
+    );
   });
 
   it('stays a true foundation owner instead of keeping control chrome inline', () => {

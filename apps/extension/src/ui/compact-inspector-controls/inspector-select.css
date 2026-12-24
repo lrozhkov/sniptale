@@ -69,11 +69,11 @@ button.sniptale-inspector-select[aria-haspopup][aria-expanded='true']:enabled > 
 .sniptale-inspector-select-menu[role='listbox'] {
   padding: 4px;
   scroll-padding: 4px;
-  border: 1px solid var(--sniptale-color-field-border);
-  border-radius: calc(var(--sniptale-control-radius, 6px) + 2px);
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-radius-md);
   background: var(--sniptale-color-surface-panel);
   color: var(--sniptale-color-text-primary);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--sniptale-color-text-primary) 13%, transparent);
+  box-shadow: var(--sniptale-shadow-floating-strong);
   font: var(
     --sniptale-control-value-font,
     var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)

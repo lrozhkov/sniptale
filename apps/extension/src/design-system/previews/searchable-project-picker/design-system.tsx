@@ -1,38 +1,70 @@
+import { renderProjectSearchField } from '../../../ui/compact-inspector-controls/text-field';
+import { useState } from 'react';
 import type { AppLocale } from '../../../platform/i18n';
-import type { ReactNode } from 'react';
 import { designSystemPreview, type DesignSystemVariantPreview } from '../support/provider';
 import { getSearchableProjectPickerPreviewCopy } from './preview-copy';
 import { SearchableProjectPicker } from '@sniptale/ui/searchable-project-picker';
 
-function renderPickerFrame(children: ReactNode) {
+type PreviewProject = ReturnType<typeof getSearchableProjectPickerPreviewCopy>['projects'][number];
+
+function InteractiveProjectPickerPreview(args: {
+  dataUiPrefix: string;
+  initialActiveProjectId: string | null;
+  initialProjects: PreviewProject[];
+  copy: ReturnType<typeof getSearchableProjectPickerPreviewCopy>;
+}) {
+  const [projects, setProjects] = useState<PreviewProject[]>(() => args.initialProjects);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(
+    args.initialActiveProjectId
+  );
+  const [query, setQuery] = useState('');
+
+  function handleCreateProject() {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    const normalized = trimmed.toLocaleLowerCase();
+    const existing = projects.find(
+      (project) => project.name.trim().toLocaleLowerCase() === normalized
+    );
+    if (existing) {
+      setActiveProjectId(existing.id);
+      setQuery('');
+      return;
+    }
+    const created: PreviewProject = {
+      id: `local-${projects.length + 1}`,
+      name: trimmed,
+    };
+    setProjects((current) => [...current, created]);
+    setActiveProjectId(created.id);
+    setQuery('');
+  }
+
   return (
     <div
-      className="max-w-[360px] rounded-[24px] border border-[var(--sniptale-color-border-soft)]
-        bg-[var(--sniptale-color-surface-canvas)] p-4"
+      data-ui={args.dataUiPrefix}
+      className="sniptale-compact-workspace w-full max-w-[336px] rounded-[var(--sniptale-radius-md)]
+        border border-[var(--sniptale-control-edge)] bg-[var(--sniptale-color-surface-panel)] p-2
+        [&_[data-ui$='project-list']]:max-h-[148px]"
     >
-      {children}
+      <SearchableProjectPicker
+        activeProjectId={activeProjectId}
+        allProjectsLabel={args.copy.allProjectsLabel}
+        createButtonLabel={args.copy.createButtonLabel}
+        dataUiPrefix={args.dataUiPrefix}
+        emptyLabel={args.copy.emptyLabel}
+        noResultsLabel={args.copy.noResultsLabel}
+        onCreateProject={handleCreateProject}
+        renderSearchField={renderProjectSearchField}
+        onSearchQueryChange={setQuery}
+        onSelectProject={setActiveProjectId}
+        presentation="compact"
+        projects={projects}
+        recentProjectsLabel={args.copy.recentProjectsLabel}
+        searchPlaceholder={args.copy.searchPlaceholder}
+        searchQuery={query}
+      />
     </div>
-  );
-}
-
-function renderPreviewPicker(args: {
-  activeProjectId: string | null;
-  copy: ReturnType<typeof getSearchableProjectPickerPreviewCopy>;
-  projects: ReturnType<typeof getSearchableProjectPickerPreviewCopy>['projects'];
-}) {
-  return renderPickerFrame(
-    <SearchableProjectPicker
-      activeProjectId={args.activeProjectId}
-      allProjectsLabel={args.copy.allProjectsLabel}
-      createButtonLabel={args.copy.createButtonLabel}
-      emptyLabel={args.copy.emptyLabel}
-      noResultsLabel={args.copy.noResultsLabel}
-      onCreateProject={() => undefined}
-      onSelectProject={() => undefined}
-      projects={args.projects}
-      recentProjectsLabel={args.copy.recentProjectsLabel}
-      searchPlaceholder={args.copy.searchPlaceholder}
-    />
   );
 }
 
@@ -45,20 +77,24 @@ export function buildSearchableProjectPickerPreviews(
     designSystemPreview(
       'shared.ui.searchable-project-picker',
       'default',
-      renderPreviewPicker({
-        activeProjectId: 'release-checklist',
-        copy,
-        projects: copy.projects,
-      })
+      <InteractiveProjectPickerPreview
+        key={`${locale}-default`}
+        copy={copy}
+        dataUiPrefix="design-system.searchable-project-picker.default"
+        initialActiveProjectId="release-checklist"
+        initialProjects={copy.projects}
+      />
     ),
     designSystemPreview(
       'shared.ui.searchable-project-picker',
       'empty',
-      renderPreviewPicker({
-        activeProjectId: null,
-        copy,
-        projects: copy.emptyProjects,
-      })
+      <InteractiveProjectPickerPreview
+        key={`${locale}-empty`}
+        copy={copy}
+        dataUiPrefix="design-system.searchable-project-picker.empty"
+        initialActiveProjectId={null}
+        initialProjects={copy.emptyProjects}
+      />
     ),
   ];
 }

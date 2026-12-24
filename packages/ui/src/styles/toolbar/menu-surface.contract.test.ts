@@ -16,6 +16,10 @@ describe('toolbar-menu-surface contract', () => {
     expect(toolbarMenuSurfaceStylesheet).toContain('.sniptale-popover-menu {');
     expect(toolbarMenuSurfaceStylesheet).toContain('.sniptale-toolbar-menu-title {');
     expect(toolbarMenuSurfaceStylesheet).toContain('.sniptale-toolbar-menu-list {');
+    expect(toolbarMenuSurfaceStylesheet).toContain(
+      'border-radius: var(--sniptale-control-radius);'
+    );
+    expect(toolbarMenuSurfaceStylesheet).toContain('background: var(--sniptale-color-field);');
     expect(toolbarMenuSurfaceStylesheet).toMatch(
       /\.sniptale-popover-menu\s*\{[^}]*padding:\s*var\(--sniptale-toolbar-menu-edge-inset\);/s
     );

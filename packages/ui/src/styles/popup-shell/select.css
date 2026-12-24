@@ -4,42 +4,29 @@
 }
 
 .sniptale-popup-select {
-  --sniptale-field-height: 32px;
+  --sniptale-field-height: var(--sniptale-control-height, 32px);
   --sniptale-field-padding-block: 6px;
   --sniptale-field-padding-inline-start: 10px;
   --sniptale-field-padding-inline-end: 30px;
   --sniptale-field-gap: 8px;
-  --sniptale-field-radius: 6px;
+  --sniptale-field-radius: var(--sniptale-control-radius, 6px);
   --sniptale-field-font-size: 12px;
   --sniptale-field-bg-idle: transparent;
   --sniptale-field-border-idle: transparent;
   --sniptale-field-shadow-idle: none;
-  --sniptale-field-bg-hover: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-panel) 98%,
-    var(--sniptale-color-surface-canvas) 2%
+  --sniptale-field-bg-hover: var(--sniptale-color-field);
+  --sniptale-field-border-hover: var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  --sniptale-field-shadow-hover: none;
+  --sniptale-field-bg-active: var(--sniptale-color-field);
+  --sniptale-field-border-active: var(
+    --sniptale-control-focus-edge,
+    var(--sniptale-color-field-focus)
   );
-  --sniptale-field-border-hover: color-mix(
-    in srgb,
-    var(--sniptale-color-border-soft) 84%,
-    transparent
-  );
-  --sniptale-field-shadow-hover: inset 0 0 0 1px
-    color-mix(in srgb, var(--sniptale-color-border-subtle) 24%, transparent);
-  --sniptale-field-bg-active: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-panel) 98%,
-    var(--sniptale-color-surface-canvas) 2%
-  );
-  --sniptale-field-border-active: var(--sniptale-color-border-soft);
   --sniptale-field-shadow-active: none;
-  font-family: inherit;
-  font-weight: inherit;
+  font-family: var(--sniptale-font-interface);
+  font-size: var(--sniptale-field-font-size);
+  font-weight: var(--sniptale-font-weight-interface);
   line-height: 1.25;
-}
-
-.sniptale-popup-select.sniptale-select:focus-visible:not(.sniptale-select-open) {
-  border-color: var(--sniptale-field-border-idle);
 }
 
 .sniptale-popup-select.sniptale-select-open > .sniptale-select-value {
@@ -80,21 +67,12 @@
 
 .sniptale-popup-select-menu {
   max-height: min(11rem, calc(100vh - 168px));
-  padding: 4px;
-  border-radius: 8px;
 }
 
 .sniptale-popup-select-menu .sniptale-select-option {
   min-height: 30px;
   gap: 8px;
   padding: 7px 8px;
-  border-radius: 6px;
-}
-
-.sniptale-popup-select-menu .sniptale-select-option-selected {
-  border-color: transparent;
-  background: var(--sniptale-color-surface-hover);
-  color: var(--sniptale-color-text-primary);
 }
 
 .sniptale-popup-select-menu .sniptale-select-option-copy {
@@ -124,5 +102,4 @@
 .sniptale-popup-select-menu .sniptale-select-option-check {
   width: 14px;
   height: 14px;
-  color: var(--sniptale-color-text-primary);
 }

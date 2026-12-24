@@ -4,7 +4,7 @@ import { usage, variant } from '../../helpers';
 export const PRODUCT_DESIGN_SYSTEM_MENU_SURFACES_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'product.ui.dropdown-menu',
-    labelRu: 'Dropdown menu',
+    labelRu: 'Выпадающее меню',
     labelEn: 'Dropdown menu',
     kind: 'surface',
     scope: 'product-ui',
@@ -16,60 +16,39 @@ export const PRODUCT_DESIGN_SYSTEM_MENU_SURFACES_REGISTRY: DesignSystemRegistryE
       '@sniptale/ui/styles/overlays',
       '@sniptale/ui/styles/overlays/menu-surfaces',
     ],
-    descriptionRu:
-      'Общий matte-neutral dropdown/menu паттерн для template menus, AI model lists и destructive item flows.',
-    descriptionEn:
-      'Shared matte-neutral dropdown/menu pattern for template menus, AI model lists, and destructive item flows.',
+    descriptionRu: 'Меню команд для выбранного элемента.',
+    descriptionEn: 'Shared matte-neutral dropdown/menu pattern for item actions.',
     variants: [
       variant(
         'default',
-        'Default',
-        'Default',
-        'Базовый overlay-список действий и опций.',
-        'Base overlay list for actions and options.',
-        [
-          'Использует `.sniptale-dropdown-menu` и `.sniptale-dropdown-item`.',
-          'Поддерживает inline icons и двухстрочный copy.',
-          'Idle rows остаются flat, surface появляется на hover и selected state.',
-        ],
-        [
-          'Uses `.sniptale-dropdown-menu` and `.sniptale-dropdown-item`.',
-          'Supports inline icons and two-line copy.',
-          'Idle rows stay flat, with the surface appearing on hover and selected state.',
-        ]
+        'Действия с элементом',
+        'Item actions',
+        'Создайте копию или удалите элемент.',
+        'Duplicate or remove the item.',
+        ['Строка подсвечивается при наведении или выборе.'],
+        ['Idle rows stay flat, with the surface appearing on hover and selected state.']
       ),
       variant(
-        'template',
-        'Template menu',
-        'Template menu',
-        'Dropdown, встроенный в template pill и управляющий карточкой шаблона.',
-        'Dropdown embedded into a template pill that manages a template card.',
-        [
-          'Использует `.sniptale-template-dropdown` поверх общего menu contract.',
-          'Обычно якорится к `.sniptale-template-menu-btn`.',
-        ],
-        [
-          'Uses `.sniptale-template-dropdown` on top of the common menu contract.',
-          'Usually anchored to `.sniptale-template-menu-btn`.',
-        ]
-      ),
-      variant(
-        'danger',
-        'Danger item',
-        'Danger item',
-        'Destructive row внутри меню для удаления и необратимых действий.',
-        'Destructive row inside the menu for deletion and irreversible actions.',
-        [
-          'Использует `.sniptale-dropdown-item.danger`.',
-          'Должен применяться только к terminal destructive action в конце списка.',
-        ],
-        [
-          'Uses `.sniptale-dropdown-item.danger`.',
-          'Should be reserved for the terminal destructive action at the end of the list.',
-        ]
+        'commands',
+        'Меню с разделами',
+        'Sectioned menu',
+        'Настройки вида и основная команда.',
+        'View options and a primary command.',
+        ['При смене видимости меню остаётся открытым.'],
+        ['Changing visibility keeps the menu open.']
       ),
     ],
     usageContexts: [
+      usage(
+        'video.timeline.commands',
+        'Видеоредактор > Меню дорожек и проекта',
+        'Video editor > Track and project menus',
+        [
+          'apps/extension/src/composition/video-review/track-controls-menu.tsx',
+          'apps/extension/src/composition/video-review/keyboard-help.tsx',
+          'apps/extension/src/composition/video-review/preview-monitor-controls.tsx',
+        ]
+      ),
       usage(
         'content.ai.model-menu',
         'Контент > AI modal > Выбор модели',
@@ -85,7 +64,7 @@ export const PRODUCT_DESIGN_SYSTEM_MENU_SURFACES_REGISTRY: DesignSystemRegistryE
   },
   {
     componentId: 'product.ui.toolbar-menu',
-    labelRu: 'Toolbar menu',
+    labelRu: 'Меню панели инструментов',
     labelEn: 'Toolbar menu',
     kind: 'surface',
     scope: 'product-ui',
@@ -102,15 +81,15 @@ export const PRODUCT_DESIGN_SYSTEM_MENU_SURFACES_REGISTRY: DesignSystemRegistryE
       '@sniptale/ui/styles/overlays/menu-surfaces',
     ],
     descriptionRu:
-      'Плавающее matte-neutral меню из toolbar для viewport, capture-режимов и списков быстрых переключений.',
+      'Плавающее меню панели инструментов для выбора размера окна, режимов захвата и быстрых переключений.',
     descriptionEn:
       'Matte-neutral floating toolbar menu for viewport, capture modes, and quick-switch lists.',
     variants: [
       variant(
         'default',
-        'Default',
-        'Default',
-        'Базовый popover menu со списком selectable rows.',
+        'Меню панели инструментов',
+        'Toolbar menu',
+        'Базовое меню со списком выбираемых пунктов.',
         'Base popover menu with selectable rows.',
         [
           'Использует `.sniptale-popover-menu` и `.sniptale-popover-item`.',
@@ -125,8 +104,8 @@ export const PRODUCT_DESIGN_SYSTEM_MENU_SURFACES_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'compact',
-        'Compact',
-        'Compact',
+        'Компактное меню',
+        'Compact menu',
         'Уплотнённая версия для узких вспомогательных меню toolbar.',
         'Denser version for narrower auxiliary toolbar menus.',
         [
@@ -140,7 +119,7 @@ export const PRODUCT_DESIGN_SYSTEM_MENU_SURFACES_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'selected',
-        'Selected row',
+        'Выбранная строка',
         'Selected row',
         'Активный выбранный item с badge/check и усиленным контрастом.',
         'Active selected item with badge/check and elevated contrast.',

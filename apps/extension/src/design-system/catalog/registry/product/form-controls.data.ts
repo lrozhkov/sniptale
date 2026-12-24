@@ -4,7 +4,7 @@ import { usage, variant } from '../helpers';
 export const PRODUCT_DESIGN_SYSTEM_FORM_CONTROLS_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'product.ui.form-controls',
-    labelRu: 'Form controls',
+    labelRu: 'Поля формы',
     labelEn: 'Form controls',
     kind: 'primitive',
     scope: 'product-ui',
@@ -12,23 +12,19 @@ export const PRODUCT_DESIGN_SYSTEM_FORM_CONTROLS_REGISTRY: DesignSystemRegistryE
     sourceFiles: [
       '@sniptale/ui/product-form-controls',
       'apps/extension/src/design-system/previews/product-form-controls/design-system.tsx',
-      '@sniptale/ui/product-form-controls',
-      'apps/extension/src/design-system/previews/product-form-controls/design-system.tsx',
       '@sniptale/ui/styles/ai-modal-content',
       '@sniptale/ui/styles/overlays',
     ],
-    descriptionRu: [
-      'Единая визуальная система для input, textarea, checkbox',
-      'и вспомогательных keyboard-hints в модальных и form flows.',
-    ].join(' '),
+    descriptionRu:
+      'Единая система полей ввода, многострочного текста, флажков, списков и подсказок клавиш в формах и диалогах.',
     descriptionEn:
       'Unified visual system for input, textarea, checkbox, and keyboard hints across modal and form flows.',
     variants: [
       variant(
         'input',
+        'Поле ввода',
         'Input',
-        'Input',
-        'Однострочный field для URL, ключей, имён и кодов.',
+        'Однострочное поле для адресов, ключей, имён и кодов.',
         'Single-line field for URLs, keys, names, and codes.',
         [
           'Использует `.sniptale-input`.',
@@ -41,7 +37,7 @@ export const PRODUCT_DESIGN_SYSTEM_FORM_CONTROLS_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'textarea',
-        'Textarea',
+        'Многострочный текст',
         'Textarea',
         'Многострочное поле для промптов, CSS и длинных описаний.',
         'Multi-line field for prompts, CSS, and long descriptions.',
@@ -56,9 +52,9 @@ export const PRODUCT_DESIGN_SYSTEM_FORM_CONTROLS_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'checkbox',
+        'Флажок',
         'Checkbox',
-        'Checkbox',
-        'Флаг-переключатель для булевых настроек и списков опций.',
+        'Флажок для логических настроек и списков параметров.',
         'Boolean toggle for settings and option lists.',
         [
           'Использует `.sniptale-checkbox` и `.sniptale-checkbox-sm`.',
@@ -71,33 +67,18 @@ export const PRODUCT_DESIGN_SYSTEM_FORM_CONTROLS_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'select',
+        'Выпадающий список',
         'Select',
-        'Select',
-        'Matte select для full-page forms и panel-based runtime settings.',
+        'Выпадающий список для форм и настроек в панелях.',
         'Matte select for full-page forms and panel-based runtime settings.',
         ['Использует `.sniptale-select`.', 'Заменяет glass-style select на full-page surfaces.'],
         ['Uses `.sniptale-select`.', 'Replaces glass-style selects on full-page surfaces.']
       ),
       variant(
-        'toggle',
-        'Toggle',
-        'Toggle',
-        'Matte boolean control для settings rows и compact form actions.',
-        'Matte boolean control for settings rows and compact form actions.',
-        [
-          'Использует `.sniptale-product-toggle`.',
-          'Предназначен для list/form rows, а не для floating glass surfaces.',
-        ],
-        [
-          'Uses `.sniptale-product-toggle`.',
-          'Intended for list and form rows, not floating glass surfaces.',
-        ]
-      ),
-      variant(
         'range',
+        'Диапазон',
         'Range',
-        'Range',
-        'Matte slider для controlled intensity, quality и numeric panel settings.',
+        'Ползунок для интенсивности, качества и числовых параметров.',
         'Matte slider for controlled intensity, quality, and numeric panel settings.',
         [
           'Использует `.sniptale-range`.',
@@ -107,9 +88,9 @@ export const PRODUCT_DESIGN_SYSTEM_FORM_CONTROLS_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'kbd',
+        'Сочетание клавиш',
         'Keyboard hint',
-        'Keyboard hint',
-        'Небольшой inline-хинт для горячих клавиш и shortcut-подсказок.',
+        'Компактная подсказка для горячих клавиш и сочетаний.',
         'Small inline hint for hotkeys and shortcut labels.',
         ['Использует `.sniptale-kbd`.', 'Не должен выступать самостоятельной CTA.'],
         ['Uses `.sniptale-kbd`.', 'Should not be used as a standalone CTA.']
@@ -118,38 +99,38 @@ export const PRODUCT_DESIGN_SYSTEM_FORM_CONTROLS_REGISTRY: DesignSystemRegistryE
     usageContexts: [
       usage(
         'content.ai.prompt-field',
-        'Контент > AI modal > Поля формы',
-        'Content > AI modal > Form fields',
+        'Страница > Окно ИИ > Поля формы',
+        'Content > AI dialog > Form fields',
         ['apps/extension/src/content/overlay/ai/modal/shell/index.tsx']
       ),
       usage(
         'settings.providers.forms',
-        'Настройки > AI providers > Формы',
-        'Settings > AI providers > Forms',
+        'Настройки > Подключения ИИ > Формы',
+        'Settings > AI connections > Forms',
         ['apps/extension/src/settings/sections/ai/connections/surface/modals.tsx']
       ),
       usage(
         'content.save-dialog.checkbox-row',
-        'Контент > Save dialog > Checkbox row',
-        'Content > Save dialog > Checkbox row',
+        'Страница > Диалог сохранения > Параметры',
+        'Content > Save dialog > Options',
         ['apps/extension/src/content/overlay/save-dialog-modal/index.tsx']
       ),
       usage(
         'content.template-editor.fields',
-        'Контент > Template editor > Fields',
+        'Страница > Редактор шаблонов > Поля',
         'Content > Template editor > Fields',
-        ['../../../../features/prompt-templates/editor/index.tsx']
+        ['apps/extension/src/features/prompt-templates/editor/index.tsx']
       ),
       usage(
         'settings.viewport.fields',
-        'Настройки > Viewport preset editor > Fields',
+        'Настройки > Редактор размеров экрана > Поля',
         'Settings > Viewport preset editor > Fields',
         ['apps/extension/src/settings/sections/capture/screen-sizes/editor/index.tsx']
       ),
       usage(
         'settings.page.controls',
-        'Настройки > Page surface > Select / toggle / range controls',
-        'Settings > Page surface > Select / toggle / range controls',
+        'Настройки > Панель параметров > Списки, переключатели и ползунки',
+        'Settings > Panel controls > Select, toggle, and range',
         ['apps/extension/src/settings/section-surface/panel-controls.tsx']
       ),
     ],

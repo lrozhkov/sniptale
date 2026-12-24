@@ -7,12 +7,7 @@ vi.mock('../../../platform/i18n', async (importOriginal) => ({
 }));
 
 import { DESIGN_SYSTEM_REGISTRY, type DesignSystemRegistryEntry } from '../registry';
-import {
-  DesignSystemCatalogHeader,
-  DesignSystemCatalogSourceFilesSection,
-  DesignSystemCatalogSummarySection,
-  DesignSystemCatalogUsageSection,
-} from './sections';
+import { DesignSystemCatalogHeader } from './sections';
 
 function createEntry(
   overrides: Partial<DesignSystemRegistryEntry> = {}
@@ -61,7 +56,7 @@ describe('design system catalog sections', () => {
     expect(entry?.sourceFiles).toEqual([...new Set(entry?.sourceFiles)]);
   });
 
-  it('renders localized header and summary metadata for active and planned entries', () => {
+  it('renders localized header metadata for active and planned entries', () => {
     const activeMarkup = renderToStaticMarkup(
       <DesignSystemCatalogHeader entry={createEntry()} locale="en" scopeLabel="Shared UI" />
     );
@@ -72,32 +67,13 @@ describe('design system catalog sections', () => {
         scopeLabel="Product UI"
       />
     );
-    const summaryMarkup = renderToStaticMarkup(
-      <DesignSystemCatalogSummarySection entry={createEntry()} locale="en" />
-    );
 
     expect(activeMarkup).toContain('designSystem.page.statusActive:en');
     expect(activeMarkup).toContain('Command palette');
+    expect(activeMarkup).toContain('Shared UI');
+    expect(activeMarkup).toContain('shared.ui.command-palette');
     expect(plannedMarkup).toContain('designSystem.page.statusPlanned:ru');
-    expect(summaryMarkup).toContain('designSystem.page.componentSummaryTitle:en');
-    expect(summaryMarkup).toContain('Command palette summary');
-    expect(summaryMarkup).toContain('apps/extension/src/ui/command-palette/index.tsx');
-  });
-
-  it('renders source file pills and usage cards for both usage statuses', () => {
-    const entry = createEntry();
-    const sourceMarkup = renderToStaticMarkup(
-      <DesignSystemCatalogSourceFilesSection entry={entry} locale="en" />
-    );
-    const usageMarkup = renderToStaticMarkup(
-      <DesignSystemCatalogUsageSection entry={entry} locale="ru" />
-    );
-
-    expect(sourceMarkup).toContain('designSystem.page.sourceFilesTitle:en');
-    expect(sourceMarkup).toContain('../../previews/command-palette/design-system.tsx');
-    expect(usageMarkup).toContain('editor.entry');
-    expect(usageMarkup).toContain('video.entry');
-    expect(usageMarkup).toContain('designSystem.page.statusActive:ru');
-    expect(usageMarkup).toContain('designSystem.page.statusPlanned:ru');
+    expect(plannedMarkup).toContain('Палитра команд');
+    expect(plannedMarkup).toContain('Product UI');
   });
 });

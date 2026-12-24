@@ -32,7 +32,7 @@ import {
   FileText,
   List,
 } from 'lucide-react';
-import { SequenceControlsContext } from './sequence-controls';
+import { SequenceControlsContext } from './use-sequence-controls';
 import { trackName } from './sequence-position';
 import { reviewTrackTitleKeys } from './track-items';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';

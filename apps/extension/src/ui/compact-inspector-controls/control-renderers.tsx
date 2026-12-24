@@ -256,32 +256,11 @@ export function OptionRowValue({ value }: { value?: React.ReactNode | undefined 
 
 export function OptionToggleIndicator({ active }: { active: boolean }) {
   return (
-    <span
+    <Check
+      size={15}
       data-state={active ? 'active' : 'inactive'}
-      className={cx(
-        'flex h-4 w-7 items-center rounded-full border p-[2px] transition',
-        active
-          ? [
-              'justify-end border-[color:var(--sniptale-color-border-accent-strong)]',
-              'bg-[color:color-mix(in_srgb,var(--sniptale-color-accent)_18%,transparent)]',
-            ].join(' ')
-          : [
-              'justify-start border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_86%,transparent)]',
-              'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_72%,transparent)]',
-            ].join(' ')
-      )}
       aria-hidden="true"
-    >
-      <span
-        className={cx(
-          'flex h-3 w-3 items-center justify-center rounded-full transition',
-          active
-            ? 'bg-[color:var(--sniptale-color-accent)] text-[color:var(--sniptale-color-surface-panel)]'
-            : 'bg-[color:var(--sniptale-color-text-muted)] opacity-55'
-        )}
-      >
-        {active ? <Check size={9} strokeWidth={3} /> : null}
-      </span>
-    </span>
+      className={active ? 'shrink-0 text-[var(--sniptale-color-accent)]' : 'invisible shrink-0'}
+    />
   );
 }

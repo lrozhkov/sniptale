@@ -239,9 +239,9 @@ export function InspectorPanel({ children, className, ...props }: InspectorPanel
     <div
       {...props}
       className={cx(
-        'rounded-[14px] border p-3',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_92%,transparent)]',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_96%,transparent)]',
+        'rounded-[var(--sniptale-radius-lg)] border p-3 font-[family-name:var(--sniptale-font-interface)]',
+        'border-[color:var(--sniptale-control-edge)]',
+        'bg-[color:var(--sniptale-color-surface-panel)]',
         'text-[color:var(--sniptale-color-text-primary)]',
         className
       )}
@@ -260,7 +260,7 @@ export function PanelHeader({ children, className, ...props }: PanelHeaderProps)
     <h3
       {...props}
       className={cx(
-        'm-0 text-[12px] font-bold uppercase leading-4',
+        'm-0 font-[family-name:var(--sniptale-font-interface)] text-[12px] font-medium leading-4',
         'text-[color:var(--sniptale-color-text-secondary)]',
         className
       )}
@@ -281,20 +281,21 @@ export function PanelSection({ children, className, label, value, ...props }: Pa
     <section
       {...props}
       className={cx(
-        'sniptale-panel-section rounded-[10px] border px-3 py-2',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_72%,transparent)]',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_62%,transparent)]',
+        'sniptale-panel-section rounded-[var(--sniptale-radius-md)] border px-3 py-2',
+        'font-[family-name:var(--sniptale-font-interface)]',
+        'border-[color:var(--sniptale-control-edge)]',
+        'bg-[color:var(--sniptale-color-field)]',
         className
       )}
     >
       <div className="flex min-h-6 items-center justify-between gap-3">
-        <span className="min-w-0 text-[12px] font-semibold text-[color:var(--sniptale-color-text-secondary)]">
+        <span className="min-w-0 text-[12px] font-medium text-[color:var(--sniptale-color-text-secondary)]">
           {label}
         </span>
         {value === undefined ? null : (
           <span
             className={[
-              'shrink-0 text-right text-[12px] font-semibold',
+              'shrink-0 text-right text-[12px] font-medium',
               'text-[color:var(--sniptale-color-text-primary)]',
             ].join(' ')}
           >
@@ -337,25 +338,35 @@ export function CollapsibleSection({
         type="button"
         aria-expanded={resolvedOpen}
         className={cx(
-          'flex min-h-9 w-full items-center justify-between gap-3 rounded-[10px] border px-3',
-          'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_72%,transparent)]',
-          'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_62%,transparent)]',
-          'text-left transition hover:border-[color:var(--sniptale-color-border-strong)]'
+          'flex min-h-[var(--sniptale-control-height)] w-full items-center justify-between gap-3',
+          'rounded-[var(--sniptale-control-radius)] border px-3',
+          'border-[color:var(--sniptale-control-edge)]',
+          'bg-[color:var(--sniptale-color-field)]',
+          'font-[family-name:var(--sniptale-font-interface)] text-left transition',
+          'hover:border-[color:var(--sniptale-control-focus-edge)] hover:bg-[color:var(--sniptale-color-field-hover)]'
         )}
         onClick={toggleOpen}
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2 text-[color:var(--sniptale-color-text-primary)]">
           {resolvedOpen ? (
-            <ChevronDown size={14} strokeWidth={2.3} aria-hidden="true" />
+            <ChevronDown
+              size={15}
+              strokeWidth={1.75}
+              className="shrink-0 text-[color:var(--sniptale-color-text-secondary)]"
+              aria-hidden="true"
+            />
           ) : (
-            <ChevronRight size={14} strokeWidth={2.3} aria-hidden="true" />
+            <ChevronRight
+              size={15}
+              strokeWidth={1.75}
+              className="shrink-0 text-[color:var(--sniptale-color-text-secondary)]"
+              aria-hidden="true"
+            />
           )}
-          <span className="text-[12px] font-bold uppercase text-[color:var(--sniptale-color-text-secondary)]">
-            {label}
-          </span>
+          <span className="truncate text-[13px] font-semibold leading-5">{label}</span>
         </span>
         {value === undefined ? null : (
-          <span className="shrink-0 text-[12px] font-semibold text-[color:var(--sniptale-color-accent)]">
+          <span className="shrink-0 text-[12px] font-medium text-[color:var(--sniptale-color-accent)]">
             {value}
           </span>
         )}

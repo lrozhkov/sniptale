@@ -2960,7 +2960,7 @@ it('exposes active, playing, and folded popover toolbar button states on the liv
         .querySelector(
           '[data-ui="gallery.videoReview.utilityMenu"] [data-ui="gallery.videoReview.openExport"]'
         )
-        ?.closest<HTMLButtonElement>('button.review-export-command[role="menuitem"]');
+        ?.closest<HTMLButtonElement>('button.sniptale-dropdown-emphasis[role="menuitem"]');
     act(() => more.click());
     expect(exportItem()?.classList.contains('sniptale-popover-item-selected')).toBe(false);
     expect(exportItem()?.querySelector('svg')).not.toBeNull();

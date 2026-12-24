@@ -4,7 +4,7 @@ import { usage, variant } from '../../helpers';
 export const SHARED_DESIGN_SYSTEM_CONTENT_TOOLTIP_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'shared.ui.content-size-tooltip',
-    labelRu: 'Tooltip размера контента',
+    labelRu: 'Подсказка размера',
     labelEn: 'Content size tooltip',
     kind: 'surface',
     scope: 'shared-ui',
@@ -14,25 +14,21 @@ export const SHARED_DESIGN_SYSTEM_CONTENT_TOOLTIP_REGISTRY: DesignSystemRegistry
       'apps/extension/src/design-system/previews/content-size-tooltip/design-system.tsx',
       '@sniptale/ui/content-size-tooltip/core',
       '@sniptale/ui/content-size-tooltip/dom',
-      '@sniptale/ui/content-size-tooltip',
-      'apps/extension/src/design-system/previews/content-size-tooltip/design-system.tsx',
       '@sniptale/ui/content-size-tooltip/types',
       'packages/ui/src/content-size-tooltip/views.tsx',
       'packages/ui/src/content-size-tooltip/helpers.ts',
       '@sniptale/ui/content-size-tooltip/styles',
-      '@sniptale/ui/content-size-tooltip/core',
-      '@sniptale/ui/content-size-tooltip/dom',
     ],
     descriptionRu:
-      'Floating tooltip для точной настройки ширины и высоты в content runtime с общим visual contract для React и DOM-веток.',
+      'Всплывающая подсказка для точной настройки ширины и высоты выделенной области на странице.',
     descriptionEn:
       'Floating tooltip for precise width and height editing in the content runtime, shared by the React and DOM implementations.',
     variants: [
       variant(
         'floating',
+        'Всплывающая подсказка',
         'Floating tooltip',
-        'Floating tooltip',
-        'Компактная floating-surface с width/height stepper controls, lock-ratio toggle и confirm actions.',
+        'Компактная панель с полями ширины и высоты, фиксацией пропорций и подтверждением.',
         'Compact floating surface with width and height steppers, a ratio lock toggle, and confirm actions.',
         [
           'Рендерится через `ContentSizeTooltip` и DOM helper-ветку.',
@@ -47,22 +43,22 @@ export const SHARED_DESIGN_SYSTEM_CONTENT_TOOLTIP_REGISTRY: DesignSystemRegistry
     usageContexts: [
       usage(
         'content.interactive-frame.size-tooltip',
-        'Контент > Interactive frame > Tooltip размера',
+        'Страница > Выделенная область > Подсказка размера',
         'Content > Interactive frame > Size tooltip',
         ['apps/extension/src/content/selection/interactive-frame/size-panel/view.tsx']
       ),
       usage(
         'content.selection.size-tooltip',
-        'Контент > Selection mode > Tooltip размера',
+        'Страница > Режим выделения > Подсказка размера',
         'Content > Selection mode > Size tooltip',
         [
-          'apps/extension/src/content/selection/selection-mode/ui/final-elements',
-          'apps/extension/src/content/selection/selection-mode/ui/frame-updates',
+          'apps/extension/src/content/selection/selection-mode/ui/final-elements/tooltip.ts',
+          'apps/extension/src/content/selection/selection-mode/ui/frame-updates/index.ts',
         ]
       ),
       usage(
         'content.region-selector.size-tooltip',
-        'Контент > Region selector > Tooltip размера',
+        'Страница > Выбор области > Подсказка размера',
         'Content > Region selector > Size tooltip',
         [
           'apps/extension/src/content/selection/region-selector/tooltip.ts',

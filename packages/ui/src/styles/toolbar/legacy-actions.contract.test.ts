@@ -33,4 +33,11 @@ describe('toolbar-legacy-actions contract', () => {
       ".sniptale-toolbar-root .sniptale-btn[data-focus-restoration='pointer']:focus"
     );
   });
+
+  it('does not duplicate toolbar button chrome owned by toolbar-shell/button.css', () => {
+    expect(legacyActionsStylesheet).not.toContain('.sniptale-toggle');
+    expect(legacyActionsStylesheet).not.toContain('.sniptale-state-lock');
+    expect(legacyActionsStylesheet).not.toContain('.sniptale-btn-danger');
+    expect(legacyActionsStylesheet).not.toContain('.sniptale-btn-ai');
+  });
 });

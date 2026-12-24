@@ -5,105 +5,32 @@
   transform: translate(-50%, -50%);
   width: 400px;
   max-width: 90vw;
-  background: color-mix(in srgb, var(--sniptale-modal-bg) 96%, transparent);
-  border: 1px solid var(--sniptale-modal-border);
-  border-radius: 16px;
-  box-shadow: 0 16px 32px color-mix(in srgb, var(--sniptale-color-overlay) 28%, transparent);
+  background: var(--sniptale-color-surface-panel);
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-radius-md);
+  box-shadow: 0 16px 32px color-mix(in srgb, var(--sniptale-color-overlay) 24%, transparent);
   z-index: 2147483649;
   animation: sniptale-scaleIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
 }
 
 .sniptale-confirm-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font: var(--sniptale-font-weight-interface-heading) 14px / 20px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary-strong);
 }
 
 .sniptale-confirm-message {
   margin: 0;
-  font-size: 14px;
-  color: var(--sniptale-text-secondary);
-  line-height: 1.5;
+  font: 400 13px / 19px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .sniptale-confirm-actions {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   justify-content: flex-end;
-}
-
-.sniptale-confirm-cancel,
-.sniptale-confirm-danger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 40px;
-  border-radius: 12px;
-  padding: 9px 16px;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.08s ease;
-  font-family: inherit;
-}
-
-.sniptale-confirm-cancel {
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 10%,
-    var(--sniptale-color-surface-panel) 90%
-  );
-  border: 1px solid color-mix(in srgb, var(--sniptale-color-border-soft) 82%, transparent);
-  color: var(--sniptale-text-secondary);
-}
-
-.sniptale-confirm-cancel:hover:not(:disabled) {
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 6%,
-    var(--sniptale-color-surface-panel) 94%
-  );
-  border-color: var(--sniptale-color-border-soft);
-  color: var(--sniptale-text-main);
-}
-
-.sniptale-confirm-cancel:disabled,
-.sniptale-confirm-danger:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.sniptale-confirm-danger {
-  background: color-mix(in srgb, var(--sniptale-danger-soft) 72%, var(--sniptale-modal-bg) 28%);
-  border: 1px solid
-    color-mix(in srgb, var(--sniptale-danger) 30%, var(--sniptale-color-border-soft) 70%);
-  color: var(--sniptale-danger);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sniptale-danger) 8%, transparent);
-}
-
-.sniptale-confirm-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--sniptale-danger-soft) 64%, var(--sniptale-modal-bg) 36%);
-  border-color: color-mix(
-    in srgb,
-    var(--sniptale-danger) 38%,
-    var(--sniptale-color-border-soft) 62%
-  );
-  color: var(--sniptale-danger);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sniptale-danger) 10%, transparent);
-}
-
-.sniptale-confirm-danger:disabled {
-  background: color-mix(in srgb, var(--sniptale-text-main) 4%, transparent);
-  border-color: color-mix(in srgb, var(--sniptale-text-main) 10%, transparent);
-  color: var(--sniptale-text-dim);
-  box-shadow: none;
 }
 
 .sniptale-soft-divider {
@@ -119,13 +46,9 @@
 }
 
 .sniptale-data-container {
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 34%,
-    var(--sniptale-color-surface-panel) 66%
-  );
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: 8px;
+  background: var(--sniptale-color-field);
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-radius-md);
   padding: 10px;
   margin-top: 8px;
   max-height: 280px;
@@ -137,15 +60,11 @@
   flex-wrap: wrap;
   gap: 6px;
   padding: 6px 10px;
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 18%,
-    var(--sniptale-color-surface-panel) 82%
-  );
-  border-radius: 6px;
+  background: var(--sniptale-color-field);
+  border-radius: var(--sniptale-control-radius);
   margin-bottom: 6px;
   font-size: 12px;
-  border: 1px solid var(--sniptale-color-border-soft);
+  border: 1px solid var(--sniptale-control-edge);
 }
 
 .sniptale-column-exclusion-label {
@@ -169,15 +88,11 @@
 }
 
 .sniptale-kbd {
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 16%,
-    var(--sniptale-color-surface-panel) 84%
-  );
+  background: var(--sniptale-color-field);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--sniptale-control-radius);
   font-family: monospace;
-  border: 1px solid var(--sniptale-color-border-soft);
+  border: 1px solid var(--sniptale-control-edge);
   color: var(--sniptale-color-text-secondary);
   font-size: 12px;
 }

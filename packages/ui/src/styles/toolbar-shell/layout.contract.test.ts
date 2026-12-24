@@ -22,7 +22,14 @@ describe('toolbar-shell layout contract', () => {
   });
   it('keeps toolbar chrome and shell layout on the layout owner', () => {
     expect(toolbarShellLayoutStylesheet).toContain('.sniptale-toolbar {');
+    expect(toolbarShellLayoutStylesheet).toContain('@keyframes toolbarEnter {');
     expect(toolbarShellLayoutStylesheet).toContain('.sniptale-drag-handle {');
+    expect(toolbarShellLayoutStylesheet).toContain(
+      'border-radius: var(--sniptale-control-radius);'
+    );
+    expect(toolbarShellLayoutStylesheet).toContain(
+      'background: var(--sniptale-color-surface-hover);'
+    );
     expect(toolbarShellLayoutStylesheet).toContain('.sniptale-group {');
     expect(toolbarShellLayoutStylesheet).toContain('.sniptale-toolbar-subgroup {');
     expect(toolbarShellLayoutStylesheet).toContain('.sniptale-spacer {');

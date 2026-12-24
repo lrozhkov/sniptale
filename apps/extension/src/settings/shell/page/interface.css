@@ -279,10 +279,6 @@ html[data-sniptale-page='settings'] {
   margin: 0 8px;
   width: calc(100% - 16px);
 }
-.sniptale-settings-workspace.sniptale-compact-workspace :is(.sniptale-input, .sniptale-textarea) {
-  border-radius: 4px;
-  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
-}
 .sniptale-settings-workspace.sniptale-compact-workspace .sniptale-input:not([type='number']) {
   text-align: start;
 }
@@ -362,16 +358,6 @@ html[data-sniptale-page='settings'] {
   pointer-events: auto;
 }
 
-.sniptale-settings-workspace.sniptale-compact-workspace
-  :is(.sniptale-input:not([type='number']), .sniptale-textarea):not(.font-mono) {
-  font-family: var(--sniptale-font-document-sans);
-}
-
-/* Settings forms share one quiet surface; other modal consumers retain their own material. */
-.sniptale-modal.sniptale-settings-workspace,
-.sniptale-settings-workspace .sniptale-modal {
-  background: var(--sniptale-color-surface-panel);
-}
 .sniptale-modal.sniptale-settings-workspace {
   overflow: hidden;
 }
@@ -391,18 +377,6 @@ html[data-sniptale-page='settings'] {
   .sniptale-paint-value
   [data-ui='shared.ui.color-selector.value-editor']:focus-within {
   border-color: var(--sniptale-color-border-strong);
-}
-.sniptale-settings-workspace
-  .sniptale-modal
-  :is(.sniptale-modal-header-sm, .sniptale-modal-footer-sm) {
-  border: 0;
-  background: transparent;
-}
-.sniptale-settings-workspace .sniptale-modal .sniptale-modal-footer-sm {
-  padding: 8px 16px;
-}
-.sniptale-settings-workspace .sniptale-modal .sniptale-modal-body-sm {
-  background: transparent;
 }
 .sniptale-settings-workspace .sniptale-modal .sniptale-modal-field-surface {
   padding: 0;

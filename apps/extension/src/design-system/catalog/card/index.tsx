@@ -2,13 +2,7 @@ import type { ReactNode } from 'react';
 import type { AppLocale } from '../../../platform/i18n';
 import { translate } from '../../../platform/i18n';
 import type { DesignSystemRegistryEntry } from '../registry/types';
-import {
-  DesignSystemCatalogHeader,
-  DesignSystemCatalogSourceFilesSection,
-  DesignSystemCatalogSummarySection,
-  DesignSystemCatalogUsageSection,
-  DesignSystemCatalogVariantsSection,
-} from './sections';
+import { DesignSystemCatalogHeader, DesignSystemCatalogVariantsSection } from './sections';
 
 interface DesignSystemCatalogCardProps {
   entry: DesignSystemRegistryEntry;
@@ -17,7 +11,7 @@ interface DesignSystemCatalogCardProps {
 }
 
 const CARD_SURFACE_CLASS =
-  'rounded-[16px] border border-[var(--sniptale-color-border-soft)] ' +
+  'rounded-[var(--sniptale-radius-lg)] border border-[var(--sniptale-color-border-soft)] ' +
   'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_94%,transparent)] ' +
   'p-5 shadow-sm';
 
@@ -51,14 +45,6 @@ export function DesignSystemCatalogEntryDetails({
   previewMap,
 }: DesignSystemCatalogCardProps) {
   return (
-    <div className="mt-4 grid gap-4 xl:grid-cols-[0.92fr_1.08fr]">
-      <div className="space-y-4">
-        <DesignSystemCatalogSummarySection entry={entry} locale={locale} />
-        <DesignSystemCatalogSourceFilesSection entry={entry} locale={locale} />
-        <DesignSystemCatalogUsageSection entry={entry} locale={locale} />
-      </div>
-
-      <DesignSystemCatalogVariantsSection entry={entry} locale={locale} previewMap={previewMap} />
-    </div>
+    <DesignSystemCatalogVariantsSection entry={entry} locale={locale} previewMap={previewMap} />
   );
 }

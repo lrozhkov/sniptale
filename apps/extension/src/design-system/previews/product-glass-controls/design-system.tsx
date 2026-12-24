@@ -6,5 +6,5 @@ import { buildProductGlassControlsVariantPreviews } from './preview-builders';
 export function buildProductGlassControlsPreviews(locale: AppLocale): DesignSystemVariantPreview[] {
   const copy = getProductPreviewCopy(locale);
 
-  return buildProductGlassControlsVariantPreviews(copy);
+  return buildProductGlassControlsVariantPreviews(copy, locale);
 }

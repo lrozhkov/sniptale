@@ -15,7 +15,9 @@ describe('design-system preview layout contract', () => {
     expect(designSystemPreviewLayoutStylesheet).toContain(
       "[data-ui='design-system.preview-frame'] .sniptale-content-size-tooltip {"
     );
-    expect(designSystemPreviewLayoutStylesheet).toContain('position: absolute !important;');
-    expect(designSystemPreviewLayoutStylesheet).toContain('z-index: 1 !important;');
+    expect(designSystemPreviewLayoutStylesheet).toContain('position: relative !important;');
+    expect(designSystemPreviewLayoutStylesheet).toContain(
+      "[data-ui='design-system.preview-frame'] .sniptale-content-size-tooltip-positioner {"
+    );
   });
 });

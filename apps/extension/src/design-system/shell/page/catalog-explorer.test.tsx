@@ -115,10 +115,13 @@ function Harness() {
 
   return (
     <DesignSystemCatalogExplorerSection
-      sectionId="shared-catalog"
       title="Shared UI"
-      description="Section description"
-      entries={entries}
+      pages={entries.map((entry) => ({
+        ...entry,
+        id: entry.componentId,
+        group: 'controls',
+        entries: [entry],
+      }))}
       expandedEntryId={expandedEntryId}
       locale="en"
       onSelectEntry={setExpandedEntryId}

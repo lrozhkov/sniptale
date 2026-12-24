@@ -1,23 +1,13 @@
 .sniptale-content-popover {
   width: 280px;
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-panel) 94%,
-    var(--sniptale-color-surface-canvas) 6%
-  );
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--sniptale-color-border-soft) 82%,
-      var(--sniptale-color-border-subtle) 18%
-    );
-  border-radius: 14px;
-  box-shadow:
-    0 16px 36px -22px color-mix(in srgb, var(--sniptale-color-shadow-strong) 34%, transparent),
-    0 6px 18px -14px color-mix(in srgb, var(--sniptale-color-shadow-strong) 18%, transparent);
+  background: var(--sniptale-color-surface-panel);
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-radius-lg);
+  box-shadow: var(--sniptale-shadow-floating-strong);
   padding: 12px;
   color: var(--sniptale-color-text-primary);
-  animation: popoverFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: var(--sniptale-font-interface);
+  animation: popoverFadeIn var(--sniptale-duration-fast) cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sniptale-content-popover,
@@ -86,18 +76,9 @@
   flex-direction: column;
   gap: 10px;
   padding: 10px 12px;
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 10%,
-    var(--sniptale-color-surface-panel) 90%
-  );
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--sniptale-color-border-soft) 86%,
-      var(--sniptale-color-border-subtle) 14%
-    );
-  border-radius: 12px;
+  background: var(--sniptale-color-surface-muted);
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-radius-md);
 }
 
 .sniptale-content-popover-section-label,

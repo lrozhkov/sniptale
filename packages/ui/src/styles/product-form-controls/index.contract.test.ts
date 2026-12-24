@@ -25,58 +25,48 @@ function readRangeRuleBlock(selector: string, occurrence = 0): string {
 function expectProductRangeThumbContract() {
   const webkitThumbBlock = readRangeRuleBlock('.sniptale-range::-webkit-slider-thumb');
   const mozThumbBlock = readRangeRuleBlock('.sniptale-range::-moz-range-thumb');
-  const webkitThumbOffsetBlock = readRangeRuleBlock('.sniptale-range::-webkit-slider-thumb', 1);
   const webkitThumbHoverBlock = readRangeRuleBlock(
-    '.sniptale-range:hover:not(:active)::-webkit-slider-thumb'
+    '.sniptale-range:enabled:is(:hover, :focus-visible)::-webkit-slider-thumb'
   );
   const mozThumbHoverBlock = readRangeRuleBlock(
-    '.sniptale-range:hover:not(:active)::-moz-range-thumb'
+    '.sniptale-range:enabled:is(:hover, :focus-visible)::-moz-range-thumb'
   );
-  const webkitThumbActiveBlock = readRangeRuleBlock('.sniptale-range:active::-webkit-slider-thumb');
-  const mozThumbActiveBlock = readRangeRuleBlock('.sniptale-range:active::-moz-range-thumb');
+  const webkitThumbActiveBlock = readRangeRuleBlock(
+    '.sniptale-range:enabled:active::-webkit-slider-thumb'
+  );
+  const mozThumbActiveBlock = readRangeRuleBlock(
+    '.sniptale-range:enabled:active::-moz-range-thumb'
+  );
 
-  expect(productRangeStylesheet).toContain('--sniptale-range-thumb-inner-inset: 5px;');
-  expect(productRangeStylesheet).toContain('--sniptale-range-thumb-hover-inset: 2px;');
+  expect(productRangeStylesheet).toContain('--sniptale-range-thumb-size: 11px;');
   expect(productRangeStylesheet).toContain('--sniptale-range-shell-border-hover: transparent;');
   expect(productRangeStylesheet).toContain('--sniptale-range-shell-bg-hover: transparent;');
   expect(productRangeStylesheet).toContain('--sniptale-range-shell-shadow-hover: none;');
   expect(productRangeStylesheet).toContain('--sniptale-range-shell-border-active: transparent;');
   expect(productRangeStylesheet).toContain('--sniptale-range-shell-bg-active: transparent;');
   expect(productRangeStylesheet).toContain('--sniptale-range-shell-shadow-active: none;');
-  expect(webkitThumbBlock).toContain('var(--sniptale-range-thumb-inner-inset)');
+  expect(webkitThumbBlock).toContain('border: 2px solid var(--sniptale-color-accent);');
+  expect(webkitThumbBlock).toContain('border-radius: 50%;');
+  expect(webkitThumbBlock).toContain('background: var(--sniptale-color-surface-panel);');
   expect(webkitThumbBlock).toContain(
-    'background: color-mix(in srgb, var(--sniptale-color-accent) 44%, white 56%);'
-  );
-  expect(webkitThumbBlock).toContain('color-mix(in srgb, white 96%, #fffcf8 4%)');
-  expect(webkitThumbBlock).toContain('transition: box-shadow 0.18s ease-out;');
-  expect(mozThumbBlock).toContain('var(--sniptale-range-thumb-inner-inset)');
-  expect(mozThumbBlock).toContain(
-    'background: color-mix(in srgb, var(--sniptale-color-accent) 44%, white 56%);'
-  );
-  expect(mozThumbBlock).toContain('color-mix(in srgb, white 96%, #fffcf8 4%)');
-  expect(mozThumbBlock).toContain('transition: box-shadow 0.18s ease-out;');
-  expect(webkitThumbHoverBlock).toContain(
-    '--sniptale-range-thumb-inner-inset: var(--sniptale-range-thumb-hover-inset);'
-  );
-  expect(mozThumbHoverBlock).toContain(
-    '--sniptale-range-thumb-inner-inset: var(--sniptale-range-thumb-hover-inset);'
-  );
-  expect(webkitThumbActiveBlock).toContain('--sniptale-range-thumb-inner-inset: 3.5px;');
-  expect(webkitThumbActiveBlock).toContain('transition: none;');
-  expect(mozThumbActiveBlock).toContain('--sniptale-range-thumb-inner-inset: 3.5px;');
-  expect(mozThumbActiveBlock).toContain('transition: none;');
-  expect(webkitThumbOffsetBlock).toContain(
     'calc((var(--sniptale-range-track-height) - var(--sniptale-range-thumb-size)) / 2)'
   );
+  expect(mozThumbBlock).toContain('border: 2px solid var(--sniptale-color-accent);');
+  expect(mozThumbBlock).toContain('border-radius: 50%;');
+  expect(mozThumbBlock).toContain('background: var(--sniptale-color-surface-panel);');
+  expect(webkitThumbHoverBlock).toContain('transform: scale(1.12);');
+  expect(webkitThumbHoverBlock).toContain('box-shadow: 0 0 0 4px var(--sniptale-control-tint);');
+  expect(mozThumbHoverBlock).toContain('transform: scale(1.12);');
+  expect(mozThumbHoverBlock).toContain('box-shadow: 0 0 0 4px var(--sniptale-control-tint);');
+  expect(webkitThumbActiveBlock).toContain('transition: none;');
+  expect(mozThumbActiveBlock).toContain('transition: none;');
 }
 
 describe('product-form-controls contract', () => {
   it('uses text-entry cursors for editable fields without weakening disabled feedback', () => {
+    expect(productFormControlsStylesheet).toContain('cursor: text;');
     expect(productFormControlsStylesheet).toContain(
-      '.sniptale-input,\n.sniptale-textarea {\n  cursor: text;\n}'
-    );
-    expect(productFormControlsStylesheet).toContain(
-      '.sniptale-input:disabled,\n.sniptale-textarea:disabled {\n  cursor: not-allowed;\n}'
+      '.sniptale-input:disabled,\n.sniptale-textarea:disabled {\n  opacity: 0.55;\n  cursor: not-allowed;\n}'
     );
     expect(productFormControlsStylesheet).toContain(
       '.sniptale-input:focus::placeholder,\n.sniptale-textarea:focus::placeholder {'
@@ -88,8 +78,10 @@ describe('product-form-controls contract', () => {
       'font-style: var(--sniptale-placeholder-style, normal);'
     );
     expect(productFormControlsStylesheet).toContain('opacity: 0;');
-    expect(productFormControlsStylesheet).toContain('.sniptale-input.sniptale-input-compact {');
-    expect(productFormControlsStylesheet).toContain('min-height: 32px;');
+    expect(productFormControlsStylesheet).toContain(
+      '.sniptale-text-value > input.sniptale-input-compact {'
+    );
+    expect(productFormControlsStylesheet).toContain('min-height: var(--sniptale-control-height);');
   });
 
   it('keeps product range track and thumb rendering under the shared form owner', () => {
@@ -104,28 +96,40 @@ describe('product-form-controls contract', () => {
     expect(productRangeStylesheet).toContain('--sniptale-range-shell-border-idle: transparent;');
     expect(productRangeStylesheet).toContain('.sniptale-range:hover {');
     expect(productRangeStylesheet).toContain('.sniptale-range:focus-visible,');
-    expect(productRangeStylesheet).toContain('--sniptale-range-track-height: 6px;');
+    expect(productRangeStylesheet).toContain('--sniptale-range-track-height: 3px;');
     expect(webkitTrackBlock).toContain('height: var(--sniptale-range-track-height);');
     expect(webkitTrackBlock).not.toContain('transform:');
     expect(webkitTrackBlock).toContain('var(--sniptale-range-fill-ratio)');
+    expect(webkitTrackBlock).toContain('var(--sniptale-color-field-border)');
     expect(mozTrackBlock).toContain('height: var(--sniptale-range-track-height);');
     expect(mozTrackBlock).not.toContain('transform:');
+    expect(mozTrackBlock).toContain('var(--sniptale-color-field-border)');
     expect(mozProgressBlock).toContain('height: var(--sniptale-range-track-height);');
     expect(mozProgressBlock).not.toContain('transform:');
     expect(mozProgressBlock).toContain('var(--sniptale-color-accent)');
+    expect(productRangeStylesheet).toContain(
+      '.sniptale-range.sniptale-range--edge::-webkit-slider-runnable-track'
+    );
+    expect(productRangeStylesheet).toContain(
+      '.sniptale-range.sniptale-color-selector-hue-range::-webkit-slider-runnable-track'
+    );
     expectProductRangeThumbContract();
   });
 
-  it('uses the canonical navigation accent for checked toggles', () => {
+  it('uses the unified thin inspector switch design for product toggles, glass switches, sm, and data-state-label', () => {
     expect(productFormControlsStylesheet).toContain(
-      '.sniptale-product-toggle-checked {\n  border-color: var(--sniptale-color-accent);\n  background: var(--sniptale-color-accent);\n}'
+      '.sniptale-product-toggle,\n.sniptale-glass-switch {'
     );
     expect(productFormControlsStylesheet).toContain(
-      '.sniptale-product-toggle-checked .sniptale-product-toggle-thumb {'
+      ':is(.sniptale-product-toggle-checked, .sniptale-glass-switch--on):not([data-state-label])::before {\n  background: var(--sniptale-color-accent);\n}'
     );
     expect(productFormControlsStylesheet).toContain(
-      'background: var(--sniptale-color-text-inverse);'
+      'background: var(--sniptale-color-toggle-thumb);'
     );
+    expect(productFormControlsStylesheet).toContain('transform: translateX(16px);');
+    expect(productFormControlsStylesheet).toContain('.sniptale-product-toggle-sm {');
+    expect(productFormControlsStylesheet).toContain('transform: translateX(14px);');
+    expect(productFormControlsStylesheet).toContain('content: attr(data-state-label);');
   });
 
   it('keeps compact select labels single-line in triggers and two-line clamped in menus', () => {
@@ -144,4 +148,22 @@ describe('product-form-controls contract', () => {
     expect(productSelectStylesheet).toContain('-webkit-line-clamp: 2;');
     expect(productSelectStylesheet).toContain('word-break: break-word;');
   });
+});
+
+it('keeps form fields on one surface even when AI styles load later', () => {
+  const sources = [
+    '../ai-modal-content/fields.css',
+    '../overlays/ai-modal-overrides/surface.css',
+    '../overlays/ai-modal-overrides/template-editor.css',
+  ];
+  for (const source of sources) {
+    const css = readFileSync(new URL(source, import.meta.url), 'utf8');
+    expect(css).not.toMatch(
+      /\.sniptale-(?:textarea|input)(?![a-z-]|::)[^{}]*\{[^}]*(?:box-shadow|border-radius|linear-gradient)/
+    );
+  }
+  expect(productFormControlsStylesheet).toContain(
+    'border: 1px solid var(--sniptale-control-edge);'
+  );
+  expect(productFormControlsStylesheet).toContain('font: var(--sniptale-control-value-font);');
 });

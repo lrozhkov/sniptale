@@ -9,7 +9,10 @@ import { useDesignSystemPageExplorerState } from './explorer-state';
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 let latestState: ReturnType<typeof useDesignSystemPageExplorerState> | null = null;
-let currentEntries = [{ componentId: 'entry-a' }, { componentId: 'entry-b' }] as never;
+let currentEntries = [
+  { componentId: 'product.ui.dropdown-menu' },
+  { componentId: 'product.ui.toast' },
+] as never;
 
 function ExplorerHarness() {
   latestState = useDesignSystemPageExplorerState(currentEntries);
@@ -27,7 +30,10 @@ describe('useDesignSystemPageExplorerState', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    currentEntries = [{ componentId: 'entry-a' }, { componentId: 'entry-b' }] as never;
+    currentEntries = [
+      { componentId: 'product.ui.dropdown-menu' },
+      { componentId: 'product.ui.toast' },
+    ] as never;
     await renderHarness();
   });
 
@@ -42,18 +48,21 @@ describe('useDesignSystemPageExplorerState', () => {
   });
 
   it('keeps a single expanded entry and falls back to the first visible result after filtering', async () => {
-    expect(latestState?.expandedEntryId).toBe('entry-a');
+    expect(latestState?.expandedEntryId).toBe('menus');
 
     act(() => {
-      latestState?.setExpandedEntryId('entry-b');
+      latestState?.setExpandedEntryId('feedback');
     });
 
-    expect(latestState?.expandedEntryId).toBe('entry-b');
+    expect(latestState?.expandedEntryId).toBe('feedback');
 
-    currentEntries = [{ componentId: 'entry-c' }, { componentId: 'entry-d' }] as never;
+    currentEntries = [
+      { componentId: 'shared.ui.content-toolbar' },
+      { componentId: 'shared.ui.popup-footer' },
+    ] as never;
     await renderHarness();
 
-    expect(latestState?.expandedEntryId).toBe('entry-c');
+    expect(latestState?.expandedEntryId).toBe('popup');
   });
 
   it('resets the expanded entry when no filtered results remain', async () => {

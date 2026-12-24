@@ -236,7 +236,7 @@ export const PreviewMonitorControls = memo(function PreviewMonitorControls(props
             style={{ ...portalStyle, colorScheme: theme ?? undefined }}
           >
             <ProductDropdownMenu
-              className="review-utility-menu"
+              variant="commands"
               role="dialog"
               aria-label={label}
               style={{

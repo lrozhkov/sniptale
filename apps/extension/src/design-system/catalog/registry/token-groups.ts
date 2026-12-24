@@ -63,7 +63,7 @@ export const DESIGN_TOKEN_GROUPS: DesignTokenGroup[] = [
   },
   {
     tokenGroupId: 'layout',
-    labelRu: 'Радиусы и elevation',
+    labelRu: 'Скругления и тени',
     labelEn: 'Radius and elevation',
     source: '@sniptale/ui/styles/design-tokens',
     items: [
@@ -79,7 +79,7 @@ export const DESIGN_TOKEN_GROUPS: DesignTokenGroup[] = [
   },
   {
     tokenGroupId: 'motion',
-    labelRu: 'Motion',
+    labelRu: 'Анимация',
     labelEn: 'Motion',
     source: '@sniptale/ui/styles/design-tokens',
     items: [
@@ -92,8 +92,8 @@ export const DESIGN_TOKEN_GROUPS: DesignTokenGroup[] = [
   },
   {
     tokenGroupId: 'glass',
-    labelRu: 'Dynamic Glass (Level 2)',
-    labelEn: 'Dynamic Glass (Level 2)',
+    labelRu: 'Прозрачные панели',
+    labelEn: 'Translucent panels',
     source: '@sniptale/ui/styles/design-tokens',
     items: [
       '--sniptale-color-surface-panel-glass',
@@ -111,6 +111,14 @@ export const DESIGN_TOKEN_GROUPS: DesignTokenGroup[] = [
     labelRu: 'Компоненты',
     labelEn: 'Component',
     source: '@sniptale/ui/styles/design-tokens',
-    items: ['--sniptale-color-toggle-thumb'],
+    items: [
+      '--sniptale-control-height',
+      '--sniptale-control-radius',
+      '--sniptale-control-edge',
+      '--sniptale-control-focus-edge',
+      '--sniptale-control-value-font',
+      '--sniptale-color-field',
+      '--sniptale-color-toggle-thumb',
+    ],
   },
 ];

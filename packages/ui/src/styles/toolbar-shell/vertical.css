@@ -87,7 +87,7 @@
   padding: 0;
   border-inline-end-width: 1px;
   border-block-end-width: 0;
-  border-radius: var(--sniptale-radius-md) var(--sniptale-radius-md) 0 0;
+  border-radius: var(--sniptale-control-radius) var(--sniptale-control-radius) 0 0;
 }
 
 .sniptale-toolbar[data-display-mode='vertical'] .sniptale-full-page-chevron {
@@ -100,7 +100,7 @@
   max-height: 18px;
   border-inline-start-width: 1px;
   border-block-start-width: 0;
-  border-radius: 0 0 var(--sniptale-radius-md) var(--sniptale-radius-md);
+  border-radius: 0 0 var(--sniptale-control-radius) var(--sniptale-control-radius);
 }
 
 .sniptale-toolbar[data-display-mode='vertical']
@@ -115,7 +115,7 @@
   .sniptale-toolbar-split-control:not(.sniptale-screenshot-split-control)
   > .sniptale-full-page-primary {
   grid-column: 2;
-  border-radius: var(--sniptale-radius-sm, 4px);
+  border-radius: var(--sniptale-control-radius);
 }
 .sniptale-toolbar[data-display-mode='vertical']
   .sniptale-toolbar-split-control:not(.sniptale-screenshot-split-control)

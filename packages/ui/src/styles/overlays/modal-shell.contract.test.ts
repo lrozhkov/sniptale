@@ -15,6 +15,18 @@ describe('overlays.modal-shell contract', () => {
     expect(overlaysModalShellStylesheet).toContain(
       'background: color-mix(in srgb, var(--sniptale-color-surface-panel) 99%, transparent);'
     );
+    expect(overlaysModalShellStylesheet).toContain(
+      'border: 1px solid var(--sniptale-control-edge);'
+    );
+  });
+
+  it('keeps modal headers and footers borderless on a single continuous surface', () => {
+    const headerFooterBlock = overlaysModalShellStylesheet.match(
+      /\.sniptale-modal-header,\s*\.sniptale-modal-header-sm,\s*\.sniptale-modal-footer,\s*\.sniptale-modal-footer-sm\s*\{([^}]+)\}/
+    )?.[1];
+    expect(headerFooterBlock).toBeDefined();
+    expect(headerFooterBlock).toContain('border: 0;');
+    expect(headerFooterBlock).toContain('background: transparent;');
   });
 
   it('stays a true modal-shell owner instead of keeping save-dialog or ai-badge styling inline', () => {
@@ -28,7 +40,7 @@ describe('overlays.modal-shell contract', () => {
     expect(overlaysModalShellStylesheet).toContain('border: none;');
   });
 
-  it('keeps modal chrome non-selectable while leaving editable descendants alone', () => {
+  it('keeps modal chrome non-selectable while leaving editable and alert descendants alone', () => {
     expect(overlaysModalShellStylesheet).toContain('.sniptale-modal,');
     expect(overlaysModalShellStylesheet).toContain('.sniptale-modal * {');
     expect(overlaysModalShellStylesheet).toContain('user-select: none;');
@@ -36,7 +48,8 @@ describe('overlays.modal-shell contract', () => {
     expect(overlaysModalShellStylesheet).toContain(
       '.sniptale-modal :is(input, textarea, select, [contenteditable]),'
     );
-    expect(overlaysModalShellStylesheet).toContain('.sniptale-modal [contenteditable] * {');
+    expect(overlaysModalShellStylesheet).toContain('.sniptale-modal [contenteditable] *,');
+    expect(overlaysModalShellStylesheet).toContain(".sniptale-modal [role='alert'] {");
     expect(overlaysModalShellStylesheet).toContain('user-select: text;');
   });
 });

@@ -1,9 +1,9 @@
 import { forwardRef, useContext } from 'react';
 import { CommandPressScope, useCommandPress } from '../control-language/press';
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
-import { resolveRangeVisualStyle } from '../range-control/style';
+import { ProductInput, ProductRange } from '../product-form-controls';
 import { joinClassNames } from './helpers';
-import { NumberInput, type NumberInputProps } from '../number-input';
+import type { NumberInputProps } from '../number-input';
 
 export interface ProductGlassIconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   active?: boolean;
@@ -123,21 +123,12 @@ export const ProductGlassSwitch = forwardRef<HTMLButtonElement, ProductGlassSwit
 );
 
 export const ProductGlassRange = forwardRef<HTMLInputElement, ProductGlassRangeProps>(
-  function ProductGlassRange(
-    { className = '', defaultValue, max, min, style, type = 'range', value, ...props },
-    ref
-  ) {
+  function ProductGlassRange({ className = '', ...props }, ref) {
     return (
-      <input
+      <ProductRange
         {...props}
         ref={ref}
-        type={type}
-        min={min}
-        max={max}
-        value={value}
-        defaultValue={defaultValue}
         className={joinClassNames('sniptale-glass-range', className)}
-        style={resolveRangeVisualStyle({ defaultValue, max, min, style, value })}
       />
     );
   }
@@ -158,7 +149,7 @@ export function ProductGlassRangeMeta({
 export const ProductGlassInput = forwardRef<HTMLInputElement, ProductGlassInputProps>(
   function ProductGlassInput({ className = '', ...props }, ref) {
     return (
-      <NumberInput
+      <ProductInput
         ref={ref}
         className={joinClassNames('sniptale-glass-input', className)}
         {...props}

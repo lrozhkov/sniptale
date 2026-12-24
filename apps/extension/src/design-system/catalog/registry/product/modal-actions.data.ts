@@ -4,7 +4,7 @@ import { usage, variant } from '../helpers';
 export const PRODUCT_DESIGN_SYSTEM_MODAL_ACTIONS_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'product.ui.modal-actions',
-    labelRu: 'Modal actions',
+    labelRu: 'Действия диалога',
     labelEn: 'Modal actions',
     kind: 'primitive',
     scope: 'product-ui',
@@ -12,21 +12,19 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_ACTIONS_REGISTRY: DesignSystemRegistryE
     sourceFiles: [
       '@sniptale/ui/product-modal/actions',
       'apps/extension/src/design-system/previews/product-modal/design-system.tsx',
-      '@sniptale/ui/product-modal/actions',
-      'apps/extension/src/design-system/previews/product-modal/design-system.tsx',
       '@sniptale/ui/styles/ai-modal-content',
     ],
     descriptionRu:
-      'Borderless кнопочные роли для modal/footer flows с popup-like flat idle state и matte hover/focus surface.',
+      'Кнопки действий для диалогов и нижних панелей со спокойным состоянием покоя и матовой подсветкой при наведении.',
     descriptionEn:
       'Borderless button roles for modal/footer flows with a popup-like flat idle state and matte hover/focus surfaces.',
     variants: [
       variant(
         'primary',
+        'Основное действие',
         'Primary',
-        'Primary',
-        'Главная завершающая CTA для сохранения, запуска и подтверждения.',
-        'Primary completion CTA for save, run, and confirm actions.',
+        'Главная кнопка для сохранения, запуска и подтверждения.',
+        'Primary completion action for save, run, and confirm actions.',
         [
           'Рендерится через shared matte primary button contract.',
           'Idle state остаётся flat, а accent остаётся в focus/selected signal.',
@@ -40,7 +38,7 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_ACTIONS_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'secondary',
-        'Secondary',
+        'Вторичное действие',
         'Secondary',
         'Нейтральная кнопка отмены, закрытия и возврата назад.',
         'Neutral action for cancel, close, and back flows.',
@@ -55,7 +53,7 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_ACTIONS_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'toggle',
-        'Toggle',
+        'Переключение',
         'Toggle',
         'Кнопка-состояние для переключаемых фильтров и альтернативных режимов.',
         'Stateful button for switchable filters and alternate modes.',
@@ -70,10 +68,10 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_ACTIONS_REGISTRY: DesignSystemRegistryE
       ),
       variant(
         'danger',
+        'Опасное действие',
         'Danger',
-        'Danger',
-        'Destructive CTA для delete/reset действий внутри modal footer.',
-        'Destructive CTA for delete and reset actions inside modal footers.',
+        'Кнопка опасного действия для удаления и сброса в нижней панели диалога.',
+        'Destructive button for delete and reset actions inside dialog footers.',
         [
           'Рендерится через shared matte danger button contract.',
           'Нужно использовать только для destructive intent.',
@@ -87,19 +85,19 @@ export const PRODUCT_DESIGN_SYSTEM_MODAL_ACTIONS_REGISTRY: DesignSystemRegistryE
     usageContexts: [
       usage(
         'content.template-editor.actions',
-        'Контент > Template editor > Footer actions',
+        'Страница > Редактор шаблонов > Кнопки диалога',
         'Content > Template editor > Footer actions',
-        ['../../../../features/prompt-templates/editor/index.tsx']
+        ['apps/extension/src/features/prompt-templates/editor/index.tsx']
       ),
       usage(
         'settings.providers.form-actions',
-        'Настройки > AI providers > Form actions',
-        'Settings > AI providers > Form actions',
+        'Настройки > Подключения ИИ > Кнопки формы',
+        'Settings > AI connections > Form actions',
         ['apps/extension/src/settings/sections/ai/connections/surface/modals.tsx']
       ),
       usage(
         'settings.viewport.actions',
-        'Настройки > Viewport preset editor > Actions',
+        'Настройки > Редактор размеров экрана > Кнопки',
         'Settings > Viewport preset editor > Actions',
         ['apps/extension/src/settings/sections/capture/screen-sizes/editor/index.tsx']
       ),

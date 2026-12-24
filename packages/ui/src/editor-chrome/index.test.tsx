@@ -67,9 +67,10 @@ it('renders an interactive icon button with active state metadata', () => {
   expect(button?.getAttribute('aria-pressed')).toBe('true');
   expect(button?.className).toContain('h-9 w-9');
   expect(button?.className).toContain('cursor-pointer');
-  expect(button?.className).toContain('rounded-[8px]');
+  expect(button?.className).toContain('rounded-[var(--sniptale-control-radius)]');
+  expect(button?.className).toContain('font-[family-name:var(--sniptale-font-interface)]');
   expect(button?.className).toContain(
-    'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_34%'
+    'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_34%,var(--sniptale-control-edge)_66%)]'
   );
   expect(button?.className).toContain('text-[var(--sniptale-color-accent)]');
   expect(button?.className).not.toContain('border-transparent bg-transparent');
@@ -138,16 +139,16 @@ it('keeps default and danger toolbar chrome separate from matte CTA icon treatme
   const divider = container?.querySelector('.custom-divider');
 
   expect(divider?.className).toContain('h-full w-px min-h-4');
+  expect(divider?.className).toContain('var(--sniptale-control-edge)');
   expect(buttons?.[0]?.getAttribute('data-active')).toBe('false');
   expect(buttons?.[0]?.className).toContain('border-transparent bg-transparent');
-  expect(buttons?.[0]?.className).toContain(
-    'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_84%,transparent)]'
-  );
+  expect(buttons?.[0]?.className).toContain('hover:border-[color:var(--sniptale-control-edge)]');
   expect(buttons?.[0]?.className).toContain('custom-button');
   expect(buttons?.[1]?.disabled).toBe(true);
   expect(buttons?.[1]?.className).toContain('var(--sniptale-color-danger)_22%');
   expect(buttons?.[1]?.className).toContain('cursor-default opacity-55');
-  expect(buttons?.[1]?.className).toContain('var(--sniptale-color-border-soft)_88%');
+  expect(buttons?.[1]?.className).toContain('var(--sniptale-color-field)_82%');
+  expect(buttons?.[1]?.className).toContain('hover:border-[color:var(--sniptale-control-edge)]');
 });
 
 it('renders divider orientation and badge content', () => {
@@ -163,7 +164,10 @@ it('renders divider orientation and badge content', () => {
 
   expect(divider?.className).toContain('h-px');
   expect(badge?.textContent).toBe('12');
-  expect(badge?.className).toContain('surface-hover');
+  expect(badge?.className).toContain('rounded-[var(--sniptale-control-radius)]');
+  expect(badge?.className).toContain('bg-[var(--sniptale-color-field)]');
+  expect(badge?.className).toContain('border-[color:var(--sniptale-control-edge)]');
+  expect(badge?.className).toContain('[font:var(--sniptale-control-value-font)]');
 });
 
 it('renders shared editor toolbar shell, section, and responsive divider chrome', () => {
@@ -202,6 +206,10 @@ it('keeps the scoped utility target stable through hold cancellation and native 
   );
   const button = container?.querySelector('button');
   expect(ref.current).toBe(button);
+  expect(button?.className).toContain(
+    'h-[var(--sniptale-control-height)] w-[var(--sniptale-control-height)]'
+  );
+  expect(button?.className).toContain('rounded-[var(--sniptale-control-radius)]');
   expect(button?.dataset['commandChrome']).toBe('true');
   expect(button?.querySelector(':scope > .sniptale-command-content')?.textContent).toBe(
     'Undo icon'
@@ -235,6 +243,9 @@ it('uses a neutral keyboard focus outline without outline transitions on active 
   expect(button?.className).not.toContain(' focus-visible:outline-none');
   expect(button?.className).toContain(
     'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2'
+  );
+  expect(button?.className).toContain(
+    'focus-visible:border-[color:var(--sniptale-control-focus-edge)]'
   );
   expect(button?.className).toContain(
     'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]'

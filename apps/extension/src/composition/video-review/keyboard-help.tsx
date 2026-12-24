@@ -442,7 +442,7 @@ export function ReviewKeyboardHelp(props: {
         ? createPortal(
             <div ref={menu} style={portalStyle} data-theme={theme ?? undefined}>
               <ProductDropdownMenu
-                className="review-utility-menu"
+                variant="commands"
                 role="menu"
                 aria-label={translate('gallery.videoReview.moreActions')}
                 data-ui="gallery.videoReview.utilityMenu"
@@ -492,7 +492,7 @@ export function ReviewKeyboardHelp(props: {
                 {exportMenu.open && (
                   <ProductDropdownItem
                     role="menuitem"
-                    className="review-export-command"
+                    emphasized
                     selected={exportMenu.active && !dismissStructure}
                     onClick={() => {
                       close();

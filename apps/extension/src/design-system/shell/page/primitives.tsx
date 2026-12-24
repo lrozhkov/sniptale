@@ -15,13 +15,6 @@ const INACTIVE_THEME_CHIP_CLASS =
   'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_52%,transparent)] ' +
   'text-[var(--sniptale-color-text-secondary)] hover:border-[var(--sniptale-color-border-strong)]';
 
-const HEADER_ANCHOR_CLASS =
-  'rounded-full border border-[var(--sniptale-color-border-soft)] ' +
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_74%,transparent)] ' +
-  'px-2.5 py-1 text-xs font-semibold text-[var(--sniptale-color-text-secondary)] ' +
-  'transition hover:border-[var(--sniptale-color-border-strong)] ' +
-  'hover:text-[var(--sniptale-color-text-primary)]';
-
 const ACTIVE_FILTER_CHIP_CLASS =
   'border-[var(--sniptale-color-border-accent-strong)] ' +
   'bg-[color:color-mix(in_srgb,var(--sniptale-color-accent-soft)_82%,transparent)] ' +
@@ -36,10 +29,6 @@ const EMPTY_STATE_CLASS =
   'mt-5 rounded-[16px] border border-dashed border-[var(--sniptale-color-border-soft)] ' +
   'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_84%,transparent)] ' +
   'px-4 py-8 text-center text-sm text-[var(--sniptale-color-text-secondary)]';
-
-const STAT_CARD_CLASS =
-  'rounded-[16px] border border-[var(--sniptale-color-border-soft)] ' +
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_90%,transparent)] p-4';
 
 const TOOLBAR_BUTTON_ACTIVE_CLASS =
   'border-[var(--sniptale-color-border-accent-strong)] ' +
@@ -72,14 +61,6 @@ export function DesignSystemThemeChips(props: {
         onClick={() => props.setPreviewTheme('dark')}
       />
     </>
-  );
-}
-
-export function HeaderAnchor(props: { href: string; label: string }) {
-  return (
-    <a href={props.href} className={HEADER_ANCHOR_CLASS}>
-      {props.label}
-    </a>
   );
 }
 
@@ -130,19 +111,6 @@ export function CatalogSectionState(props: {
   );
 }
 
-export function StatCard(props: { label: string; value: string }) {
-  return (
-    <div className={STAT_CARD_CLASS}>
-      <div className="text-2xl font-semibold text-[var(--sniptale-color-text-primary-strong)]">
-        {props.value}
-      </div>
-      <div className="mt-1 text-xs uppercase tracking-[0.14em] text-[var(--sniptale-color-text-muted-strong)]">
-        {props.label}
-      </div>
-    </div>
-  );
-}
-
 function ThemeChip(props: {
   theme: 'light' | 'dark';
   label: string;
@@ -187,28 +155,5 @@ export function ToolbarButton(props: {
     >
       {props.label}
     </button>
-  );
-}
-
-export function ResultBadge(props: { label: string; value: number }) {
-  return (
-    <div
-      className={
-        'rounded-[14px] border border-[var(--sniptale-color-border-soft)] ' +
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_72%,transparent)] px-3 py-2'
-      }
-    >
-      <div className="text-lg font-semibold text-[var(--sniptale-color-text-primary-strong)]">
-        {props.value}
-      </div>
-      <div
-        className={[
-          'text-[11px] font-semibold uppercase tracking-[0.14em]',
-          'text-[var(--sniptale-color-text-muted-strong)]',
-        ].join(' ')}
-      >
-        {props.label}
-      </div>
-    </div>
   );
 }

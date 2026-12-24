@@ -1,5 +1,5 @@
-import { useContext, type RefObject } from 'react';
-import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
+import type { RefObject } from 'react';
+import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { X } from 'lucide-react';
 import { SearchField } from '../compact-inspector-controls/row-controls';
 import { translate } from '../../platform/i18n';
@@ -12,8 +12,7 @@ export function CommandPaletteHeader(props: {
   onClose: () => void;
   onQueryChange: (value: string) => void;
 }) {
-  const compact = useContext(CommandPressScope);
-  const close = useCommandPress({ enabled: compact, onClick: props.onClose });
+  const close = useCommandPress({ enabled: true, onClick: props.onClose });
   const searchLabel = translate('shared.ui.commandPalettePlaceholder');
   return (
     <div className="border-b border-[var(--sniptale-color-border-subtle)] px-4 py-3">
@@ -21,7 +20,7 @@ export function CommandPaletteHeader(props: {
         <SearchField
           className="flex-1"
           inputRef={props.inputRef}
-          showClear={compact}
+          showClear
           label={searchLabel}
           placeholder={searchLabel}
           value={props.query}
@@ -30,9 +29,9 @@ export function CommandPaletteHeader(props: {
         <button
           type="button"
           {...close.props}
-          data-command-press={compact ? '' : undefined}
+          data-command-press=""
           data-pressing={close.pressed ? 'true' : undefined}
-          data-command-chrome={compact ? 'true' : undefined}
+          data-command-chrome="true"
           aria-label={translate('shared.ui.commandPaletteCloseTitle')}
           title={translate('shared.ui.commandPaletteCloseTitle')}
           className={[
@@ -42,13 +41,9 @@ export function CommandPaletteHeader(props: {
             'hover:text-[var(--sniptale-color-text-primary)]',
           ].join(' ')}
         >
-          {compact ? (
-            <span className="sniptale-command-content">
-              <X size={16} strokeWidth={1.8} />
-            </span>
-          ) : (
+          <span className="sniptale-command-content">
             <X size={16} strokeWidth={1.8} />
-          )}
+          </span>
         </button>
       </div>
     </div>

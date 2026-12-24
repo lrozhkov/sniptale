@@ -148,10 +148,6 @@
 }
 
 /* Utility commands use the same compact rhythm as the timeline toolbar. */
-.review-utility-menu.sniptale-dropdown-menu {
-  padding: 4px;
-  border-radius: var(--sniptale-radius-md);
-}
 /* Animate the inner menu only. The portal measures its unscaled outer box. */
 .review-track-menu.sniptale-dropdown-menu {
   max-height: calc(100dvh - 16px);
@@ -168,49 +164,6 @@
     transform: scale(0.97);
   }
 }
-.review-utility-menu .review-menu-section {
-  padding: 6px 8px 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--sniptale-color-text-secondary);
-}
-.review-utility-menu .review-menu-section:not(:first-child) {
-  margin-block-start: 4px;
-  border-block-start: 1px solid var(--sniptale-color-border-soft);
-}
-.review-utility-menu [role='menuitemcheckbox'][aria-checked='true'] svg:last-child {
-  color: var(--sniptale-color-accent);
-}
-.review-utility-menu .sniptale-dropdown-item {
-  min-height: 32px;
-  padding: 6px 8px;
-  border-radius: var(--sniptale-radius-sm);
-  gap: 8px;
-  font-weight: 500;
-  text-align: left;
-}
-.review-utility-menu .sniptale-dropdown-item svg {
-  stroke-width: var(--sniptale-control-icon-stroke);
-  flex: none;
-  color: var(--sniptale-color-text-secondary);
-}
-.review-utility-menu .sniptale-dropdown-item.review-export-command {
-  background: color-mix(in srgb, var(--sniptale-color-accent) 12%, transparent);
-  color: var(--sniptale-color-accent-emphasis);
-  font-weight: var(--sniptale-control-font-weight-active);
-}
-.review-utility-menu .sniptale-dropdown-item.review-export-command svg {
-  color: inherit;
-}
-.review-utility-menu .sniptale-dropdown-item.review-export-command:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--sniptale-color-accent) 22%, transparent);
-}
-.review-utility-menu .sniptale-dropdown-item:focus-visible {
-  outline: none;
-  background: var(--sniptale-color-surface-hover);
-  box-shadow: inset 0 0 0 1px var(--sniptale-color-border-soft);
-}
-
 .review-timeline-selection-actions
   .review-selection-action-slot:has(> [data-selection-action])
   > .review-selection-action-fallback,

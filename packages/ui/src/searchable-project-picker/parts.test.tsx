@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('searchable project picker parts chrome', () => {
-  it('renders search and section chrome with compact hidden titles', () => {
+  it('renders unified tokenized search and section chrome without legacy radii', () => {
     const markup = renderToStaticMarkup(
       <PickerSection title="Recent" hiddenTitle>
         <ProjectSearchField
@@ -53,7 +53,10 @@ describe('searchable project picker parts chrome', () => {
 
     expect(markup).not.toContain('Recent');
     expect(markup).toContain('placeholder="Find project"');
-    expect(markup).toContain('cursor-text');
+    expect(markup).toContain('sniptale-input');
+    expect(markup).not.toContain('rounded-[18px]');
+    expect(markup).not.toContain('rounded-[16px]');
+    expect(markup).not.toContain('rounded-[14px]');
   });
 });
 
@@ -145,21 +148,39 @@ describe('searchable project picker parts prefixed helpers', () => {
   });
 });
 
-it('adopts the create command under the existing scope and preserves the unscoped family', () => {
-  const pending = renderToStaticMarkup(
+it('uses unified control tokens for create and row actions and adopts CommandPressScope', () => {
+  const unscopedCreate = renderToStaticMarkup(
     <CreateProjectSection canCreate createButtonLabel="Create" onCreateProject={() => undefined} />
   );
-  const adopted = renderToStaticMarkup(
+  const scopedMarkup = renderToStaticMarkup(
     <CommandPressScope value={true}>
+      <ProjectListState
+        activeProjectId="project-1"
+        disabled
+        emptyLabel="Empty"
+        noResultsLabel="No results"
+        onSelectProject={() => undefined}
+        presentation="compact"
+        projects={[{ id: 'project-1', name: 'Project 1' }]}
+        visibleProjects={[{ id: 'project-1', name: 'Project 1' }]}
+      />
       <CreateProjectSection
         canCreate
+        disabled
         createButtonLabel="Create"
         onCreateProject={() => undefined}
       />
     </CommandPressScope>
   );
-  expect(pending).toContain('sniptale-color-accent-soft');
-  expect(pending).not.toContain('data-command-press');
-  expect(adopted).toContain('data-command-tone="primary"');
-  expect(adopted).toContain('sniptale-command-content');
+
+  expect(unscopedCreate).toContain('--sniptale-control-radius');
+  expect(unscopedCreate).toContain('--sniptale-control-height');
+  expect(unscopedCreate).not.toContain('rounded-[14px]');
+  expect(unscopedCreate).not.toContain('data-command-press');
+
+  expect(scopedMarkup).toContain('data-command-tone="primary"');
+  expect(scopedMarkup).toContain('data-command-tone="toggle"');
+  expect(scopedMarkup).toContain('data-command-active="true"');
+  expect(scopedMarkup).toContain('sniptale-command-content');
+  expect(scopedMarkup).toContain('disabled=""');
 });

@@ -95,8 +95,8 @@ describe('overlays.ai-modal-overrides contract', () => {
     expectStylesheetToContain(aiModalOverridesTemplateEditorStylesheet, [
       '.sniptale-ai-template-editor-backdrop {',
       '.sniptale-ai-template-editor-modal {',
-      '.sniptale-ai-template-editor-modal .sniptale-textarea,',
     ]);
+    expect(aiModalOverridesTemplateEditorStylesheet).not.toContain('.sniptale-textarea');
   });
 
   it('aligns AI drawer and small text popover typography to inspector tokens and interface fallbacks', () => {

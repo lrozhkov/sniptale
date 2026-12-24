@@ -16,8 +16,8 @@ interface ThemeScopedPreviewCase {
 export const HIGH_RISK_FLOATING_PREVIEW_KEYS = [
   'product.ui.toast.success',
   'product.ui.toast.error',
-  'shared.ui.glass-popover.default',
-  'shared.ui.glass-popover.wide',
+  'shared.ui.command-palette.default',
+  'shared.ui.command-palette.empty',
   'product.ui.toast.countdown',
   'product.ui.modal-shell.default',
   'product.ui.modal-shell.compact',
@@ -27,26 +27,25 @@ export const HIGH_RISK_FLOATING_PREVIEW_KEYS = [
   'product.ui.toolbar-menu.selected',
   'product.ui.glass-toolbar.default',
   'product.ui.glass-controls.color-trigger',
-  'product.ui.glass-controls.destructive',
   'product.ui.glass-controls.preset-list',
   'product.ui.dropdown-menu.default',
-  'product.ui.dropdown-menu.template',
   'product.ui.confirm-dialog.default',
   'product.ui.confirm-dialog.danger',
 ] as const;
 
 export const THEME_SCOPED_PREVIEW_CASES: ThemeScopedPreviewCase[] = [
   { previewKey: 'product.ui.toast.success', selector: '.sniptale-toast' },
-  { previewKey: 'shared.ui.glass-popover.wide', selector: '.sniptale-glass-popover' },
+  { previewKey: 'shared.ui.command-palette.empty', selector: '.sniptale-compact-palette' },
   { previewKey: 'product.ui.toast.countdown', selector: '.sniptale-countdown-toast-container' },
   { previewKey: 'product.ui.modal-shell.compact', selector: '.sniptale-modal' },
   { previewKey: 'product.ui.toolbar-menu.selected', selector: '.sniptale-toolbar-menu' },
-  { previewKey: 'product.ui.glass-toolbar.active', selector: '.sniptale-glass-toolbar' },
+  { previewKey: 'product.ui.glass-toolbar.default', selector: '.sniptale-glass-toolbar' },
   { previewKey: 'product.ui.form-controls.range', selector: '.sniptale-range' },
-  { previewKey: 'product.ui.glass-controls.range', selector: '.sniptale-glass-range' },
-  { previewKey: 'product.ui.glass-controls.destructive', selector: '.sniptale-glass-destructive' },
-  { previewKey: 'shared.ui.compact-inspector-controls.range', selector: '.sniptale-range' },
-  { previewKey: 'product.ui.dropdown-menu.template', selector: '.sniptale-dropdown-menu' },
+  {
+    previewKey: 'shared.ui.compact-inspector-controls.slider-input',
+    selector: 'input[type=range]',
+  },
+  { previewKey: 'product.ui.dropdown-menu.default', selector: '.sniptale-dropdown-menu' },
   { previewKey: 'product.ui.confirm-dialog.danger', selector: '.sniptale-confirm-dialog' },
 ];
 

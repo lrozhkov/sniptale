@@ -128,7 +128,9 @@ describe('CommandPaletteHeader', () => {
     );
 
     const input = container?.querySelector('input');
-    const closeButton = container?.querySelector('button');
+    const closeButton = container?.querySelector<HTMLButtonElement>(
+      'button.sniptale-dismiss-button'
+    );
 
     expect(input?.value).toBe('open');
     expect(input?.getAttribute('placeholder')).toBe('t:shared.ui.commandPalettePlaceholder');

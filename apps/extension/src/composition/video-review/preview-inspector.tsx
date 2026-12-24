@@ -1,9 +1,14 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { BarChart2, Check, CircleHelp } from 'lucide-react';
+import { BarChart2, CircleHelp } from 'lucide-react';
 import type { PreviewRendererStatus } from '../../features/video/preview/preferences';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import type { useReviewWorkspaceColor } from './workspace-color';
-import { ColorField, SegmentedRow, SelectField } from '../../ui/compact-inspector-controls';
+import {
+  ColorField,
+  OptionRow,
+  SegmentedRow,
+  SelectField,
+} from '../../ui/compact-inspector-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
 import {
   QUICK_PREVIEW_RASTER_PRESETS,
@@ -211,41 +216,15 @@ export function ReviewPreviewInspector(props: ReviewPreviewInspectorBinding) {
         />
       </div>
       <div className="sniptale-parameter-stack">
-        <ReviewButton
-          data-ui="gallery.videoReview.previewShowFrameRate"
+        <OptionRow
+          appearance="field"
+          dataUi="gallery.videoReview.previewShowFrameRate"
           label={label('previewShowFrameRate')}
-          aria-pressed={props.preferences.showFrameRate}
+          active={props.preferences.showFrameRate}
           disabled={props.disabled}
-          className={[
-            'w-full !justify-start !border !border-solid !border-[var(--sniptale-color-border-soft)]',
-            '!bg-[var(--sniptale-color-field)] text-left !text-[var(--sniptale-color-text-secondary)]',
-            'enabled:hover:!border-[var(--sniptale-color-border-strong)]',
-            'enabled:hover:!bg-[var(--sniptale-color-surface-hover)]',
-            'aria-pressed:!text-[var(--sniptale-color-text-primary)]',
-            '[&>.review-command-content]:w-full',
-          ].join(' ')}
-          onClick={() => props.onChange({ showFrameRate: !props.preferences.showFrameRate })}
-        >
-          <BarChart2
-            size={15}
-            aria-hidden="true"
-            className={
-              props.preferences.showFrameRate
-                ? 'shrink-0 text-[var(--sniptale-color-accent)]'
-                : 'shrink-0 text-[var(--sniptale-color-text-secondary)]'
-            }
-          />
-          <span className="min-w-0 flex-1 truncate">{label('previewShowFrameRate')}</span>
-          <Check
-            size={15}
-            aria-hidden="true"
-            className={
-              props.preferences.showFrameRate
-                ? 'shrink-0 text-[var(--sniptale-color-accent)]'
-                : 'invisible shrink-0'
-            }
-          />
-        </ReviewButton>
+          icon={<BarChart2 size={15} />}
+          onToggle={() => props.onChange({ showFrameRate: !props.preferences.showFrameRate })}
+        />
         {props.diagnostics ? (
           <PreviewDiagnosticRecordingControl
             diagnostics={props.diagnostics}

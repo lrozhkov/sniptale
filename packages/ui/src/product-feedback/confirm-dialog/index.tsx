@@ -11,6 +11,8 @@ export interface ProductConfirmDialogProps {
   title: ReactNode;
   message: ReactNode;
   confirmText: ReactNode;
+  /** Selects the confirmation button tone while keeping danger as the default. */
+  confirmTone?: 'primary' | 'danger';
   /** Prevents confirmation while keeping cancellation available. */
   confirmDisabled?: boolean;
   cancelText: ReactNode;
@@ -33,6 +35,7 @@ function getProductConfirmDialogClassName(dialogClassName: string) {
 function renderConfirmDialogActions(props: {
   cancelText: ReactNode;
   confirmText: ReactNode;
+  confirmTone: 'primary' | 'danger';
   confirmDisabled?: boolean;
   isLoading: boolean;
   onCancel?: () => void;
@@ -43,14 +46,17 @@ function renderConfirmDialogActions(props: {
       <ProductActionButton
         tone="secondary"
         compact
+        data-confirm-action="cancel"
         onClick={props.onCancel}
         disabled={props.isLoading}
       >
         {props.cancelText}
       </ProductActionButton>
       <ProductActionButton
-        tone="danger"
+        tone={props.confirmTone}
         compact
+        data-confirm-action="confirm"
+        data-confirm-tone={props.confirmTone}
         onClick={props.onConfirm}
         disabled={props.isLoading || props.confirmDisabled}
       >
@@ -139,6 +145,7 @@ function useConfirmDialogHandlers(props: {
 function renderProductConfirmDialogModal(props: {
   cancelText: ReactNode;
   confirmText: ReactNode;
+  confirmTone: 'primary' | 'danger';
   confirmDisabled?: boolean;
   dialogClassName: string;
   backdropClassName?: string;
@@ -171,12 +178,13 @@ function renderProductConfirmDialogModal(props: {
         onClose={props.handleCancel}
         disabled={props.isLoading}
       />
-      <ProductModalBody compact className="gap-3">
+      <ProductModalBody compact>
         <p className="sniptale-confirm-message">{props.message}</p>
       </ProductModalBody>
       {renderConfirmDialogActions({
         cancelText: props.cancelText,
         confirmText: props.confirmText,
+        confirmTone: props.confirmTone,
         confirmDisabled: props.confirmDisabled ?? false,
         isLoading: props.isLoading,
         onCancel: props.handleCancel,
@@ -240,6 +248,7 @@ export function ProductConfirmDialog({
   title,
   message,
   confirmText,
+  confirmTone = 'danger',
   confirmDisabled = false,
   cancelText,
   onConfirm,
@@ -271,6 +280,7 @@ export function ProductConfirmDialog({
       {renderProductConfirmDialogModal({
         cancelText,
         confirmText,
+        confirmTone,
         confirmDisabled,
         dialogClassName: resolvedDialogClassName,
         handleCancel,

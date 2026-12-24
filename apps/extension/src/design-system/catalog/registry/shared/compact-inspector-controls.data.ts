@@ -5,14 +5,17 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
   [
     {
       componentId: 'shared.ui.compact-inspector-controls',
-      labelRu: 'Compact inspector controls',
+      labelRu: 'Параметры инспектора',
       labelEn: 'Compact inspector controls',
       kind: 'primitive',
       scope: 'shared-ui',
       source: 'apps/extension/src/ui/compact-inspector-controls/index.tsx',
       sourceFiles: [
+        'apps/extension/src/design-system/previews/compact-inspector-controls/parameters.tsx',
+        'apps/extension/src/ui/paint-selector/index.tsx',
         'apps/extension/src/ui/compact-inspector-controls/index.tsx',
         'apps/extension/src/design-system/previews/compact-inspector-controls/design-system.tsx',
+        'apps/extension/src/ui/compact-inspector-controls/disclosure.tsx',
         'apps/extension/src/ui/compact-inspector-controls/layout.tsx',
         'apps/extension/src/ui/compact-inspector-controls/numeric.tsx',
         '@sniptale/ui/compact-inspector-controls/focus',
@@ -23,16 +26,72 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
         '@sniptale/ui/compact-inspector-controls/select-helpers',
         'apps/extension/src/ui/compact-inspector-controls/controls.tsx',
         'apps/extension/src/ui/compact-inspector-controls/text-field.tsx',
+        'apps/extension/src/ui/compact-inspector-controls/toggle-grid.tsx',
         'apps/extension/src/ui/compact-inspector-controls/list.tsx',
       ],
       descriptionRu:
-        'Плотные matte controls для inspector/sidebar интерфейсов в editor, scenario-editor и video-editor.',
+        'Компактные элементы управления для инспекторов и боковых панелей в редакторах изображений, сценариев и видео.',
       descriptionEn:
         'Dense matte controls for inspector/sidebar interfaces in the image, scenario, and video editors.',
       variants: [
         variant(
+          'stepper',
+          'Степпер',
+          'Stepper',
+          'Кнопки по краям и ввод с клавиатуры.',
+          'Side buttons and keyboard input.',
+          ['NumericRow'],
+          ['NumericRow']
+        ),
+        variant(
+          'slider-input',
+          'Слайдер с вводом',
+          'Slider with input',
+          'Перетащите ползунок или введите число.',
+          'Drag or enter a number.',
+          ['NumericRow'],
+          ['NumericRow']
+        ),
+        variant(
+          'segments',
+          'Выбор масштаба',
+          'Scale selector',
+          'Выберите одно значение.',
+          'Choose one value.',
+          ['SegmentedRow'],
+          ['SegmentedRow']
+        ),
+        variant(
+          'alpha',
+          'Цвет и прозрачность',
+          'Color and opacity',
+          'Измените цвет или процент прозрачности.',
+          'Edit the color or opacity.',
+          ['ColorField'],
+          ['ColorField']
+        ),
+        variant(
+          'paint',
+          'Заливка и градиент',
+          'Fill and gradient',
+          'Выберите цвет или градиент.',
+          'Choose a solid color or gradient.',
+          ['CompactPaintSelector'],
+          ['CompactPaintSelector']
+        ),
+        variant(
+          'toggle-grid',
+          'Форматирование текста',
+          'Text formatting',
+          'Компактная сетка независимых переключателей начертания в поверхности инспектора.',
+          'Compact multi-toggle grid for text formatting inside the inspector surface.',
+          ['ToggleGrid'],
+          ['ToggleGrid']
+        ),
+
+        variant(
           'input',
-          'Compact input',
+          'Компактный ввод',
           'Compact input',
           'Однострочное поле для плотных inspector forms.',
           'Single-line field for dense inspector forms.',
@@ -41,7 +100,7 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
         ),
         variant(
           'text-field',
-          'Text field',
+          'Текст с подписью',
           'Text field',
           'Строка текстового ввода с названием слева и прозрачным input справа.',
           'Text-entry row with the field name on the left and a transparent input on the right.',
@@ -50,7 +109,7 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
         ),
         variant(
           'select',
-          'Compact select',
+          'Компактный список',
           'Compact select',
           'Плотный select для tool/sidebar параметров.',
           'Dense select for tool and sidebar parameters.',
@@ -59,7 +118,7 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
         ),
         variant(
           'select-field',
-          'Select field',
+          'Список с подписью',
           'Select field',
           'Строка выбора с названием слева и compact select справа.',
           'Selection row with the field name on the left and compact select on the right.',
@@ -68,16 +127,22 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
         ),
         variant(
           'panel-header',
-          'Panel header',
-          'Panel header',
-          'Uppercase title-only header для compact inspector groups.',
-          'Uppercase title-only header for compact inspector groups.',
-          ['Рендерится через `PanelHeader`.', 'Не содержит close/toggle/actions.'],
-          ['Rendered via `PanelHeader`.', 'Has no close, toggle, or action affordances.']
+          'Заголовок спойлера',
+          'Spoiler header',
+          'Интерактивный заголовок раскрывающейся секции инспектора с иконкой, сводкой и стрелкой.',
+          'Interactive collapsible inspector section header with icon, inline summary, and chevron.',
+          [
+            'Рендерится через `InspectorDisclosureView`.',
+            'Повторяет поведение живых секций видеоредактора и редактора изображений.',
+          ],
+          [
+            'Rendered via `InspectorDisclosureView`.',
+            'Matches live section disclosures in the video and image editors.',
+          ]
         ),
         variant(
           'numeric-row',
-          'Numeric row',
+          'Числовое поле',
           'Numeric row',
           'Единая строка постоянных числовых настроек.',
           'Canonical row for persistent numeric settings.',
@@ -91,58 +156,46 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
           ]
         ),
         variant(
+          'check-row',
+          'Строка с галочкой',
+          'Checkable row',
+          'Нажмите в любом месте строки, чтобы изменить состояние.',
+          'Click anywhere in the row to toggle the setting.',
+          ['Галочка появляется справа, не сдвигая подпись.'],
+          ['The check mark keeps its space when hidden.']
+        ),
+        variant(
           'toggle-row',
-          'Toggle row',
-          'Toggle row',
-          'Компактная логическая строка без full-row active fill.',
-          'Compact boolean row without full-row active fill.',
-          [
-            'Рендерится через `OptionRow`.',
-            'Состояние показывается маленьким switch/check справа.',
-          ],
-          ['Rendered via `OptionRow`.', 'State is shown by a small right-side switch/check.']
+          'Текстовый переключатель',
+          'Text toggle',
+          'Один параметр в широкой и узкой колонке.',
+          'The same setting in wide and narrow columns.',
+          ['Подписи сокращаются по доступной ширине.'],
+          ['Labels shorten to fit the available space.']
         ),
         variant(
           'preset-list',
+          'Набор шаблонов',
           'Preset list',
-          'Preset list',
-          'Grouped list view для шаблонов inspector UI.',
-          'Grouped list view for inspector templates.',
+          'Группированный список шаблонов инспектора с превью, активным состоянием и счётчиком.',
+          'Grouped inspector template list with previews, active selection, and group counts.',
           ['Рендерится через `PresetList`.', 'Пустые группы не показываются.'],
           ['Rendered via `PresetList`.', 'Empty groups are not rendered.']
         ),
         variant(
           'reference-panel',
+          'Группа параметров',
           'Reference panel',
-          'Reference panel',
-          'Эталонная compact inspector панель для visual parity проверок.',
-          'Reference compact inspector panel for visual parity checks.',
+          'Живая группа параметров инспектора на базе раскрывающихся секций, числовых полей и выбора цвета.',
+          'Live inspector parameter group built with collapsible disclosures, numeric rows, and color fields.',
           [
-            'Собирает `PanelHeader`, `NumericRow` и `ColorField` в одном макете.',
-            'Используется как baseline перед миграцией editor owners.',
+            'Собирает `InspectorDisclosureView`, `NumericRow` и `ColorField` в канонической сетке инспектора.',
+            'Отображает живые сводки в заголовках секций при изменении значений.',
           ],
           [
-            'Combines `PanelHeader`, `NumericRow`, and `ColorField` in one layout.',
-            'Used as the baseline before migrating editor owners.',
+            'Combines `InspectorDisclosureView`, `NumericRow`, and `ColorField` in the canonical inspector grid.',
+            'Updates live inline section summaries as values change.',
           ]
-        ),
-        variant(
-          'range',
-          'Compact range',
-          'Compact range',
-          'Slider только для gradient/range-specific UX.',
-          'Slider reserved for gradient and range-specific UX.',
-          ['Рендерится через `CompactRange`.', 'Не используется для постоянных numeric rows.'],
-          ['Rendered via `CompactRange`.', 'Not used for persistent numeric rows.']
-        ),
-        variant(
-          'color-option',
-          'Compact color option',
-          'Compact color option',
-          'Компактный swatch для matte inspector/color popovers.',
-          'Compact swatch for matte inspector and color-popover surfaces.',
-          ['Рендерится через `CompactColorOption`.', 'Используется в image editor color controls.'],
-          ['Rendered via `CompactColorOption`.', 'Used by image editor color controls.']
         ),
       ],
       usageContexts: [

@@ -1,5 +1,4 @@
-import { useContext } from 'react';
-import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
+import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { Search } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { CommandPaletteAction, LocalizedCommandPaletteGroup } from './types';
@@ -44,16 +43,15 @@ function CommandPaletteResultRow(props: {
   onSelect: () => void;
   onHover: () => void;
 }) {
-  const compact = useContext(CommandPressScope);
   const press = useCommandPress({
-    enabled: compact,
+    enabled: true,
     disabled: props.action.disabled,
     onClick: props.onSelect,
   });
   return (
     <button
       {...press.props}
-      data-command-press={compact ? '' : undefined}
+      data-command-press=""
       data-pressing={press.pressed ? 'true' : undefined}
       type="button"
       role="option"

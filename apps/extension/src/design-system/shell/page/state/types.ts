@@ -1,3 +1,4 @@
+import type { CatalogPage } from '../catalog-pages';
 import type {
   DesignSystemRegistryEntry,
   DesignSystemUsageContext,
@@ -46,6 +47,7 @@ interface DesignSystemPageCatalogState {
 }
 
 interface DesignSystemPageExplorerState {
+  pages: CatalogPage[];
   expandedEntryId: string | null;
   setExpandedEntryId: (componentId: string) => void;
   isFilterPanelOpen: boolean;

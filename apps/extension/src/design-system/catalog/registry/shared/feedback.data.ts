@@ -4,7 +4,7 @@ import { usage, variant } from '../helpers';
 export const SHARED_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'shared.ui.skeleton',
-    labelRu: 'Skeleton',
+    labelRu: 'Загрузка',
     labelEn: 'Skeleton',
     kind: 'primitive',
     scope: 'shared-ui',
@@ -13,16 +13,15 @@ export const SHARED_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[]
       '@sniptale/ui/skeleton',
       'apps/extension/src/design-system/previews/skeleton/design-system.tsx',
     ],
-    descriptionRu:
-      'Базовый loading placeholder для extension-owned panels, sidebars и status surfaces.',
+    descriptionRu: 'Базовая заглушка загрузки для панелей, разделов настроек и списков действий.',
     descriptionEn:
-      'Base loading placeholder for extension-owned panels, sidebars, and status surfaces.',
+      'Base loading placeholder for extension panels, settings sections, and action lists.',
     variants: [
       variant(
         'lines',
         'Строки',
         'Lines',
-        'Набор строковых placeholders для текстовых блоков и списков.',
+        'Набор строковых заглушек для текстовых блоков и списков.',
         'Stacked line placeholders for text blocks and lists.',
         ['Использует `Skeleton` как line-shape.', 'Не должен содержать inline loading copy.'],
         ['Uses `Skeleton` as the line shape.', 'Should not embed inline loading copy.']
@@ -31,38 +30,33 @@ export const SHARED_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[]
         'card',
         'Карточка',
         'Card',
-        'Карточный loading shell с avatar/media block и несколькими строками copy.',
-        'Card loading shell with an avatar/media block and several copy rows.',
+        'Карточная заглушка с медиа-блоком и несколькими строками текста.',
+        'Card loading placeholder with an avatar/media block and several text rows.',
         [
           'Использует один и тот же primitive для block и circle placeholders.',
-          'Подходит для shell/loading states в editor и video-editor.',
+          'Подходит для состояний загрузки панелей и списков.',
         ],
         [
           'Reuses the same primitive for block and circle placeholders.',
-          'Fits shell loading states in the editor and video editor.',
+          'Fits loading states in panels and lists.',
         ]
       ),
     ],
     usageContexts: [
       usage(
-        'editor.loading-sidebar',
-        'Редактор изображения > Loading sidebar',
-        'Image editor > Loading sidebar',
-        [
-          'apps/extension/src/editor/shell/page/index.tsx',
-          'apps/extension/src/editor/workspace/canvas/index.tsx',
-        ]
+        'popup.home.quick-actions-loading',
+        'Меню расширения > Главная > Загрузка быстрых действий',
+        'Popup > Home > Quick actions loading',
+        ['apps/extension/src/popup/shell/home/page-shell/sections/quick-actions-section.tsx']
       ),
       usage(
         'settings.loading-sections',
-        'Настройки > Loading sections',
+        'Настройки > Загрузка разделов',
         'Settings > Loading sections',
         [
           'apps/extension/src/settings/section-surface/loading-state.tsx',
           'apps/extension/src/settings/sections/styles/annotations/borders/index.tsx',
           'apps/extension/src/settings/sections/ai/connections/index.tsx',
-          'apps/extension/src/settings/sections/capture/quick-actions/list.tsx',
-          'apps/extension/src/settings/sections/ai/prompts/templates/content.tsx',
         ]
       ),
     ],

@@ -23,6 +23,18 @@
   user-select: none;
 }
 
+@keyframes toolbarEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.95);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .sniptale-toolbar[data-page-controls='true']:not([data-page-customizing='true'])
   > .sniptale-divider
   + .sniptale-divider,
@@ -66,28 +78,34 @@
 }
 
 .sniptale-drag-handle {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: var(--sniptale-toolbar-button-size);
   margin-right: 2px;
-  border-radius: var(--sniptale-radius-md);
+  border-radius: var(--sniptale-control-radius);
   color: var(--sniptale-color-text-dim);
+  cursor: grab;
+  transition:
+    background-color var(--sniptale-control-hover-duration, 120ms) ease,
+    color var(--sniptale-control-hover-duration, 120ms) ease;
 }
 
 .sniptale-drag-handle:hover {
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-canvas) 18%,
-    var(--sniptale-color-surface-panel) 82%
-  );
+  background: var(--sniptale-color-surface-hover);
   color: var(--sniptale-color-text-primary);
+}
+
+.sniptale-drag-handle:active {
+  cursor: grabbing;
 }
 
 .sniptale-drag-handle svg {
   width: 14px;
   height: 14px;
+  stroke-width: var(--sniptale-control-icon-stroke);
 }
 
 .sniptale-group {
