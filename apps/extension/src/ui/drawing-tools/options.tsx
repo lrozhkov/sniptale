@@ -1,7 +1,6 @@
 import {
   ArrowDownToDot,
   ArrowUpFromDot,
-  Blend,
   Circle,
   PaintBucket,
   Square,
@@ -11,14 +10,8 @@ import {
 import { ProductGlassColorOption } from '@sniptale/ui/product-glass-controls/primitives';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
-import {
-  useContext,
-  useEffect,
-  useRef,
-  type ReactNode,
-  type RefObject,
-  type MouseEvent,
-} from 'react';
+import { useContext, useEffect, useRef, type RefObject } from 'react';
+import { DrawingParameter, ParameterSample, QuickOptionButton } from './parameter';
 import { CompactColorSelector } from '../color-selector';
 import {
   DRAWING_MARKER_OPACITIES,
@@ -51,36 +44,6 @@ const DRAWING_COLOR_PICKER_CLASS = [
   "[&_[data-ui='shared.ui.color-selector.picker-trigger']>span]:shrink-0",
 ].join(' ');
 
-/** Renders a compact drawing property choice with the current toolbar theme. */
-export function QuickOptionButton(props: {
-  active: boolean;
-  children: ReactNode;
-  dataUi: string;
-  label: string;
-  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
-}) {
-  const scoped = useContext(CommandPressScope);
-  return (
-    <ContentToolbarButton
-      type="button"
-      tone={scoped ? 'property' : 'default'}
-      active={props.active}
-      aria-label={props.label}
-      aria-pressed={props.active}
-      title={props.label}
-      dataUi={props.dataUi}
-      className={[
-        'aspect-square !h-7 !min-h-7 !w-7 !min-w-7 shrink-0 !p-0',
-        scoped ? '!rounded-[4px]' : '!rounded-md',
-        !scoped && props.active ? '!text-[var(--sniptale-color-accent-emphasis)]' : '',
-      ].join(' ')}
-      onClick={props.onClick}
-    >
-      {props.children}
-    </ContentToolbarButton>
-  );
-}
-
 export function DrawingOptionsDivider(props: { extended?: boolean; vertical: boolean }) {
   return (
     <span
@@ -95,61 +58,88 @@ export function DrawingOptionsDivider(props: { extended?: boolean; vertical: boo
 }
 
 export function DrawingWidthOptions(props: {
-  tool: DrawingQuickOptionsTool;
+  tool: Exclude<DrawingQuickOptionsTool, 'text'>;
   value: number;
   values: readonly number[];
   onChange: (value: number) => void;
 }) {
-  return props.values.map((value, index) => {
-    const circular = props.tool === 'pencil' || props.tool === 'marker';
-    const minimumSize = circular ? (props.tool === 'marker' ? 5 : 3) : 2;
-    const maximumSize = circular ? 12 : 10;
-    const previewSize =
-      props.values.length === 1
-        ? maximumSize
-        : Math.round(
-            minimumSize + ((maximumSize - minimumSize) * index) / (props.values.length - 1)
-          );
-    return (
-      <QuickOptionButton
-        key={value}
-        active={props.value === value}
-        dataUi={`content.toolbar.drawing-options.${props.tool}.width-${value}`}
-        label={`${translate('content.toolbar.drawingWidth')}: ${value}px`}
-        onClick={() => props.onChange(value)}
-      >
-        <span aria-hidden className="flex h-6 flex-col items-center justify-center gap-0.5">
-          <span
-            aria-hidden
-            data-ui="drawing-width-preview"
-            className="block rounded-full bg-current"
-            style={{
-              height: `${previewSize}px`,
-              width: circular ? `${previewSize}px` : '16px',
-            }}
-          />
-          <span className="text-[9px] font-medium leading-none">{value}</span>
-        </span>
-      </QuickOptionButton>
-    );
-  });
+  return (
+    <DrawingParameter
+      name={props.tool}
+      label={translate('content.toolbar.drawingWidth')}
+      value={props.value}
+      onChange={props.onChange}
+      presets={props.values}
+    >
+      {props.values.map((value, index) => {
+        const circular = props.tool === 'pencil' || props.tool === 'marker';
+        const minimumSize = circular ? (props.tool === 'marker' ? 5 : 3) : 2;
+        const maximumSize = circular ? 12 : 10;
+        const previewSize =
+          props.values.length === 1
+            ? maximumSize
+            : Math.round(
+                minimumSize + ((maximumSize - minimumSize) * index) / (props.values.length - 1)
+              );
+        return (
+          <QuickOptionButton
+            key={value}
+            active={props.value === value}
+            dataUi={`content.toolbar.drawing-options.${props.tool}.width-${value}`}
+            label={`${translate('content.toolbar.drawingWidth')}: ${value}px`}
+            onClick={() => props.onChange(value)}
+          >
+            <ParameterSample value={value}>
+              <span
+                aria-hidden
+                data-ui="drawing-width-preview"
+                className="block rounded-full bg-current"
+                style={{
+                  height: `${previewSize}px`,
+                  width: circular ? `${previewSize}px` : '16px',
+                }}
+              />
+            </ParameterSample>
+          </QuickOptionButton>
+        );
+      })}
+    </DrawingParameter>
+  );
 }
 
 export function MarkerOpacityOptions(props: { value: number; onChange: (value: number) => void }) {
-  return DRAWING_MARKER_OPACITIES.map((value) => {
-    const percent = Math.round(value * 100);
-    return (
-      <QuickOptionButton
-        key={value}
-        active={Math.round(props.value * 100) === percent}
-        dataUi={`content.toolbar.drawing-options.marker.opacity-${percent}`}
-        label={`${translate('content.toolbar.drawingOpacity')}: ${percent}%`}
-        onClick={() => props.onChange(value)}
-      >
-        <Blend aria-hidden size={17} style={{ opacity: value }} />
-      </QuickOptionButton>
-    );
-  });
+  const current = Math.round(props.value * 100);
+  return (
+    <DrawingParameter
+      name="opacity"
+      label={translate('content.toolbar.drawingOpacity')}
+      value={current}
+      onChange={(v) => props.onChange(v / 100)}
+      presets={DRAWING_MARKER_OPACITIES.map((v) => Math.round(v * 100))}
+    >
+      {DRAWING_MARKER_OPACITIES.map((value) => {
+        const percent = Math.round(value * 100);
+        return (
+          <QuickOptionButton
+            key={value}
+            active={Math.round(props.value * 100) === percent}
+            dataUi={`content.toolbar.drawing-options.marker.opacity-${percent}`}
+            label={`${translate('content.toolbar.drawingOpacity')}: ${percent}%`}
+            onClick={() => props.onChange(value)}
+          >
+            <ParameterSample value={`${percent}%`}>
+              <span
+                className="drawing-opacity-sample"
+                style={{
+                  backgroundColor: `color-mix(in srgb, currentColor ${percent}%, transparent)`,
+                }}
+              />
+            </ParameterSample>
+          </QuickOptionButton>
+        );
+      })}
+    </DrawingParameter>
+  );
 }
 
 const BLUR_STRENGTH_LABELS = [
@@ -168,31 +158,34 @@ export function DrawingBlurStrengthOptions(props: {
 }) {
   return (
     <>
-      {DRAWING_BLUR_STRENGTHS.map((amount, index) => {
-        const label = translate(BLUR_STRENGTH_LABELS[index]!);
-        return (
-          <QuickOptionButton
-            key={amount}
-            active={!props.clean && props.value === amount}
-            label={`${translate('content.toolbar.drawingBlurStrength')}: ${label}, ${amount}px`}
-            dataUi={`content.toolbar.drawing-options.blur.amount-${amount}`}
-            onClick={() => props.onChange(amount)}
-          >
-            <svg aria-hidden viewBox="0 0 24 24" width="19" height="19" fill="none">
-              <rect x="2.5" y="2.5" width="19" height="19" rx="2" stroke="currentColor" />
-              <rect
-                x="7"
-                y="7"
-                width="10"
-                height="10"
-                fill="currentColor"
-                data-ui="drawing-blur-preview"
-                style={{ filter: `blur(${BLUR_PREVIEW_RADII[index]}px)` }}
-              />
-            </svg>
-          </QuickOptionButton>
-        );
-      })}
+      <DrawingParameter
+        name="blur"
+        label={translate('content.toolbar.drawingBlurStrength')}
+        value={props.value}
+        onChange={props.onChange}
+        presets={DRAWING_BLUR_STRENGTHS}
+      >
+        {DRAWING_BLUR_STRENGTHS.map((amount, index) => {
+          const label = translate(BLUR_STRENGTH_LABELS[index]!);
+          return (
+            <QuickOptionButton
+              key={amount}
+              active={!props.clean && props.value === amount}
+              label={`${translate('content.toolbar.drawingBlurStrength')}: ${label}, ${amount}px`}
+              dataUi={`content.toolbar.drawing-options.blur.amount-${amount}`}
+              onClick={() => props.onChange(amount)}
+            >
+              <ParameterSample value={amount}>
+                <span
+                  data-ui="drawing-blur-preview"
+                  className="drawing-blur-sample"
+                  style={{ filter: `blur(${BLUR_PREVIEW_RADII[index]}px)` }}
+                />
+              </ParameterSample>
+            </QuickOptionButton>
+          );
+        })}
+      </DrawingParameter>
       {props.onClean ? (
         <>
           <DrawingOptionsDivider vertical={props.vertical === true} />
@@ -590,23 +583,29 @@ export function DrawingTextOptions(props: {
         </QuickOptionButton>
       ))}
       <DrawingOptionsDivider extended vertical={props.vertical} />
-      {DRAWING_TEXT_SIZES.map((fontSize) => (
-        <QuickOptionButton
-          key={fontSize}
-          active={props.fontSize === fontSize}
-          dataUi={`content.toolbar.drawing-options.text.size-${fontSize}`}
-          label={`${translate('content.toolbar.drawingTextSize')}: ${fontSize}px`}
-          onClick={() => props.onFontSizeChange(fontSize)}
-        >
-          <span
-            aria-hidden
-            className="font-semibold leading-none"
-            style={{ fontSize: 11 + fontSize / 8 }}
+      <DrawingParameter
+        name="text"
+        label={translate('content.toolbar.drawingTextSize')}
+        value={props.fontSize}
+        onChange={props.onFontSizeChange}
+        presets={DRAWING_TEXT_SIZES}
+      >
+        {DRAWING_TEXT_SIZES.map((fontSize) => (
+          <QuickOptionButton
+            key={fontSize}
+            active={props.fontSize === fontSize}
+            dataUi={`content.toolbar.drawing-options.text.size-${fontSize}`}
+            label={`${translate('content.toolbar.drawingTextSize')}: ${fontSize}px`}
+            onClick={() => props.onFontSizeChange(fontSize)}
           >
-            A
-          </span>
-        </QuickOptionButton>
-      ))}
+            <ParameterSample value={fontSize}>
+              <span className="font-semibold leading-none" style={{ fontSize: 5 + fontSize / 4 }}>
+                A
+              </span>
+            </ParameterSample>
+          </QuickOptionButton>
+        ))}
+      </DrawingParameter>
       <DrawingOptionsDivider extended vertical={props.vertical} />
       <DrawingColorOptions
         allowAlpha

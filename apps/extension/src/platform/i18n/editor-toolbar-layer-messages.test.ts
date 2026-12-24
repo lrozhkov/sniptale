@@ -10,7 +10,7 @@ describe('editor toolbar layer messages', () => {
     });
     expect(localized('editor.toolbar.layerEffectsTransformationsShort')).toEqual({
       en: 'Transform',
-      ru: 'Трансформ',
+      ru: 'Геометрия',
     });
     expect(localized('editor.toolbar.layerEffectsFiltersShort')).toEqual({
       en: 'Filter',

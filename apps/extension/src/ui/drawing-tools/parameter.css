@@ -1,0 +1,104 @@
+[data-drawing-parameter],
+.drawing-parameter-choices {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+[data-drawing-parameter] {
+  width: 120px;
+  height: 28px;
+}
+.drawing-parameter-choices {
+  gap: 2px;
+}
+[data-drawing-parameter] .drawing-parameter-field {
+  flex: none;
+  width: 88px;
+  height: 28px;
+  padding: 0;
+}
+[data-drawing-parameter] .drawing-parameter-field .sniptale-numeric-value {
+  width: 100%;
+  min-width: 0;
+}
+[data-drawing-parameter][data-vertical='true'],
+[data-drawing-parameter][data-vertical='true'] .drawing-parameter-choices {
+  flex-direction: column;
+}
+[data-drawing-parameter][data-vertical='true'] {
+  width: 28px;
+  height: 120px;
+}
+[data-drawing-parameter][data-vertical='true'] .drawing-parameter-field,
+[data-drawing-parameter][data-vertical='true'] .sniptale-numeric-value[data-density='compact'] {
+  width: 28px;
+  height: 88px;
+  max-height: 88px;
+  padding: 0;
+}
+[data-drawing-parameter][data-vertical='true']
+  .sniptale-framed-stepper
+  [data-placement='sides']
+  > button {
+  inset: 0 0 auto;
+  width: 100%;
+  height: 28px;
+}
+[data-drawing-parameter][data-vertical='true']
+  .sniptale-framed-stepper
+  [data-placement='sides']
+  > button:first-child {
+  inset: auto 0 0;
+}
+[data-drawing-parameter][data-vertical='true'] .sniptale-framed-stepper .sniptale-numeric-entry {
+  padding: 0;
+  font-size: 11px;
+}
+.drawing-mode-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+.drawing-mode-icon::after {
+  content: '';
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  border: 2px solid transparent;
+  border-right-color: currentColor;
+  border-bottom-color: currentColor;
+}
+.drawing-parameter-sample {
+  display: grid;
+  grid-template-rows: 13px 10px;
+  place-items: center;
+  gap: 1px;
+  width: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.drawing-parameter-sample > :first-child {
+  display: grid;
+  place-items: center;
+  height: 13px;
+}
+.drawing-parameter-sample > :last-child {
+  font-size: 9px;
+  line-height: 10px;
+  font-weight: 500;
+}
+.drawing-opacity-sample {
+  width: 14px;
+  height: 10px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+.drawing-blur-sample {
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  border-radius: 2px;
+}

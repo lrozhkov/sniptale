@@ -354,3 +354,47 @@ it('rebases cleanup and disjoint stale-context patches without discarding inacti
     marker: customized.marker,
   });
 });
+
+it('round trips custom drawing sizes and independent input modes without changing legacy presets', async () => {
+  const defaults = {
+    ...customized,
+    pencil: { ...customized.pencil, width: 13, manual: true },
+    marker: {
+      ...customized.marker,
+      width: 101,
+      color: '#abcdef78',
+      manual: false,
+      manualOpacity: true,
+    },
+    text: { ...customized.text, fontSize: 113, manual: true },
+    shape: { ...customized.shape, width: 7, manual: true },
+    arrow: { ...customized.arrow, width: 12, manual: false },
+    blur: { amount: 11, manual: true, clean: false },
+  };
+  const write = vi.spyOn(browserStorage.local, 'set').mockResolvedValue(undefined);
+  await expect(saveDrawingToolPreferences(defaults, fallback)).resolves.toBe('applied');
+  vi.mocked(browserStorage.local.get).mockResolvedValue(write.mock.calls[0]![0]);
+  await expect(loadDrawingToolPreferences(fallback)).resolves.toEqual(defaults);
+  for (const width of [0, 1.5, 65, Number.NaN]) {
+    expect(
+      parseDrawingToolPreferences(
+        { schemaVersion: 1, defaults: { ...defaults, pencil: { ...defaults.pencil, width } } },
+        fallback
+      ).unsafeForWrite
+    ).toBe(true);
+  }
+});
+
+it('protects invalid input modes and restores the previous toolbar blur range', () => {
+  for (const patch of [{ manual: 1 }, { manualOpacity: 'off' }]) {
+    const defaults = { ...customized, marker: { ...customized.marker, ...patch } };
+    expect(
+      parseDrawingToolPreferences({ schemaVersion: 1, defaults }, fallback).unsafeForWrite
+    ).toBe(true);
+  }
+  const defaults = { ...customized, blur: { amount: 60, manual: true } };
+  expect(parseDrawingToolPreferences({ schemaVersion: 1, defaults }, fallback)).toEqual({
+    unsafeForWrite: false,
+    defaults: { ...defaults, blur: { amount: 25, manual: true } },
+  });
+});

@@ -261,28 +261,31 @@ it('registers locally scoped property focus styles in the content bundle', () =>
     "import designReviewSettingsStyles from '../../overlay/design-review/settings/styles.css?inline'"
   );
   expect(source).toContain('        designReviewSettingsStyles,');
-  expect(styles).toContain(
-    "[data-ui='content.design-review.settings'][data-focus-modality='pointer']"
+  const shared = readFileSync(
+    new URL('../../../ui/compact-inspector-controls/inspector-surface.css', import.meta.url),
+    'utf8'
   );
-  expect(styles).toContain(
-    "[data-ui='content.design-review.settings'][data-focus-modality='keyboard']"
+  expect(source).toContain('        inspectorSurfaceStyles,');
+  expect(shared).toContain(":host([data-sniptale-input-modality='pointer'])");
+  expect(shared).toContain('--sniptale-inspector-root-focus-outline: none');
+  expect(shared).toContain(":host([data-sniptale-input-modality='keyboard'])");
+  expect(shared).toContain(
+    '--sniptale-inspector-root-focus-outline: 1px solid var(--sniptale-color-field-focus)'
   );
-  expect(styles).toContain(":host([data-sniptale-input-modality='pointer'])");
-  expect(styles).toContain('--sniptale-review-root-focus-outline: none');
-  expect(styles).toContain('1px solid var(--sniptale-color-field-focus)');
-  expect(styles).toContain('outline: var(--sniptale-review-focus-outline) !important');
-  expect(styles).toContain(
-    '.sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible)'
+  expect(styles).toContain("[data-focus-restoration='pointer']:focus-visible");
+  expect(styles).toContain('outline: var(--sniptale-inspector-focus-outline) !important');
+  expect(shared.replace(/\s+/g, ' ')).toContain(
+    '.sniptale-framed-stepper:has( > .sniptale-numeric-entry > input:focus-visible:not([data-pointer-focus])'
   );
-  expect(styles).toContain('.sniptale-framed-stepper .sniptale-numeric-entry:focus-within');
-  expect(styles).toContain("[data-ui='shared.ui.compact-inspector.numeric-stepper']");
+  expect(shared).toContain('.sniptale-framed-stepper .sniptale-numeric-entry:focus-within');
+  expect(shared).toContain('@media (forced-colors: active)');
+  expect(shared).toContain('--sniptale-inspector-focus-outline: 2px solid Highlight');
   expect(styles).toContain(".sniptale-design-review-comment-field[data-keyboard-focus='true']");
   expect(styles).toContain(
     '.sniptale-design-review-chrome .sniptale-design-review-comment-field > textarea:focus'
   );
   expect(styles).toContain('.sniptale-design-review-focus-layer');
   expect(styles).toContain("[data-ui='content.toolbar.design-review-controls']");
-  expect(styles).toContain('@media (forced-colors: active)');
 });
 
 it.each(['ui', 'text'])('maps bundled Golos %s VF from supported source forms', (role) => {

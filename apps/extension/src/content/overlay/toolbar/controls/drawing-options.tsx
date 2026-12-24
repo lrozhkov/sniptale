@@ -1,3 +1,4 @@
+import { DrawingParameterContext } from '../../../../ui/drawing-tools/parameter';
 import { createDrawingCleanup } from '../../../../features/drawing/public';
 import { DrawingSimplifyOptions } from '../../../../ui/drawing-tools/simplify-options';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
@@ -578,6 +579,7 @@ function DrawingOptionsSurface(
   }
 ) {
   const adopted = useContext(CommandPressScope);
+  const content = props.children;
   if (props.selected || props.retainSelectionActions) {
     return (
       <DrawingOptionsPair
@@ -590,7 +592,7 @@ function DrawingOptionsSurface(
         totalCount={props.snapshot.document.objects.length}
         tool={props.tool}
       >
-        {props.children}
+        {content}
       </DrawingOptionsPair>
     );
   }
@@ -607,7 +609,7 @@ function DrawingOptionsSurface(
         tool={props.tool}
         displayMode={props.displayMode}
       >
-        {props.children}
+        {content}
       </DrawingOptionsBody>
     </ProductToolbarMenu>
   );
@@ -683,6 +685,26 @@ function ToolbarSimplifyOptions(props: ToolbarDrawingOptionsProps) {
 }
 
 export function ToolbarDrawingOptions(props: ToolbarDrawingOptionsProps) {
+  return (
+    <DrawingParameterContext.Provider
+      value={{
+        vertical: props.displayMode === 'vertical',
+        defaults: props.snapshot.defaults,
+        setMode: (tool, patch) => {
+          const { defaults } = props.controller.session.getSnapshot();
+          props.controller.session.setDefaults({
+            ...defaults,
+            [tool]: { ...defaults[tool], ...patch },
+          });
+        },
+      }}
+    >
+      <DrawingOptionsContent {...props} />
+    </DrawingParameterContext.Provider>
+  );
+}
+
+function DrawingOptionsContent(props: ToolbarDrawingOptionsProps) {
   const { controller, displayMode, snapshot, tool } = props;
   const { panelRef, layout } = props;
   const selectedObject = snapshot.document.objects.find(
@@ -731,7 +753,10 @@ export function ToolbarDrawingOptions(props: ToolbarDrawingOptionsProps) {
             void controller.simplify?.submit(createDrawingCleanup(selectedBlur), event);
         }}
         onChange={(amount) => {
-          controller.session.setDefaults({ ...snapshot.defaults, blur: { amount, clean: false } });
+          controller.session.setDefaults({
+            ...snapshot.defaults,
+            blur: { ...snapshot.defaults.blur, amount, clean: false },
+          });
           if (selectedBlur)
             controller.session.replaceObject({
               id: selectedBlur.id,

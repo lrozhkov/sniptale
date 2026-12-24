@@ -691,7 +691,7 @@ async function inspectDrawing(page: Page, popup: Page, composition: Composition,
     if (tool === 'blur')
       await expect(panel.locator('[data-ui="shared.ui.color-selector"]')).toHaveCount(0);
     if (tool === 'pencil') {
-      const width = panel.locator('[data-ui="content.toolbar.drawing-options.pencil.width-16"]');
+      const width = panel.locator('[data-ui="content.toolbar.drawing-options.pencil.width-8"]');
       await width.click();
       await expect(width).toHaveAttribute('aria-pressed', 'true');
       const trigger = panel.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
@@ -720,7 +720,7 @@ async function inspectDrawing(page: Page, popup: Page, composition: Composition,
         )
         .toMatchObject({
           schemaVersion: 1,
-          defaults: tool === 'pencil' ? { pencil: { width: 16 } } : { text: { fontSize: 36 } },
+          defaults: tool === 'pencil' ? { pencil: { width: 8 } } : { text: { fontSize: 36 } },
         });
       await expect(
         page.getByRole('alert').filter({

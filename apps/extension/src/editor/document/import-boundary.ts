@@ -4,6 +4,7 @@ import { isValidScenarioBlurCanvasObject } from './scenario-blur-metadata';
 // policyStateIds: [] - parser sets and resource ceilings are immutable document import policy,
 // not mutable authority or capability state.
 import {
+  DRAWING_PARAMETER_LIMITS,
   MAX_DRAWING_ARROW_BENDS,
   parseDrawingDocument,
   parseDrawingSimplifySnapshot,
@@ -157,7 +158,7 @@ function isDrawingObject(value: unknown): value is DrawingObject {
         (typeof value['amount'] === 'number' &&
           Number.isFinite(value['amount']) &&
           value['amount'] >= 0 &&
-          value['amount'] <= 25))
+          value['amount'] <= DRAWING_PARAMETER_LIMITS.blur))
     );
   if (value['kind'] === 'text') {
     return (

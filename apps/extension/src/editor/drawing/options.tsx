@@ -1,3 +1,4 @@
+import { DrawingParameterContext } from '../../ui/drawing-tools/parameter';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   DRAWING_ARROW_WIDTHS,
@@ -369,19 +370,31 @@ export function EditorDrawingOptions(props: {
       data-ui="editor.drawing.options"
       className={EDITOR_DRAWING_OPTIONS_CLASS_NAME}
     >
-      <ToolOptions
-        arrowDrawFromTip={toolSettings.arrow.drawFromTip}
-        common={common}
-        onDirectionChange={(drawFromTip) => {
-          useEditorStore.getState().updateDrawingToolSettings('arrow', { drawFromTip });
-          props.onDirectionChange();
+      <DrawingParameterContext.Provider
+        value={{
+          defaults: toolSettings,
+          vertical: false,
+          setMode: (tool, patch) => {
+            if ('manualOpacity' in patch)
+              useEditorStore.getState().updateDrawingToolSettings('marker', patch);
+            else useEditorStore.getState().updateDrawingToolSettings(tool, patch);
+          },
         }}
-        settings={values}
-        tool={props.tool}
-        update={update}
-        preview={preview}
-        {...(selected && props.onRebuild ? { onRebuild: props.onRebuild } : {})}
-      />
+      >
+        <ToolOptions
+          arrowDrawFromTip={toolSettings.arrow.drawFromTip}
+          common={common}
+          onDirectionChange={(drawFromTip) => {
+            useEditorStore.getState().updateDrawingToolSettings('arrow', { drawFromTip });
+            props.onDirectionChange();
+          }}
+          settings={values}
+          tool={props.tool}
+          update={update}
+          preview={preview}
+          {...(selected && props.onRebuild ? { onRebuild: props.onRebuild } : {})}
+        />
+      </DrawingParameterContext.Provider>
     </div>
   );
 }

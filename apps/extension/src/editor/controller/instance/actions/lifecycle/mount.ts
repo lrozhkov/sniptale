@@ -1,3 +1,4 @@
+import { rasterParameterPreferences } from '../../../../persistence/ui-state/raster-parameters';
 import { flushEditorFreehandCompletion } from '../../../draw-workflow/released';
 import { mountEditorRasterRuntime } from '../../../../raster-editing/runtime';
 import { createRasterTargetAdapter } from '../../../../raster-editing/adapters';
@@ -145,6 +146,10 @@ export function mountEditorController(
     mountEditorRasterRuntime({
       canvas,
       adapter: rasterAdapter,
+      preferences: {
+        ...rasterParameterPreferences,
+        onError: () => showToast(translate('content.toolbar.drawingPreferencesSaveError'), 'error'),
+      },
       ...(controller.createRasterCompute ? { createCompute: controller.createRasterCompute } : {}),
       initialColor: useEditorStore.getState().toolSettings.pencil.color,
       getMainTool: () => controller.activeTool,

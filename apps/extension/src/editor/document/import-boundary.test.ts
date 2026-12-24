@@ -97,8 +97,8 @@ describe('editor drawing import boundary', () => {
     const blur = objects[4]!;
     if (blur.kind !== 'blur') throw new Error('Expected blur fixture');
     expect(
-      parseEditorDrawingMetadata(fabricObject({ ...blur, amount: 20 }).sniptaleDrawingJson)
-    ).toMatchObject({ amount: 20 });
+      parseEditorDrawingMetadata(fabricObject({ ...blur, amount: 25 }).sniptaleDrawingJson)
+    ).toMatchObject({ amount: 25 });
     for (const amount of [-1, 26, '20', null]) {
       expect(
         parseEditorDrawingMetadata(JSON.stringify({ version: 1, object: { ...blur, amount } }))

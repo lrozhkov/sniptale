@@ -135,6 +135,7 @@ const localSensitiveKeys = [
   'sniptale_page_style_registry',
   'sniptale_editor_recent_colors',
   'sniptale_editor_floating_layers',
+  'sniptale_editor_raster_parameters',
   'sniptale.editor.command-palette',
   'sniptale.gallery.command-palette',
   'sniptale.popup.command-palette',

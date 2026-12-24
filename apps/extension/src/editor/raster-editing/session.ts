@@ -1,3 +1,4 @@
+import type { RasterPreferences } from './parameters';
 import { Color, type FabricObject } from 'fabric';
 import type { RasterTarget, RasterTargetAdapter, RasterPublication } from './adapters';
 import type { BackgroundRasterCandidate } from '../controller/background/sync';
@@ -52,6 +53,7 @@ interface RasterSettings {
 }
 /** Stable UI value: no accepted resources, pixels, masks or Fabric objects enter React. */
 export interface RasterSessionSnapshot {
+  quickParameters?: RasterPreferences['quick'];
   available: boolean;
   editing: boolean;
   targetId: string | null;
@@ -1022,6 +1024,13 @@ export function createRasterSession(options: {
     },
     hideCursor() {
       presentation.hideCursor?.();
+    },
+    applyParameterPreferences(preferences: RasterPreferences) {
+      if (disposed) return;
+      emit({
+        settings: { ...snapshot.settings, ...preferences.values },
+        quickParameters: { ...snapshot.quickParameters, ...preferences.quick },
+      });
     },
     updateSettings(change: Partial<RasterSettings>) {
       if (historyRestore) return;

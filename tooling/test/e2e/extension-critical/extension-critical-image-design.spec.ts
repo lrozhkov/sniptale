@@ -1083,3 +1083,130 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`drawing exact values in editor ${viewport.name}`, async ({ page, extensionId }, info) => {
+    await page.setViewportSize(viewport.size);
+    await openImage(page, extensionId, 'ru', viewport.size.width === 1280 ? 'light' : 'dark');
+    const key = 'sniptale_drawing_tool_preferences';
+    const original = await page.evaluate((key) => chrome.storage.local.get(key), key);
+    try {
+      const panel = ui(page, 'editor.drawing.options');
+      for (const [tool, value] of [
+        ['pencil', 13],
+        ['marker', 101],
+        ['opacity', 47],
+        ['text', 113],
+        ['shape', 7],
+        ['arrow', 12],
+        ['blur', 25],
+      ] as const) {
+        if (tool !== 'opacity') await ui(page, 'editor.floating.tool-rail.' + tool).click();
+        const group = panel.locator(`[data-drawing-parameter="${tool}"]`);
+        const toggle = group.locator('button').first();
+        await expect(toggle).toBeVisible();
+        await expect(panel).toBeInViewport();
+        const bounds = await panel.boundingBox();
+        const field = group.locator('input');
+        if (await field.isVisible()) await toggle.click();
+        await group.locator('.drawing-parameter-choices button').nth(1).click();
+        await expect.poll(() => panel.boundingBox()).toEqual(bounds);
+        await page.mouse.move(1, 1);
+        await page.screenshot({
+          path: info.outputPath('quick-' + tool + '.png'),
+          clip: bounds!,
+          fullPage: false,
+        });
+        await toggle.click();
+        await expect(field).toBeVisible();
+        await field.click();
+        await expect
+          .poll(() =>
+            field.evaluate(
+              (el: HTMLInputElement) =>
+                el.selectionStart === 0 && el.selectionEnd === el.value.length
+            )
+          )
+          .toBe(true);
+        await page.keyboard.type(String(value));
+        await field.press('Enter');
+        await expect(field).toHaveValue(String(value));
+        await expect(panel).toHaveJSProperty('scrollLeft', 0);
+        await expect.poll(() => panel.boundingBox()).toEqual(bounds);
+        await page.screenshot({
+          path: info.outputPath('exact-' + tool + '.png'),
+          clip: bounds!,
+          fullPage: false,
+        });
+        await toggle.click();
+        await expect(toggle).toHaveText(String(value));
+        await expect(group.locator('button[aria-pressed=true]')).toHaveCount(0);
+        await toggle.click();
+        await expect(field).toHaveValue(String(value));
+      }
+      await ui(page, 'editor.floating.tool-rail.marker').click();
+      const opacity = panel.locator('[data-drawing-parameter="opacity"] input');
+      await expect(opacity).toHaveValue('47');
+      await opacity.click();
+      await expect
+        .poll(() =>
+          opacity.evaluate(
+            (el: HTMLInputElement) => el.selectionStart === 0 && el.selectionEnd === el.value.length
+          )
+        )
+        .toBe(true);
+      await page.keyboard.type('65');
+      await opacity.press('Escape');
+      await expect(opacity).toHaveValue('47');
+      await expect
+        .poll(() =>
+          page.evaluate(
+            async () =>
+              (await chrome.storage.local.get('sniptale_drawing_tool_preferences'))[
+                'sniptale_drawing_tool_preferences'
+              ]
+          )
+        )
+        .toMatchObject({
+          defaults: {
+            pencil: { width: 13, manual: true },
+            marker: { width: 101, manual: true, manualOpacity: true },
+            text: { fontSize: 113, manual: true },
+            shape: { width: 7 },
+            arrow: { width: 12 },
+            blur: { amount: 25 },
+          },
+        });
+      const width = panel.locator('[data-drawing-parameter="marker"] input');
+      const box = (await width.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 - 34, box.y + box.height / 2, { steps: 6 });
+      await page.mouse.up();
+      await expect.poll(async () => Number(await width.inputValue())).toBeLessThan(101);
+      const next = Number(await width.inputValue());
+      await expect
+        .poll(() =>
+          page.evaluate(
+            async () =>
+              (await chrome.storage.local.get('sniptale_drawing_tool_preferences'))[
+                'sniptale_drawing_tool_preferences'
+              ]
+          )
+        )
+        .toMatchObject({ defaults: { marker: { width: next, manual: true } } });
+      await openImage(page, extensionId, 'ru', viewport.size.width === 1280 ? 'light' : 'dark');
+      await ui(page, 'editor.floating.tool-rail.marker').click();
+      await expect(width).toHaveValue(String(next));
+      await expect(opacity).toHaveValue('47');
+    } finally {
+      await page.evaluate(
+        async ({ key, original }) => {
+          if (key in original) await chrome.storage.local.set(original);
+          else await chrome.storage.local.remove(key);
+        },
+        { key, original }
+      );
+    }
+  });
+}

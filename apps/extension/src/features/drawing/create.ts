@@ -14,11 +14,31 @@ export function createDrawingObject(
   const bounds = { x: point.x, y: point.y, width: 0, height: 0 };
   switch (tool) {
     case 'pencil':
-      return { id, kind: 'pencil', samples: [{ ...point, t: timestamp }], ...defaults.pencil };
+      return {
+        id,
+        kind: 'pencil',
+        samples: [{ ...point, t: timestamp }],
+        width: defaults.pencil.width,
+        color: defaults.pencil.color,
+      };
     case 'marker':
-      return { id, kind: 'marker', samples: [{ ...point, t: timestamp }], ...defaults.marker };
+      return {
+        id,
+        kind: 'marker',
+        samples: [{ ...point, t: timestamp }],
+        width: defaults.marker.width,
+        color: defaults.marker.color,
+        opacity: defaults.marker.opacity,
+      };
     case 'shape':
-      return { id, bounds, ...defaults.shape };
+      return {
+        id,
+        bounds,
+        kind: defaults.shape.kind,
+        width: defaults.shape.width,
+        color: defaults.shape.color,
+        fillColor: defaults.shape.fillColor,
+      };
     case 'arrow':
       return {
         id,

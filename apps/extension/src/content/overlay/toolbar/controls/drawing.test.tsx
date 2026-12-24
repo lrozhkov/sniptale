@@ -61,30 +61,30 @@ it('keeps pencil quick options beside its icon without extending the toolbar flo
   );
   expect(colorGroup?.querySelector('[data-ui="shared.ui.color-selector"]')).not.toBeNull();
   expect(host.querySelector('select[aria-label="content.toolbar.drawingWidth"]')).toBeNull();
-  const width16 = host.querySelector<HTMLButtonElement>(
-    '[data-ui="content.toolbar.drawing-options.pencil.width-16"]'
+  const width8 = host.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.drawing-options.pencil.width-8"]'
   );
-  const pencilPreviewSizes = [2, 4, 8, 16].map(
+  const pencilPreviewSizes = [2, 4, 8].map(
     (value) =>
       host.querySelector<HTMLElement>(
         `[data-ui="content.toolbar.drawing-options.pencil.width-${value}"] [data-ui="drawing-width-preview"]`
       )?.style.width
   );
-  expect(pencilPreviewSizes).toEqual(['3px', '6px', '9px', '12px']);
-  expect(width16?.title).toBe('content.toolbar.drawingWidth: 16px');
-  const pencilWidthPreview = width16?.querySelector<HTMLElement>(
+  expect(pencilPreviewSizes).toEqual(['3px', '8px', '12px']);
+  expect(width8?.title).toBe('content.toolbar.drawingWidth: 8px');
+  const pencilWidthPreview = width8?.querySelector<HTMLElement>(
     '[data-ui="drawing-width-preview"]'
   );
   expect(pencilWidthPreview).not.toBeNull();
   expect(pencilWidthPreview?.style.width).toBe(pencilWidthPreview?.style.height);
-  act(() => width16?.click());
-  expect(session.getSnapshot().defaults.pencil.width).toBe(16);
-  expect(width16?.getAttribute('aria-pressed')).toBe('true');
-  expect(width16?.dataset['active']).toBe('true');
-  expect(width16?.className).toContain('sniptale-glass-toolbar-button--active');
-  expect(width16?.className).toContain('!text-[var(--sniptale-color-accent-emphasis)]');
-  expect(width16?.className).toContain('!min-w-7');
-  expect(width16?.className).toContain('aspect-square');
+  act(() => width8?.click());
+  expect(session.getSnapshot().defaults.pencil.width).toBe(8);
+  expect(width8?.getAttribute('aria-pressed')).toBe('true');
+  expect(width8?.dataset['active']).toBe('true');
+  expect(width8?.className).toContain('sniptale-glass-toolbar-button--active');
+  expect(width8?.className).toContain('!text-[var(--sniptale-color-accent-emphasis)]');
+  expect(width8?.className).toContain('!min-w-7');
+  expect(width8?.className).toContain('aspect-square');
   act(() => panel?.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true })));
   expect(host.querySelector('[data-ui="content.toolbar.drawing-options.pencil"]')).not.toBeNull();
   const arrow = host.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.drawing.arrow"]');
@@ -224,13 +224,13 @@ it('shows persistent arrow color, size, shaft profile, and gesture direction con
   const width24 = host.querySelector<HTMLButtonElement>(
     '[data-ui="content.toolbar.drawing-options.arrow.width-24"]'
   );
-  const arrowPreviewSizes = [8, 12, 18, 24].map(
+  const arrowPreviewSizes = [8, 18, 24].map(
     (value) =>
       panel?.querySelector<HTMLElement>(
         `[data-ui="content.toolbar.drawing-options.arrow.width-${value}"] [data-ui="drawing-width-preview"]`
       )?.style.height
   );
-  expect(arrowPreviewSizes).toEqual(['2px', '5px', '7px', '10px']);
+  expect(arrowPreviewSizes).toEqual(['2px', '6px', '10px']);
   const uniform = host.querySelector<HTMLButtonElement>(
     '[data-ui="content.toolbar.drawing-options.arrow.uniform"]'
   );
@@ -564,6 +564,18 @@ it('anchors quick options to the kind of a selected pencil object and edits that
   );
   act(() => width8?.click());
   expect(session.getSnapshot().document.objects[0]).toMatchObject({ width: 8 });
+  const first = session.getSnapshot().document.objects[0]!;
+  act(() => {
+    session.commitObject({ ...first, id: 'second-pencil' });
+    session.setSelection([first.id, 'second-pencil']);
+  });
+  const mode = host.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.drawing-options.pencil.mode"]'
+  );
+  expect(mode).not.toBeNull();
+  act(() => mode?.click());
+  expect(host.querySelector('[data-drawing-parameter="pencil"] input')).not.toBeNull();
+  expect(session.getSnapshot().selectedObjectIds).toHaveLength(2);
   act(() => root.unmount());
 });
 
@@ -646,7 +658,7 @@ it('switches the persistent quick panel to marker colors, sizes, and opacity ico
   );
   expect(markerWidthPreview).not.toBeNull();
   expect(markerWidthPreview?.style.width).toBe(markerWidthPreview?.style.height);
-  expect(opacity30?.querySelector('.lucide-blend')).not.toBeNull();
+  expect(opacity30?.textContent).toBe('30%');
   act(() => width44?.click());
   act(() => opacity30?.click());
   act(() => green?.click());

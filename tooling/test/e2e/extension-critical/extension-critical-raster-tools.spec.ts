@@ -335,7 +335,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await rasterControl(page, 'removeColor').click();
     await page.mouse.click(white.x, white.y);
     await expect.poll(() => rasterSourcePixel(page, 10, 10)).toEqual([0, 0, 0, 0]);
-    expect((await rasterDocument(page)).canvasJson).toContain('sniptaleRasterKeyData');
+    const canvas = JSON.parse((await rasterDocument(page)).canvasJson);
+    const tiles: string[] = canvas.objects[0].sniptaleRasterTiles.tiles;
+    expect(tiles.map((tile) => JSON.parse(tile))).toContainEqual(
+      expect.objectContaining({ x: 0, y: 0, key: expect.stringMatching(/.+/) })
+    );
     await rasterControl(page, 'select').click();
     await rasterDrag(page, [50, 40], [110, 90]);
     await (await rasterParameter(page, 'copySelected')).click();
@@ -743,3 +747,82 @@ test('raster Worker edits a representative4K image and restores accepted pixels'
   });
   await page.screenshot({ path: info.outputPath('4k-painted.png'), fullPage: false });
 });
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`raster local parameter choices stay anchored ${viewport.name}`, async ({
+    page,
+    hostOrigin,
+  }, info) => {
+    await openRasterFixture(page, hostOrigin, viewport.size, { locale: 'ru' });
+    const initial = await rasterHistory(page);
+    const strip = rasterControl(page, 'properties');
+    const group = (name: string) => rasterControl(page, name);
+    for (const tool of ['brush', 'erase', 'restore', 'fill', 'removeColor', 'select']) {
+      await group(tool).click();
+      if (tool === 'select') await group('wand').click();
+      const paint = ['brush', 'erase', 'restore'].includes(tool);
+      const fields = paint ? ['brushSize', 'hardness'] : ['tolerance', 'grow'];
+      await expect(group(fields[0]!)).toBeVisible();
+      const bounds = (await strip.boundingBox())!;
+      const stable = async () => {
+        await expect.poll(() => strip.boundingBox()).toEqual(bounds);
+      };
+      const first = tool === 'brush' || tool === 'fill';
+      for (const name of fields) {
+        const control = group(name);
+        const mode = group(name + '.mode');
+        const input = control.getByRole('textbox');
+        if (first) {
+          await expect(input).toBeVisible();
+          await mode.click();
+        } else await expect(input).toHaveCount(0);
+        await expect(control.locator('.drawing-parameter-choices button')).toHaveCount(3);
+        await control.locator('.drawing-parameter-choices button').nth(1).click();
+        await stable();
+      }
+      await page.mouse.move(1, 1);
+      await page.screenshot({
+        path: info.outputPath(tool + '-presets.png'),
+        clip: bounds,
+        fullPage: false,
+      });
+      for (const name of fields) {
+        const input = group(name).getByRole('textbox');
+        await group(name + '.mode').click();
+        await expect(input).toBeVisible();
+        await stable();
+        await input.fill('17');
+        await input.press('Enter');
+        await expect.poll(() => rasterSnapshot(page)).toMatchObject({ settings: { [name]: 17 } });
+      }
+      await page.screenshot({
+        path: info.outputPath(tool + '-exact.png'),
+        clip: bounds,
+        fullPage: false,
+      });
+      for (const name of fields) {
+        const mode = group(name + '.mode');
+        await mode.click();
+        await expect(mode).toHaveText('17');
+        await stable();
+      }
+      if (!paint) {
+        const toggle = group('contiguous');
+        const before = await toggle.locator('svg').innerHTML();
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await expect.poll(() => toggle.locator('svg').innerHTML()).not.toEqual(before);
+        await stable();
+        await page.mouse.move(1, 1);
+        await page.screenshot({
+          path: info.outputPath(tool + '-all.png'),
+          clip: bounds,
+          fullPage: false,
+        });
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      }
+    }
+    expect(await rasterHistory(page)).toBe(initial);
+  });
+}
