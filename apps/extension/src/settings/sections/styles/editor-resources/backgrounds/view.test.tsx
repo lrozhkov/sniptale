@@ -208,6 +208,7 @@ it('renames, reorders, removes and adds custom presets, reporting failed writes'
     ).find((button) => button.textContent?.trim() === translate('common.actions.cancel'));
     await act(async () => cancelDelete?.click());
     await act(async () => io.props!.addAction?.onInvoke());
+    expect(host.textContent).toContain(translate('settings.editor.backgrounds.formats'));
     const addCancel = Array.from(host.querySelectorAll('button')).find(
       (button) => button.textContent === translate('common.actions.cancel')
     );
@@ -222,6 +223,7 @@ it('renames, reorders, removes and adds custom presets, reporting failed writes'
     expect(host.querySelector('[role=alert]')).not.toBeNull();
     await act(async () => addCancel?.click());
     expect(host.querySelector('.sniptale-modal')).toBeNull();
+    expect(host.querySelector('[role=alert]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

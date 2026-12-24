@@ -4,7 +4,11 @@ import {
   type PromptTemplateEditorContainerProps,
 } from '../../../../../features/prompt-templates/editor';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
-import { SettingsEditorDialog, settingsSectionClassName } from '../../../../section-surface';
+import {
+  SettingsEditorDialog,
+  settingsModalClassName,
+  settingsSectionClassName,
+} from '../../../../section-surface';
 import { TemplatesList } from './content.sections.tsx';
 import type { TemplatesSectionContentProps } from './content.types.ts';
 
@@ -36,6 +40,7 @@ export function TemplatesSectionContent(props: TemplatesSectionContentProps) {
   return (
     <div className={settingsSectionClassName}>
       <TemplatesList
+        error={props.isEditorOpen ? null : props.status.submitError}
         isBusy={props.status.isMutating}
         isLoading={props.status.isLoading}
         mutatingTemplateId={props.status.mutatingTemplateId}
@@ -72,6 +77,7 @@ export function TemplatesSectionContent(props: TemplatesSectionContentProps) {
         }
         confirmText={translate('common.actions.delete')}
         cancelText={translate('common.actions.cancel')}
+        dialogClassName={settingsModalClassName}
         onConfirm={props.confirmDelete}
         onCancel={props.closeDeleteDialog}
         isLoading={props.status.isLoading || props.status.isMutating}

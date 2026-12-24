@@ -117,7 +117,12 @@ it('saves name and edited gradient together and retains both after failure for r
   );
   expect(onClose).not.toHaveBeenCalled();
   expect(nameInput().value).toBe('  My gradient  ');
-  await act(async () => saveButton().click());
+  expect(node.querySelector('[role="alert"]')?.textContent).toContain(
+    'Не удалось изменить шаблоны градиента'
+  );
+  await act(async () =>
+    nameInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  );
   expect(onSave).toHaveBeenCalledTimes(2);
   expect(onClose).toHaveBeenCalledOnce();
 });

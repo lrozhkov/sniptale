@@ -63,34 +63,27 @@ it('filters providers, bounds list height, and supports clearing the search quer
   );
 
   const trigger = container!.querySelector<HTMLButtonElement>(
-    '[data-ui="settings.ai-provider.type-trigger"]'
+    '[data-ui="settings.ai-provider.type-trigger"] button'
   )!;
   await act(async () => trigger.click());
 
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
-  const listbox = document.querySelector<HTMLElement>(
-    '[data-ui="settings.ai-provider.type-list"]'
-  )!;
-  const menu = listbox.closest<HTMLElement>('.sniptale-dropdown-menu')!;
-  const portalRoot = menu.parentElement!;
+  const listbox = document.querySelector<HTMLElement>('[role="listbox"]')!;
+  const menu = listbox.closest<HTMLElement>('.sniptale-select-menu')!;
 
   expect(document.activeElement).toBe(search);
-  expect(search.type).toBe('search');
+  expect(search.type).toBe('text');
   expect(search.getAttribute('aria-autocomplete')).toBe('list');
   expect(search.getAttribute('aria-expanded')).toBe('true');
   expect(search.getAttribute('aria-controls')).toBe(listbox.id);
-  expect(search.closest('.sniptale-inspector-search')).not.toBeNull();
+  expect(search.closest('.sniptale-select-search')).not.toBeNull();
   expect(search.placeholder).toBe(translate('settings.aiProviders.providerSearchPlaceholder'));
   expect(search.getAttribute('aria-label')).toBe(
     translate('settings.aiProviders.providerSearchPlaceholder')
   );
-  expect(listbox.className).toContain('max-h-[220px]');
-  expect(listbox.className).toContain('overflow-y-auto');
-  expect(Number.parseInt(menu.style.maxHeight, 10)).toBeLessThanOrEqual(280);
-  expect(portalRoot.getAttribute('data-floating-ui-root')).toBe('true');
-  expect(portalRoot.getAttribute('data-floating-ui-owned-by')).toBe(
-    trigger.parentElement?.getAttribute('data-floating-ui-owner-id')
-  );
+  expect(menu.className).toContain('!max-h-[min(280px,calc(100dvh-16px))]');
+  expect(listbox.classList.contains('sniptale-select-options')).toBe(true);
+  expect(container!.contains(menu)).toBe(false);
 
   await act(async () => setInputValue(search, 'open'));
   expect(
@@ -100,7 +93,7 @@ it('filters providers, bounds list height, and supports clearing the search quer
   const clearButton = document.querySelector<HTMLButtonElement>(
     `button[aria-label="${translate('settings.aiProviders.providerSearchClear')}"]`
   )!;
-  expect(clearButton.parentElement?.className).toContain('sniptale-inspector-search');
+  expect(clearButton.parentElement?.className).toContain('sniptale-select-search');
   expect(clearButton.parentElement?.contains(search)).toBe(true);
   expect(clearButton.className).toContain('sniptale-field-clear');
   await act(async () => clearButton.click());
@@ -132,7 +125,7 @@ it('navigates with arrows, selects on Enter without submitting form, and closes 
   );
 
   const trigger = container!.querySelector<HTMLButtonElement>(
-    '[data-ui="settings.ai-provider.type-trigger"]'
+    '[data-ui="settings.ai-provider.type-trigger"] button'
   )!;
 
   await act(async () => {
@@ -146,7 +139,7 @@ it('navigates with arrows, selects on Enter without submitting form, and closes 
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   });
   const highlighted = document.querySelector<HTMLElement>(
-    '[role="option"][data-highlighted="true"]'
+    '[role="option"].sniptale-select-option-active'
   );
   expect(highlighted?.textContent).toBe('OpenRouter');
   expect(search.getAttribute('aria-activedescendant')).toBe(highlighted?.id);
@@ -190,14 +183,12 @@ it('contains wheel scrolling on the provider listbox without propagating to oute
   );
 
   const trigger = container!.querySelector<HTMLButtonElement>(
-    '[data-ui="settings.ai-provider.type-trigger"]'
+    '[data-ui="settings.ai-provider.type-trigger"] button'
   )!;
   await act(async () => trigger.click());
 
-  const listbox = document.querySelector<HTMLElement>(
-    '[data-ui="settings.ai-provider.type-list"]'
-  )!;
-  const menu = listbox.closest<HTMLElement>('.sniptale-dropdown-menu')!;
+  const listbox = document.querySelector<HTMLElement>('[role="listbox"]')!;
+  const menu = listbox.closest<HTMLElement>('.sniptale-select-menu')!;
   const firstOption = listbox.querySelector<HTMLButtonElement>('[role="option"]')!;
 
   listbox.style.overflowY = 'auto';
@@ -206,7 +197,7 @@ it('contains wheel scrolling on the provider listbox without propagating to oute
   listbox.scrollTop = 0;
 
   const onOuterWheel = vi.fn();
-  menu.addEventListener('wheel', onOuterWheel);
+  menu.parentElement!.addEventListener('wheel', onOuterWheel);
 
   const wheelEvent = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 });
   firstOption.dispatchEvent(wheelEvent);
@@ -215,5 +206,5 @@ it('contains wheel scrolling on the provider listbox without propagating to oute
   expect(listbox.scrollTop).toBe(40);
   expect(onOuterWheel).not.toHaveBeenCalled();
 
-  menu.removeEventListener('wheel', onOuterWheel);
+  menu.parentElement!.removeEventListener('wheel', onOuterWheel);
 });

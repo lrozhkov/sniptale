@@ -8,8 +8,8 @@ import { createUserFacingErrorMessage } from '../../../../../platform/i18n/user-
 import type { LocalExtensionDataErasureOptions } from '../../../../../composition/persistence/privacy-erasure';
 import { requestLocalExtensionDataErasure } from '../../../../runtime/privacy-erasure-client';
 import {
+  SettingsGroup,
   settingsModalClassName,
-  settingsPanelClassName,
   settingsSectionClassName,
 } from '../../../../section-surface';
 import { settingsCompactWorkbenchClassName } from '../../../../section-surface/classes';
@@ -17,8 +17,10 @@ import { settingsCompactWorkbenchClassName } from '../../../../section-surface/c
 type PrivacyAction = 'delete-local-data' | 'factory-reset';
 type PrivacyStatus = { kind: 'error' | 'success'; message: string } | null;
 
-const privacyActionRowClassName =
-  'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 border-t border-[var(--sniptale-color-border-subtle)] py-3';
+const privacyActionRowClassName = [
+  'grid grid-cols-1 items-start gap-3 py-1.5',
+  'sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-4',
+].join(' ');
 
 function getActionOptions(action: PrivacyAction): LocalExtensionDataErasureOptions {
   return action === 'delete-local-data'
@@ -88,14 +90,25 @@ function PrivacyStatusMessage({ status }: { status: PrivacyStatus }) {
     return null;
   }
 
-  const color =
+  const toneClassName =
     status.kind === 'success'
-      ? 'text-[var(--sniptale-color-success)]'
-      : 'text-[var(--sniptale-color-danger)]';
+      ? [
+          'border-[color:color-mix(in_srgb,var(--sniptale-color-success)_28%,transparent)]',
+          'bg-[color:color-mix(in_srgb,var(--sniptale-color-success)_6%,transparent)]',
+          'text-[var(--sniptale-color-success)]',
+        ].join(' ')
+      : [
+          'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)]',
+          'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_6%,transparent)]',
+          'text-[var(--sniptale-color-danger)]',
+        ].join(' ');
   return (
     <p
       role={status.kind === 'error' ? 'alert' : 'status'}
-      className={['mt-3 text-xs font-medium leading-4', color].join(' ')}
+      className={[
+        'mt-3 rounded-[4px] border px-3 py-2 text-xs font-medium leading-4',
+        toneClassName,
+      ].join(' ')}
     >
       {status.message}
     </p>
@@ -150,19 +163,6 @@ function usePrivacyErasureActions() {
   };
 }
 
-function PrivacyDataClasses() {
-  return (
-    <div className="space-y-1 pb-3">
-      <h2 className="text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-primary)]">
-        {translate('settings.privacy.dataClassesTitle')}
-      </h2>
-      <p className="text-[12px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-        {translate('settings.privacy.dataClasses')}
-      </p>
-    </div>
-  );
-}
-
 export function PrivacySection() {
   const {
     cancelPendingAction,
@@ -176,22 +176,27 @@ export function PrivacySection() {
 
   return (
     <section className={settingsSectionClassName}>
-      <div className={[settingsPanelClassName, settingsCompactWorkbenchClassName].join(' ')}>
-        <PrivacyDataClasses />
-        <PrivacyActionRow
-          action="delete-local-data"
-          disabled={runningAction !== null}
-          isRunning={runningAction === 'delete-local-data'}
-          onRequest={requestAction}
-        />
-        <PrivacyActionRow
-          action="factory-reset"
-          disabled={runningAction !== null}
-          isRunning={runningAction === 'factory-reset'}
-          onRequest={requestAction}
-        />
-        <PrivacyStatusMessage status={status} />
-      </div>
+      <SettingsGroup
+        className={settingsCompactWorkbenchClassName}
+        title={translate('settings.privacy.dataClassesTitle')}
+        description={translate('settings.privacy.dataClasses')}
+      >
+        <div className="space-y-2 px-2">
+          <PrivacyActionRow
+            action="delete-local-data"
+            disabled={runningAction !== null}
+            isRunning={runningAction === 'delete-local-data'}
+            onRequest={requestAction}
+          />
+          <PrivacyActionRow
+            action="factory-reset"
+            disabled={runningAction !== null}
+            isRunning={runningAction === 'factory-reset'}
+            onRequest={requestAction}
+          />
+          <PrivacyStatusMessage status={status} />
+        </div>
+      </SettingsGroup>
       {pendingAction && pendingLabels ? (
         <ProductConfirmDialog
           isOpen

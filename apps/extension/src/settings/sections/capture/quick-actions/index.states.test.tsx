@@ -117,6 +117,8 @@ async function verifyEmptyState() {
   );
   expect(container?.textContent).toContain('settings.quickActions.emptyTitle');
   expect(container?.textContent).toContain('settings.quickActions.emptyDescriptionPrefix');
+  expect(container?.textContent).toContain('settings.quickActions.addButton');
+  expect(container?.textContent).toContain('settings.quickActions.emptyDescriptionSuffix');
   expect(container?.textContent).not.toContain('settings.quickActions.savedActionsLabel');
   expect(container?.querySelector('[data-testid="product-modal"]')).toBeNull();
   expect(container?.querySelector('[role="status"]')).toBeNull();

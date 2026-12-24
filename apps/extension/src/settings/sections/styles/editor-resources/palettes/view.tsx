@@ -1,12 +1,11 @@
 import { ProductInput } from '@sniptale/ui/product-form-controls';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { colorIdentity, getCssColorName } from '../../../../../ui/color-selector/catalog-model';
 import { translate } from '../../../../../platform/i18n';
 import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
 import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 import {
   SettingsCollection,
-  settingsSectionClassName,
   type SettingsCollectionItem,
   type SettingsCollectionMoveIntent,
 } from '../../../../section-surface';
@@ -67,7 +66,7 @@ export function PalettesSettings() {
   return (
     <section
       className={[
-        settingsSectionClassName,
+        'space-y-3',
         '[&_[data-settings-collection-item]]:min-h-11',
         '[&_[data-settings-collection-item]]:gap-2',
         '[&_[data-settings-collection-item]]:px-2.5',
@@ -76,7 +75,7 @@ export function PalettesSettings() {
       ].join(' ')}
       data-ui="settings.editor-resources.palettes"
     >
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="w-full max-w-[360px]">
           <CompactSegmentedSelector<PaletteSettingsKey>
             ariaLabel={translate('settings.editor.paletteTitle')}
@@ -111,6 +110,7 @@ function PaletteNameEditor(props: {
   onSave: (name: string) => Promise<boolean>;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const errorId = useId();
   const [draft, setDraft] = useState(props.name);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -143,6 +143,7 @@ function PaletteNameEditor(props: {
           disabled={busy}
           invalid={failed}
           aria-invalid={failed || undefined}
+          aria-describedby={failed ? errorId : undefined}
           aria-label={fieldLabel}
           placeholder={getCssColorName(props.color) ?? translate('shared.ui.colorCatalogName')}
           onChange={(event) => {
@@ -168,6 +169,7 @@ function PaletteNameEditor(props: {
       </div>
       {failed ? (
         <span
+          id={errorId}
           role="alert"
           className="text-[12px] leading-4 text-[var(--sniptale-color-danger)] whitespace-normal"
         >

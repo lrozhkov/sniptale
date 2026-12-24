@@ -124,10 +124,7 @@ it('maps model reorder intents to the model order owner', async () => {
   await openFirstActionMenu();
   await act(async () => {
     getButtons()
-      .find(
-        (button) =>
-          button.getAttribute('aria-label') === translate('settings.collection.actions.moveDown')
-      )
+      .find((button) => button.textContent === translate('settings.collection.actions.moveDown'))
       ?.click();
   });
   expect(state.catalogActions.moveModel).toHaveBeenCalledWith('model-1', null);
@@ -319,9 +316,8 @@ it('renders chrome-ai status copy for setup, enabled, and unsupported states', a
   });
   await renderUi(<AIProvidersChromeAiCard state={settingUpState} />);
 
-  expect(container?.querySelector('h2')?.textContent).toBe(
-    translate('settings.aiProviders.chromeAiTab')
-  );
+  expect(container?.querySelector('section[data-ui="settings.group"]')).not.toBeNull();
+  expect(container?.querySelector('details')).toBeNull();
   expect(container?.textContent).toContain(translate('settings.aiProviders.chromeAiTitle'));
   expect(container?.textContent).not.toContain(
     translate('settings.aiProviders.chromeAiDescription')
@@ -344,11 +340,17 @@ it('renders chrome-ai status copy for setup, enabled, and unsupported states', a
     chromeAi: {
       ...createMockChromeAiState(),
       availability: 'unsupported',
+      error: 'Chrome AI unavailable',
     },
   });
   await renderUi(<AIProvidersChromeAiCard state={unsupportedState} />);
   expect(getButtons()[0]?.hasAttribute('disabled')).toBe(true);
-  expect(container?.textContent).toContain(translate('settings.aiProviders.chromeAiUnsupported'));
+  expect(container?.querySelector('[role="status"]')?.textContent).toContain(
+    translate('settings.aiProviders.chromeAiUnsupported')
+  );
+  expect(container?.querySelector('[role="alert"]')?.textContent).toContain(
+    'Chrome AI unavailable'
+  );
 });
 
 it('runs the Chrome AI diagnostic only when the integration is enabled', async () => {
@@ -370,8 +372,8 @@ it('runs the Chrome AI diagnostic only when the integration is enabled', async (
   expect(
     getButtons().find(
       (button) => button.textContent === translate('settings.aiProviders.chromeAiTestAction')
-    )?.disabled
-  ).toBe(true);
+    )
+  ).toBeUndefined();
 });
 
 it('explains automatic catalogs without asking the user to add those models manually', async () => {

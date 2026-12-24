@@ -171,6 +171,9 @@ it('keeps the draft after Save refusal and does not commit cancelled image intak
   expect(mocks.persist).toHaveBeenCalledOnce();
   expect(container.querySelector('[role="dialog"]')).not.toBeNull();
   await click('settings.quickActions.appearanceBackground');
+  expect(mocks.intake).not.toHaveBeenCalled();
+  expect(mocks.paint).not.toHaveBeenCalled();
+  await field('settings.quickActions.appearanceBackgroundKind', 'image');
   const select = mocks.intake.mock.calls.at(-1)![0] as (
     image: { file: File },
     signal: AbortSignal
@@ -192,9 +195,11 @@ it('keeps the draft after Save refusal and does not commit cancelled image intak
   controller.abort();
   resolve('data:image/png;base64,cancelled');
   await expect(pending).rejects.toThrow();
-  expect(draft.appearance?.background.kind).toBe('none');
+  expect(draft.appearance?.background.kind).toBe('image');
   expect(draft.appearance?.background.imageDataUrl).toBeUndefined();
   await click('common.actions.cancel');
+  expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
+  await click('settings.editorDialog.discardAction');
   expect(container.querySelector('[role="dialog"]')).toBeNull();
   expect(mocks.persist).toHaveBeenCalledOnce();
 });
@@ -275,6 +280,7 @@ it('edits explicit header sources and a local icon without losing the accepted d
   });
   expect(draft.appearance?.header?.faviconEnabled).toBe(false);
   expect(draft.appearance?.header?.faviconDataUrl).toBeUndefined();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(mocks.persist).not.toHaveBeenCalled();
 });
 it('discards late icon completion after the source changes', async () => {
@@ -307,6 +313,7 @@ it('retains background controls and the previous image after intake refusal', as
     color: string;
   }) => void;
   await act(async () => paint({ kind: 'solid', color: '#112233ff' }));
+  await field('settings.quickActions.appearanceBackgroundKind', 'image');
   const select = mocks.intake.mock.calls.at(-1)![0] as (
     image: { file: File },
     signal: AbortSignal
@@ -371,4 +378,25 @@ it('edits caption placement, selected metadata and style without saving on navig
   await click('settings.quickActions.appearanceInformation');
   expect(draft.appearance?.information.text).toBe('Static caption');
   expect(mocks.persist).not.toHaveBeenCalled();
+});
+
+it('returns to the action tab when saving with an empty name from another tab', async () => {
+  await field('settings.quickActions.nameLabel', '   ');
+  await click('settings.quickActions.appearanceBackground');
+  expect(
+    container.querySelector('[aria-label="settings.quickActions.appearanceBackgroundKind"]')
+  ).not.toBeNull();
+  await click('common.actions.save');
+  expect(mocks.persist).not.toHaveBeenCalled();
+  const nameInput = container.querySelector<HTMLInputElement>(
+    '[aria-label="settings.quickActions.nameLabel"]'
+  );
+  expect(nameInput).not.toBeNull();
+  expect(nameInput?.getAttribute('aria-invalid')).toBe('true');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    'settings.quickActions.validationNameRequired'
+  );
+  await field('settings.quickActions.nameLabel', 'Recovered action');
+  expect(nameInput?.getAttribute('aria-invalid')).toBeNull();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
 });

@@ -123,6 +123,12 @@ it('keeps tree arrow navigation and uses Alt+arrows for movement without move bu
 });
 
 it('confirms section removal and moves descendants to its parent without loss', async () => {
+  const removeSectionButton = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Remove section and move actions to its parent: Tools"]'
+  );
+  expect(removeSectionButton?.getAttribute('title')).toBe(
+    'Remove section and move actions to its parent'
+  );
   await click('Remove section and move actions to its parent: Tools');
   expect(container.querySelector('[role="dialog"]')).toBeTruthy();
   expect(latest.nodes[1]).toMatchObject({ id: 'tools' });
@@ -184,12 +190,40 @@ it('does not turn a displayed command label into a title override on pointer blu
       .querySelector('[title="Settings"]')
       ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
   );
-  const input = container.querySelector<HTMLInputElement>('input[aria-label="Section name"]')!;
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="Rename: Settings"]')!;
   expect(input.value).toBe('');
   expect(input.placeholder).toBe('Settings');
   await act(async () => input.blur());
   expect(latest.nodes[0]).toMatchObject({ command: 'sniptale.settings' });
   expect(latest.nodes[0]).not.toHaveProperty('title');
+});
+
+it('exposes a rename row button for both sections and commands with matching input labels', async () => {
+  await click('Rename: Tools');
+  const sectionInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Section name"]'
+  )!;
+  expect(sectionInput.value).toBe('Tools');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(sectionInput, 'Utilities');
+    sectionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    sectionInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(latest.nodes[1]).toMatchObject({ id: 'tools', title: 'Utilities' });
+
+  await click('Rename: Settings');
+  const commandInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Rename: Settings"]'
+  )!;
+  expect(commandInput.placeholder).toBe('Settings');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(commandInput, 'Preferences');
+    commandInput.dispatchEvent(new Event('input', { bubbles: true }));
+    commandInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(latest.nodes[0]).toMatchObject({ command: 'sniptale.settings', title: 'Preferences' });
 });
 
 it('moves keyboard focus to the first rendered child when an earlier child is disabled', async () => {

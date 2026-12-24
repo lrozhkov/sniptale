@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createGlTransitionSelection } from '../../../../features/video/project/transition/gl-catalog';
+import { translate } from '../../../../platform/i18n';
 import type { SettingsCollectionProps } from '../../../section-surface/collection/types';
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
@@ -33,9 +34,15 @@ vi.mock('@sniptale/ui/product-feedback/confirm-dialog', () => ({
 vi.mock('../../../section-surface', async (original) => ({
   ...(await original<typeof import('../../../section-surface')>()),
   SettingsCollection: (props: SettingsCollectionProps) => (
-    <div>
+    <div data-collection-state={props.state}>
+      {props.toolbarControls}
       {props.items.map((item) => (
-        <div key={item.id} data-row={item.id} data-preview-variant={item.previewVariant}>
+        <div
+          key={item.id}
+          data-row={item.id}
+          data-preview-variant={item.previewVariant}
+          data-meta={typeof item.meta === 'string' ? item.meta : undefined}
+        >
           {item.preview}
           <span>
             {item.title}
@@ -187,4 +194,101 @@ it('sends builtin and custom transition toggles through the active connection', 
   expect(effect).toHaveBeenCalledWith(
     expect.objectContaining({ action: 'transition', enabled: false })
   );
+});
+
+it('clears a mutation failure alert on retry and distinguishes catalog load failures', async () => {
+  mocks.toggle.mockRejectedValueOnce(new Error('write failed'));
+  mocks.reload.mockResolvedValue(undefined);
+  await act(async () => root.render(<GlCatalogSettings />));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[data-row="gl.custom"] [data-toggle]')!.click()
+  );
+  const alert = host.querySelector<HTMLElement>('[role="alert"]');
+  expect(alert).not.toBeNull();
+  expect(alert!.textContent).toContain(translate('videoEditor.effectsLibrary.updateFailed'));
+  await act(async () => alert!.querySelector<HTMLButtonElement>('button')!.click());
+  expect(mocks.reload).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+
+  mocks.catalog.mockReturnValue({
+    ...mocks.catalog.mock.results[0]!.value,
+    error: true,
+  });
+  await act(async () => root.render(<GlCatalogSettings />));
+  const loadAlert = host.querySelector<HTMLElement>('[role="alert"]');
+  expect(loadAlert).not.toBeNull();
+  expect(loadAlert!.textContent).toContain(
+    translate('videoEditor.effectsLibrary.catalogLoadFailed')
+  );
+});
+
+it('omits builtin meta, preserves reload state and paginates until searched', async () => {
+  const manyBuiltins = Array.from({ length: 30 }, (_, index) => ({
+    id: `builtin:Transition${index}`,
+    name: `Transition${index}`,
+    transitionName: 'Fade',
+    builtin: true,
+    enabled: true,
+    status: 'ready' as const,
+    selection: createGlTransitionSelection('Fade'),
+  }));
+  const customItem = {
+    id: 'gl.custom',
+    name: 'Mine',
+    transitionName: 'Fade',
+    builtin: false,
+    enabled: true,
+    status: 'ready' as const,
+    selection: createGlTransitionSelection('Fade'),
+    entry,
+  };
+  mocks.catalog.mockReturnValue({
+    items: [customItem, ...manyBuiltins],
+    loading: true,
+    error: false,
+    reload: mocks.reload,
+  });
+  await act(async () => root.render(<GlCatalogSettings />));
+
+  // Existing items remain ready during background reloads instead of unmounting the list.
+  expect(
+    host.querySelector<HTMLElement>('[data-collection-state]')?.dataset['collectionState']
+  ).toBe('ready');
+  expect(host.querySelector<HTMLElement>('[data-row="gl.custom"]')?.dataset['meta']).toBe('Fade');
+  expect(
+    host.querySelector<HTMLElement>('[data-row="builtin:Transition0"]')?.dataset['meta']
+  ).toBeUndefined();
+
+  // All custom items plus the initial builtin page (1 + 24 = 25) are shown before expanding.
+  expect(host.querySelectorAll('[data-row]')).toHaveLength(25);
+  const showMore = [...host.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
+    btn.textContent?.includes(translate('settings.editor.backgrounds.showMore'))
+  )!;
+  expect(showMore).toBeDefined();
+  expect(showMore.textContent).toContain('(6)');
+
+  // Searching filters across the full catalog immediately without needing "Show more".
+  const search = host.querySelector<HTMLInputElement>('[data-ui="effect-catalog.search"] input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      search,
+      'Transition29'
+    );
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.querySelectorAll('[data-row]')).toHaveLength(1);
+  expect(host.querySelector('[data-row="builtin:Transition29"]')).not.toBeNull();
+
+  // Clearing search restores pagination and "Show more" reveals the remaining rows.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    const expand = [...host.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
+      btn.textContent?.includes(translate('settings.editor.backgrounds.showMore'))
+    )!;
+    expand.click();
+  });
+  expect(host.querySelectorAll('[data-row]')).toHaveLength(31);
 });

@@ -294,3 +294,19 @@
   padding: 2px 8px;
   border: 0;
 }
+
+@container (min-width: 580px) {
+  :is(
+      button.sniptale-product-toggle,
+      button.sniptale-glass-switch
+    )[role='switch'][data-state-label][data-full-state-label] {
+    width: 96px;
+  }
+
+  :is(
+      button.sniptale-product-toggle,
+      button.sniptale-glass-switch
+    )[role='switch'][data-state-label][data-full-state-label]::after {
+    content: attr(data-full-state-label);
+  }
+}

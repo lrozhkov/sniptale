@@ -5,6 +5,7 @@ export type StateChoiceLabels = readonly [off: string, on: string];
 
 type StateChoiceProps = {
   label: string;
+  labelAccessory?: React.ReactNode;
   value: boolean;
   onChange: (value: boolean) => void;
   disabled?: boolean | undefined;
@@ -43,6 +44,7 @@ export function StateChoiceField(props: StateChoiceProps) {
     <InspectorParameterRow
       label={label}
       labelId={labelledBy}
+      labelAccessory={props.labelAccessory}
       hideLabel={hideLabel}
       className="sniptale-state-choice-parameter"
       dataUi="shared.ui.compact-inspector.state-choice"

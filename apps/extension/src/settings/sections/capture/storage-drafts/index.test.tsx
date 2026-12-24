@@ -418,7 +418,9 @@ it('hides policy controls until loaded and offers retry after a load failure', (
   });
   act(() => root.render(<SectionHarness view="storage" />));
   expect(container.textContent).toContain(translate('settings.storageDrafts.usageTitle'));
-  expect(container.textContent).toContain(translate('settings.storageDrafts.policyUnavailable'));
+  expect(container.textContent).not.toContain(
+    translate('settings.storageDrafts.policyUnavailable')
+  );
   const action = (label: string) =>
     Array.from(container.querySelectorAll('button')).find((button) =>
       button.textContent?.includes(label)
@@ -427,6 +429,62 @@ it('hides policy controls until loaded and offers retry after a load failure', (
   expect(action(translate('settings.storageDrafts.openDrafts'))).toBeUndefined();
   act(() => root.render(<SectionHarness view="drafts" />));
   expect(action(translate('settings.storageDrafts.deleteAll'))).toBeUndefined();
+  act(() => root.unmount());
+  container.remove();
+});
+
+it('avoids duplicate loading on storage view and exposes usage retry until recovery', () => {
+  const retryUsage = vi.fn();
+  const state = {
+    busy: true,
+    policyLoaded: false,
+    policyLoadFailed: false,
+    policy: {
+      cleanupEnabled: true,
+      defaultDestination: 'temporary' as const,
+      draftRetentionDays: 30,
+      videoDraftRetentionDays: 7,
+    },
+    retryLoad: vi.fn(),
+    retryUsage,
+    runCleanup: vi.fn(),
+    updatePolicy: vi.fn(),
+    usage: null as { available: number; drafts: number; library: number; total: number } | null,
+    usageLoadFailed: false,
+    usageLoading: true,
+  };
+  mocks.state.mockReturnValue(state);
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => root.render(<SectionHarness view="storage" />));
+  const loadingText = translate('settings.storageDrafts.loading');
+  expect(container.textContent?.split(loadingText).length).toBe(2);
+
+  mocks.state.mockReturnValue({
+    ...state,
+    usageLoadFailed: true,
+    usageLoading: false,
+  });
+  act(() => root.render(<SectionHarness view="storage" />));
+  expect(container.textContent).not.toContain(loadingText);
+  expect(container.textContent).toContain(translate('settings.storageDrafts.error'));
+  const retry = Array.from(container.querySelectorAll('button')).find((button) =>
+    button.textContent?.includes(translate('settings.storageDrafts.retry'))
+  );
+  expect(retry).toBeDefined();
+  act(() => retry?.click());
+  expect(retryUsage).toHaveBeenCalledTimes(1);
+
+  mocks.state.mockReturnValue({
+    ...state,
+    usage: { available: 70, drafts: 10, library: 20, total: 30 },
+    usageLoadFailed: false,
+    usageLoading: false,
+  });
+  act(() => root.render(<SectionHarness view="storage" />));
+  expect(container.textContent).not.toContain(translate('settings.storageDrafts.error'));
+  expect(container.querySelectorAll('dl dd')).toHaveLength(4);
   act(() => root.unmount());
   container.remove();
 });

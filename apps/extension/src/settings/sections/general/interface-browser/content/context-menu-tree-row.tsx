@@ -12,6 +12,7 @@ import {
   Library,
   Link2,
   Monitor,
+  Pencil,
   Settings2,
   Trash2,
   Video,
@@ -19,6 +20,7 @@ import {
 import type { AppLocale } from '../../../../../platform/i18n';
 import { translate } from '../../../../../platform/i18n';
 import type { ContextMenuTreeNode } from '../../../../../contracts/settings/context-menu-layout';
+import { settingsNeutralBadgeClassName } from '../../../../section-surface';
 
 type TreeRow = {
   key: string;
@@ -51,10 +53,10 @@ const treeIconButton = [
   'hover:bg-[var(--sniptale-color-surface-hover)]',
   'hover:text-[var(--sniptale-color-text-primary)]',
   focusRingClasses,
-  'disabled:cursor-not-allowed disabled:opacity-40',
+  'disabled:cursor-default disabled:opacity-40',
 ].join(' ');
 
-function CommandIcon({ command }: { command: string }) {
+export function CommandIcon({ command }: { command: string }) {
   const props = { size: 16, 'aria-hidden': true as const };
   if (command.includes('quick-action.') || command.includes('screenshots.'))
     return <Camera {...props} />;
@@ -168,7 +170,11 @@ export function ContextMenuTreeRow(props: {
         {props.editingValue !== undefined ? (
           <ProductInput
             ref={props.inputRef}
-            aria-label={t('settings.appearance.contextMenuSectionName')}
+            aria-label={
+              node.type === 'section'
+                ? t('settings.appearance.contextMenuSectionName')
+                : `${t('settings.appearance.contextMenuRename')}: ${label}`
+            }
             className="min-w-0 flex-1"
             maxLength={40}
             value={props.editingValue}
@@ -187,7 +193,9 @@ export function ContextMenuTreeRow(props: {
           />
         ) : (
           <span
-            className="min-w-0 flex-1 truncate text-[13px]"
+            className={`min-w-0 flex-1 truncate text-[13px] ${
+              node.type === 'section' ? 'font-medium' : ''
+            }`}
             title={label}
             onDoubleClick={() => actions.edit(key, node.title ?? '')}
           >
@@ -195,11 +203,17 @@ export function ContextMenuTreeRow(props: {
           </span>
         )}
         {props.unavailable ? (
-          <span className="shrink-0 text-[10px] text-[var(--sniptale-color-text-muted)]">
+          <span className={`shrink-0 ${settingsNeutralBadgeClassName}`}>
             {t('settings.appearance.contextMenuUnavailable')}
           </span>
         ) : null}
-        <RowControls row={row} label={label} locale={props.locale} actions={actions} />
+        <RowControls
+          row={row}
+          label={label}
+          editing={props.editingValue !== undefined}
+          locale={props.locale}
+          actions={actions}
+        />
       </div>
     </div>
   );
@@ -208,17 +222,30 @@ export function ContextMenuTreeRow(props: {
 function RowControls(props: {
   row: TreeRow;
   label: string;
+  editing: boolean;
   locale: AppLocale;
   actions: RowActions;
 }) {
   const {
     row: { key, node },
     label,
+    editing,
     actions,
   } = props;
   const t = (id: Parameters<typeof translate>[0]) => translate(id, props.locale);
   return (
     <div className="flex shrink-0 items-center justify-end">
+      {!editing ? (
+        <button
+          type="button"
+          className={`${treeIconButton} context-menu-quiet-icon context-menu-remove`}
+          aria-label={`${t('settings.appearance.contextMenuRename')}: ${label}`}
+          title={t('settings.appearance.contextMenuRename')}
+          onClick={() => actions.edit(key, node.title ?? '')}
+        >
+          <Pencil size={15} aria-hidden="true" />
+        </button>
+      ) : null}
       <button
         type="button"
         className={`${treeIconButton} context-menu-quiet-icon context-menu-remove`}
@@ -227,6 +254,11 @@ function RowControls(props: {
             ? 'settings.appearance.contextMenuRemoveSection'
             : 'settings.appearance.contextMenuRemoveCommand'
         )}: ${label}`}
+        title={t(
+          node.type === 'section'
+            ? 'settings.appearance.contextMenuRemoveSection'
+            : 'settings.appearance.contextMenuRemoveCommand'
+        )}
         onClick={() => actions.remove(key)}
       >
         <Trash2 size={15} />

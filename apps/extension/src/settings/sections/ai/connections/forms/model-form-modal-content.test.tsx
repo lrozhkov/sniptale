@@ -344,7 +344,7 @@ function dispatchModelFormInputs() {
     'value'
   )?.set;
   const select = container?.querySelector<HTMLSelectElement>(
-    'select[aria-label="provider-select"]'
+    `select[aria-label="${translate('settings.aiProviders.modelProviderLabel')}"]`
   );
 
   if (select) {
@@ -460,7 +460,7 @@ it('shows speech controls and forwards voice changes without exposing the text p
     translate('settings.aiProviders.modelAudioVoice')
   );
   expect(container?.querySelector('select[aria-label]')?.getAttribute('aria-label')).toBe(
-    'provider-select'
+    translate('settings.aiProviders.modelProviderLabel')
   );
   expect(
     Array.from(container?.querySelectorAll('select') ?? []).some(
@@ -588,6 +588,39 @@ it.each(['catalog', 'manual'] as const)(
     }
   }
 );
+
+it('hides the catalog reset noise for new manual drafts and surfaces recovery action in submit alert', () => {
+  const onRefreshConnections = vi.fn();
+  const base = createProps();
+  renderContent({
+    errors: { submit: 'Provider changed', audio: 'Invalid voice' },
+    catalog: {
+      ...base.catalog,
+      mode: 'manual',
+      models: [],
+      selected: undefined,
+      onRefreshConnections,
+    },
+  });
+
+  expect(container?.textContent).not.toContain(translate('settings.aiProviders.modelResetCatalog'));
+  expect(container?.textContent).not.toContain(
+    translate('settings.aiProviders.modelResetUnavailable')
+  );
+  const alert = container?.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain('Provider changed');
+  const refresh = Array.from(alert?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(
+    (button) => button.textContent === translate('settings.aiProviders.modelRefreshConnections')
+  );
+  expect(refresh).toBeDefined();
+  act(() => refresh?.click());
+  expect(onRefreshConnections).toHaveBeenCalledTimes(1);
+
+  const parameters = container?.querySelector<HTMLDetailsElement>(
+    'details[data-ui="settings.ai-model.parameters"]'
+  );
+  expect(parameters?.open).toBe(true);
+});
 
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: (locale: Parameters<typeof loadSettingsCatalogFixture>[0]) =>

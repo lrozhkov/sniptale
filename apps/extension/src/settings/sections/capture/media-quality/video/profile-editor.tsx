@@ -18,6 +18,7 @@ import { InspectorFieldClear } from '../../../../../ui/compact-inspector-control
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { translate } from '../../../../../platform/i18n';
 import { useProfileCodecSupport } from './profile-support';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import { SettingsControlRow, SettingsEditorDialog } from '../../../../section-surface';
 import { getCodecLabel, getQualityLabel, getResolutionLabel } from './profile-copy';
 
@@ -38,6 +39,7 @@ function createDraft(profile?: VideoRecordingProfile): VideoRecordingProfile {
 }
 
 function VideoProfileFormatFields(props: {
+  busy: boolean;
   configuration: VideoOutputProfile;
   onChange: (configuration: VideoOutputProfile) => void;
 }) {
@@ -45,11 +47,8 @@ function VideoProfileFormatFields(props: {
     .filter((codec) => isVideoOutputCodecCompatible(props.configuration.container, codec))
     .map((value) => ({ value, label: getCodecLabel(value) }));
   return (
-    <>
-      <fieldset className="min-w-0 space-y-2">
-        <legend className="mb-2 text-sm font-medium">
-          {translate('settings.videoQuality.qualityLabel')}
-        </legend>
+    <div className="sniptale-parameter-stack">
+      <SettingsControlRow label={translate('settings.videoQuality.qualityLabel')}>
         <CompactSegmentedSelector
           columns={4}
           ariaLabel={translate('settings.videoQuality.qualityLabel')}
@@ -62,46 +61,45 @@ function VideoProfileFormatFields(props: {
           ].map((value) => ({
             value,
             label: getQualityLabel(value),
+            disabled: props.busy,
           }))}
           onChange={(quality) => props.onChange({ ...props.configuration, quality })}
         />
-      </fieldset>
-      <div className="mt-3">
-        <SettingsControlRow label={translate('settings.videoQuality.containerLabel')}>
-          <CompactSegmentedSelector
-            columns={2}
-            ariaLabel={translate('settings.videoQuality.containerLabel')}
-            value={props.configuration.container}
-            options={Object.values(VideoOutputContainer).map((container) => ({
-              value: container,
-              label: container === VideoOutputContainer.MP4 ? 'MP4' : 'WebM',
-            }))}
-            onChange={(container) =>
-              props.onChange({
-                ...props.configuration,
-                container,
-                codec: isVideoOutputCodecCompatible(container, props.configuration.codec)
-                  ? props.configuration.codec
-                  : getDefaultVideoOutputCodec(container),
-              })
-            }
-          />
-        </SettingsControlRow>
-      </div>
-      <div className="mt-2">
-        <SettingsControlRow label={translate('settings.videoQuality.codecLabel')}>
-          <ProductSelect
-            aria-label={translate('settings.videoQuality.codecLabel')}
-            containerClassName="settings-compact-select-shell"
-            menuPlacement="auto"
-            menuScrollable={false}
-            value={props.configuration.codec}
-            options={codecOptions}
-            onChange={(codec) => props.onChange({ ...props.configuration, codec })}
-          />
-        </SettingsControlRow>
-      </div>
-    </>
+      </SettingsControlRow>
+      <SettingsControlRow label={translate('settings.videoQuality.containerLabel')}>
+        <CompactSegmentedSelector
+          columns={2}
+          ariaLabel={translate('settings.videoQuality.containerLabel')}
+          value={props.configuration.container}
+          options={Object.values(VideoOutputContainer).map((container) => ({
+            value: container,
+            label: container === VideoOutputContainer.MP4 ? 'MP4' : 'WebM',
+            disabled: props.busy,
+          }))}
+          onChange={(container) =>
+            props.onChange({
+              ...props.configuration,
+              container,
+              codec: isVideoOutputCodecCompatible(container, props.configuration.codec)
+                ? props.configuration.codec
+                : getDefaultVideoOutputCodec(container),
+            })
+          }
+        />
+      </SettingsControlRow>
+      <SettingsControlRow label={translate('settings.videoQuality.codecLabel')}>
+        <ProductSelect
+          aria-label={translate('settings.videoQuality.codecLabel')}
+          containerClassName="settings-compact-select-shell"
+          disabled={props.busy}
+          menuPlacement="auto"
+          menuScrollable={false}
+          value={props.configuration.codec}
+          options={codecOptions}
+          onChange={(codec) => props.onChange({ ...props.configuration, codec })}
+        />
+      </SettingsControlRow>
+    </div>
   );
 }
 
@@ -112,6 +110,7 @@ function resolveSelectedFrameRate(value: string): VideoFrameRate {
 }
 
 function VideoProfileGeometryFields(props: {
+  busy: boolean;
   configuration: VideoOutputProfile;
   onChange: (configuration: VideoOutputProfile) => void;
 }) {
@@ -126,6 +125,7 @@ function VideoProfileGeometryFields(props: {
         <ProductSelect
           aria-label={translate('settings.videoQuality.resolutionLabel')}
           containerClassName="settings-compact-select-shell"
+          disabled={props.busy}
           menuPlacement="auto"
           menuScrollable={false}
           value={props.configuration.resolution}
@@ -144,10 +144,14 @@ function VideoProfileGeometryFields(props: {
           }}
         />
       </SettingsControlRow>
-      <SettingsControlRow label={translate('settings.videoQuality.frameRateLabel')}>
+      <SettingsControlRow
+        label={translate('settings.videoQuality.frameRateLabel')}
+        description={translate('settings.videoQuality.geometryHelp')}
+      >
         <ProductSelect
           aria-label={translate('settings.videoQuality.frameRateLabel')}
           containerClassName="settings-compact-select-shell"
+          disabled={props.busy}
           menuPlacement="auto"
           menuScrollable={false}
           value={String(props.configuration.frameRate)}
@@ -166,6 +170,7 @@ function VideoProfileGeometryFields(props: {
 
 export function VideoQualityProfileEditor(props: {
   busy: boolean;
+  error?: string | null;
   onClose: () => void;
   onSave: (profile: VideoRecordingProfile) => Promise<void>;
   profile?: VideoRecordingProfile;
@@ -192,9 +197,9 @@ export function VideoQualityProfileEditor(props: {
       labelledBy={titleId}
       onClose={props.onClose}
       closeDisabled={props.busy}
+      footerPlacement="content"
       hasUnsavedChanges={hasUnsavedChanges}
       width="560px"
-      dialogClassName="[&_.sniptale-modal-header-sm]:shrink-0"
       title={
         <span id={titleId}>
           {translate(
@@ -202,11 +207,10 @@ export function VideoQualityProfileEditor(props: {
           )}
         </span>
       }
-      closeTitle={translate('common.actions.close')}
     >
       {({ requestClose }) => (
         <form onSubmit={onSubmit} className="contents">
-          <ProductModalBody compact className="sniptale-settings-form space-y-4">
+          <ProductModalBody compact className="sniptale-settings-form space-y-3">
             <SettingsControlRow label={translate('settings.videoQuality.nameLabel')}>
               <div className="sniptale-text-value">
                 <ProductInput
@@ -214,12 +218,13 @@ export function VideoQualityProfileEditor(props: {
                   aria-label={translate('settings.videoQuality.nameLabel')}
                   className="sniptale-input-compact"
                   autoFocus
+                  disabled={props.busy}
                   maxLength={80}
                   placeholder={translate('settings.videoQuality.namePlaceholder')}
                   value={draft.name}
                   onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
                 />
-                {draft.name ? (
+                {draft.name && !props.busy ? (
                   <InspectorFieldClear
                     label={translate('settings.videoQuality.nameLabel')}
                     target={nameInput}
@@ -227,21 +232,26 @@ export function VideoQualityProfileEditor(props: {
                 ) : null}
               </div>
             </SettingsControlRow>
-            <div className="sniptale-parameter-stack border-b border-[var(--sniptale-color-border-subtle)] pb-3">
+            <div className="sniptale-parameter-stack">
               <VideoProfileGeometryFields
+                busy={props.busy}
                 configuration={draft.configuration}
                 onChange={(configuration) => setDraft({ ...draft, configuration })}
               />
             </div>
-            <div className="grid gap-1">
-              <VideoProfileFormatFields
-                configuration={draft.configuration}
-                onChange={(configuration) => setDraft({ ...draft, configuration })}
-              />
-            </div>
+            <VideoProfileFormatFields
+              busy={props.busy}
+              configuration={draft.configuration}
+              onChange={(configuration) => setDraft({ ...draft, configuration })}
+            />
             <p
               role="status"
-              className="min-h-8 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+              className={[
+                'min-h-8 px-2 text-xs leading-4',
+                codecSupport === 'unavailable'
+                  ? 'text-[var(--sniptale-color-danger)]'
+                  : 'text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
             >
               {codecSupport === 'available' || codecSupport === 'checking'
                 ? ''
@@ -251,6 +261,11 @@ export function VideoQualityProfileEditor(props: {
                       : 'settings.videoQuality.codecUnknown'
                   )}
             </p>
+            {props.error ? (
+              <p role="alert" className={settingsErrorClassName}>
+                {props.error}
+              </p>
+            ) : null}
           </ProductModalBody>
           <ProductModalFooter compact className="shrink-0">
             <ProductActionButton

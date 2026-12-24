@@ -1,6 +1,7 @@
 import { translate } from '../../../../../platform/i18n';
 import type { SavePreset } from '../../../../../contracts/settings';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import { settingsModalClassName } from '../../../../section-surface';
 import { SavePresetEditorModal } from '../editor-modal';
 
 export function PresetsListOverlays(props: {
@@ -25,12 +26,13 @@ export function PresetsListOverlays(props: {
 
       {props.confirmDelete ? (
         <ProductConfirmDialog
+          dialogClassName={settingsModalClassName}
           title={translate('savePresets.section.deleteTitle')}
           message={[
             translate('savePresets.section.deleteMessagePrefix'),
             props.confirmDelete.name,
             translate('savePresets.section.deleteMessageSuffix'),
-          ].join('')}
+          ].join(' ')}
           cancelText={translate('common.actions.cancel')}
           confirmText={translate('common.actions.delete')}
           onCancel={props.onCloseDeleteDialog}

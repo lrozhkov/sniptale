@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { KeyboardEventHandler, RefObject } from 'react';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { translate } from '../../../../platform/i18n';
 import { InspectorFieldClear } from '../../../../ui/compact-inspector-controls/text-field';
@@ -9,8 +9,16 @@ export function ResourcePresetNameField(props: {
   value: string;
   disabled: boolean;
   onChange: (name: string) => void;
+  label?: string;
+  ariaLabel?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
+  maxLength?: number;
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
 }) {
-  const label = translate('settings.editor.presetName');
+  const label = props.label ?? translate('settings.editor.presetName');
+  const ariaLabel = props.ariaLabel ?? label;
+  const placeholder = props.placeholder ?? label;
   return (
     <label
       className={[
@@ -22,15 +30,17 @@ export function ResourcePresetNameField(props: {
       <div className="sniptale-text-value" data-framed="">
         <ProductInput
           ref={props.inputRef}
-          aria-label={label}
+          aria-label={ariaLabel}
+          autoFocus={props.autoFocus}
           disabled={props.disabled}
-          maxLength={80}
-          placeholder={label}
+          maxLength={props.maxLength ?? 80}
+          placeholder={placeholder}
           onChange={(event) => props.onChange(event.target.value)}
+          onKeyDown={props.onKeyDown}
           value={props.value}
         />
         {!props.disabled && props.value.length > 0 ? (
-          <InspectorFieldClear label={label} target={props.inputRef} />
+          <InspectorFieldClear label={ariaLabel} target={props.inputRef} />
         ) : null}
       </div>
     </label>

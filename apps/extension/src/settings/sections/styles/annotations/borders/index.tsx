@@ -1,6 +1,7 @@
 import { translate } from '../../../../../platform/i18n';
-import { HighlighterSectionContent } from './content';
+import { settingsEmptyStateClassName, settingsSectionClassName } from '../../../../section-surface';
 import { DelayedSettingsCenteredLoadingState } from '../../../../section-surface/loading-state';
+import { HighlighterSectionContent } from './content';
 import { useHighlighterSection } from './useHighlighterSection';
 
 export function HighlighterSection() {
@@ -13,12 +14,14 @@ export function HighlighterSection() {
 
   if (!settings) {
     return (
-      <div className="animate-fadeIn flex items-center justify-center py-12">
-        <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]">
-          {translate('common.states.error')}
-          {translate('highlighter.section.loadErrorSuffix')}
-        </p>
-      </div>
+      <section className={settingsSectionClassName} data-ui="settings.annotations.borders">
+        <div className={settingsEmptyStateClassName} role="alert">
+          <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]">
+            {translate('common.states.error')}
+            {translate('highlighter.section.loadErrorSuffix')}
+          </p>
+        </div>
+      </section>
     );
   }
 

@@ -1,6 +1,7 @@
 import { projectPresetCollectionFlags, dispatchPresetCollectionAction } from '../preset-collection';
 import { movePresetOrder } from '../preset-order';
 import { useState } from 'react';
+import { SettingsCollectionDeleteDialog } from '../../../../section-surface/collection';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { DEFAULT_DRAWING_COLORS } from '../../../../../features/drawing/public';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
@@ -19,6 +20,8 @@ import { GradientPresetEditor } from './editor';
 export function GradientPresetsSettings() {
   const resources = useGradientPresetCatalog('highlighter-frame-fill');
   const [editor, setEditor] = useState<StoredGradientPreset | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const items: readonly SettingsCollectionItem[] = resources.presets.map((preset) => ({
     id: preset.id,
     title: preset.name,
@@ -34,8 +37,14 @@ export function GradientPresetsSettings() {
     ),
     ...projectPresetCollectionFlags(preset),
   }));
-  const onAction = (action: SettingsCollectionAction) =>
+  const onAction = (action: SettingsCollectionAction) => {
+    if (action.type === 'delete') {
+      const target = resources.presets.find((preset) => preset.id === action.itemId);
+      if (target) setDeleting({ id: target.id, name: target.name });
+      return;
+    }
     dispatchPresetCollectionAction(resources.presets, action, setEditor, resources.actions);
+  };
   return (
     <section className={settingsSectionClassName} data-ui="settings.editor-resources.gradients">
       <SettingsCollection
@@ -80,6 +89,21 @@ export function GradientPresetsSettings() {
         }
         open={editor !== null}
         preset={editor === 'new' ? null : editor}
+      />
+      <SettingsCollectionDeleteDialog
+        name={deleting?.name}
+        isLoading={deletingBusy}
+        onCancel={() => setDeleting(null)}
+        onConfirm={async () => {
+          if (!deleting || deletingBusy) return;
+          setDeletingBusy(true);
+          try {
+            const deleted = await resources.actions.onDelete(deleting.id);
+            if (deleted !== false) setDeleting(null);
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
       />
     </section>
   );

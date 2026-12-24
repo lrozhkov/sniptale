@@ -4,9 +4,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { rangePropsSpy, switchPropsSpy } = vi.hoisted(() => ({
+const { rangePropsSpy } = vi.hoisted(() => ({
   rangePropsSpy: vi.fn(),
-  switchPropsSpy: vi.fn(),
 }));
 
 vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => ({
@@ -14,27 +13,6 @@ vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => ({
   ProductRange: (props: { className?: string; max?: number; min?: number; value?: number }) => {
     rangePropsSpy(props);
     return <div data-testid="range" data-class={props.className} />;
-  },
-}));
-
-vi.mock('@sniptale/ui/product-glass-controls', () => ({
-  ProductGlassSwitch: (props: {
-    className?: string;
-    on?: boolean;
-    onClick?: () => void;
-    'data-density'?: 'sm' | 'md';
-  }) => {
-    switchPropsSpy(props);
-    return (
-      <button
-        data-testid="switch"
-        aria-pressed={props.on}
-        className={props.className}
-        onClick={props.onClick}
-      >
-        switch
-      </button>
-    );
   },
 }));
 
@@ -65,7 +43,6 @@ function renderElement(element: React.ReactElement) {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   rangePropsSpy.mockReset();
-  switchPropsSpy.mockReset();
 });
 
 afterEach(() => {
@@ -89,17 +66,17 @@ function verifySettingsSwitchAndRange() {
   );
 
   act(() => {
-    container?.querySelector<HTMLButtonElement>('[data-testid="switch"]')?.click();
+    container?.querySelector<HTMLButtonElement>('[role="switch"]')?.click();
   });
 
   expect(onClick).toHaveBeenCalledTimes(1);
-  expect(switchPropsSpy).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      on: true,
-      className: expect.stringContaining('custom-switch'),
-      'data-density': 'md',
-    })
-  );
+  const toggle = container?.querySelector('[role="switch"]');
+  expect(toggle?.getAttribute('aria-checked')).toBe('true');
+  expect(toggle?.classList.contains('custom-switch')).toBe(true);
+  expect(toggle?.getAttribute('data-density')).toBe('md');
+  expect(toggle?.hasAttribute('data-state-label')).toBe(true);
+  expect(toggle?.hasAttribute('data-full-state-label')).toBe(true);
+  expect(toggle?.querySelector('svg')).toBeNull();
   expect(rangePropsSpy).toHaveBeenLastCalledWith(
     expect.objectContaining({
       className: expect.stringContaining('custom-range'),
@@ -182,10 +159,31 @@ function runSettingsPanelControlsSuite() {
     );
 
     const group = container?.querySelector('[data-ui="settings.group"]');
-    expect(group?.querySelector('h2')?.textContent).toBe('Browser menu');
+    expect(group?.querySelector('summary h3')?.textContent).toBe('Browser menu');
     expect(group?.textContent).toContain('Control commands exposed in the context menu.');
     expect(group?.querySelector('button')?.textContent).toBe('Reset');
     expect(group?.querySelector('.sniptale-parameter-stack')).not.toBeNull();
+  });
+
+  it('keeps unsaved field contents when reopening a settings group', () => {
+    renderElement(
+      <SettingsGroup title="Images">
+        <input defaultValue="JPEG" />
+      </SettingsGroup>
+    );
+    const details = container?.querySelector('details');
+    const field = container?.querySelector('input');
+    if (!details || !field) throw new Error('Missing group or field');
+    expect(details.open).toBe(true);
+    field.value = 'WebP';
+    for (const open of [false, true]) {
+      act(() => {
+        details.querySelector('summary')?.click();
+        details.dispatchEvent(new Event('toggle'));
+      });
+      expect(details.open).toBe(open);
+    }
+    expect(container?.querySelector('input')?.value).toBe('WebP');
   });
 
   it('renders textual On/Off state choices through the shared inspector control', () => {

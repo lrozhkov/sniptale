@@ -18,6 +18,11 @@ import {
   settingsSectionClassName,
   type SettingsCollectionItem,
 } from '../../../section-surface';
+import {
+  settingsCollectionButtonClassName,
+  settingsErrorClassName,
+  settingsPendingControlClassName,
+} from '../../../section-surface/classes';
 import { EffectImportSummary } from '../../../../ui/effect-catalog-controls';
 import { CompactSelect, SearchField } from '../../../../ui/compact-inspector-controls';
 import {
@@ -27,6 +32,7 @@ import {
   type EffectCatalogFilter,
   type EffectCatalogTheme,
 } from '../../../../features/video/project/effect-bundle/catalog/query';
+import { EFFECT_CATALOG_CHANGED_EVENT } from '../../../../features/video/project/effect-bundle/catalog/presets';
 import { translate, useAppLocale, type AppLocale } from '../../../../platform/i18n';
 import { useVideoEffectsSettings } from './controller';
 
@@ -37,16 +43,13 @@ interface EffectSettingsItem extends SettingsCollectionItem {
 }
 
 const INLINE_ACTION_BUTTON_CLASS_NAME = [
-  'flex !h-8 !w-8 !p-0 items-center justify-center rounded-[4px]',
+  settingsCollectionButtonClassName,
   'text-[var(--sniptale-color-text-muted)] hover:bg-[var(--sniptale-color-surface-hover)]',
   'focus-visible:outline-none focus-visible:ring-2',
   'focus-visible:ring-[var(--sniptale-color-focus-ring)] disabled:opacity-45',
 ].join(' ');
 
-const INLINE_ALERT_CLASS_NAME = [
-  'rounded-[4px] border border-[var(--sniptale-color-border-soft)] px-3 py-2',
-  'text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]',
-].join(' ');
+const INLINE_ALERT_CLASS_NAME = `${settingsErrorClassName} flex flex-wrap items-center justify-between gap-2`;
 
 type VideoEffectsView = 'animation' | 'transition' | 'audio';
 
@@ -119,15 +122,27 @@ function AnimationEffectsSection() {
     effectiveFilter.query.trim().length > 0 || effectiveFilter.theme !== 'all';
   return (
     <EffectCatalogPreviewProvider>
-      <section className={settingsSectionClassName} data-ui="settings.video-effects">
+      <section
+        className={`${settingsSectionClassName} w-full max-w-[960px]`}
+        data-ui="settings.video-effects"
+      >
         <EffectFileInput
           inputRef={input}
           busy={controller.busy}
           onImport={controller.importFiles}
         />
-        {controller.error && controller.entries.length > 0 ? (
+        {!controller.mapping && controller.error && controller.entries.length > 0 ? (
           <div role="alert" className={INLINE_ALERT_CLASS_NAME}>
-            {controller.error}
+            <p className="m-0">{controller.error}</p>
+            <ProductActionButton
+              compact
+              tone="secondary"
+              type="button"
+              disabled={controller.busy}
+              onClick={() => window.dispatchEvent(new Event(EFFECT_CATALOG_CHANGED_EVENT))}
+            >
+              {translate('common.actions.retry')}
+            </ProductActionButton>
           </div>
         ) : null}
         <EffectImportSummary results={controller.results} />
@@ -140,13 +155,29 @@ function AnimationEffectsSection() {
                 ? 'error'
                 : 'ready'
           }
-          errorState={controller.error}
+          errorState={
+            controller.error ? (
+              <div className="flex flex-col items-center gap-2">
+                <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]">
+                  {controller.error}
+                </p>
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  type="button"
+                  disabled={controller.busy}
+                  onClick={() => window.dispatchEvent(new Event(EFFECT_CATALOG_CHANGED_EVENT))}
+                >
+                  {translate('common.actions.retry')}
+                </ProductActionButton>
+              </div>
+            ) : undefined
+          }
           items={items}
           toolbarControls={
             <AnimationCatalogFilterBar
               themes={themes}
               filter={effectiveFilter}
-              disabled={controller.busy}
               onChange={setFilter}
             />
           }
@@ -226,12 +257,10 @@ function AnimationEffectsSection() {
 function AnimationCatalogFilterBar({
   themes,
   filter,
-  disabled,
   onChange,
 }: {
   themes: readonly EffectCatalogTheme[];
   filter: AnimationCatalogFilter;
-  disabled: boolean;
   onChange: (next: AnimationCatalogFilter) => void;
 }) {
   return (
@@ -245,7 +274,6 @@ function AnimationCatalogFilterBar({
           label={translate('videoEditor.effectsLibrary.searchPlaceholder')}
           placeholder={translate('videoEditor.effectsLibrary.searchPlaceholder')}
           value={filter.query}
-          disabled={disabled}
           onChange={(query) => onChange({ ...filter, query })}
         />
       </div>
@@ -254,7 +282,6 @@ function AnimationCatalogFilterBar({
           <CompactSelect
             aria-label={translate('videoEditor.effectsLibrary.theme')}
             value={themes.some((theme) => theme.value === filter.theme) ? filter.theme : 'all'}
-            disabled={disabled}
             options={[
               { value: 'all', label: translate('videoEditor.effectsLibrary.allThemes') },
               ...themes,
@@ -328,9 +355,11 @@ function buildCollectionItems(
     return documents.map((document) => {
       const metadata = describeCatalogDocument(document, locale);
       const meta =
-        metadata.themeLabel && metadata.themeLabel !== packName
-          ? `${metadata.themeLabel} · ${packName}`
-          : metadata.themeLabel || packName;
+        entry.source === 'builtin'
+          ? metadata.themeLabel || undefined
+          : metadata.themeLabel && metadata.themeLabel !== packName
+            ? `${metadata.themeLabel} · ${packName}`
+            : metadata.themeLabel || packName;
       return {
         id: `${entry.packId}/${document.id}`,
         packId: entry.packId,
@@ -353,7 +382,12 @@ function buildCollectionItems(
             <ContentToolbarButton
               tone="utility"
               type="button"
-              className={INLINE_ACTION_BUTTON_CLASS_NAME}
+              className={[
+                INLINE_ACTION_BUTTON_CLASS_NAME,
+                controller.busy ? settingsPendingControlClassName : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
               aria-label={translate('videoEditor.effectsLibrary.downloadPack')}
               title={translate('videoEditor.effectsLibrary.downloadPack')}
               disabled={controller.busy}
@@ -378,6 +412,7 @@ function EffectFileInput(props: {
       ref={props.inputRef}
       type="file"
       multiple
+      aria-label={translate('videoEditor.effectsLibrary.importMany')}
       className="sr-only"
       accept=".json,.lottie,.sniptale-animation.json,.sniptale-animations.zip,application/json,application/zip"
       disabled={props.busy}

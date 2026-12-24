@@ -147,7 +147,18 @@ export function useVideoQualityProfiles() {
 
   return {
     actions: { confirmDelete, reorderProfile, saveProfile, selectProfile },
-    dialogs: { deleteProfile, editor, setDeleteProfile, setEditor },
+    dialogs: {
+      deleteProfile,
+      editor,
+      setDeleteProfile(next: VideoRecordingProfile | null) {
+        setError(null);
+        setDeleteProfile(next);
+      },
+      setEditor(next: ProfileEditorState) {
+        setError(null);
+        setEditor(next);
+      },
+    },
     profiles: {
       builtIn: BUILT_IN_VIDEO_RECORDING_QUALITY_PROFILES,
       custom: settings?.qualityProfiles ?? [],

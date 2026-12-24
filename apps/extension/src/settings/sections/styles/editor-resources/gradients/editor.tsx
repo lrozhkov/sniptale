@@ -19,6 +19,7 @@ import { getOwnedFloatingInteractionLayers } from '@sniptale/ui/floating-interac
 import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 import type { StoredGradientPreset } from '../../../../../composition/persistence/gradient-presets';
 import { SettingsEditorDialog } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import type { SettingsEditorDialogControls } from '../../../../section-surface/editor-dialog';
 import {
   resolveInitialFocusTarget,
@@ -55,7 +56,12 @@ type EditorProps = {
   preset: StoredGradientPreset | null;
 };
 
-function PresetName(props: { name: string; onChange(name: string): void; disabled: boolean }) {
+function PresetName(props: {
+  name: string;
+  onChange(name: string): void;
+  onSubmit(): void;
+  disabled: boolean;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const label = translate('settings.editor.presetName');
   return (
@@ -69,6 +75,12 @@ function PresetName(props: { name: string; onChange(name: string): void; disable
         disabled={props.disabled}
         value={props.name}
         onChange={(event) => props.onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && props.name.trim()) {
+            event.preventDefault();
+            props.onSubmit();
+          }
+        }}
       />
       {!props.disabled && props.name.length > 0 ? (
         <InspectorFieldClear label={label} target={input} />
@@ -112,6 +124,7 @@ function GradientPresetSession(props: EditorProps) {
   const initialName = props.preset?.name ?? '';
   const [name, setName] = useState(initialName);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const pending = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const dialogControlsRef = useRef<SettingsEditorDialogControls | null>(null);
@@ -188,10 +201,13 @@ function GradientPresetSession(props: EditorProps) {
     if (!name.trim() || session.draft.kind !== 'gradient' || pending.current) return;
     pending.current = true;
     setSaving(true);
+    setSaveFailed(false);
     try {
       if (await props.onSave(name.trim(), session.draft.gradient)) props.onClose();
+      else setSaveFailed(true);
     } catch {
       // Keep the local draft available for retry after a refused write.
+      setSaveFailed(true);
     } finally {
       pending.current = false;
       setSaving(false);
@@ -215,6 +231,11 @@ function GradientPresetSession(props: EditorProps) {
       maxWidth="calc(100vw - 24px)"
     >
       <div ref={root} className="flex h-full min-h-0 flex-1 flex-col" aria-busy={saving}>
+        {saveFailed ? (
+          <div role="alert" className={`${settingsErrorClassName} mx-4 mt-2`}>
+            {translate('highlighter.paintPicker.saveError')}
+          </div>
+        ) : null}
         <fieldset
           disabled={saving}
           inert={saving}
@@ -223,7 +244,17 @@ function GradientPresetSession(props: EditorProps) {
           <PaintSelectorPopup
             resources={props.resources}
             allowedModes={['linear', 'radial', 'conic']}
-            nameField={<PresetName name={name} onChange={setName} disabled={saving} />}
+            nameField={
+              <PresetName
+                name={name}
+                onChange={(nextName) => {
+                  setName(nextName);
+                  setSaveFailed(false);
+                }}
+                onSubmit={() => void save()}
+                disabled={saving}
+              />
+            }
             apply={() => void save()}
             applyLabel={translate('common.actions.save')}
             applyDisabled={saving || !name.trim()}
@@ -242,9 +273,15 @@ function GradientPresetSession(props: EditorProps) {
             onEyedropperStateChange={(active) => {
               eyedropper.current = active;
             }}
-            onModeChange={session.setMode}
+            onModeChange={(mode) => {
+              setSaveFailed(false);
+              session.setMode(mode);
+            }}
             palette={props.palette}
-            preview={session.history.preview}
+            preview={(next) => {
+              setSaveFailed(false);
+              session.history.preview(next);
+            }}
             recentColors={preferences.recentColors}
             selectedStopId={session.selectedStopId}
             selectStop={session.selectStop}

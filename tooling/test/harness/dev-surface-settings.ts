@@ -1,3 +1,5 @@
+import { exampleProviders, type SettingsExample } from './dev-surface-settings-scenarios';
+export { settingsExample, settingsExampleStorage } from './dev-surface-settings-scenarios';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import {
   PAGE_ACCESS_ALL_SITES_ORIGIN_PATTERNS,
@@ -73,11 +75,11 @@ function createDisconnectedSyncStatus(): SyncProductStatus {
   };
 }
 
-function createEmptySyncCacheStatus(): SyncCacheStatus {
+function createSyncCacheStatus(example: SettingsExample): SyncCacheStatus {
   return {
     budgetBytes: SETTINGS_FIXTURE_CACHE_BUDGET_BYTES,
     budgetRevision: 0,
-    residentBytes: 0,
+    residentBytes: example === 'studio' ? 192 * 1024 * 1024 : 0,
     missingBytes: 0,
     pinnedBytes: 0,
     pinnedRoots: 0,
@@ -126,36 +128,47 @@ function createSecretProtectionStatus(): AISecretProtectionStatusPayload {
   };
 }
 
-function createModelSelectionBootstrap(): AIModelSelectionBootstrapPayload {
+function createModelSelectionBootstrap(example: SettingsExample): AIModelSelectionBootstrapPayload {
+  const providers = exampleProviders(example);
   return {
     chromeAiEnabled: false,
     globalSystemPrompt: DEFAULT_GLOBAL_SYSTEM_PROMPT,
-    models: [],
-    providers: [],
+    models: providers.map((provider, i) => ({
+      id: `30000000-0000-4000-8000-00000000000${i}`,
+      providerId: provider.id,
+      displayName: `Assistant ${i + 1}`,
+      modelCode: `assistant-${i}`,
+      systemPrompt: '',
+    })),
+    providers: providers.map(({ baseUrl: _url, ...provider }) => ({
+      ...provider,
+      destinationKind: 'external',
+    })),
   };
 }
 
-function createSettingsRuntimeData(): AISettingsPageRuntimeDataPayload {
+function createSettingsRuntimeData(example: SettingsExample): AISettingsPageRuntimeDataPayload {
   return {
     audioTranscriptionSystemPrompt: DEFAULT_AUDIO_TRANSCRIPTION_SYSTEM_PROMPT,
     voiceInputCorrectionSystemPrompt: DEFAULT_VOICE_INPUT_CORRECTION_SYSTEM_PROMPT,
     scenarioEditorSystemPrompt: DEFAULT_SCENARIO_EDITOR_SYSTEM_PROMPT,
     secretProtectionStatus: createSecretProtectionStatus(),
     selectionBootstrap: {
-      chromeAiEnabled: false,
-      globalSystemPrompt: DEFAULT_GLOBAL_SYSTEM_PROMPT,
-      models: [],
-      providers: [],
+      ...createModelSelectionBootstrap(example),
+      providers: exampleProviders(example),
     },
   };
 }
 
-function handleAiSettingsQuery(message: unknown): AiSettingsQueryResponse {
+function handleAiSettingsQuery(
+  message: unknown,
+  example: SettingsExample
+): AiSettingsQueryResponse {
   switch (readOperation(message)) {
     case 'read-settings-page-runtime-data':
-      return { success: true, settingsRuntimeData: createSettingsRuntimeData() };
+      return { success: true, settingsRuntimeData: createSettingsRuntimeData(example) };
     case 'read-model-selection-bootstrap':
-      return { success: true, modelSelection: createModelSelectionBootstrap() };
+      return { success: true, modelSelection: createModelSelectionBootstrap(example) };
     case 'read-scenario-selection':
       return { success: true, scenarioSelection: null };
     case 'read-scenario-editor-system-prompt':
@@ -178,7 +191,7 @@ function handleAiSettingsMutation(message: unknown): AiSettingsMutationResponse 
   return { success: false, error: SETTINGS_FIXTURE_UNAVAILABLE_ERROR };
 }
 
-function handleSyncProductCommand(message: unknown): SyncProductResponse {
+function handleSyncProductCommand(message: unknown, example: SettingsExample): SyncProductResponse {
   switch (readSyncCommandKind(message)) {
     case 'status':
       return {
@@ -193,7 +206,7 @@ function handleSyncProductCommand(message: unknown): SyncProductResponse {
     case 'cache-status':
       return {
         success: true,
-        result: { kind: 'cache-status', status: createEmptySyncCacheStatus() },
+        result: { kind: 'cache-status', status: createSyncCacheStatus(example) },
       };
     case 'runtime-status':
       return {
@@ -251,11 +264,14 @@ function handlePageAccess(message: unknown): PageAccessResponse {
 }
 
 /** Safe fixture responses for the settings development surface without secrets or network calls. */
-export function createSettingsDevRuntimeResponses(): Record<string, RuntimeResponseOverride> {
+export function createSettingsDevRuntimeResponses(
+  example: SettingsExample = 'default'
+): Record<string, RuntimeResponseOverride> {
   return {
-    [MessageType.AI_SETTINGS_QUERY]: handleAiSettingsQuery,
+    [MessageType.AI_SETTINGS_QUERY]: (message: unknown) => handleAiSettingsQuery(message, example),
     [MessageType.AI_SETTINGS_MUTATION]: handleAiSettingsMutation,
-    [MessageType.SYNC_PRODUCT_COMMAND]: handleSyncProductCommand,
+    [MessageType.SYNC_PRODUCT_COMMAND]: (message: unknown) =>
+      handleSyncProductCommand(message, example),
     [MessageType.SETTINGS_TRANSFER]: handleSettingsTransfer,
     [MessageType.PAGE_ACCESS]: handlePageAccess,
   };
@@ -361,12 +377,16 @@ function installSettingsDevPermissionsMock(chromeGlobal: Record<string, unknown>
 export function installSettingsDevChromeExtensionMock(
   host: { chrome?: Record<string, unknown> } = window as typeof window & {
     chrome?: Record<string, unknown>;
-  }
+  },
+  example: SettingsExample = 'default'
 ): void {
   const chromeGlobal = host.chrome;
   if (!chromeGlobal) return;
 
   installSettingsDevPermissionsMock(chromeGlobal);
+  if (example === 'studio') {
+    for (const origin of PAGE_ACCESS_ALL_SITES_ORIGIN_PATTERNS) grantedPreviewOrigins.add(origin);
+  }
 
   const existingExtension =
     typeof chromeGlobal['extension'] === 'object' && chromeGlobal['extension'] !== null

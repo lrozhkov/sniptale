@@ -227,6 +227,7 @@ function demoCacheStatus({ command }: SyncProductRequest): SyncProductResponse {
 
 async function prepareAdapters(config: DevSurfaceConfig) {
   let runtimeResponses: SniptaleHarnessBootstrap['runtimeResponses'];
+  let settingsStorage = {};
   let installProfileMocks: (() => void) | undefined;
   if (libraryDemo(config)) {
     runtimeResponses = { [MessageType.SYNC_PRODUCT_COMMAND]: demoCacheStatus };
@@ -248,10 +249,14 @@ async function prepareAdapters(config: DevSurfaceConfig) {
       Object.defineProperty(window, name, { configurable: true, value: undefined });
     }
     const settingsDevSurface = await import('./dev-surface-settings');
-    runtimeResponses = settingsDevSurface.createSettingsDevRuntimeResponses();
+    const example = settingsDevSurface.settingsExample(
+      new URL(location.href).searchParams.get('example')
+    );
+    settingsStorage = settingsDevSurface.settingsExampleStorage(example);
+    runtimeResponses = settingsDevSurface.createSettingsDevRuntimeResponses(example);
     installProfileMocks = () => {
-      settingsDevSurface.installSettingsDevChromeExtensionMock();
-      settingsDevSurface.installSettingsDevVoiceHistoryPortMock();
+      settingsDevSurface.installSettingsDevChromeExtensionMock(undefined, example);
+      settingsDevSurface.installSettingsDevVoiceHistoryPortMock(undefined, example);
     };
   } else if (config.profile === 'content-preparation') {
     const contentDevSurface = await import('./dev-surface-content-runtime');
@@ -266,7 +271,7 @@ async function prepareAdapters(config: DevSurfaceConfig) {
   };
   const bootstrap: SniptaleHarnessBootstrap = {
     preserveMediaLibrary: true,
-    storage,
+    storage: { ...storage, ...settingsStorage },
     ...(runtimeResponses ? { runtimeResponses } : {}),
     apiBehavior: { runtimeFallback: 'typed-success' },
   };

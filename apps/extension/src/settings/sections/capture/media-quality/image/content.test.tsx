@@ -167,6 +167,8 @@ it('routes full-page format and preparation controls without changing ordinary i
   const state = createState();
   await renderWithState(state);
   const section = container!.querySelector<HTMLElement>('[data-ui="settings.image.full-page"]')!;
+  expect(section.textContent).toContain('imageSettings.section.fullPageUnitMp');
+  expect(section.textContent).toContain('imageSettings.section.fullPageUnitMib');
   const click = (selector: string) => {
     const button = section.querySelector<HTMLButtonElement>(selector);
     expect(button).not.toBeNull();
@@ -195,4 +197,52 @@ it('routes full-page format and preparation controls without changing ordinary i
   expect(state.fullCapture.update).toHaveBeenNthCalledWith(1, { preloadLazyContent: false });
   expect(state.fullCapture.update).toHaveBeenNthCalledWith(2, { freezeMotion: false });
   expect(state.fullCapture.update).toHaveBeenNthCalledWith(3, { floatingElements: 'hide' });
+});
+
+it('groups full-page capture behavior under full-page screenshots and routes save vs validation errors', async () => {
+  await renderWithState(
+    createState({
+      fullPage: {
+        error: 'imageSettings.section.fullPageSaveFailed',
+        policy: {
+          maxFileSizeMiB: 64,
+          maxMegapixels: 64,
+          minScalePercent: 50,
+          profile: 'safe',
+        },
+        handleProfileChange: vi.fn(),
+        handleValueCommit: vi.fn(),
+        handleValuePreview: vi.fn(),
+      },
+    })
+  );
+
+  const section = container!.querySelector<HTMLElement>('[data-ui="settings.image.full-page"]')!;
+  const groups = section.querySelectorAll('[data-ui="settings.group"]');
+  expect(groups).toHaveLength(2);
+  expect(section.textContent).not.toContain('imageSettings.section.fullPageCaptureTitle');
+  const saveAlert = section.querySelector('[role="alert"]');
+  expect(saveAlert?.textContent).toBe('imageSettings.section.fullPageSaveFailed');
+  expect(saveAlert?.closest('[data-ui="settings.group"]')).toBeNull();
+
+  await renderWithState(
+    createState({
+      fullPage: {
+        error: 'imageSettings.section.fullPageInvalidValue',
+        policy: {
+          maxFileSizeMiB: 64,
+          maxMegapixels: 64,
+          minScalePercent: 50,
+          profile: 'safe',
+        },
+        handleProfileChange: vi.fn(),
+        handleValueCommit: vi.fn(),
+        handleValuePreview: vi.fn(),
+      },
+    })
+  );
+
+  const validationAlert = section.querySelector('[role="alert"]');
+  expect(validationAlert?.textContent).toBe('imageSettings.section.fullPageInvalidValue');
+  expect(validationAlert?.closest('[data-ui="settings.group"]')).toBe(groups[1]);
 });

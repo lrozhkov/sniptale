@@ -10,7 +10,8 @@
   transition: opacity var(--sniptale-duration-fast);
 }
 .context-menu-tree-row:hover .context-menu-remove,
-.context-menu-tree-row:focus-within .context-menu-remove {
+.context-menu-tree-row:focus-within .context-menu-remove,
+.context-menu-tree-row[aria-selected='true'] .context-menu-remove {
   opacity: 1;
   pointer-events: auto;
 }
@@ -57,10 +58,6 @@
   }
 }
 
-.context-menu-editor :focus-visible {
-  outline: none;
-  box-shadow: none;
-}
 .context-menu-editor .context-menu-tree-row:focus-visible,
 .context-menu-editor [data-context-menu-source='catalog']:focus-visible {
   background: var(--sniptale-color-surface-hover);

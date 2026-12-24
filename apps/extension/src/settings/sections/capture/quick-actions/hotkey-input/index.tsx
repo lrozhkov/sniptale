@@ -2,18 +2,19 @@ import { useId, type MouseEvent, type KeyboardEvent, type RefObject } from 'reac
 import { X } from 'lucide-react';
 import { translate } from '../../../../../platform/i18n';
 import type { HotkeyConfig } from '../../../../../contracts/settings';
+import { formatHotkey } from '../../../../../features/keyboard-shortcuts/hotkey-format';
 import { useHotkeyInputController } from './controller';
 
 interface HotkeyInputProps {
+  ariaLabel?: string | undefined;
   value?: HotkeyConfig | null;
   onChange: (hotkey: HotkeyConfig | null) => void;
   onError?: (message: string) => void;
   placeholder?: string;
 }
 
-const hotkeyInputRecordingClassName = ['border-[var(--sniptale-color-border-accent-strong)]'].join(
-  ' '
-);
+const hotkeyInputRecordingClassName = 'border-[var(--sniptale-color-border-accent-strong)]';
+const hotkeyInputErrorClassName = 'border-[var(--sniptale-color-danger)]';
 
 const hotkeyInputIdleClassName = 'border-[var(--sniptale-color-border-soft)]';
 
@@ -22,10 +23,11 @@ const hotkeyInputFieldBaseClassName = [
   'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_42%,transparent)]',
   'text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]',
   'transition-all duration-200 focus:outline-none',
-  'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
+  'focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
 ].join(' ');
 
 function HotkeyInputClearButton({ handleClear }: { handleClear: (event: MouseEvent) => void }) {
+  const clearLabel = translate('settings.hotkeyInput.clearTitle');
   return (
     <button
       type="button"
@@ -34,9 +36,10 @@ function HotkeyInputClearButton({ handleClear }: { handleClear: (event: MouseEve
         'sniptale-dismiss-button',
         'flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px]',
         'transition-colors',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
+        'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
       ].join(' ')}
-      title={translate('settings.hotkeyInput.clearTitle')}
+      aria-label={clearLabel}
+      title={clearLabel}
     >
       <X size={14} />
     </button>
@@ -44,39 +47,52 @@ function HotkeyInputClearButton({ handleClear }: { handleClear: (event: MouseEve
 }
 
 function HotkeyInputField({
+  ariaLabel,
   displayValue,
   handleBlur,
   handleClear,
   handleFocus,
   handleKeyDown,
+  hasError,
   hasValue,
   hintId,
   inputRef,
   isRecording,
   placeholder,
 }: {
+  ariaLabel?: string | undefined;
   displayValue: string;
   handleBlur: () => void;
   handleClear: (event: MouseEvent) => void;
   handleFocus: () => void;
   handleKeyDown: (event: KeyboardEvent) => void;
+  hasError: boolean;
   hasValue: boolean;
   hintId: string;
   inputRef: RefObject<HTMLButtonElement | null>;
   isRecording: boolean;
   placeholder: string;
 }) {
-  const fieldClassName = isRecording ? hotkeyInputRecordingClassName : hotkeyInputIdleClassName;
+  const fieldClassName = hasError
+    ? hotkeyInputErrorClassName
+    : isRecording
+      ? hotkeyInputRecordingClassName
+      : hotkeyInputIdleClassName;
 
-  const textClassName = displayValue
-    ? 'text-[var(--sniptale-color-text-primary)]'
-    : 'text-[var(--sniptale-color-text-dim)]';
+  const visibleValue = isRecording
+    ? translate('settings.hotkeyInput.recordingPlaceholder')
+    : displayValue || placeholder;
+  const textClassName =
+    displayValue && !isRecording
+      ? 'text-[var(--sniptale-color-text-primary)]'
+      : 'text-[var(--sniptale-color-text-dim)]';
 
   return (
     <div className="flex items-center gap-1.5">
       <button
         ref={inputRef}
         type="button"
+        aria-label={ariaLabel ? `${ariaLabel}: ${visibleValue}` : undefined}
         aria-describedby={isRecording ? hintId : undefined}
         onKeyDown={handleKeyDown}
         onFocus={handleFocus}
@@ -84,11 +100,7 @@ function HotkeyInputField({
         className={`${hotkeyInputFieldBaseClassName} ${fieldClassName}`}
         data-ui="settings.quick-actions.hotkey-recorder"
       >
-        <span className={`min-w-0 truncate ${textClassName}`}>
-          {isRecording
-            ? translate('settings.hotkeyInput.recordingPlaceholder')
-            : displayValue || placeholder}
-        </span>
+        <span className={`min-w-0 truncate ${textClassName}`}>{visibleValue}</span>
       </button>
       {hasValue && !isRecording ? <HotkeyInputClearButton handleClear={handleClear} /> : null}
     </div>
@@ -96,6 +108,7 @@ function HotkeyInputField({
 }
 
 export function HotkeyInput({
+  ariaLabel,
   value,
   onChange,
   onError,
@@ -107,22 +120,39 @@ export function HotkeyInput({
     ...(onError === undefined ? {} : { onError }),
     ...(value === undefined ? {} : { value }),
   });
+  const formattedValue = value ? formatHotkey(value) : '';
+  const transientError =
+    controller.isRecording &&
+    Boolean(controller.displayValue) &&
+    controller.displayValue !== formattedValue
+      ? controller.displayValue
+      : null;
 
   return (
     <div>
       <HotkeyInputField
+        ariaLabel={ariaLabel}
         displayValue={controller.displayValue}
         handleBlur={controller.handleBlur}
         handleClear={controller.handleClear}
         handleFocus={controller.handleFocus}
         handleKeyDown={controller.handleKeyDown}
+        hasError={Boolean(transientError)}
         hasValue={Boolean(value)}
         hintId={hintId}
         inputRef={controller.inputRef}
         isRecording={controller.isRecording}
         placeholder={placeholder}
       />
-      {controller.isRecording ? (
+      {transientError ? (
+        <p
+          id={hintId}
+          role="alert"
+          className="mt-1 text-xs leading-4 text-[var(--sniptale-color-danger)]"
+        >
+          {transientError}
+        </p>
+      ) : controller.isRecording ? (
         <p
           id={hintId}
           role="status"

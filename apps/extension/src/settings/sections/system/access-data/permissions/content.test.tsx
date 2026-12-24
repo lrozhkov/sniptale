@@ -312,3 +312,18 @@ it('renders all permission states and wires refresh/request handlers', async () 
   expect(container?.textContent).toContain('settings.permissions.requiredCategoryCapture');
   expect(container?.textContent).not.toContain('settings.permissions.nativeAppName');
 });
+
+it.each(['unknown', 'error'] as const)(
+  'omits the site access mode selector when origins state is %s while keeping its status badge',
+  async (state) => {
+    await renderContent('optional', [createPermission('origins', state)]);
+    expect(
+      container?.querySelector('[data-ui="settings.permissions.site-access-mode"]')
+    ).toBeNull();
+    expect(
+      container
+        ?.querySelector('[data-ui="settings.permissions.status-badge"]')
+        ?.getAttribute('data-state')
+    ).toBe(state);
+  }
+);

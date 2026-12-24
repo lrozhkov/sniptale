@@ -50,6 +50,8 @@ export interface ProductSelectProps<T extends string = string> extends Omit<
   restoreFocusOnSelect?: boolean;
   /** Localized placeholder for the popup search input when `searchable` is enabled. */
   searchPlaceholder?: string;
+  /** Renders the clear action with a ref to the search input for restoring focus. */
+  renderSearchClear?: (target: MutableRefObject<HTMLInputElement | null>) => ReactNode;
   /** Localized accessible label for the popup search input. Falls back to the search placeholder or trigger label. */
   searchAriaLabel?: string;
   /** Localized empty-state copy shown when filtering yields no matching options. */
@@ -74,6 +76,7 @@ export type ProductSelectTriggerDomProps<T extends string = string> = Omit<
   | 'restoreFocusOnSelect'
   | 'searchAriaLabel'
   | 'searchEmptyLabel'
+  | 'renderSearchClear'
   | 'searchPlaceholder'
   | 'value'
 >;
@@ -114,6 +117,7 @@ export interface ProductSelectMenuProps<T extends string = string> {
   searchAriaLabel: string | undefined;
   searchEmptyLabel: string | undefined;
   searchInputRef: MutableRefObject<HTMLInputElement | null>;
+  renderSearchClear: ProductSelectProps['renderSearchClear'];
   searchPlaceholder: string | undefined;
   searchQuery: string;
   value: T | '';

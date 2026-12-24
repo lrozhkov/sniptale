@@ -705,6 +705,8 @@ it('rejects a status read from before effect cleanup and setup replay', async ()
     )
   );
   expect(workspaceListeners.size).toBe(1);
+  // Flush the initial native details toggle events before resolving the stale read.
+  await act(async () => vi.advanceTimersByTimeAsync(0));
   await act(async () => finish?.(previous));
   expect(container.textContent).not.toContain('https://stale.example/workspace/');
   expect(input('rootUrl').disabled).toBe(false);

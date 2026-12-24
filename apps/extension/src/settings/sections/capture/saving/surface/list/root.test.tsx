@@ -158,16 +158,65 @@ describe('save-presets list', () => {
   it('routes row actions through the list body helpers', () => {
     const handlers = renderList();
 
-    act(() => {
-      container?.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
-        button.click();
-      });
-    });
+    const row = container?.querySelector('[data-settings-collection-item="preset-1"]');
+    for (const selector of [
+      '[role="switch"]',
+      `[aria-label="${translate('settings.collection.actions.edit')}"]`,
+      '[aria-haspopup="menu"]',
+      '[data-ui="settings.collection.delete"]',
+    ]) {
+      act(() => row?.querySelector<HTMLButtonElement>(selector)?.click());
+    }
 
     expect(handlers.onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 'preset-1' }));
     expect(handlers.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 'preset-1' }));
     expect(handlers.onToggleEnabled).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'preset-1' })
+    );
+  });
+
+  it('disables delete with explanation for presets used as defaults', () => {
+    const handlers = renderList({
+      presets: [
+        createPreset({ id: 'preset-image', name: 'Images' }),
+        createPreset({ id: 'preset-video', name: 'Videos', order: 2 }),
+        createPreset({ id: 'preset-export', name: 'Exports', order: 3 }),
+        createPreset({ id: 'preset-free', name: 'Free', order: 4 }),
+      ],
+      defaultImagePresetId: 'preset-image',
+      defaultVideoPresetId: 'preset-video',
+      defaultExportPresetId: 'preset-export',
+    });
+
+    const menuButtons = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>(
+        `button[aria-label="${translate('settings.collection.actions.menu')}"]`
+      ) ?? []
+    );
+    expect(menuButtons).toHaveLength(4);
+
+    for (const index of [0, 1, 2]) {
+      act(() => menuButtons[index]?.click());
+      const deleteItem = container?.querySelector<HTMLButtonElement>(
+        '[data-ui="settings.collection.delete"]'
+      );
+      expect(deleteItem).not.toBeNull();
+      expect(deleteItem?.disabled).toBe(true);
+      expect(deleteItem?.title).toBe(translate('savePresets.messages.presetInUseError'));
+      act(() => deleteItem?.click());
+      act(() => menuButtons[index]?.click());
+    }
+    expect(handlers.onDelete).not.toHaveBeenCalled();
+
+    act(() => menuButtons[3]?.click());
+    const freeDeleteItem = container?.querySelector<HTMLButtonElement>(
+      '[data-ui="settings.collection.delete"]'
+    );
+    expect(freeDeleteItem).not.toBeNull();
+    expect(freeDeleteItem?.disabled).toBe(false);
+    act(() => freeDeleteItem?.click());
+    expect(handlers.onDelete).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 'preset-free' })
     );
   });
 

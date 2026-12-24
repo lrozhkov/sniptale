@@ -19,16 +19,13 @@ function SettingsSelectRow<T extends string>(props: {
   const addLabel = `${translate('savePresets.section.addButton')}: ${props.label}`;
 
   return (
-    <SettingsControlRow
-      label={props.label}
-      description={props.description}
-      {...(props.onAddPreset ? { className: 'group/preset-row' } : {})}
-    >
+    <SettingsControlRow label={props.label} description={props.description}>
       {props.onAddPreset ? (
         <div className="flex w-full min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <ProductSelect<T>
               aria-label={props.label}
+              containerClassName="settings-compact-select-shell"
               value={props.value}
               onChange={props.onChange}
               options={props.options}
@@ -45,14 +42,7 @@ function SettingsSelectRow<T extends string>(props: {
             data-ui="settings.saving.quick-add-preset"
             data-field={props.addField}
             onClick={props.onAddPreset}
-            className={[
-              '!h-8 !w-8 !min-w-8 shrink-0 justify-center !px-0 rounded-[4px]',
-              'transition-opacity duration-150',
-              'opacity-0 pointer-events-none',
-              'group-hover/preset-row:opacity-100 group-hover/preset-row:pointer-events-auto',
-              'group-focus-within/preset-row:opacity-100 group-focus-within/preset-row:pointer-events-auto',
-              'focus-visible:opacity-100 focus-visible:pointer-events-auto',
-            ].join(' ')}
+            className="!h-8 !w-8 !min-w-8 shrink-0 justify-center !px-0 rounded-[4px]"
           >
             <Plus size={14} aria-hidden="true" />
           </ProductActionButton>
@@ -60,6 +50,7 @@ function SettingsSelectRow<T extends string>(props: {
       ) : (
         <ProductSelect<T>
           aria-label={props.label}
+          containerClassName="settings-compact-select-shell"
           value={props.value}
           onChange={props.onChange}
           options={props.options}

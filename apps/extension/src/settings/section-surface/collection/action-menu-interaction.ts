@@ -1,6 +1,16 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 
-const POINTER_LEAVE_CLOSE_DELAY = 900;
+function placeMenu(menu: HTMLElement, trigger: HTMLElement) {
+  const box = trigger.getBoundingClientRect();
+  const gap = 6;
+  const below = window.innerHeight - box.bottom - gap;
+  const above = box.top - gap;
+  const height = menu.offsetHeight;
+  const flip = below < height && above > below;
+  menu.style.left = `${Math.max(gap, box.right - menu.offsetWidth)}px`;
+  menu.style.top = `${flip ? Math.max(gap, above - height) : box.bottom + gap}px`;
+  menu.style.maxHeight = `${Math.max(0, (flip ? above : below) - gap)}px`;
+}
 
 export function useSettingsCollectionActionMenuInteraction(props: {
   open: boolean;
@@ -8,61 +18,71 @@ export function useSettingsCollectionActionMenuInteraction(props: {
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { onOpenChange, open } = props;
 
-  const cancelScheduledClose = useCallback(() => {
-    if (closeTimerRef.current === null) return;
-    clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = null;
-  }, []);
-  const closeAndRestoreFocus = useCallback(() => {
-    cancelScheduledClose();
-    onOpenChange(false);
-    triggerRef.current?.focus();
-  }, [cancelScheduledClose, onOpenChange]);
+  const change = useRef(onOpenChange);
+  useLayoutEffect(() => {
+    change.current = onOpenChange;
+  }, [onOpenChange]);
 
-  useEffect(() => {
-    if (!open) return;
-    rootRef.current?.querySelector<HTMLButtonElement>('[data-collection-inline-action]')?.focus();
+  function closeAndRestoreFocus() {
+    change.current(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  }
 
-    const handlePointerDown = (event: PointerEvent) => {
+  useLayoutEffect(() => {
+    const menu = rootRef.current?.querySelector<HTMLElement>('[role="menu"]');
+    const trigger = triggerRef.current;
+    if (!open || !menu || !trigger) return;
+    if (menu.isConnected && typeof menu.showPopover === 'function') {
+      menu.popover = 'manual';
+      menu.showPopover();
+    }
+    placeMenu(menu, trigger);
+    (menu.querySelector<HTMLElement>('button:enabled') ?? menu).focus({ preventScroll: true });
+    const outside = (event: Event) => {
       if (event.target instanceof Node && rootRef.current?.contains(event.target)) return;
       closeAndRestoreFocus();
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
+    const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       closeAndRestoreFocus();
     };
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    document.addEventListener('scroll', outside, true);
+    window.addEventListener('resize', outside);
     return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('scroll', outside, true);
+      window.removeEventListener('resize', outside);
+      if (menu.isConnected) menu.hidePopover?.();
     };
-  }, [closeAndRestoreFocus, open]);
+  }, [open]);
 
-  useEffect(() => () => cancelScheduledClose(), [cancelScheduledClose]);
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const { key } = event;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')
+    );
+    const index = items.findIndex((item) => item === document.activeElement);
+    const next = index + (key === 'ArrowDown' ? 1 : -1);
+    items.at(key === 'Home' ? 0 : key === 'End' ? -1 : next % items.length)?.focus();
+  }
 
   return {
     closeAndRestoreFocus,
     rootRef,
     triggerRef,
+    onKeyDown,
     onBlur(event: React.FocusEvent<HTMLDivElement>) {
       if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
         return;
-      onOpenChange(false);
-    },
-    onPointerEnter: cancelScheduledClose,
-    onPointerLeave() {
-      if (!open) return;
-      cancelScheduledClose();
-      closeTimerRef.current = setTimeout(() => {
-        closeTimerRef.current = null;
-        if (rootRef.current?.contains(document.activeElement)) return;
-        onOpenChange(false);
-      }, POINTER_LEAVE_CLOSE_DELAY);
+      change.current(false);
     },
   };
 }

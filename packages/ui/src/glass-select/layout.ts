@@ -1,6 +1,8 @@
 import type { CSSProperties, RefObject } from 'react';
 import { useCallback, useLayoutEffect, useState } from 'react';
 
+import { resolveParameterMenuLeft } from '../compact-inspector-controls/select-helpers';
+
 export type GlassSelectPlacement = 'auto' | 'top' | 'bottom';
 
 const VIEWPORT_PADDING = 8;
@@ -30,7 +32,9 @@ function getNextMenuPosition(
   }
   const spaceBelow = window.innerHeight - containerRect.bottom;
   const spaceAbove = containerRect.top;
-  return spaceBelow < menuHeight && spaceAbove > spaceBelow ? 'top' : 'bottom';
+  return spaceBelow < menuHeight + MENU_OFFSET + VIEWPORT_PADDING && spaceAbove > spaceBelow
+    ? 'top'
+    : 'bottom';
 }
 
 function measureMenuHeight(menu: HTMLDivElement): number {
@@ -141,18 +145,23 @@ export function useGlassSelectLayout({
       maxViewportWidth: number,
       menuHeight: number,
       measuredMenuWidth: number,
+      parameterLeft: number | undefined,
       nextPosition: 'bottom' | 'top'
     ) => {
       if (!portal) {
         return;
       }
 
-      const shouldClampHorizontal = preferredWidth !== undefined || placement === 'top';
+      const shouldClampHorizontal =
+        parameterLeft !== undefined || preferredWidth !== undefined || placement === 'top';
       const horizontalExtent = Math.min(Math.max(width, measuredMenuWidth), maxViewportWidth);
       let left = shouldClampHorizontal
         ? Math.max(
             VIEWPORT_PADDING,
-            Math.min(containerRect.left, window.innerWidth - horizontalExtent - VIEWPORT_PADDING)
+            Math.min(
+              parameterLeft ?? containerRect.left,
+              window.innerWidth - horizontalExtent - VIEWPORT_PADDING
+            )
           )
         : containerRect.left;
       let top =
@@ -217,7 +226,20 @@ export function useGlassSelectLayout({
 
     const containerRect = containerRef.current.getBoundingClientRect();
     const maxViewportWidth = Math.max(0, window.innerWidth - VIEWPORT_PADDING * 2);
-    const width = resolvePortalWidth(containerRect, placement, preferredWidth, maxViewportWidth);
+    const parameterLeft =
+      portal && preferredWidth === undefined
+        ? resolveParameterMenuLeft(
+            containerRef.current.closest('[data-compact-select-menu-bounds]'),
+            containerRect
+          )
+        : undefined;
+    const width = resolvePortalWidth(
+      containerRect,
+      placement,
+      parameterLeft === undefined ? preferredWidth : containerRect.right - parameterLeft,
+      maxViewportWidth
+    );
+
     if (portal) {
       preparePortalMenuForMeasurement(menuRef.current, width);
     }
@@ -233,6 +255,7 @@ export function useGlassSelectLayout({
       maxViewportWidth,
       menuHeight,
       measuredMenuWidth,
+      parameterLeft,
       nextPosition
     );
   }, [containerRef, menuRef, placement, portal, preferredWidth, updatePortalStyle]);

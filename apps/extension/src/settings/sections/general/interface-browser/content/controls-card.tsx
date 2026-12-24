@@ -8,6 +8,7 @@ import {
   SettingsGroup,
   SettingsStateChoice,
 } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import { openExtensionShortcutsPage } from '../../../../../platform/navigation/extension-pages';
 
 import type { AppearanceSectionState } from './types';
@@ -35,7 +36,7 @@ export function AppearanceControlsCard({ state }: { state: AppearanceSectionStat
       : undefined;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <SettingsGroup title={translate('settings.appearance.appearanceGroupTitle', state.locale)}>
         <SettingsControlRow
           label={translate('settings.appearance.themePreferenceLabel', state.locale)}
@@ -48,6 +49,7 @@ export function AppearanceControlsCard({ state }: { state: AppearanceSectionStat
         >
           <ProductSelect
             id="settings-interface-language"
+            containerClassName="settings-compact-select-shell"
             value={state.languagePreference}
             onChange={state.setLanguagePreference}
             options={state.localeOptions}
@@ -74,26 +76,28 @@ export function AppearanceControlsCard({ state }: { state: AppearanceSectionStat
               />
             </SettingsControlRow>
 
-            <SettingsStateChoice
-              label={translate('settings.appearance.pageLauncher', state.locale)}
-              value={state.pageLaunch.enabled}
-              disabled={!state.pageLaunchReady || saving}
-              onChange={(enabled) => {
-                void updateLaunch({ enabled });
-              }}
-            />
-            <SettingsStateChoice
-              indented
-              label={translate('settings.appearance.pageLauncherHover', state.locale)}
-              value={state.pageLaunch.hoverOnly}
-              disabled={hoverDisabled}
-              hint={hoverHint}
-              onChange={(hoverOnly) => {
-                void updateLaunch({ hoverOnly });
-              }}
-            />
+            <div aria-busy={saving} className="space-y-1">
+              <SettingsStateChoice
+                label={translate('settings.appearance.pageLauncher', state.locale)}
+                value={state.pageLaunch.enabled}
+                disabled={!state.pageLaunchReady || saving}
+                onChange={(enabled) => {
+                  void updateLaunch({ enabled });
+                }}
+              />
+              <SettingsStateChoice
+                indented
+                label={translate('settings.appearance.pageLauncherHover', state.locale)}
+                value={state.pageLaunch.hoverOnly}
+                disabled={hoverDisabled}
+                hint={hoverHint}
+                onChange={(hoverOnly) => {
+                  void updateLaunch({ hoverOnly });
+                }}
+              />
+            </div>
             {failed ? (
-              <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
+              <p role="alert" className={settingsErrorClassName}>
                 {translate('content.pageLauncher.failed', state.locale)}
               </p>
             ) : null}

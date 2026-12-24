@@ -253,3 +253,36 @@ it.each(['enable', 'unlock', 'change', 'disable', 'reset'] as const)(
     expect(title?.textContent).toBe(TITLE_BY_MODE[mode]);
   }
 );
+
+it('disables passphrase inputs while submitting', () => {
+  renderDialog(createState('change', { isSubmitting: true }));
+  const inputs = Array.from(container?.querySelectorAll<HTMLInputElement>('input') ?? []);
+  expect(inputs).toHaveLength(3);
+  expect(inputs.every((input) => input.disabled)).toBe(true);
+});
+
+it.each([
+  { mode: 'enable' as const, detailKey: 'settings.secretProtection.joinDescription' },
+  { mode: 'disable' as const, detailKey: 'settings.secretProtection.offStatus' },
+])(
+  'explains the unlocked $mode action instead of repeating the session badge',
+  ({ mode, detailKey }) => {
+    const state = createState(mode);
+    state.status = {
+      isEnabled: true,
+      isUnlocked: true,
+      mode: 'passphrase',
+      participants: { ai: true, webdav: false },
+    };
+    state.dialog = {
+      ...state.dialog,
+      createsProfile: false,
+      requiresPassphrase: false,
+    };
+    renderDialog(state);
+
+    expect(container?.textContent).toContain(detailKey);
+    expect(container?.textContent).toContain('settings.secretProtection.unlockedStatus');
+    expect(container?.textContent).not.toContain('settings.secretProtection.sessionUnlocked');
+  }
+);

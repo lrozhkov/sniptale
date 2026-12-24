@@ -141,6 +141,34 @@ async function verifyDefaultPlaceholderFallback() {
   expect(useHotkeyInputControllerSpy).toHaveBeenCalledWith({ onChange });
 }
 
+async function verifyRecordingErrorAlertRendering() {
+  useHotkeyInputControllerSpy.mockReturnValue({
+    displayValue: 'settings.hotkeyInput.modifierRequired',
+    handleBlur: vi.fn(),
+    handleClear: vi.fn(),
+    handleFocus: vi.fn(),
+    handleKeyDown: vi.fn(),
+    inputRef: { current: null },
+    isRecording: true,
+  });
+
+  await renderInput(
+    <HotkeyInput ariaLabel="settings.quickActions.hotkeyLabel" value={null} onChange={vi.fn()} />
+  );
+
+  const recorder = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="settings.quick-actions.hotkey-recorder"]'
+  );
+  expect(recorder?.getAttribute('aria-describedby')).toBe(
+    container?.querySelector('[role="alert"]')?.id
+  );
+  expect(recorder?.getAttribute('aria-label')).toContain('settings.quickActions.hotkeyLabel');
+  expect(container?.querySelector('[role="alert"]')?.textContent).toBe(
+    'settings.hotkeyInput.modifierRequired'
+  );
+  expect(container?.querySelector('[role="status"]')).toBeNull();
+}
+
 function runHotkeyInputSuite() {
   it(
     'renders an existing shortcut and delegates clear interactions to the controller',
@@ -149,6 +177,10 @@ function runHotkeyInputSuite() {
   it(
     'shows the recording placeholder and hint while capture is active',
     verifyRecordingStateRendering
+  );
+  it(
+    'shows an inline validation alert while recording when a shortcut is rejected',
+    verifyRecordingErrorAlertRendering
   );
   it(
     'falls back to the default placeholder and omits optional controller args when they are not provided',

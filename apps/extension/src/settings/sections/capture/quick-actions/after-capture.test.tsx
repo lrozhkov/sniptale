@@ -99,7 +99,13 @@ describe('QuickActionsAfterCaptureGroup', () => {
       'save_to_library',
     ]);
     expect(container.textContent).toContain('savePresets.section.afterCaptureTitle');
-    expect(container.textContent).toContain('savePresets.section.captureActionDescription');
+    const explanation = 'savePresets.section.captureActionDescription';
+    expect(
+      container
+        .querySelector('[data-parameter-label-accessory] [role="img"]')
+        ?.getAttribute('title')
+    ).toBe(explanation);
+    expect(container.textContent).not.toContain(explanation);
 
     store.hasLoaded = true;
     await renderGroup();

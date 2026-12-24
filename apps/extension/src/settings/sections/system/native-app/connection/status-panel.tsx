@@ -1,4 +1,5 @@
-import { Cable, RefreshCw } from 'lucide-react';
+import { settingsInsetSurfaceClassName } from '../../../../section-surface/classes';
+import { RefreshCw } from 'lucide-react';
 
 import type { NativeAppRuntimeStatus } from '../../../../../contracts/native-app/runtime';
 import type { NativePlatform } from '../../../../../contracts/native-app';
@@ -6,6 +7,7 @@ import { translate } from '../../../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { StatusRow } from '../../../../../ui/compact-inspector-controls';
 import {
+  SettingsGroup,
   settingsMetaLabelClassName,
   settingsNeutralBadgeClassName,
   settingsSuccessBadgeClassName,
@@ -31,18 +33,21 @@ function formatNativePlatform(platform: NativePlatform): string {
 }
 
 function NativeStatusActions(props: {
+  busy?: boolean;
   onAction: (operation: NativeRuntimeOperation) => void;
   status: NativeAppRuntimeStatus | null;
 }) {
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className="flex flex-wrap gap-2">
       <ProductActionButton
         type="button"
         compact
         tone="secondary"
+        disabled={props.busy}
+        aria-busy={props.busy || undefined}
         onClick={() => props.onAction('reconnect')}
       >
-        <RefreshCw className="h-4 w-4" />
+        <RefreshCw className="h-4 w-4" aria-hidden="true" />
         {translate('settings.nativeApp.reconnect')}
       </ProductActionButton>
       {props.status?.connectionState === 'trust-required' ? (
@@ -50,6 +55,8 @@ function NativeStatusActions(props: {
           type="button"
           compact
           tone="primary"
+          disabled={props.busy}
+          aria-busy={props.busy || undefined}
           onClick={() => props.onAction('trust-client')}
         >
           {translate('settings.nativeApp.trustClient')}
@@ -60,6 +67,8 @@ function NativeStatusActions(props: {
           type="button"
           compact
           tone="secondary"
+          disabled={props.busy}
+          aria-busy={props.busy || undefined}
           onClick={() => props.onAction('forget-client')}
         >
           {translate('settings.nativeApp.forgetClient')}
@@ -77,12 +86,18 @@ function NativeStatusWarnings({ status }: { status: NativeAppRuntimeStatus | nul
     new Set(status.warnings.map((warning) => normalizeNativeSettingsWarning(warning)))
   );
   return (
-    <div className="space-y-2">
+    <div
+      className={[
+        'space-y-1.5 rounded-[4px] border px-3 py-2',
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_28%,transparent)]',
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_6%,transparent)]',
+      ].join(' ')}
+    >
       <p className={settingsMetaLabelClassName}>{translate('settings.nativeApp.warnings')}</p>
       {warningMessages.map((warning) => (
         <p
           key={warning}
-          className="text-[13px] leading-[18px] text-[var(--sniptale-color-warning)]"
+          className="m-0 text-[13px] leading-[18px] text-[var(--sniptale-color-warning)]"
         >
           {warning}
         </p>
@@ -103,12 +118,17 @@ function NativeOperationError({ status }: { status: NativeAppRuntimeStatus | nul
   return (
     <div
       role="alert"
-      className="space-y-1 text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]"
+      className={[
+        'space-y-1 rounded-[4px] border px-3 py-2 text-[13px] leading-[18px]',
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)]',
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_6%,transparent)]',
+        'text-[var(--sniptale-color-danger)]',
+      ].join(' ')}
     >
       <p className={settingsMetaLabelClassName}>
         {translate('settings.nativeApp.operationErrorTitle')}
       </p>
-      <p>{normalizeNativeAppError(null, messageKey)}</p>
+      <p className="m-0">{normalizeNativeAppError(null, messageKey)}</p>
     </div>
   );
 }
@@ -137,28 +157,30 @@ function NativeStatusDetails({ status }: { status: NativeAppRuntimeStatus | null
 }
 
 export function NativeStatusPanel(props: {
+  busy?: boolean;
   onAction: (operation: NativeRuntimeOperation) => void;
   status: NativeAppRuntimeStatus | null;
 }) {
   const { status } = props;
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <SettingsGroup
+      title={translate('settings.nativeApp.statusTitle')}
+      actions={
+        <NativeStatusActions busy={props.busy ?? false} onAction={props.onAction} status={status} />
+      }
+    >
+      <div className="space-y-3 px-2 pt-1">
         <div className="min-w-0 space-y-2">
-          <div className="flex items-center gap-2">
-            <Cable className="h-4 w-4 text-[var(--sniptale-color-text-secondary)]" />
-            <h2 className="text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary-strong)]">
-              {translate('settings.nativeApp.statusTitle')}
-            </h2>
+          <div className="flex flex-wrap items-center gap-2">
             <span className={getStatusBadgeClassName(status)}>
               {translate(getNativeConnectionStateLabel(status?.connectionState))}
             </span>
+            <p className="m-0 max-w-3xl text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+              {status?.install
+                ? `${formatNativePlatform(status.install.platform)} · ${status.install.appVersion}`
+                : translate('settings.nativeApp.statusMissing')}
+            </p>
           </div>
-          <p className="max-w-3xl text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-            {status?.install
-              ? `${formatNativePlatform(status.install.platform)} · ${status.install.appVersion}`
-              : translate('settings.nativeApp.statusMissing')}
-          </p>
           {status?.connectionState === 'controlled-by-other-profile' ||
           status?.connectionState === 'selection-required' ? (
             <p className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-warning)]">
@@ -174,19 +196,24 @@ export function NativeStatusPanel(props: {
             </p>
           ) : null}
         </div>
-        <NativeStatusActions onAction={props.onAction} status={status} />
+        {status?.connectionState === 'trust-required' && status.appIdentity ? (
+          <div
+            className={[
+              'space-y-1.5 rounded-[4px] border border-[var(--sniptale-color-border-soft)] px-3 py-2',
+              settingsInsetSurfaceClassName,
+              'text-[13px] leading-[18px]',
+            ].join(' ')}
+          >
+            <p className="m-0">{translate('settings.nativeApp.trustDescription')}</p>
+            <p className="m-0 break-all font-mono text-xs text-[var(--sniptale-color-text-secondary)]">
+              {status.appIdentity.clientId}
+            </p>
+          </div>
+        ) : null}
+        <NativeStatusDetails status={status} />
+        <NativeOperationError status={status} />
+        <NativeStatusWarnings status={status} />
       </div>
-      {status?.connectionState === 'trust-required' && status.appIdentity ? (
-        <div className="space-y-1 text-[13px] leading-[18px]">
-          <p>{translate('settings.nativeApp.trustDescription')}</p>
-          <p className="break-all text-[var(--sniptale-color-text-secondary)]">
-            {status.appIdentity.clientId}
-          </p>
-        </div>
-      ) : null}
-      <NativeStatusDetails status={status} />
-      <NativeOperationError status={status} />
-      <NativeStatusWarnings status={status} />
-    </div>
+    </SettingsGroup>
   );
 }

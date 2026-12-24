@@ -76,7 +76,7 @@
 }
 
 .sniptale-select-open > .sniptale-select-value {
-  opacity: 0.4;
+  color: var(--sniptale-color-accent);
 }
 
 .sniptale-select-disabled {

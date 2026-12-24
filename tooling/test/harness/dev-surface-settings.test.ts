@@ -291,3 +291,69 @@ it('serves an empty settings voice history list, refuses retry/delete, and deleg
   await expect(client.remove(scope)).rejects.toThrow('stale');
   client.disconnect();
 });
+
+it('isolates the sample preferences and supplies readable model lists without credentials', async () => {
+  const { settingsExample, settingsExampleStorage } = await import('./dev-surface-settings');
+  expect(settingsExampleStorage(settingsExample('unknown'))).toEqual({});
+  for (const variant of ['compact', 'studio'] as const) {
+    const handler = createSettingsDevRuntimeResponses(variant)[MessageType.AI_SETTINGS_QUERY];
+    if (typeof handler !== 'function') throw new Error('Missing AI query');
+    const data = parseRuntimeResponseForMessage(
+      MessageType.AI_SETTINGS_QUERY,
+      handler({
+        type: MessageType.AI_SETTINGS_QUERY,
+        operation: 'read-settings-page-runtime-data',
+      })
+    );
+    expect(data).toMatchObject({
+      success: true,
+      settingsRuntimeData: {
+        selectionBootstrap: {
+          providers: expect.arrayContaining([expect.objectContaining({ hasStoredApiKey: false })]),
+          models: expect.any(Array),
+        },
+      },
+    });
+    expect(settingsExampleStorage(variant)).toMatchObject({
+      sniptale_settings: {
+        imageFormat: variant === 'compact' ? 'jpeg' : 'webp',
+        presets: expect.arrayContaining([expect.objectContaining({ id: 'studio-folder-0' })]),
+        defaultImagePresetId: 'studio-folder-0',
+        defaultVideoPresetId: variant === 'studio' ? 'studio-folder-1' : null,
+      },
+    });
+  }
+});
+
+it('provides valid sample voice history without connecting to a microphone', async () => {
+  const { handleSettingsDevVoiceHistoryRequest } =
+    await import('./dev-surface-settings-voice-history-port');
+  for (const [example, count] of [
+    ['compact', 1],
+    ['studio', 8],
+  ] as const) {
+    const event = handleSettingsDevVoiceHistoryRequest(
+      { type: 'list', requestId: 'sample' },
+      example
+    );
+    expect(parseVoiceHistoryServerEvent(event)).toEqual(event);
+    expect(event?.type === 'list' && event.entries.length).toBe(count);
+    if (event?.type === 'list') {
+      expect(new Set(event.entries.map((entry) => entry.incarnation)).size).toBe(count);
+    }
+  }
+});
+
+it('opens both sample tag catalogs without blocking changes', async () => {
+  const { settingsExampleStorage } = await import('./dev-surface-settings');
+  const { parseAnnotationTemplateTagState, isUnsafeAnnotationTemplateTagState } =
+    await import('../../../apps/extension/src/composition/persistence/annotation-template-tags/parser');
+  for (const example of ['studio', 'compact'] as const) {
+    const data = settingsExampleStorage(example);
+    const parsed = parseAnnotationTemplateTagState(data.sniptale_annotation_template_tags);
+    expect(isUnsafeAnnotationTemplateTagState(parsed)).toBe(false);
+    expect(parsed.value.tags.filter((tag) => tag.origin === 'user')).toHaveLength(
+      example === 'studio' ? 10 : 1
+    );
+  }
+});

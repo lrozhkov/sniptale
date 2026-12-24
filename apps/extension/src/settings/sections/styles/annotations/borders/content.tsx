@@ -19,28 +19,42 @@ export function HighlighterSectionContent(props: HighlighterSectionContentProps)
     presets.editingPreset?.origin === 'system' && presets.editingPreset.customized === true;
 
   return (
-    <section
-      className={`${settingsSectionClassName} space-y-5`}
-      data-ui="settings.annotations.borders"
-    >
-      <SettingsGroup
-        title={translate('highlighter.section.newSession.sectionTitle')}
-        description={translate('highlighter.section.newSession.sectionDescription')}
-      >
-        <SettingsControlRow label={translate('highlighter.section.newSession.effectModeLabel')}>
-          <SegmentedRow<EffectMode>
-            ariaLabel={translate('highlighter.section.newSession.effectModeLabel')}
-            columns={3}
-            onChange={(mode) => void presets.handleUpdateDefaultEffectMode(mode)}
-            options={[
-              { label: translate('content.interactiveFrame.effectBorder'), value: 'border' },
-              { label: translate('content.interactiveFrame.effectBlur'), value: 'blur' },
-              { label: translate('content.interactiveFrame.effectFocus'), value: 'focus' },
-            ]}
-            value={props.settings.defaultEffectMode}
-          />
-        </SettingsControlRow>
-      </SettingsGroup>
+    <section className={settingsSectionClassName} data-ui="settings.annotations.borders">
+      <div aria-busy={presets.isSaving || undefined}>
+        <SettingsGroup
+          title={translate('highlighter.section.newSession.sectionTitle')}
+          description={translate('highlighter.section.newSession.sectionDescription')}
+        >
+          <SettingsControlRow
+            label={translate('highlighter.section.newSession.effectModeLabel')}
+            {...(presets.isSaving ? { className: '[&_button:disabled]:!opacity-100' } : {})}
+          >
+            <SegmentedRow<EffectMode>
+              ariaLabel={translate('highlighter.section.newSession.effectModeLabel')}
+              columns={3}
+              onChange={(mode) => void presets.handleUpdateDefaultEffectMode(mode)}
+              options={[
+                {
+                  disabled: Boolean(presets.isSaving),
+                  label: translate('content.interactiveFrame.effectBorder'),
+                  value: 'border',
+                },
+                {
+                  disabled: Boolean(presets.isSaving),
+                  label: translate('content.interactiveFrame.effectBlur'),
+                  value: 'blur',
+                },
+                {
+                  disabled: Boolean(presets.isSaving),
+                  label: translate('content.interactiveFrame.effectFocus'),
+                  value: 'focus',
+                },
+              ]}
+              value={props.settings.defaultEffectMode}
+            />
+          </SettingsControlRow>
+        </SettingsGroup>
+      </div>
       <HighlighterPresetsPanel presets={presets} settings={props.settings} />
       <BorderPresetEditor
         dialogContainer={SettingsPresetEditorDrawer}

@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react';
 import { Check, Download, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import { SettingsCollectionDeleteDialog } from '../../../../section-surface/collection';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useAudioPresets } from '../../../../../composition/audio-preset-resources/use-audio-presets';
 import { TextField } from '../../../../../ui/compact-inspector-controls';
 import { translate } from '../../../../../platform/i18n';
 import {
   SettingsCollection,
-  settingsModalClassName,
   settingsSectionClassName,
   type SettingsCollectionItem,
   type SettingsCollectionAction,
@@ -137,6 +136,7 @@ export function AudioPresetsSettings() {
           }}
         >
           <TextField
+            autoFocus
             label={translate('audioProcessing.presets.name')}
             value={editing.name}
             maxLength={120}
@@ -244,7 +244,7 @@ export function AudioPresetsSettings() {
         toolbarControls={
           hasDefault ? (
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-[14px] leading-5 font-medium text-[var(--sniptale-color-text-secondary)]">
+              <h2 className="text-[14px] leading-5 font-semibold">
                 {translate('audioProcessing.presets.title')}
               </h2>
               <ProductActionButton
@@ -265,14 +265,9 @@ export function AudioPresetsSettings() {
           onInvoke: () => input.current?.click(),
         }}
       />
-      <ProductConfirmDialog
-        isOpen={deleting !== null}
+      <SettingsCollectionDeleteDialog
+        name={deleting?.name}
         isLoading={resources.busy}
-        dialogClassName={settingsModalClassName}
-        title={translate('common.actions.delete')}
-        message={deleting?.name ?? ''}
-        confirmText={translate('common.actions.delete')}
-        cancelText={translate('common.actions.cancel')}
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           if (!deleting) return;

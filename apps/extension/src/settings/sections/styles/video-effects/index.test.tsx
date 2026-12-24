@@ -102,13 +102,11 @@ it('keeps readonly filters enabled and mounted while an effect update is pending
   );
   await act(async () => root.render(<VideoEffectsSection />));
   const filters = container.querySelector('[data-ui="effect-catalog.filters"]')!;
-  const categories = [
-    ...filters.querySelectorAll<HTMLButtonElement>('button.effect-catalog-category'),
-  ];
+  const searchInput = filters.querySelector<HTMLInputElement>('input')!;
   const row = container.querySelector('[data-settings-collection-item="pack-0/effect-0"]')!;
   await act(async () => row.querySelector<HTMLButtonElement>('[role=switch]')!.click());
   expect(container.querySelector('[data-ui="effect-catalog.filters"]')).toBe(filters);
-  for (const button of categories) expect(button.disabled).toBe(false);
+  expect(searchInput.disabled).toBe(false);
   await act(async () => release());
 });
 it('accepts multiple files and shows partial success without hiding the catalog', async () => {
@@ -498,6 +496,31 @@ it('renders theme select and search without a category switcher on one filter ro
     children[1]!.querySelector<HTMLElement>('[data-ui="shared.ui.compact-select"]')
   ).not.toBeNull();
   expect(container.querySelectorAll('[data-settings-collection-item]')).toHaveLength(2);
+  const builtinRow = container.querySelector<HTMLElement>(
+    '[data-settings-collection-item="pack-0/effect-0"]'
+  )!;
+  expect(builtinRow.textContent).toContain('Midnight');
+  expect(builtinRow.textContent).not.toContain('Pack 0');
+  const importedRow = container.querySelector<HTMLElement>(
+    '[data-settings-collection-item="pack-1/effect-1"]'
+  )!;
+  expect(importedRow.textContent).toContain('Pack 1');
+});
+
+it('offers retry recovery in the inline alert when an update fails on a populated catalog', async () => {
+  list.mockResolvedValue(catalogRows());
+  toggle.mockRejectedValueOnce(new Error('save failed'));
+  await act(async () => root.render(<VideoEffectsSection />));
+  const row = container.querySelector('[data-settings-collection-item="pack-0/effect-0"]')!;
+  await act(async () => row.querySelector<HTMLButtonElement>('[role=switch]')!.click());
+  const alert = container.querySelector<HTMLElement>('[role="alert"]')!;
+  expect(alert).not.toBeNull();
+  const retry = alert.querySelector<HTMLButtonElement>('button')!;
+  expect(retry.textContent).toBe(translate('common.actions.retry'));
+  const loadsBeforeRetry = list.mock.calls.length;
+  await act(async () => retry.click());
+  expect(list.mock.calls.length).toBeGreaterThan(loadsBeforeRetry);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
 function flatCatalogFixture(value: unknown, prefix = ''): Record<string, string> {

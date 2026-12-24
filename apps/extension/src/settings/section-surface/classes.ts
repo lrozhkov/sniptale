@@ -27,8 +27,7 @@ export const settingsSectionClassName = 'space-y-5';
 export const settingsCompactWorkbenchClassName = 'sniptale-settings-form w-full max-w-[720px]';
 
 export const settingsSectionHeadingWrapClassName = [
-  'flex flex-wrap items-start justify-between gap-4 border-b border-solid pb-3.5',
-  'border-[var(--sniptale-color-border-soft)]',
+  'flex flex-wrap items-start justify-between gap-4 pb-2',
 ].join(' ');
 
 export const settingsSectionGroupClassName =
@@ -40,13 +39,11 @@ export const settingsSectionKickerClassName =
 export const settingsSectionDescriptionClassName =
   'max-w-[68ch] text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]';
 
-export const settingsPanelClassName = [
-  'border-b border-solid border-[var(--sniptale-color-border-soft)] pb-5',
-  'last:border-b-0 last:pb-0',
-].join(' ');
+export const settingsPanelClassName = 'min-w-0';
 
 export const settingsEmptyStateClassName = [
-  'rounded-[4px] border border-solid px-3 py-4 text-center',
+  'rounded-[6px] border border-dashed px-4 py-6 text-center',
+  'text-[13px] leading-5 text-[var(--sniptale-color-text-secondary)]',
   'border-[var(--sniptale-color-border-soft)]',
   'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_42%,var(--sniptale-color-surface-panel)_58%)]',
 ].join(' ');
@@ -107,3 +104,14 @@ export const settingsMetaLabelClassName =
 export const settingsDividerClassName =
   'h-px bg-[color:color-mix(in_srgb,var(--sniptale-color-border-subtle)_64%,transparent)]';
 export const settingsPendingControlClassName = 'disabled:!opacity-100';
+
+export const settingsErrorClassName = [
+  'rounded-[4px] border border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_35%,transparent)]',
+  'bg-[var(--sniptale-color-danger-soft)] px-3 py-2 text-xs leading-4 text-[var(--sniptale-color-text-primary)]',
+].join(' ');
+
+export const settingsInsetSurfaceClassName =
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_35%,var(--sniptale-color-surface-panel)_65%)]';
+
+export const settingsCollectionButtonClassName =
+  'flex !h-8 !w-8 !p-0 flex-none items-center justify-center rounded-[var(--sniptale-control-radius)]';

@@ -1,6 +1,11 @@
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import { translate } from '../../../../../platform/i18n';
 import type { AiProvidersSectionState } from '../controller/types';
-import { SettingsGroup, SettingsStateChoice } from '../../../../section-surface';
+import {
+  SettingsGroup,
+  SettingsStateChoice,
+  settingsCompactWorkbenchClassName,
+} from '../../../../section-surface';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 
 function getChromeAiStatusCopy(state: AiProvidersSectionState['chromeAi']): string {
@@ -34,12 +39,17 @@ export function AIProvidersChromeAiCard(props: { state: AiProvidersSectionState 
       (chromeAi.availability === 'unsupported' || chromeAi.availability === 'unavailable'));
 
   return (
-    <div className="w-full max-w-[560px]">
-      <SettingsGroup title={translate('settings.aiProviders.chromeAiTab')}>
+    <div className={settingsCompactWorkbenchClassName}>
+      <SettingsGroup>
         <SettingsStateChoice
           label={translate('settings.aiProviders.chromeAiTitle')}
           value={chromeAi.enabled}
           disabled={disabled}
+          hint={
+            <span role="status" className="tabular-nums">
+              {getChromeAiStatusCopy(chromeAi)}
+            </span>
+          }
           onChange={(next) => {
             if (next !== chromeAi.enabled) {
               void chromeAi.handleToggle();
@@ -47,29 +57,21 @@ export function AIProvidersChromeAiCard(props: { state: AiProvidersSectionState 
           }}
         />
 
-        <div className="space-y-1.5 px-2 pt-1">
-          {chromeAi.error ? (
-            <p role="alert" className="text-xs leading-4 text-[var(--sniptale-color-danger)]">
+        {chromeAi.error ? (
+          <div className="px-2">
+            <p role="alert" className={settingsErrorClassName}>
               {chromeAi.error}
             </p>
-          ) : (
-            <p
-              role="status"
-              className="text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]"
-            >
-              {getChromeAiStatusCopy(chromeAi)}
-            </p>
-          )}
+          </div>
+        ) : null}
 
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+        {chromeAi.enabled ? (
+          <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
             <ProductActionButton
               compact
               tone="secondary"
               disabled={
-                !chromeAi.enabled ||
-                chromeAi.isChecking ||
-                chromeAi.isSettingUp ||
-                chromeAi.testStatus === 'running'
+                chromeAi.isChecking || chromeAi.isSettingUp || chromeAi.testStatus === 'running'
               }
               onClick={() => void chromeAi.handleTest()}
             >
@@ -86,7 +88,7 @@ export function AIProvidersChromeAiCard(props: { state: AiProvidersSectionState 
               </span>
             ) : null}
           </div>
-        </div>
+        ) : null}
       </SettingsGroup>
     </div>
   );

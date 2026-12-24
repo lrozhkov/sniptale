@@ -1,13 +1,14 @@
-import type { CSSProperties } from 'react';
 import { FULL_PAGE_QUALITY_ABSOLUTE_LIMITS } from '../../../../../contracts/full-page-capture';
 import { translate } from '../../../../../platform/i18n';
 import { NumericRow } from '../../../../../ui/compact-inspector-controls';
 import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
 import {
   SettingsControlRow,
+  settingsDividerClassName,
   SettingsGroup,
   SettingsStateChoice,
 } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import type { useImageSettingsSection } from './controller';
 import { ImageSettingsSectionFormat } from './format';
 import { ImageSettingsSectionQuality } from './quality';
@@ -38,22 +39,14 @@ function PolicyNumber({
   unit: '' | '%';
   unitSuffix?: string;
 }) {
-  const unitStyle = unitSuffix
-    ? ({ '--settings-numeric-unit': `"\\00a0${unitSuffix}"` } as CSSProperties)
-    : undefined;
+  const label = translate(labelKey);
   return (
-    <div
-      data-ui="settings.control-row"
-      className={['w-full min-w-0', unitSuffix ? 'settings-numeric-with-unit' : '']
-        .filter(Boolean)
-        .join(' ')}
-      style={unitStyle}
-    >
+    <div data-ui="settings.control-row" className="w-full min-w-0">
       <NumericRow
         appearance="plain"
         rangePresentation="field"
         className="w-full"
-        label={translate(labelKey)}
+        label={unitSuffix ? `${label}, ${unitSuffix}` : label}
         min={min}
         max={max}
         step={1}
@@ -79,14 +72,23 @@ export function FullPageQualitySettings({ state }: { state: State }) {
     handleQualityCommit: state.fullImage.handleQualityCommit,
   };
 
+  const isLimitsValidationError =
+    state.fullPage.error === 'imageSettings.section.fullPageInvalidValue';
+  const sectionError =
+    state.fullPage.error && !isLimitsValidationError ? state.fullPage.error : null;
+
   return (
-    <div data-ui="settings.image.full-page" className="space-y-5">
+    <div data-ui="settings.image.full-page" className="space-y-2">
+      {sectionError ? (
+        <p role="alert" className={`max-w-[624px] ${settingsErrorClassName}`}>
+          {translate(sectionError)}
+        </p>
+      ) : null}
+
       <SettingsGroup title={translate('imageSettings.section.fullPageTitle')}>
         <ImageSettingsSectionFormat state={imageState} />
         <ImageSettingsSectionQuality state={imageState} />
-      </SettingsGroup>
-
-      <SettingsGroup title={translate('imageSettings.section.fullPageCaptureTitle')}>
+        <div className={settingsDividerClassName} aria-hidden="true" />
         <SettingsStateChoice
           label={translate('imageSettings.section.fullPagePreloadContent')}
           value={state.fullCapture.preferences.preloadLazyContent}
@@ -153,8 +155,8 @@ export function FullPageQualitySettings({ state }: { state: State }) {
           unit=""
           unitSuffix={translate('imageSettings.section.fullPageUnitMib')}
         />
-        {state.fullPage.error ? (
-          <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
+        {isLimitsValidationError && state.fullPage.error ? (
+          <p role="alert" className={settingsErrorClassName}>
             {translate(state.fullPage.error)}
           </p>
         ) : null}

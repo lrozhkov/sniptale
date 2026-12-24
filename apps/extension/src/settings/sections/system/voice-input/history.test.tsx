@@ -277,3 +277,18 @@ it('explains an optional correction failure beside usable raw text without start
   expect(button('retry').disabled).toBe(false);
   expect(f.client.retry).not.toHaveBeenCalled();
 });
+
+it('offers a retry action in the error state when loading history fails', async () => {
+  const f = fixture();
+  f.client.list.mockRejectedValueOnce(new Error('list-failed'));
+  await f.render(0, true);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    'settings.voiceInput.historyError'
+  );
+  expect(button('refresh')).not.toBeNull();
+  await act(async () => button('refresh').click());
+  expect(f.client.list).toHaveBeenCalledTimes(2);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(button('refresh')).toBeNull();
+  expect(container.querySelector('[data-entry-id]')).not.toBeNull();
+});

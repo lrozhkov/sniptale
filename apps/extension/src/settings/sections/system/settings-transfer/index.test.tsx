@@ -121,6 +121,10 @@ it('previews an import, confirms exact restore, commits, and exposes the report 
   });
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
   expect(container.textContent).toContain('settings.settingsTransfer.compatibleFile');
+  expect(container.querySelector('div[class*="border-dashed"]')?.getAttribute('data-compact')).toBe(
+    'true'
+  );
+  expect(container.querySelectorAll('.overflow-y-auto')).toHaveLength(1);
   await clickLabel('settings.settingsTransfer.clearAll');
   await clickLabel('settings.settingsTransfer.selectAll');
 
@@ -326,13 +330,37 @@ it('blocks file and tab changes until a pending commit publishes its report', as
     throw new Error(`Unexpected operation: ${message.operation}`);
   });
 
+  await selectProductOption(
+    'settings.settingsTransfer.strategy',
+    'settings.settingsTransfer.exactRestore'
+  );
+  const confirmation = [
+    ...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+  ].at(-1)!;
+  await act(async () => confirmation.click());
   await clickLabel('settings.settingsTransfer.apply');
   const input = container.querySelector('input[type="file"]') as HTMLInputElement;
   const exportTab = [...container.querySelectorAll('button')].find(
     (button) => button.textContent?.trim() === 'settings.settingsTransfer.exportTab'
   )!;
+  const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const strategyTrigger = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="settings.settingsTransfer.strategy"]'
+  )!;
+  const conflictTrigger = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="settings.settingsTransfer.conflictDecisionLabel"]'
+  )!;
+  const treeCheckboxes = [
+    ...container.querySelectorAll<HTMLInputElement>('[role="tree"] input[type="checkbox"]'),
+  ];
   expect(input.disabled).toBe(true);
   expect(exportTab.disabled).toBe(true);
+  expect(searchInput.disabled).toBe(true);
+  expect(strategyTrigger.disabled).toBe(true);
+  expect(conflictTrigger.disabled).toBe(true);
+  expect(confirmation.disabled).toBe(true);
+  expect(treeCheckboxes.length).toBeGreaterThan(0);
+  expect(treeCheckboxes.every((checkbox) => checkbox.disabled)).toBe(true);
   await act(async () => exportTab.click());
   expect(container.textContent).toContain('settings.settingsTransfer.importTab');
 
@@ -526,3 +554,45 @@ function reportFixture() {
     appliedNodeIds: ['capture.image'],
   };
 }
+
+it('highlights a file drag, blocks duplicate drops during inspection and recovers after failure', async () => {
+  await renderSection();
+  await clickLabel('settings.settingsTransfer.importTab');
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!;
+  const zone = input.parentElement!;
+  const pending = deferred<ReturnType<typeof inspectResponse>>();
+  mocks.send.mockClear().mockReturnValueOnce(pending.promise);
+  async function drag(type: string, relatedTarget: Node | null = null) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, {
+      relatedTarget: { value: relatedTarget },
+      dataTransfer: { value: { files: [new File(['{}'], 'settings.json')] } },
+    });
+    await act(async () => {
+      zone.dispatchEvent(event);
+    });
+  }
+  await drag('dragenter');
+  expect(zone.dataset['dragActive']).toBe('true');
+  await drag('dragleave', input);
+  expect(zone.dataset['dragActive']).toBe('true');
+  await drag('dragleave');
+  expect(zone.dataset['dragActive']).toBeUndefined();
+  await drag('dragover');
+  await drag('dragover');
+  expect(zone.dataset['dragActive']).toBe('true');
+  await drag('drop');
+  expect(input.disabled).toBe(true);
+  await drag('dragenter');
+  await drag('drop');
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve(inspectResponse('preview')));
+  expect(container.textContent).toContain('settings.settingsTransfer.compatibleFile');
+  mocks.send.mockRejectedValueOnce({ code: 'invalid-package' });
+  await drag('drop');
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('invalidFileError');
+  expect(input.disabled).toBe(false);
+  await drag('drop');
+  expect(container.textContent).toContain('settings.settingsTransfer.compatibleFile');
+  expect(container.querySelector('[role=alert]')).toBeNull();
+});

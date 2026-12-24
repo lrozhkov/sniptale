@@ -1,5 +1,6 @@
 import { translate } from '../../../../../platform/i18n';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import { settingsModalClassName } from '../../../../section-surface';
 
 export function ViewportConfirmDialog(props: {
   closeViewportDeleteDialog: () => void;
@@ -10,6 +11,7 @@ export function ViewportConfirmDialog(props: {
 }) {
   return (
     <ProductConfirmDialog
+      dialogClassName={settingsModalClassName}
       isOpen={props.viewportConfirmOpen}
       title={translate('viewportPresets.section.deleteTitle')}
       message={props.deleteMessage}

@@ -599,3 +599,19 @@ it(
     expect(document.activeElement).toBe(trigger);
   }
 );
+
+it('expands parameter lists to the label while keeping the field right edge', () => {
+  renderLanguageSelect();
+  const row = container!;
+  row.dataset['compactSelectMenuBounds'] = 'parameter';
+  const label = document.createElement('span');
+  label.dataset['compactSelectMenuLabel'] = '';
+  row.prepend(label);
+  label.getBoundingClientRect = () => new DOMRect(100, 50, 180, 32);
+  const shell = row.querySelector<HTMLElement>('[data-ui="shared.ui.product-select"]')!;
+  shell.getBoundingClientRect = () => new DOMRect(300, 50, 360, 32);
+  openRenderedSelect();
+  const menu = getRenderedMenu() as HTMLElement;
+  expect(menu.style.left).toBe('100px');
+  expect(menu.style.width).toBe('560px');
+});

@@ -73,9 +73,10 @@ it('renders prompt save failures inline and disables the save button while a pro
     />
   );
 
-  expect(container?.textContent).toContain('Prompt save failed');
+  expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Prompt save failed');
+  expect(container?.querySelector('textarea')?.disabled).toBe(true);
   const saveButton = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
-    button.textContent?.includes(translate('common.actions.save'))
+    button.textContent?.includes(translate('common.states.saving'))
   );
   expect(saveButton?.disabled).toBe(true);
 });
@@ -100,7 +101,7 @@ it('forwards prompt edits, reset, and save requests using SettingsDraftTextarea'
     />
   );
   const textarea = container?.querySelector('textarea');
-  expect(textarea?.rows).toBe(6);
+  expect(textarea?.rows).toBe(5);
   expect(container?.querySelector('.settings-draft-textarea')).not.toBeNull();
   expect(container?.querySelector('.cursor-ns-resize')).toBeNull();
   act(() => {
@@ -109,9 +110,11 @@ it('forwards prompt edits, reset, and save requests using SettingsDraftTextarea'
       textarea.dispatchEvent(new Event('change', { bubbles: true }));
     }
     const buttons = Array.from(container?.querySelectorAll('button') ?? []);
-    buttons
-      .find((button) => button.title === translate('settings.aiProviders.globalPromptResetButton'))
-      ?.click();
+    const resetButton = buttons.find((button) =>
+      button.textContent?.includes(translate('settings.aiProviders.globalPromptResetButton'))
+    );
+    expect(resetButton).not.toBeUndefined();
+    resetButton?.click();
     buttons.find((button) => button.textContent === translate('common.actions.save'))?.click();
   });
   expect(handleReset).toHaveBeenCalledOnce();
@@ -136,10 +139,19 @@ it('shows the generated scenario protocol separately from editable guidance', as
     />
   );
   const preview = container!.querySelector<HTMLTextAreaElement>('textarea[readonly]');
+  const disclosure = preview?.closest('details');
+  const saveButton = Array.from(container!.querySelectorAll('button')).find((button) =>
+    button.textContent?.includes(translate('common.actions.save'))
+  );
   expect(preview?.value).toContain('Keep explanations short.');
   expect(preview?.value).toContain('replaceStructure');
   expect(preview?.value).toContain('setStepTitle');
-  expect(container!.querySelector('details')?.open).toBe(false);
+  expect(disclosure?.open).toBe(false);
+  expect(
+    saveButton && disclosure
+      ? Boolean(saveButton.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING)
+      : false
+  ).toBe(true);
   expect(container!.querySelectorAll('textarea:not([readonly])')).toHaveLength(1);
 });
 

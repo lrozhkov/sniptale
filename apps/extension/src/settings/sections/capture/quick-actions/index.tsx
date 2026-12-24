@@ -1,3 +1,4 @@
+import { Info } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { normalizePageLaunchPreferences } from '../../../../contracts/page-launch';
 import type { SettingsRoute } from '../../../../platform/navigation/extension-pages/settings-route/codec';
@@ -5,8 +6,11 @@ import { getSettingsRouteHref, navigateWithinSettings } from '../../../runtime/r
 import {
   SettingsGroup,
   SettingsStateChoice,
+  settingsCompactWorkbenchClassName,
+  settingsModalClassName,
   settingsSectionClassName,
 } from '../../../section-surface';
+import { settingsErrorClassName } from '../../../section-surface/classes';
 import { useSettingsStore } from '../../../runtime/store/useSettingsStore';
 import { translate } from '../../../../platform/i18n';
 import { getQuickActionDisplayName } from '../../../../features/quick-actions-presets/catalog';
@@ -81,58 +85,64 @@ export function QuickActionsSection() {
   };
   const interfaceRoute: SettingsRoute = { section: 'interface-browser', view: 'interface' };
 
+  const launcherHint = [
+    translate('settings.appearance.pageLauncher') + ':',
+    translate('shared.ui.stateChoice.off') + '.',
+    translate('settings.navigation.interfaceBrowser'),
+  ].join(' ');
+
   return (
     <div className={settingsSectionClassName}>
-      <SettingsGroup title={translate('windowHeader.placement')}>
-        <SettingsStateChoice
-          label={translate('settings.quickActions.placementPopup')}
-          value={popupEnabled}
-          disabled={!hasLoaded}
-          onChange={(nextValue) => {
-            void updatePlacement('quickActionsPopup', nextValue);
-          }}
-        />
-        <SettingsStateChoice
-          label={translate('settings.quickActions.placementCorner')}
-          value={cornerEnabled}
-          disabled={!hasLoaded}
-          onChange={(nextValue) => {
-            void updatePlacement('quickActionsCorner', nextValue);
-          }}
-        />
-        {hasLoaded && !placements.enabled ? (
-          <p
-            role="status"
-            className="max-w-[560px] px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
-          >
-            {translate('settings.appearance.pageLauncher')}:{' '}
-            {translate('shared.ui.stateChoice.off')}.{' '}
-            <a
-              href={getSettingsRouteHref(interfaceRoute)}
-              className="text-[var(--sniptale-color-text-primary)] underline underline-offset-2 hover:opacity-80"
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                navigateWithinSettings(interfaceRoute);
-              }}
-            >
-              {translate('settings.navigation.interfaceBrowser')}
-            </a>
-          </p>
-        ) : null}
-        {placementFailed ? (
-          <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
-            {translate('content.pageLauncher.failed')}
-          </p>
-        ) : null}
-      </SettingsGroup>
+      <div className={settingsCompactWorkbenchClassName}>
+        <SettingsGroup title={translate('windowHeader.placement')}>
+          <SettingsStateChoice
+            label={translate('settings.quickActions.placementPopup')}
+            value={popupEnabled}
+            disabled={!hasLoaded}
+            onChange={(nextValue) => {
+              void updatePlacement('quickActionsPopup', nextValue);
+            }}
+          />
+          <SettingsStateChoice
+            label={translate('settings.quickActions.placementCorner')}
+            value={cornerEnabled}
+            disabled={!hasLoaded}
+            labelAccessory={
+              hasLoaded && !placements.enabled ? (
+                <a
+                  title={launcherHint}
+                  aria-label={launcherHint}
+                  href={getSettingsRouteHref(interfaceRoute)}
+                  className="inline-flex size-5 items-center justify-center hover:text-[var(--sniptale-color-accent)]"
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    navigateWithinSettings(interfaceRoute);
+                  }}
+                >
+                  <Info size={13} aria-hidden="true" />
+                </a>
+              ) : undefined
+            }
+            onChange={(nextValue) => {
+              void updatePlacement('quickActionsCorner', nextValue);
+            }}
+          />
+          {placementFailed ? (
+            <p role="alert" className={settingsErrorClassName}>
+              {translate('content.pageLauncher.failed')}
+            </p>
+          ) : null}
+        </SettingsGroup>
 
-      <QuickActionsAfterCaptureGroup />
+        <QuickActionsAfterCaptureGroup />
+      </div>
 
       <QuickActionsList state={state} viewportPresets={settings.viewportPresets} />
       <QuickActionsEditor state={state} viewportPresets={settings.viewportPresets} />
 
       <ProductConfirmDialog
+        dialogClassName={settingsModalClassName}
         isOpen={Boolean(state.confirmDelete)}
         title={translate('settings.quickActions.deleteActionTitle')}
         message={getDeleteActionMessage(

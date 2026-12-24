@@ -47,6 +47,7 @@ let root: Root;
 
 type ControllerOverrides = {
   actions?: Partial<VoiceInputSettingsController['actions']>;
+  models?: Partial<VoiceInputSettingsController['models']>;
   preferences?: Partial<VoiceInputSettingsController['preferences']>;
   status?: Omit<Partial<VoiceInputSettingsController['status']>, 'snapshot'> & {
     snapshot?: Partial<VoiceInputSettingsController['status']['snapshot']>;
@@ -104,6 +105,7 @@ function createController(overrides: ControllerOverrides = {}): VoiceInputSettin
       resetPrompt: vi.fn().mockResolvedValue(undefined),
       selectTranscription: vi.fn().mockResolvedValue(undefined),
       selectCorrection: vi.fn().mockResolvedValue(undefined),
+      ...overrides.models,
     },
     preferences: {
       backend: 'browser',
@@ -486,5 +488,41 @@ it.each([
   render(createController({ status: { snapshot: { errorCode, phase: 'error' } } }));
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     `settings.aiProviders.${key}`
+  );
+});
+
+it('explains why Start is disabled when model selection or microphone is unavailable', () => {
+  render(
+    createController({
+      preferences: { backend: 'model' },
+      status: { microphoneAccess: 'granted' },
+    })
+  );
+  expect(button('settings.voiceInput.start')?.disabled).toBe(true);
+  expect(container.querySelector('[data-ui="settings.voice.test-status"]')?.textContent).toBe(
+    'aiModal.modelNotSelected'
+  );
+
+  render(
+    createController({
+      models: { transcriptionSelectionId: 'asr-1', correctionSelectionId: null },
+      preferences: { backend: 'model', correction: { enabled: true, model: null } },
+      status: { microphoneAccess: 'granted' },
+    })
+  );
+  expect(button('settings.voiceInput.start')?.disabled).toBe(true);
+  expect(container.querySelector('[data-ui="settings.voice.test-status"]')?.textContent).toBe(
+    'aiModal.modelNotSelected'
+  );
+
+  render(
+    createController({
+      preferences: { backend: 'browser', microphoneDeviceId: 'disconnected-mic' },
+      status: { microphoneAccess: 'granted', microphones: [] },
+    })
+  );
+  expect(button('settings.voiceInput.start')?.disabled).toBe(true);
+  expect(container.querySelector('[data-ui="settings.voice.test-status"]')?.textContent).toBe(
+    'settings.voiceInput.microphoneUnavailable'
   );
 });

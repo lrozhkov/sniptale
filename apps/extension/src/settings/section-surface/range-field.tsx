@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 import { ProductRange, type ProductRangeProps } from '@sniptale/ui/product-form-controls';
 import { settingsMetaLabelClassName } from './classes';
@@ -23,10 +23,14 @@ export function SettingsRangeField({
   rangeClassName = '',
   ...props
 }: SettingsRangeFieldProps) {
+  const fallbackId = useId();
+  const id = props.id ?? fallbackId;
   return (
     <div className={['settings-range-field', className].filter(Boolean).join(' ')}>
       <div className="settings-range-heading">
-        <label className={[settingsMetaLabelClassName, 'mb-0 block'].join(' ')}>{label}</label>
+        <label htmlFor={id} className={[settingsMetaLabelClassName, 'mb-0 block'].join(' ')}>
+          {label}
+        </label>
         <div className="flex items-end gap-3">
           {aside ? <div className="flex-shrink-0">{aside}</div> : null}
           <div className="settings-range-value">
@@ -46,7 +50,11 @@ export function SettingsRangeField({
           </div>
         </div>
       </div>
-      <ProductRange {...props} className={['w-full', rangeClassName].filter(Boolean).join(' ')} />
+      <ProductRange
+        {...props}
+        id={id}
+        className={['w-full', rangeClassName].filter(Boolean).join(' ')}
+      />
       {hint ? (
         <p className="text-xs leading-4 text-[var(--sniptale-color-text-dim)]">{hint}</p>
       ) : null}

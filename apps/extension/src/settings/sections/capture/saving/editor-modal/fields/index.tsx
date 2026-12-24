@@ -14,7 +14,7 @@ export function SavePresetEditorFields(props: {
   setPath: Dispatch<SetStateAction<string>>;
 }) {
   return (
-    <div className="space-y-4">
+    <div className="sniptale-parameter-stack">
       <div className={settingsModalFieldSurfaceClassName}>
         <SavePresetNameField name={props.name} setName={props.setName} />
       </div>

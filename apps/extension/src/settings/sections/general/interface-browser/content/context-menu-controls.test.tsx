@@ -123,6 +123,22 @@ describe('ContextMenuControls', () => {
       expect(state.updateContextMenu).not.toHaveBeenCalled();
     }
   });
+
+  it('keeps the master toggle save error inside the browser context menu group', async () => {
+    const state = {
+      ...createState(),
+      updateContextMenu: vi.fn().mockRejectedValue(new Error('storage failed')),
+    };
+    await renderWithState(state);
+    const offChoice = container?.querySelector<HTMLButtonElement>(
+      '[role="radiogroup"] button[role="radio"][aria-checked="false"]'
+    );
+    await act(async () => offChoice?.click());
+    const alert = container?.querySelector('[data-ui="settings.group"] [role="alert"]');
+    expect(alert?.textContent).toContain(
+      translate('settings.appearance.contextMenuSaveFailed', 'ru')
+    );
+  });
 });
 
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({

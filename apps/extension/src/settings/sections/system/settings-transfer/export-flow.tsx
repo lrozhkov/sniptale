@@ -4,7 +4,8 @@ import { useEffect, useId, useState } from 'react';
 import { SegmentedRow } from '../../../../ui/compact-inspector-controls';
 import type { SettingsTransferTreeNode } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
-import { SettingsGroup } from '../../../section-surface';
+import { SettingsGroup, settingsCompactWorkbenchClassName } from '../../../section-surface';
+import { settingsErrorClassName } from '../../../section-surface/classes';
 import { DelayedSettingsCenteredLoadingState } from '../../../section-surface/loading-state';
 import { sendSettingsTransferOperation } from './client';
 import { SettingsTransferTree } from './tree';
@@ -20,11 +21,14 @@ export function SettingsTransferExportFlow() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [kind, setKind] = useState<'backup' | 'selective'>('backup');
   const [loadingTree, setLoadingTree] = useState(true);
+  const [treeLoadFailed, setTreeLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const disabledReasonId = useId();
+  const loadErrorId = useId();
   const privacyHintId = useId();
   const privacyHint = translate('settings.settingsTransfer.exportDescription');
+  const loadErrorMessage = translate('settings.settingsTransfer.loadError');
 
   useEffect(() => {
     let disposed = false;
@@ -36,7 +40,10 @@ export function SettingsTransferExportFlow() {
           setSelected(new Set(flattenTransferTree(response.tree).map((node) => node.id)));
         },
         () => {
-          if (!disposed) setError(translate('settings.settingsTransfer.loadError'));
+          if (!disposed) {
+            setTreeLoadFailed(true);
+            setError(translate('settings.settingsTransfer.loadError'));
+          }
         }
       )
       .finally(() => {
@@ -71,43 +78,50 @@ export function SettingsTransferExportFlow() {
     }
   };
 
-  const emptySelectiveSelection = kind === 'selective' && !loadingTree && selected.size === 0;
+  const selectiveTreeLoadFailed = kind === 'selective' && !loadingTree && treeLoadFailed;
+  const emptySelectiveSelection =
+    kind === 'selective' && !loadingTree && !treeLoadFailed && selected.size === 0;
   const describedByIds = [
     privacyHintId,
-    emptySelectiveSelection && !error ? disabledReasonId : null,
+    selectiveTreeLoadFailed
+      ? loadErrorId
+      : emptySelectiveSelection && !error
+        ? disabledReasonId
+        : null,
   ]
     .filter(Boolean)
     .join(' ');
+  const showBottomError =
+    Boolean(error) && !(selectiveTreeLoadFailed && error === loadErrorMessage);
 
   return (
-    <div className="w-full max-w-[680px] space-y-4">
-      <SettingsGroup title={translate('settings.settingsTransfer.exportTab')}>
-        <div className="max-w-[560px]">
-          <SegmentedRow
-            columns={2}
-            value={kind}
-            label={translate('settings.settingsTransfer.exportKindLabel')}
-            ariaLabel={translate('settings.settingsTransfer.exportKindLabel')}
-            options={[
-              {
-                value: 'backup',
-                label: translate('settings.settingsTransfer.completeBackup'),
-              },
-              {
-                value: 'selective',
-                label: translate('settings.settingsTransfer.selectivePackage'),
-              },
-            ]}
-            onChange={setKind}
-          />
-        </div>
-      </SettingsGroup>
-
-      {kind === 'selective' ? (
-        <SettingsGroup title={translate('settings.settingsTransfer.treeLabel')}>
-          <div className="px-2 pt-1">
+    <div className={`${settingsCompactWorkbenchClassName} space-y-3`}>
+      <SettingsGroup>
+        <SegmentedRow
+          columns={2}
+          value={kind}
+          label={translate('settings.settingsTransfer.exportKindLabel')}
+          ariaLabel={translate('settings.settingsTransfer.exportKindLabel')}
+          options={[
+            {
+              value: 'backup',
+              label: translate('settings.settingsTransfer.completeBackup'),
+            },
+            {
+              value: 'selective',
+              label: translate('settings.settingsTransfer.selectivePackage'),
+            },
+          ]}
+          onChange={setKind}
+        />
+        {kind === 'selective' ? (
+          <div className="pt-2">
             {loadingTree ? (
               <DelayedSettingsCenteredLoadingState />
+            ) : treeLoadFailed ? (
+              <p id={loadErrorId} role="alert" className={`m-0 ${settingsErrorClassName}`}>
+                {loadErrorMessage}
+              </p>
             ) : (
               <SettingsTransferTree
                 nodes={tree}
@@ -117,12 +131,12 @@ export function SettingsTransferExportFlow() {
               />
             )}
           </div>
-        </SettingsGroup>
-      ) : null}
+        ) : null}
+      </SettingsGroup>
 
       <div className="space-y-2 px-2">
-        {error ? (
-          <p role="alert" className="m-0 text-xs leading-4 text-[var(--sniptale-color-danger)]">
+        {showBottomError ? (
+          <p role="alert" className={`m-0 ${settingsErrorClassName}`}>
             {error}
           </p>
         ) : null}

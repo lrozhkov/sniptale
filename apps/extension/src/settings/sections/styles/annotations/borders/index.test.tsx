@@ -96,6 +96,7 @@ describe('HighlighterSection', () => {
 
     await renderSection();
 
+    expect(container?.querySelector('[role="alert"]')).not.toBeNull();
     expect(container?.textContent).toContain('common.states.error');
     expect(container?.textContent).toContain('highlighter.section.loadErrorSuffix');
   });

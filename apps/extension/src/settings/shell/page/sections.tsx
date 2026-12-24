@@ -98,6 +98,7 @@ export function renderSettingsRouteHeader(section: SettingsSectionId): ReactNode
       group={translate(group.label)}
       kicker={translate(item.label)}
       description={translate(item.description)}
+      hideDescription
     />
   );
 }

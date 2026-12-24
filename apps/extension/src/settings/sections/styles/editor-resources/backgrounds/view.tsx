@@ -1,10 +1,9 @@
 import { movePresetOrder } from '../preset-order';
+import { ResourcePresetNameField } from '../preset-name-field';
 import { useRef, useState } from 'react';
 import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
-import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 import { translate } from '../../../../../platform/i18n';
 import { useBackgroundCatalog } from '../../../../../composition/background-resources/catalog';
 import { BackgroundImagePicker } from '../../../../../composition/background-resources/picker';
@@ -16,11 +15,7 @@ import {
   settingsSectionClassName,
   type SettingsCollectionItem,
 } from '../../../../section-surface';
-
-const INLINE_ALERT_CLASS_NAME = [
-  'rounded-[4px] border border-[var(--sniptale-color-border-soft)] px-3 py-2',
-  'text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]',
-].join(' ');
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 
 export function BackgroundPresetsSettings() {
   const catalog = useBackgroundCatalog();
@@ -46,11 +41,12 @@ export function BackgroundPresetsSettings() {
     }
   };
   const closeDialog = () => {
+    setFailed(false);
     setAdding(false);
     setRenaming(null);
   };
   const saveRename = async () => {
-    if (!renaming || !name.trim()) return;
+    if (!renaming || !name.trim() || !hasUnsavedChanges) return;
     if (await run(() => catalog.edit({ type: 'rename', id: renaming.id, name: name.trim() }))) {
       setRenaming(null);
     }
@@ -83,10 +79,11 @@ export function BackgroundPresetsSettings() {
     ) : undefined,
     capabilities: { edit: !item.bundled, delete: !item.bundled, reorder: true, toggle: true },
   }));
+  const dialogOpen = adding || renaming !== null;
   return (
     <section className={settingsSectionClassName} data-ui="settings.editor-resources.backgrounds">
-      {(failed || (catalog.status === 'failed' && catalog.presets.length > 0)) && (
-        <div role="alert" className={INLINE_ALERT_CLASS_NAME}>
+      {((failed && !dialogOpen) || (catalog.status === 'failed' && catalog.presets.length > 0)) && (
+        <div role="alert" className={settingsErrorClassName}>
           {translate('settings.editor.backgrounds.failed')}
         </div>
       )}
@@ -106,6 +103,7 @@ export function BackgroundPresetsSettings() {
           label: translate('settings.editor.backgrounds.add'),
           disabled: busy,
           onInvoke: () => {
+            setFailed(false);
             setName('');
             setRenaming(null);
             setAdding(true);
@@ -115,8 +113,12 @@ export function BackgroundPresetsSettings() {
           const target = catalog.presets.find((p) => p.id === action.itemId);
           if (action.type === 'toggle')
             void run(() => catalog.edit({ type: 'toggle', id: action.itemId }));
-          if (action.type === 'delete' && target) setDeleting({ id: target.id, name: target.name });
+          if (action.type === 'delete' && target) {
+            setFailed(false);
+            setDeleting({ id: target.id, name: target.name });
+          }
           if (action.type === 'edit' && target) {
+            setFailed(false);
             setAdding(false);
             setRenaming({ id: target.id, initialName: target.name });
             setName(target.name);
@@ -129,7 +131,7 @@ export function BackgroundPresetsSettings() {
         }}
       />
       <SettingsEditorDialog
-        isOpen={adding || renaming !== null}
+        isOpen={dialogOpen}
         title={translate(
           adding ? 'settings.editor.backgrounds.add' : 'settings.editor.backgrounds.rename'
         )}
@@ -143,47 +145,49 @@ export function BackgroundPresetsSettings() {
         {({ requestClose }) => (
           <>
             <ProductModalBody compact>
-              <label className="grid gap-1 text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-                {translate('settings.editor.backgrounds.name')}
-                <div className="sniptale-text-value" data-framed="">
-                  <ProductInput
-                    ref={nameInputRef}
-                    autoFocus={!adding}
-                    placeholder={translate('settings.editor.backgrounds.name')}
-                    maxLength={120}
-                    disabled={busy}
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (
-                        renaming &&
-                        event.key === 'Enter' &&
-                        !event.nativeEvent.isComposing &&
-                        name.trim()
-                      ) {
-                        event.preventDefault();
-                        void saveRename();
-                      }
-                    }}
-                  />
-                  {!busy && name.length > 0 ? (
-                    <InspectorFieldClear
-                      label={translate('settings.editor.backgrounds.name')}
-                      target={nameInputRef}
-                    />
-                  ) : null}
+              {failed ? (
+                <div role="alert" className={`${settingsErrorClassName} mb-3`}>
+                  {translate('settings.editor.backgrounds.failed')}
                 </div>
-              </label>
+              ) : null}
+              <ResourcePresetNameField
+                inputRef={nameInputRef}
+                label={translate('settings.editor.backgrounds.name')}
+                autoFocus={!adding}
+                maxLength={120}
+                disabled={busy}
+                value={name}
+                onChange={(nextName) => {
+                  setName(nextName);
+                  setFailed(false);
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    renaming &&
+                    event.key === 'Enter' &&
+                    !event.nativeEvent.isComposing &&
+                    name.trim() &&
+                    hasUnsavedChanges
+                  ) {
+                    event.preventDefault();
+                    void saveRename();
+                  }
+                }}
+              />
               {adding ? (
-                <div className="mt-3">
+                <div className="mt-3 space-y-2 [&>[data-ui='background.image.picker']>div>button]:!border">
                   <BackgroundImagePicker
                     showPresets={false}
+                    pending={busy}
                     onSelect={async (image) => {
                       if (await run(() => catalog.add(image, name.trim() || undefined))) {
                         setAdding(false);
                       }
                     }}
                   />
+                  <p className="text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
+                    {translate('settings.editor.backgrounds.formats')}
+                  </p>
                 </div>
               ) : null}
             </ProductModalBody>
@@ -202,7 +206,7 @@ export function BackgroundPresetsSettings() {
                   compact
                   tone="primary"
                   type="button"
-                  disabled={busy || !name.trim()}
+                  disabled={busy || !name.trim() || !hasUnsavedChanges}
                   onClick={() => void saveRename()}
                 >
                   {translate('common.actions.save')}
@@ -220,7 +224,10 @@ export function BackgroundPresetsSettings() {
         message={translate('settings.editor.backgrounds.libraryNote')}
         confirmText={translate('common.actions.delete')}
         cancelText={translate('common.actions.cancel')}
-        onCancel={() => setDeleting(null)}
+        onCancel={() => {
+          setFailed(false);
+          setDeleting(null);
+        }}
         onConfirm={async () => {
           if (!deleting) return;
           if (await run(() => catalog.edit({ type: 'remove', id: deleting.id }))) {

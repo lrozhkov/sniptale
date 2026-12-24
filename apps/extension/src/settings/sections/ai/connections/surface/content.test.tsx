@@ -29,6 +29,14 @@ it.each([
   act(() => root.render(<AIProvidersSectionContent state={createState()} view={view} />));
   visible.forEach((text) => expect(node.textContent).toContain(text));
   hidden.forEach((text) => expect(node.textContent).not.toContain(text));
+  if (view === 'integrations') {
+    const content = node.textContent ?? '';
+    expect(content.indexOf('providers')).toBeLessThan(content.indexOf('models'));
+    expect(content.indexOf('models')).toBeLessThan(content.indexOf('ai-protection-summary'));
+    expect(node.querySelector('section[data-ui="settings.group"]')?.textContent).toContain(
+      'ai-protection-summary'
+    );
+  }
   expect(node.querySelector('textarea')).toBeNull();
   act(() => root.unmount());
 });

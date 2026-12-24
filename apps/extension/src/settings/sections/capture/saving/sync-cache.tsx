@@ -11,6 +11,7 @@ import {
   SettingsGroup,
   settingsCompactWorkbenchClassName,
 } from '../../../section-surface';
+import { settingsErrorClassName } from '../../../section-surface/classes';
 
 const MIB = 1024 * 1024;
 const MAX_BUDGET_MIB = Math.floor(Number.MAX_SAFE_INTEGER / MIB);
@@ -188,6 +189,7 @@ export function SyncCacheSection() {
   if (webDavEnabled !== true) return null;
   const bytes = budgetMiB === null ? Number.NaN : budgetMiB * MIB;
   const budgetValid = budgetMiB !== null && Number.isSafeInteger(bytes) && bytes >= 0;
+  const budgetDirty = status !== null && budgetValid && bytes !== status.budgetBytes;
   return (
     <section
       aria-label={translate('shared.syncCache.title')}
@@ -197,6 +199,16 @@ export function SyncCacheSection() {
       <SettingsGroup
         title={translate('shared.syncCache.title')}
         description={translate('shared.syncCache.hint')}
+        actions={
+          <ProductActionButton
+            compact
+            tone="secondary"
+            disabled={busy}
+            onClick={() => void refresh()}
+          >
+            {translate('shared.syncCache.refresh')}
+          </ProductActionButton>
+        }
       >
         {status ? (
           <>
@@ -227,7 +239,7 @@ export function SyncCacheSection() {
               <p
                 role="status"
                 className={[
-                  'max-w-[560px] rounded-[4px] border px-2.5 py-1.5 text-xs leading-4',
+                  'mx-2 max-w-[560px] rounded-[4px] border px-2.5 py-1.5 text-xs leading-4',
                   'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_30%,transparent)]',
                   'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_8%,transparent)]',
                   'text-[var(--sniptale-color-warning)]',
@@ -258,7 +270,7 @@ export function SyncCacheSection() {
               <ProductActionButton
                 compact
                 tone="primary"
-                disabled={busy || !budgetValid}
+                disabled={busy || !budgetValid || !budgetDirty}
                 onClick={() => void save()}
               >
                 {translate('shared.syncCache.saveBudget')}
@@ -271,76 +283,43 @@ export function SyncCacheSection() {
               >
                 {translate('shared.syncCache.trim')}
               </ProductActionButton>
-              <ProductActionButton
-                compact
-                tone="secondary"
-                disabled={busy}
-                onClick={() => void refresh()}
-              >
-                {translate('shared.syncCache.refresh')}
-              </ProductActionButton>
               {running ? (
                 <ProductActionButton compact tone="secondary" onClick={() => void cancel()}>
                   {translate('shared.syncCache.cancel')}
                 </ProductActionButton>
               ) : null}
-              {failed ? (
-                <ProductActionButton
-                  compact
-                  tone="secondary"
-                  onClick={() => void (request.current ? observe(request.current) : refresh())}
-                >
-                  {translate('shared.syncCache.retry')}
-                </ProductActionButton>
-              ) : null}
             </div>
           </>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2 px-2">
-            <ProductActionButton
-              compact
-              tone="secondary"
-              disabled={busy}
-              onClick={() => void refresh()}
-            >
-              {translate('shared.syncCache.refresh')}
-            </ProductActionButton>
-            {failed ? (
-              <ProductActionButton
-                compact
-                tone="secondary"
-                onClick={() => void (request.current ? observe(request.current) : refresh())}
-              >
-                {translate('shared.syncCache.retry')}
-              </ProductActionButton>
-            ) : null}
-          </div>
-        )}
+        ) : null}
         {busy ? (
           <p role="status" className="px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate('shared.syncCache.busy')}
           </p>
         ) : null}
         {failed ? (
-          <p
-            role="alert"
-            className={[
-              'max-w-[560px] rounded-[4px] border px-2.5 py-1.5 text-xs',
-              'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_30%,transparent)]',
-              'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_8%,transparent)]',
-              'text-[var(--sniptale-color-danger)]',
-            ].join(' ')}
-          >
-            {translate('shared.syncCache.failed')}
-          </p>
+          <div className="mx-2 flex max-w-[560px] flex-wrap items-center justify-between gap-2">
+            <p role="alert" className={`${settingsErrorClassName} flex-1`}>
+              {translate('shared.syncCache.failed')}
+            </p>
+            <ProductActionButton
+              compact
+              tone="secondary"
+              disabled={busy}
+              onClick={() => void (request.current ? observe(request.current) : refresh())}
+            >
+              {translate('shared.syncCache.retry')}
+            </ProductActionButton>
+          </div>
         ) : null}
-        <div className="px-2">
-          <SyncCacheFeedback
-            cancelRefused={cancelRefused}
-            releasedBytes={releasedBytes}
-            deferred={deferred}
-          />
-        </div>
+        {cancelRefused || releasedBytes !== null || deferred ? (
+          <div className="px-2">
+            <SyncCacheFeedback
+              cancelRefused={cancelRefused}
+              releasedBytes={releasedBytes}
+              deferred={deferred}
+            />
+          </div>
+        ) : null}
       </SettingsGroup>
     </section>
   );

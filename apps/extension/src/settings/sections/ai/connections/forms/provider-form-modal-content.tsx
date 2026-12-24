@@ -1,3 +1,4 @@
+import { ProviderTypeSelector } from './provider-type-selector';
 import {
   getAIProviderDefinition,
   listAIProviderDefinitions,
@@ -12,7 +13,6 @@ import type React from 'react';
 import { translate } from '../../../../../platform/i18n';
 import { ProductField, ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls';
 import { AiProvidersFormModalLayout } from './layout';
-import { ProviderTypeSelector } from './provider-type-selector';
 import { AiProvidersFormModalBody } from './shared';
 
 export type ProviderFormModalContentProps = {
@@ -42,7 +42,9 @@ function ProviderApiKeyField(props: ProviderFormModalContentProps) {
       label={[
         translate('settings.aiProviders.providerApiKeyLabel'),
         props.isEditing ? '' : translate('settings.aiProviders.providerApiKeyRequiredSuffix'),
-      ].join(' ')}
+      ]
+        .filter(Boolean)
+        .join(' ')}
       error={props.errors['apiKey']}
       hint={
         props.isEditing
@@ -90,7 +92,7 @@ function ProviderNameField(props: ProviderFormModalContentProps) {
           placeholder={translate('settings.aiProviders.providerNamePlaceholder')}
           invalid={Boolean(props.errors['name'])}
         />
-        {props.formData.name && (
+        {props.formData.name && !props.isSaving && (
           <InspectorFieldClear
             label={translate('settings.aiProviders.providerNameLabel')}
             target={field}
@@ -121,7 +123,7 @@ function ProviderApiUrlField(props: ProviderFormModalContentProps) {
           className="font-mono"
           invalid={Boolean(props.errors['baseUrl'])}
         />
-        {props.formData.baseUrl && (
+        {props.formData.baseUrl && !props.isSaving && (
           <InspectorFieldClear
             label={translate('settings.aiProviders.providerApiUrlLabel')}
             target={field}

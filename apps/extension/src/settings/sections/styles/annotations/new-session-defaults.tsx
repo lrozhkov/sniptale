@@ -24,6 +24,7 @@ export function AnnotationNewSessionDefaults(props: {
       <SettingsGroup title={props.copy.sectionTitle} description={props.copy.sectionDescription}>
         <SettingsStateChoice
           label={props.copy.enabledLabel}
+          description={props.copy.enabledDescription}
           value={props.defaults.enabled}
           disabled={props.disabled}
           {...(props.pending ? { className: '[&_button:disabled]:!opacity-100' } : {})}
@@ -31,7 +32,11 @@ export function AnnotationNewSessionDefaults(props: {
         />
         <SettingsControlRow
           label={props.copy.sourceLabel}
-          {...(props.pending ? { className: '[&_button:disabled]:!opacity-100' } : {})}
+          description={props.copy.sourceDescription}
+          indented
+          {...(props.pending && props.defaults.enabled
+            ? { className: '[&_button:disabled]:!opacity-100' }
+            : {})}
         >
           <SegmentedRow<AnnotationSessionDefaults['templateSource']>
             ariaLabel={props.copy.sourceLabel}
@@ -39,12 +44,12 @@ export function AnnotationNewSessionDefaults(props: {
             onChange={props.onTemplateSourceChange}
             options={[
               {
-                disabled: props.disabled,
+                disabled: props.disabled || !props.defaults.enabled,
                 label: props.copy.frameTemplate,
                 value: 'frame-default',
               },
               {
-                disabled: props.disabled,
+                disabled: props.disabled || !props.defaults.enabled,
                 label: props.copy.primaryTemplate,
                 value: 'forced',
               },

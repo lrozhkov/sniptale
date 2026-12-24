@@ -106,13 +106,20 @@ it('keeps a rejected rename draft and permits cancellation', async () => {
     editor: { mode: 'edit', tag: state.state.tags[0]! },
     onClose,
   });
+  expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
   await act(async () => change(input, 'Renamed'));
+  expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
   await act(async () =>
     document.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
   );
   expect(state.actions.rename).toHaveBeenCalledWith('review', 'Renamed');
   expect(onClose).not.toHaveBeenCalled();
   expect(input.value).toBe('Renamed');
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'highlighter.templateTags.saveError'
+  );
+  await act(async () => change(input, 'Renamed again'));
+  expect(document.querySelector('[role="alert"]')).toBeNull();
   const cancel = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === 'common.actions.cancel'
   )!;
@@ -123,5 +130,26 @@ it('keeps a rejected rename draft and permits cancellation', async () => {
   ].find((button) => button.textContent === 'settings.editorDialog.discardAction');
   expect(discard).toBeTruthy();
   await act(async () => discard?.click());
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('offers reset for a customized system tag inside the editor drawer', async () => {
+  const state = controller();
+  const systemTag = {
+    id: 'sys-sniptale',
+    label: 'Custom Sniptale',
+    origin: 'system' as const,
+    systemKey: 'sniptale' as const,
+    customized: true,
+  };
+  state.state.tags = [systemTag, ...state.state.tags];
+  const onClose = vi.fn();
+  await render({ controller: state, editor: { mode: 'edit', tag: systemTag }, onClose });
+  const resetButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent === 'highlighter.templateTags.reset'
+  );
+  expect(resetButton).toBeDefined();
+  await act(async () => resetButton?.click());
+  expect(state.actions.reset).toHaveBeenCalledWith('sys-sniptale');
   expect(onClose).toHaveBeenCalledOnce();
 });

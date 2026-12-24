@@ -43,7 +43,6 @@ export function SettingsCollectionHeader(props: HeaderProps) {
           <ProductActionButton
             compact
             tone="secondary"
-            title={props.addAction.label}
             type="button"
             className="w-auto gap-1.5"
             disabled={props.addAction.disabled}

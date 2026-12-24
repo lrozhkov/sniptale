@@ -48,7 +48,15 @@ it('reports a catalog load failure without downloading a package', async () => {
   );
   expect(mocks.download).not.toHaveBeenCalled();
   await clickButton('selectivePackage');
-  expect(button('download').disabled).toBe(true);
+  const alerts = container.querySelectorAll('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).toBe('settings.settingsTransfer.loadError');
+  expect(container.querySelector('[role="tree"]')).toBeNull();
+  expect(container.querySelector('input[type="search"]')).toBeNull();
+  expect(container.textContent).not.toContain('settings.settingsTransfer.noSearchResults');
+  const downloadButton = button('download');
+  expect(downloadButton.disabled).toBe(true);
+  expect(downloadButton.getAttribute('aria-describedby')).toContain(alerts[0]?.id ?? '');
 });
 
 it('downloads a complete backup using the loaded catalog selection', async () => {
@@ -151,6 +159,16 @@ it('removes noisy group description and preserves privacy notice as contextual h
   expect(describedBy).toBeTruthy();
   const hintNode = container.querySelector(`#${CSS.escape(describedBy!)}`);
   expect(hintNode?.textContent).toBe('settings.settingsTransfer.exportDescription');
+});
+
+it('keeps selective export inside a single group with one list scroll and visible download action', async () => {
+  await renderFlow();
+  await clickButton('selectivePackage');
+
+  expect(container.querySelectorAll('[data-ui="settings.group"]')).toHaveLength(1);
+  expect(container.querySelectorAll('.overflow-y-auto')).toHaveLength(1);
+  expect(container.querySelector('[role="tree"]')).not.toBeNull();
+  expect(button('download').disabled).toBe(false);
 });
 
 it('exports only stable domain keys when toggling a navigation category group', async () => {

@@ -57,7 +57,7 @@ const TOKEN_CHIP_REMOVE_CLASS_NAME = [
   'border-0 bg-transparent p-0 text-[12px] leading-none',
   'text-[var(--sniptale-color-text-secondary)]',
   'hover:bg-[var(--sniptale-color-border-soft)] hover:text-[var(--sniptale-color-text-primary)]',
-  'cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+  'cursor-pointer disabled:cursor-default disabled:opacity-50',
 ].join(' ');
 
 const TOKEN_PLACEHOLDER_CLASS_NAME = [
@@ -545,7 +545,7 @@ export const FilenameTemplateInput = forwardRef<
           'min-h-[30px] w-full min-w-0 flex-1 px-2 py-1',
           'text-[13px] leading-[22px] text-[var(--sniptale-color-text-primary)]',
           'outline-none break-words whitespace-pre-wrap',
-          disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text',
+          disabled ? 'cursor-default opacity-60' : 'cursor-text',
         ].join(' ')}
       />
     </div>

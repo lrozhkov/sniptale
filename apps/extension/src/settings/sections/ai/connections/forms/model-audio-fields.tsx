@@ -254,9 +254,9 @@ function SpeechFields(props: Props) {
             value={parameters.speed ?? ''}
             onChange={(event) => {
               const { speed: _speed, ...rest } = parameters;
-              change(
-                event.target.value === '' ? rest : { ...rest, speed: event.target.valueAsNumber }
-              );
+              const number = event.target.valueAsNumber;
+              if (event.target.value === '') change(rest);
+              else if (Number.isFinite(number)) change({ ...rest, speed: number });
             }}
           />
           <span

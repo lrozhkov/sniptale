@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SettingsCollectionDeleteDialog } from '../../../../section-surface/collection';
 import { translate, useAppLocale } from '../../../../../platform/i18n';
 import { getBorderPresetDisplayName } from '../../../../../features/highlighter/presets/display-name';
 import {
@@ -7,6 +8,7 @@ import {
   type SettingsCollectionItem,
   type SettingsCollectionMoveIntent,
 } from '../../../../section-surface';
+import type { BorderPreset } from '../../../../../features/highlighter/contracts';
 import { getHighlighterPresetPreviewStyle } from './helpers';
 import type { HighlighterPresetsProps } from './types';
 import {
@@ -21,7 +23,9 @@ import {
 export function HighlighterPresetsPanel({ presets, settings }: HighlighterPresetsProps) {
   const locale = useAppLocale();
   const [query, setQuery] = useState('');
+  const [deleting, setDeleting] = useState<{ preset: BorderPreset; name: string } | null>(null);
   const tagState = useAnnotationTemplateTagState();
+  const isFiltered = query.trim().length > 0 || tagState.state.activeFilterTagIds.length > 0;
   const enabledCount = settings.borderPresets.filter((preset) => preset.enabled !== false).length;
   const filteredPresets = queryAnnotationTemplateValues({
     activeFilterTagIds: tagState.state.activeFilterTagIds,
@@ -54,26 +58,24 @@ export function HighlighterPresetsPanel({ presets, settings }: HighlighterPreset
       `${preset.radius}${translate('highlighter.section.unitPxSuffix')} `,
       translate('highlighter.section.radiusSuffix'),
     ].join('');
+    const tags = resolveAnnotationTemplateTags(preset.tagIds, tagState.state.tags);
     return {
       id: preset.id,
       title: getBorderPresetDisplayName(preset, locale),
       meta: linkedMeta.length > 0 ? `${baseMeta} · ${linkedMeta.join(' · ')}` : baseMeta,
       preview: <span className="h-full w-full" style={getHighlighterPresetPreviewStyle(preset)} />,
-      supplement: (
-        <AnnotationTemplateTagChips
-          tags={resolveAnnotationTemplateTags(preset.tagIds, tagState.state.tags)}
-        />
-      ),
+      ...(tags.length > 0 ? { supplement: <AnnotationTemplateTagChips tags={tags} /> } : {}),
       enabled: preset.enabled !== false,
       isDefault: settings.defaultBorderPresetId === preset.id,
       isBuiltIn: preset.origin === 'system',
+      ...(presets.isSaving === undefined ? {} : { busy: presets.isSaving }),
       capabilities: {
         edit: true,
         toggle: true,
         setDefault: settings.defaultBorderPresetId !== preset.id,
         reset: preset.origin === 'system' && preset.customized === true,
         delete: preset.origin !== 'system',
-        reorder: true,
+        reorder: !isFiltered,
       },
       disabledActions: {
         ...(preset.enabled !== false && enabledCount <= 1
@@ -93,10 +95,12 @@ export function HighlighterPresetsPanel({ presets, settings }: HighlighterPreset
     if (action.type === 'set-default') void presets.handleSetDefaultPreset(preset.id);
     if (action.type === 'edit') presets.handleEditPreset(preset);
     if (action.type === 'reset') void presets.handleResetPreset(preset.id);
-    if (action.type === 'delete') void presets.handleDeletePreset(preset);
+    if (action.type === 'delete') {
+      setDeleting({ preset, name: getBorderPresetDisplayName(preset, locale) });
+    }
   };
   return (
-    <div className="mb-3">
+    <>
       <SettingsCollection
         ariaLabel={translate('highlighter.section.presetsLabel')}
         toolbarControls={
@@ -114,6 +118,7 @@ export function HighlighterPresetsPanel({ presets, settings }: HighlighterPreset
         items={items}
         addAction={{
           label: translate('highlighter.section.addButton'),
+          ...(presets.isSaving === undefined ? {} : { disabled: presets.isSaving }),
           onInvoke: presets.handleAddPreset,
         }}
         emptyState={
@@ -124,13 +129,27 @@ export function HighlighterPresetsPanel({ presets, settings }: HighlighterPreset
               onClearQuery={() => setQuery('')}
               query={query}
             />
-          ) : undefined
+          ) : (
+            translate('highlighter.templateTags.noMatches')
+          )
         }
         onAction={onAction}
         onMove={(intent: SettingsCollectionMoveIntent) =>
           presets.handleMoveBefore(intent.itemId, intent.beforeItemId)
         }
       />
-    </div>
+      <SettingsCollectionDeleteDialog
+        name={deleting?.name}
+        isLoading={presets.isSaving ?? false}
+        onCancel={() => {
+          if (!presets.isSaving) setDeleting(null);
+        }}
+        onConfirm={async () => {
+          if (!deleting || presets.isSaving) return;
+          await presets.handleDeletePreset(deleting.preset);
+          setDeleting(null);
+        }}
+      />
+    </>
   );
 }

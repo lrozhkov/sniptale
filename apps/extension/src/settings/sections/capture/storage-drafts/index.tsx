@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { DEFAULT_LOCAL_STORAGE_POLICY } from '../../../../composition/persistence/library-lifecycle';
 import { translate } from '../../../../platform/i18n';
 import { createUserFacingErrorMessage } from '../../../../platform/i18n/user-facing-error';
@@ -93,13 +93,14 @@ function StoragePolicyLoadState(
         )}
       </span>
       {props.policyLoadFailed ? (
-        <button
+        <ProductActionButton
+          compact
+          tone="secondary"
           type="button"
-          className={getControlSecondaryButtonClassName({ density: 'compact' })}
           onClick={() => void props.retryLoad()}
         >
           {translate('settings.storageDrafts.retry')}
-        </button>
+        </ProductActionButton>
       ) : null}
     </div>
   );
@@ -144,7 +145,7 @@ export function StorageDraftsSection(props: { view?: string }) {
 
   return (
     <section className={settingsSectionClassName}>
-      <StoragePolicyLoadState {...state} />
+      {view === 'drafts' ? <StoragePolicyLoadState {...state} /> : null}
       {view === 'storage' || state.policyLoaded ? (
         <StorageDraftsBody confirmation={confirmation} state={state} view={view} />
       ) : null}

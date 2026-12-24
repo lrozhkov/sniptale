@@ -13,6 +13,7 @@ import { VIEWPORT_PRESET_MAX_NAME_LENGTH } from '../../../../../features/viewpor
 import { isValidViewportPresetName } from '../../../../../features/viewport-presets/operations';
 
 function ViewportPresetNameField(props: {
+  description?: string;
   disabled: boolean;
   label: string;
   setLabel: Dispatch<SetStateAction<string>>;
@@ -20,11 +21,12 @@ function ViewportPresetNameField(props: {
   const input = useRef<HTMLInputElement>(null);
   const label = translate('viewportPresets.editor.nameLabel');
   return (
-    <SettingsControlRow label={label}>
-      <div className="sniptale-text-value">
+    <SettingsControlRow label={label} description={props.description}>
+      <div className="sniptale-text-value" data-framed="">
         <ProductInput
           ref={input}
           aria-label={label}
+          className="sniptale-input-compact"
           type="text"
           value={props.label}
           onChange={(event) => props.setLabel(event.target.value)}
@@ -50,14 +52,19 @@ function ViewportPresetDimensionFields(props: {
   width: number;
 }) {
   const dimensions = [
-    [translate('viewportPresets.editor.widthLabel'), props.width, props.setWidth],
-    [translate('viewportPresets.editor.heightLabel'), props.height, props.setHeight],
+    [translate('viewportPresets.editor.widthLabel'), props.width, props.setWidth, undefined],
+    [
+      translate('viewportPresets.editor.heightLabel'),
+      props.height,
+      props.setHeight,
+      translate('viewportPresets.hints.window'),
+    ],
   ] as const;
 
   return (
-    <div className="sniptale-parameter-stack">
-      {dimensions.map(([label, value, setValue]) => (
-        <SettingsControlRow key={label} label={label}>
+    <>
+      {dimensions.map(([label, value, setValue, description]) => (
+        <SettingsControlRow key={label} label={label} description={description}>
           <NumericValueField
             className="w-full!"
             label={label}
@@ -67,12 +74,12 @@ function ViewportPresetDimensionFields(props: {
             unit="px"
             normalizeValue={Math.trunc}
             disabled={props.disabled}
-            onPreviewValue={() => undefined}
+            onPreviewValue={setValue}
             onCommitValue={setValue}
           />
         </SettingsControlRow>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -81,7 +88,7 @@ export function ViewportPresetEditorFooter(props: {
   isSaving: boolean;
   label: string;
   onClose: () => void;
-  onSubmit: (event: FormEvent) => Promise<void>;
+  onSubmit?: (event: FormEvent) => Promise<void>;
   preset?: ViewportPreset;
 }) {
   const submitLabelArgs =
@@ -103,7 +110,6 @@ export function ViewportPresetEditorFooter(props: {
       <ProductActionButton
         type="submit"
         compact
-        onClick={props.onSubmit}
         disabled={props.disabled || !isValidViewportPresetName(props.label)}
         tone="primary"
       >
@@ -116,17 +122,22 @@ export function ViewportPresetEditorFooter(props: {
 export function ViewportPresetEditorContent(props: {
   height: number;
   isDisabled: boolean;
+  isSystemPreset?: boolean;
   label: string;
-  onSubmit: (event: FormEvent) => Promise<void>;
+  onSubmit?: (event: FormEvent) => Promise<void>;
+  saveFailed?: boolean;
   setHeight: Dispatch<SetStateAction<number>>;
   setLabel: Dispatch<SetStateAction<string>>;
   setWidth: Dispatch<SetStateAction<number>>;
   width: number;
 }) {
   return (
-    <ProductModalBody compact asForm onSubmit={props.onSubmit} className="sniptale-settings-form">
+    <ProductModalBody compact className="sniptale-settings-form">
       <div className="sniptale-parameter-stack">
         <ViewportPresetNameField
+          {...(props.isSystemPreset
+            ? { description: translate('viewportPresets.hints.systemPreset') }
+            : {})}
           disabled={props.isDisabled}
           label={props.label}
           setLabel={props.setLabel}
@@ -139,6 +150,11 @@ export function ViewportPresetEditorContent(props: {
           width={props.width}
         />
       </div>
+      {props.saveFailed ? (
+        <p role="alert" className="mt-3 px-2 text-xs leading-4 text-[var(--sniptale-color-danger)]">
+          {translate('viewportPresets.messages.updateFailed')}
+        </p>
+      ) : null}
     </ProductModalBody>
   );
 }

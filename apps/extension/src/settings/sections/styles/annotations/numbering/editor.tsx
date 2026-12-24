@@ -9,7 +9,8 @@ export function StepBadgePresetEditor({
 }) {
   const preset =
     controller.editor.preset ??
-    controller.catalog?.presets.find((item) => item.id === controller.catalog?.defaultPresetId);
+    controller.catalog?.presets.find((item) => item.id === controller.catalog?.defaultPresetId) ??
+    controller.catalog?.presets[0];
   if (!preset) return null;
   return (
     <SharedStepBadgePresetEditor

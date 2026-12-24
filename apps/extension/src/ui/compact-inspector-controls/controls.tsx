@@ -59,6 +59,7 @@ export function ToggleField(
   props: ToggleFieldProps & {
     presentation?: 'segments' | 'switch';
     allowSwitchFallback?: boolean | undefined;
+    labelAccessory?: React.ReactNode;
     choiceLabels?: StateChoiceLabels | undefined;
     hideLabel?: boolean | undefined;
     description?: string | undefined;
@@ -89,6 +90,7 @@ export function ToggleField(
       label={props.label}
       value={props.value}
       disabled={props.disabled}
+      labelAccessory={props.labelAccessory}
       hideLabel={props.hideLabel}
       description={props.description}
       onChange={props.onChange}

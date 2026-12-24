@@ -8,6 +8,7 @@ import { CompactPaintSelector } from '../../../../../ui/paint-selector';
 import { NumericRow, SelectField } from '../../../../../ui/compact-inspector-controls';
 import { blobToDataUrl } from '../../../../../platform/media-utils/data-url';
 import { translate } from '../../../../../platform/i18n';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 
 export function QuickActionBackgroundSettings(props: {
   value: QuickActionAppearance;
@@ -41,62 +42,77 @@ export function QuickActionBackgroundSettings(props: {
           setError(false);
         }}
       />
-      <CompactPaintSelector
-        label={translate('settings.quickActions.appearancePaintLabel')}
-        title={translate('settings.quickActions.appearancePaintLabel')}
-        value={background.paint}
-        allowedModes={['solid', 'linear']}
-        onChange={(paint) =>
-          update({ paint, kind: background.kind === 'image' ? 'image' : 'paint' })
-        }
-      />
-      <BackgroundThumbnails
-        label={translate('settings.quickActions.appearanceGradientPresets')}
-        items={gradients.map((preset) => ({
-          id: preset.id,
-          name: preset.name,
-          style: {
-            background: serializePaintToCss({ kind: 'gradient', gradient: preset.gradient }),
-          },
-        }))}
-        onSelect={(id) => {
-          const preset = gradients.find((item) => item.id === id);
-          if (preset)
-            update({ paint: { kind: 'gradient', gradient: preset.gradient }, kind: 'paint' });
-        }}
-      />
-      <BackgroundImagePicker
-        onSelect={async ({ file }, signal) => {
-          setError(false);
-          if (file.size > 2 * 1024 * 1024)
-            throw new Error('Quick-action background exceeds size limit');
-          const imageDataUrl = await blobToDataUrl(file);
-          signal.throwIfAborted();
-          update({ kind: 'image', imageDataUrl });
-        }}
-        onError={() => setError(true)}
-      />
-      <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
-        {translate('settings.quickActions.appearanceImageLimit')}
-      </p>
-      {error ? (
-        <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
-          {translate('settings.quickActions.appearanceImageFailed')}
-        </p>
+      {background.kind === 'paint' ? (
+        <div className="space-y-2.5">
+          <CompactPaintSelector
+            label={translate('settings.quickActions.appearancePaintLabel')}
+            title={translate('settings.quickActions.appearancePaintLabel')}
+            value={background.paint}
+            allowedModes={['solid', 'linear']}
+            onChange={(paint) => update({ paint, kind: 'paint' })}
+          />
+          {gradients.length > 0 ? (
+            <BackgroundThumbnails
+              label={translate('settings.quickActions.appearanceGradientPresets')}
+              items={gradients.map((preset) => ({
+                id: preset.id,
+                name: preset.name,
+                style: {
+                  background: serializePaintToCss({ kind: 'gradient', gradient: preset.gradient }),
+                },
+              }))}
+              onSelect={(id) => {
+                const preset = gradients.find((item) => item.id === id);
+                if (preset)
+                  update({ paint: { kind: 'gradient', gradient: preset.gradient }, kind: 'paint' });
+              }}
+            />
+          ) : null}
+        </div>
       ) : null}
       {background.kind === 'image' ? (
-        <SelectField
-          label={translate('settings.quickActions.appearanceFit')}
-          value={background.fit}
-          options={[
-            { value: 'cover', label: translate('settings.quickActions.appearanceCover') },
-            { value: 'contain', label: translate('settings.quickActions.appearanceContain') },
-          ]}
-          onChange={(fit) => update({ fit })}
-        />
+        <div className="space-y-2.5">
+          <BackgroundImagePicker
+            onSelect={async ({ file }, signal) => {
+              setError(false);
+              if (file.size > 2 * 1024 * 1024)
+                throw new Error('Quick-action background exceeds size limit');
+              const imageDataUrl = await blobToDataUrl(file);
+              signal.throwIfAborted();
+              update({ kind: 'image', imageDataUrl });
+            }}
+            onError={() => setError(true)}
+          />
+          <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+            {translate('settings.quickActions.appearanceImageLimit')}
+          </p>
+          {error ? (
+            <p role="alert" className={settingsErrorClassName}>
+              {translate('settings.quickActions.appearanceImageFailed')}
+            </p>
+          ) : null}
+          <SelectField
+            label={translate('settings.quickActions.appearanceFit')}
+            value={background.fit}
+            options={[
+              { value: 'cover', label: translate('settings.quickActions.appearanceCover') },
+              { value: 'contain', label: translate('settings.quickActions.appearanceContain') },
+            ]}
+            onChange={(fit) => update({ fit })}
+          />
+          {background.fit === 'contain' ? (
+            <CompactPaintSelector
+              label={translate('settings.quickActions.appearancePaintLabel')}
+              title={translate('settings.quickActions.appearancePaintLabel')}
+              value={background.paint}
+              allowedModes={['solid', 'linear']}
+              onChange={(paint) => update({ paint, kind: 'image' })}
+            />
+          ) : null}
+        </div>
       ) : null}
       {background.kind !== 'none' ? (
-        <>
+        <div className="sniptale-parameter-stack">
           <NumericRow
             appearance="plain"
             label={translate('settings.quickActions.appearancePadding')}
@@ -133,7 +149,7 @@ export function QuickActionBackgroundSettings(props: {
             onPreviewValue={(shadow) => update({ shadow })}
             onCommitValue={(shadow) => update({ shadow })}
           />
-        </>
+        </div>
       ) : null}
     </div>
   );

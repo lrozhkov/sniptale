@@ -26,7 +26,8 @@ it('keeps collection controls and the add action in one toolbar', () => {
   expect(toolbar?.querySelector('[aria-label="Поиск"]')).not.toBeNull();
   expect(toolbar?.textContent).toContain('Добавить');
   const button = toolbar?.querySelector<HTMLButtonElement>('button');
-  expect(button?.title).toBe('Добавить');
+  expect(button?.title).toBe('');
+  expect(button?.textContent).toContain('Добавить');
   expect(button?.getAttribute('data-command-tone')).toBe('secondary');
   expect(button?.hasAttribute('data-command-press')).toBe(true);
   act(() => button?.click());
