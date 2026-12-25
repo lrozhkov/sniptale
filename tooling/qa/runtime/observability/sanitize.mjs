@@ -157,17 +157,40 @@ function collectHomePaths(text, matches) {
   }
 }
 
-function escapePattern(value) {
-  return value.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const ROOT_START = /(?<![\p{L}\p{M}\p{N}._-])/uy;
+const ROOT_END = /(?![\p{L}\p{M}\p{N}_-]|\.(?!$|\s|["'](?=$|\s)))/uy;
+const PATH_FLAG = /-(?:[BILo]|MF|isystem|iquote|idirafter)/uy;
+const FLAG_START = /(?<=^|[\s"'(])|(?<=(?<=^|[\s"'(])[A-Za-z_][A-Za-z0-9_]*=)/uy;
+
+function followsAttachedPathFlag(text, start) {
+  const searchStart = Math.max(0, start - '-idirafter'.length);
+  const hyphen = text.slice(searchStart, start).lastIndexOf('-');
+  if (hyphen < 0) return false;
+  const flagStart = searchStart + hyphen;
+  PATH_FLAG.lastIndex = flagStart;
+  FLAG_START.lastIndex = flagStart;
+  return PATH_FLAG.test(text) && PATH_FLAG.lastIndex === start && FLAG_START.test(text);
 }
 
-function repositoryRootPattern(root) {
-  const boundary = '(?<![\\p{L}\\p{M}\\p{N}._-])';
-  const flag =
-    '(?<=^|[\\s"\'(])(?:[A-Za-z_][A-Za-z0-9_]*=)?-(?:[BILo]|MF|isystem|iquote|idirafter)';
-  const start = '(?:' + boundary + '|(?<=' + flag + '))';
-  const end = '(?![\\p{L}\\p{M}\\p{N}_-]|\\.(?!$|\\s|["\'](?=$|\\s)))';
-  return new RegExp(start + escapePattern(root) + end, 'gu');
+function isRepositoryRootMatch(start, end, text) {
+  ROOT_START.lastIndex = start;
+  ROOT_END.lastIndex = end;
+  return ROOT_END.test(text) && (ROOT_START.test(text) || followsAttachedPathFlag(text, start));
+}
+
+function collectLiteralSpans(text, literal, replacement, matches, acceptsMatch = () => true) {
+  let offset = 0;
+  while (offset < text.length) {
+    const start = text.indexOf(literal, offset);
+    if (start < 0) return;
+    const end = start + literal.length;
+    if (acceptsMatch(start, end, text)) {
+      matches.push({ start, end, replacement });
+      offset = end;
+    } else {
+      offset = start + 1;
+    }
+  }
 }
 
 function redactSensitiveSpans(text, repositoryRoots, sensitiveValues) {
@@ -189,12 +212,12 @@ function redactSensitiveSpans(text, repositoryRoots, sensitiveValues) {
   for (const root of repositoryRoots.filter(Boolean)) {
     const normalized = path.resolve(root);
     for (const spelling of new Set([normalized, normalized.replaceAll('/', '\\')])) {
-      collect(repositoryRootPattern(spelling), '<repo>');
+      collectLiteralSpans(text, spelling, '<repo>', matches, isRepositoryRootMatch);
     }
   }
   collectHomePaths(text, matches);
   for (const value of normalizeSensitiveValues(sensitiveValues)) {
-    collect(new RegExp(escapePattern(value), 'gu'), '<redacted>');
+    collectLiteralSpans(text, value, '<redacted>', matches);
   }
   collectRecognizedSecretShapes(text, collect, matches);
   // Prefer the outer match so a username inside a checkout root keeps its <repo> label.
