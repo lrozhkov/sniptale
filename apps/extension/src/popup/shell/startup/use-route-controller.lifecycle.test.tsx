@@ -37,7 +37,7 @@ vi.mock('./resource', async (importOriginal) => ({
   preloadPopupPage: vi.fn(),
 }));
 
-it('disposes a recording subscription whose module resolves after effect cleanup', async () => {
+it('skips a late recording subscription and disposes a mounted one', async () => {
   const { usePopupRouteController } = await import('./use-route-controller');
   function Harness() {
     usePopupRouteController();
@@ -49,7 +49,12 @@ it('disposes a recording subscription whose module resolves after effect cleanup
   act(() => root.unmount());
 
   mocks.resolveMessageModule();
+  await vi.dynamicImportSettled();
+  expect(mocks.subscribe).not.toHaveBeenCalled();
+  const mounted = createRoot(document.createElement('div'));
+  act(() => mounted.render(<Harness />));
 
   await vi.waitFor(() => expect(mocks.subscribe).toHaveBeenCalledOnce());
+  act(() => mounted.unmount());
   expect(mocks.dispose).toHaveBeenCalledOnce();
 });

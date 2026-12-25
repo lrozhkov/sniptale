@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { GalleryThumbnails, TvMinimalPlay } from 'lucide-react';
 import { Icon } from '@iconify/react';
 import toolsIcon from '@iconify-icons/tabler/tools';
@@ -41,7 +41,7 @@ function ShellIcon({ path }: { path: string }) {
         className="popup-react-shell__menu-icon-accent"
         d={path}
         fill="none"
-        stroke="var(--sniptale-color-accent, var(--popup-initial-accent))"
+        stroke="var(--sniptale-color-accent)"
         strokeWidth={1.8}
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -57,9 +57,24 @@ function readInitialLocale(): AppLocale {
 
 export function PopupApp() {
   const route = usePopupRouteController();
-  const Route = route.Route;
+  const { Route, startup, page, hasCommittedNavigation, navigateToDescriptor } = route;
   const [locale, setLocale] = useState<AppLocale>(readInitialLocale);
   usePopupStartupReconciliation(setLocale);
+
+  // Loading and retry feedback belongs to the shell, not the still-mounted page.
+  const content = useMemo(() => {
+    if (!Route || !startup) return <PopupRouteSkeleton />;
+    return (
+      <div
+        key={page}
+        lang={locale}
+        className="popup-react-shell__route-frame"
+        data-animate={hasCommittedNavigation ? 'true' : 'false'}
+      >
+        <Route startup={startup} navigateToDescriptor={navigateToDescriptor} />
+      </div>
+    );
+  }, [Route, startup, page, locale, hasCommittedNavigation, navigateToDescriptor]);
 
   return (
     <div className="popup-react-shell sniptale-extension-surface" data-ui="popup.app.root">
@@ -75,20 +90,7 @@ export function PopupApp() {
         data-ui="popup.app.content"
         aria-busy={!Route || undefined}
       >
-        {Route && route.startup ? (
-          <div
-            key={route.page}
-            className="popup-react-shell__route-frame"
-            data-animate={route.hasCommittedNavigation ? 'true' : 'false'}
-          >
-            <Route
-              startup={route.startup}
-              navigateToDescriptor={(descriptor) => void route.navigateToDescriptor(descriptor)}
-            />
-          </div>
-        ) : (
-          <PopupRouteSkeleton />
-        )}
+        {content}
       </main>
     </div>
   );
@@ -101,21 +103,14 @@ function PopupNavigation({
   locale: AppLocale;
   route: ReturnType<typeof usePopupRouteController>;
 }) {
-  const previousPage = useRef<PopupPage | null>(route.page);
-  const [entrySide, setEntrySide] = useState<'left' | 'right' | 'none'>('none');
-  useLayoutEffect(() => {
-    if (route.page && previousPage.current && route.page !== previousPage.current) {
-      setEntrySide(
-        pages.findIndex(({ page }) => page === previousPage.current) <
-          pages.findIndex(({ page }) => page === route.page)
-          ? 'left'
-          : 'right'
-      );
-    } else if (!route.page) {
-      setEntrySide('none');
-    }
-    previousPage.current = route.page;
-  }, [route.page]);
+  const { page, previousPage } = route;
+  const entrySide =
+    !page || !previousPage
+      ? 'none'
+      : pages.findIndex((item) => item.page === previousPage) <
+          pages.findIndex((item) => item.page === page)
+        ? 'left'
+        : 'right';
   return (
     <nav
       className="popup-react-shell__tabs"

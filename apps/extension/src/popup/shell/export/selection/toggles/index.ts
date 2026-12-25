@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_POPUP_PAGE_PACKAGE_PREFERENCES,
   type PopupPagePackagePreferences,
@@ -18,18 +18,21 @@ export function usePopupExportToggles() {
   const restoringPreferencesRef = useRef(false);
   const [hasLoadedPreferences, setHasLoadedPreferences] = useState(false);
 
+  const setters = useMemo(
+    () => ({ export: preferences, save: savePreferences }),
+    [preferences, savePreferences]
+  );
+  const onHydrated = useCallback(() => setHasLoadedPreferences(true), []);
   usePopupExportHydration({
     committedPreferencesRef,
     hasLoadedPreferencesRef,
-    onHydrated: () => {
-      setHasLoadedPreferences(true);
-    },
-    setters: { export: preferences, save: savePreferences },
+    onHydrated,
+    setters,
   });
   usePopupExportPersistence({
     committedPreferencesRef,
     hasLoadedPreferencesRef,
-    preferences: { export: preferences, save: savePreferences },
+    preferences: setters,
     restoringPreferencesRef,
   });
 

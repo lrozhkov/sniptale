@@ -10,13 +10,16 @@ const mocks = vi.hoisted(() => ({
   activated: vi.fn(),
   updated: vi.fn(),
   getCapabilities: vi.fn((tab: { id?: number } | null) => {
-    const supported = { reason: null, supported: true };
+    const supported: { reason: string | null; supported: boolean } = {
+      reason: null,
+      supported: true,
+    };
     return {
       tabId: tab?.id ?? null,
-      url: null,
-      title: null,
+      url: null as string | null,
+      title: null as string | null,
       isRestrictedPage: false,
-      restrictedPageLabel: null,
+      restrictedPageLabel: null as string | null,
       screenshotMode: supported,
       quickActions: supported,
       export: supported,
@@ -115,5 +118,152 @@ it('falls back safely after a query failure and ignores irrelevant tab updates',
   await vi.waitFor(() => expect(mocks.query).toHaveBeenCalledTimes(2));
   await act(async () => listener(1, { url: 'https://example.com' }, { active: true }));
   await vi.waitFor(() => expect(mocks.query).toHaveBeenCalledTimes(3));
+  act(() => root.unmount());
+});
+
+it('skips identical capabilities but reacts to tab, availability and locale changes', async () => {
+  mocks.query.mockResolvedValue([{ id: 7 }]);
+  const { useActiveTabCapabilities } = await import('./capabilities');
+  let renderCount = 0;
+  function Harness() {
+    renderCount += 1;
+    const capabilities = useActiveTabCapabilities();
+    return (
+      <div>
+        {capabilities.tabId ?? 'none'}|{capabilities.title ?? ''}|
+        {String(capabilities.screenshotMode.supported)}|{capabilities.screenshotMode.reason ?? ''}|
+        {capabilities.restrictedPageLabel ?? ''}|{capabilities.videoByMode.TAB.reason ?? ''}
+      </div>
+    );
+  }
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  act(() => root.render(<Harness />));
+  await vi.waitFor(() => expect(container.textContent).toBe('7||true|||'));
+  expect(renderCount).toBe(2);
+
+  const onActivated = mocks.activated.mock.calls[0]?.[0] as () => void;
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    await Promise.resolve();
+  });
+  await act(async () => {
+    onActivated();
+    await Promise.resolve();
+  });
+  expect(mocks.query).toHaveBeenCalledTimes(3);
+  expect(renderCount).toBe(2);
+
+  const base = mocks.getCapabilities({ id: 7 });
+  mocks.getCapabilities.mockReturnValueOnce({
+    ...base,
+    title: 'Updated title',
+  });
+  await act(async () => {
+    onActivated();
+    await Promise.resolve();
+  });
+  expect(container.textContent).toBe('7|Updated title|true|||');
+  expect(renderCount).toBe(3);
+
+  mocks.getCapabilities.mockReturnValueOnce({
+    ...base,
+    title: 'Updated title',
+    isRestrictedPage: true,
+    restrictedPageLabel: 'Browser page',
+    screenshotMode: { supported: false, reason: 'Unavailable in EN' },
+    videoByMode: {
+      ...base.videoByMode,
+      TAB: { supported: false, reason: 'Tab capture unavailable in EN' },
+    },
+  });
+  await act(async () => {
+    onActivated();
+    await Promise.resolve();
+  });
+  expect(container.textContent).toBe(
+    '7|Updated title|false|Unavailable in EN|Browser page|Tab capture unavailable in EN'
+  );
+  expect(renderCount).toBe(4);
+
+  mocks.getCapabilities.mockReturnValueOnce({
+    ...base,
+    title: 'Updated title',
+    isRestrictedPage: true,
+    restrictedPageLabel: 'Страница браузера',
+    screenshotMode: { supported: false, reason: 'Недоступно в RU' },
+    videoByMode: {
+      ...base.videoByMode,
+      TAB: { supported: false, reason: 'Запись вкладки недоступна в RU' },
+    },
+  });
+  await act(async () => {
+    onActivated();
+    await Promise.resolve();
+  });
+  expect(container.textContent).toBe(
+    '7|Updated title|false|Недоступно в RU|Страница браузера|Запись вкладки недоступна в RU'
+  );
+  expect(renderCount).toBe(5);
+
+  act(() => root.unmount());
+});
+
+it('ignores stale resolution or rejection from an earlier request after a newer request starts', async () => {
+  type TabResult = Array<{ id?: number }>;
+  const first = Promise.withResolvers<TabResult>();
+  const second = Promise.withResolvers<TabResult>();
+  const third = Promise.withResolvers<TabResult>();
+  const fourth = Promise.withResolvers<TabResult>();
+  mocks.query
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(third.promise)
+    .mockReturnValueOnce(fourth.promise);
+
+  const { useActiveTabCapabilities } = await import('./capabilities');
+  let renderCount = 0;
+  function Harness() {
+    renderCount += 1;
+    const capabilities = useActiveTabCapabilities();
+    return <div>{capabilities.tabId ?? 'none'}</div>;
+  }
+
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  act(() => root.render(<Harness />));
+  const onActivated = mocks.activated.mock.calls[0]?.[0] as () => void;
+
+  act(() => onActivated());
+  await act(async () => {
+    second.resolve([{ id: 20 }]);
+    await Promise.resolve();
+  });
+  expect(container.textContent).toBe('20');
+  const rendersAfterSecond = renderCount;
+
+  await act(async () => {
+    first.resolve([{ id: 10 }]);
+    await Promise.resolve();
+  });
+  expect(container.textContent).toBe('20');
+  expect(renderCount).toBe(rendersAfterSecond);
+
+  act(() => onActivated());
+  act(() => onActivated());
+  await act(async () => {
+    fourth.resolve([{ id: 30 }]);
+    await Promise.resolve();
+  });
+  expect(container.textContent).toBe('30');
+  const rendersAfterFourth = renderCount;
+
+  await act(async () => {
+    third.reject(new Error('stale failure'));
+    await Promise.resolve();
+  });
+  expect(container.textContent).toBe('30');
+  expect(renderCount).toBe(rendersAfterFourth);
+
   act(() => root.unmount());
 });

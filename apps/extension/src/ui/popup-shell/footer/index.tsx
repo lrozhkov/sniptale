@@ -38,12 +38,8 @@ export function PopupFooter({ onOpenGithub, onOpenSettings, status }: PopupFoote
       data-ui="shared.ui.popup-footer"
       className={[
         'flex shrink-0 flex-col rounded-[6px]',
-        'border border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_88%,transparent)]',
-        [
-          'bg-[color:color-mix(',
-          'in_srgb,var(--sniptale-color-surface-panel)_96%,transparent)]',
-          ' text-xs',
-        ].join(''),
+        'border border-[var(--sniptale-color-border-soft)]',
+        'bg-[var(--sniptale-color-surface-panel)] text-xs',
         'text-[var(--sniptale-color-text-muted-strong)]',
       ].join(' ')}
     >

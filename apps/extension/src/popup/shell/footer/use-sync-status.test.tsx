@@ -311,3 +311,87 @@ it('keeps a failed initial observation out of the utility row', async () => {
   expect(container.querySelector('footer')?.children).toHaveLength(1);
   expect(io.flushCheckpoints).not.toHaveBeenCalled();
 });
+
+it('skips React updates when polled status data is unchanged and updates on status or remote changes', async () => {
+  let renders = 0;
+  let observed!: ReturnType<typeof usePopupSyncStatus>;
+  function CountingProbe() {
+    renders += 1;
+    observed = usePopupSyncStatus();
+    return null;
+  }
+  io.readRuntimeStatus
+    .mockResolvedValueOnce({ ...waiting, remote: { knowledge: 'unknown' } })
+    .mockResolvedValueOnce({ ...waiting, remote: { knowledge: 'unknown' } })
+    .mockResolvedValueOnce({
+      ...waiting,
+      remote: { knowledge: 'observed-pass', outcome: 'complete' },
+    })
+    .mockResolvedValueOnce({
+      ...waiting,
+      remote: { knowledge: 'observed-pass', outcome: 'complete' },
+    })
+    .mockResolvedValueOnce({
+      ...waiting,
+      remote: { knowledge: 'observed-pass', outcome: 'deferred' },
+    })
+    .mockResolvedValueOnce({
+      ...waiting,
+      localPublication: 'published',
+      remote: { knowledge: 'observed-pass', outcome: 'deferred' },
+    });
+
+  await act(async () => {
+    root.render(<CountingProbe />);
+  });
+  const afterInitial = renders;
+  expect(observed.status).toEqual(waiting);
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(2);
+  expect(renders).toBe(afterInitial);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(3);
+  expect(renders).toBe(afterInitial + 1);
+  expect(observed.status?.remote).toEqual({ knowledge: 'observed-pass', outcome: 'complete' });
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(4);
+  expect(renders).toBe(afterInitial + 1);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(5);
+  expect(renders).toBe(afterInitial + 2);
+  expect(observed.status?.remote).toEqual({ knowledge: 'observed-pass', outcome: 'deferred' });
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(6);
+  expect(renders).toBe(afterInitial + 3);
+  expect(observed.status?.localPublication).toBe('published');
+
+  io.readRuntimeStatus.mockRejectedValue(new Error('storage unavailable'));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(7);
+  expect(renders).toBe(afterInitial + 4);
+  expect(observed.status?.configuration).toBe('unknown');
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(io.readRuntimeStatus).toHaveBeenCalledTimes(8);
+  expect(renders).toBe(afterInitial + 4);
+});

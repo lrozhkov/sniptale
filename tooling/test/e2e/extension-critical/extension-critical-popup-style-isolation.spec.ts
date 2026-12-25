@@ -375,12 +375,22 @@ async function inspectPopupPanels(page: Page, locale: AppLocale, route: string, 
       });
       if ((await embedded.getAttribute('aria-pressed')) !== 'true') await embedded.click();
       await expect(embedded).toHaveAttribute('aria-pressed', 'true');
-      await expect(
-        panel.getByRole('slider', {
-          name: translate('popup.video.webcamPresentationSize', locale),
-          exact: true,
-        })
-      ).toBeVisible();
+      const sizeLabel = translate('popup.video.webcamPresentationSize', locale);
+      const size = page.getByRole('textbox', { name: sizeLabel, exact: true });
+      const row = panel
+        .locator('[data-ui="shared.ui.compact-inspector.numeric-row"]')
+        .filter({ has: size });
+      const name = row.locator('.sniptale-parameter-name');
+      const slider = row.getByRole('slider', {
+        name: translate('shared.ui.numericSliderLabel', locale).replace('{field}', sizeLabel),
+        exact: true,
+      });
+      const height = (await row.boundingBox())!.height;
+      await size.hover();
+      await expect(slider).toBeVisible();
+      const bounds = (await name.boundingBox())!;
+      expect((await row.boundingBox())!.height).toBe(height);
+      expect((await slider.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
     }
     const layout = await inspectPopupTypography(page, 'scrolling-panel');
     const geometry = await panel.evaluate((node) => ({
@@ -640,7 +650,11 @@ for (const locale of ['ru', 'en'] as const) {
       const launched = await launchExtensionBrowser({ viewport, fakeMediaDevices: true });
       const host = await startHostServer();
       try {
-        const settings = await launched.context.newPage();
+        // Finish first-install navigation before testing commands against the active web tab.
+        const welcome = () =>
+          launched.context.pages().find((tab) => tab.url().includes('welcome=1'));
+        await expect.poll(() => Boolean(welcome())).toBe(true);
+        const settings = welcome()!;
         await settings.setViewportSize({ width: 1280, height: 560 });
         await settings.goto(
           `chrome-extension://${launched.extensionId}/apps/extension/src/settings/index.html` +
@@ -674,6 +688,22 @@ for (const locale of ['ru', 'en'] as const) {
         const page = await launched.context.newPage();
         await page.setViewportSize(viewport);
         await source.bringToFront();
+        await page.addInitScript(() => {
+          const observer = new MutationObserver(() => {
+            const tabs = document.querySelector('[data-ui="popup.app.tabs"]');
+            if (!tabs) return;
+            observer.disconnect();
+            const style = getComputedStyle(tabs);
+            document.documentElement.dataset['firstPanel'] = style.backgroundColor;
+            document.documentElement.dataset['firstCanvas'] = getComputedStyle(
+              document.body
+            ).backgroundColor;
+            document.documentElement.dataset['firstAccent'] = style
+              .getPropertyValue('--sniptale-color-accent')
+              .trim();
+          });
+          observer.observe(document, { childList: true, subtree: true });
+        });
         await page.goto(
           `chrome-extension://${launched.extensionId}/apps/extension/src/popup/index.html`
         );
@@ -689,6 +719,14 @@ for (const locale of ['ru', 'en'] as const) {
             })
           )
           .toBe(`${host.origin}/`);
+        const tabs = page.locator('[data-ui="popup.app.tabs"]');
+        const initial = await page.locator('html').evaluate(({ dataset }) => ({
+          canvas: dataset['firstCanvas']!,
+          panel: dataset['firstPanel']!,
+          accent: dataset['firstAccent']!,
+        }));
+        expect(initial.accent).toBeTruthy();
+        await expect(root).toHaveCSS('background-image', /radial-gradient/);
         for (const route of routes) {
           const navigation = page.locator(
             `[data-ui="popup.app.tabs"] button[data-page="${route}"]`
@@ -712,15 +750,18 @@ for (const locale of ['ru', 'en'] as const) {
           });
           await expect(root).toHaveCSS('width', '392px');
           await expect(root).toHaveCSS('height', '560px');
-          await expect(page.locator('[data-ui="popup.app.tabs"]')).toHaveCSS(
-            'border-radius',
-            '6px'
-          );
+          await expect(tabs).toHaveCSS('border-radius', '6px');
+          await expect(page.locator('body')).toHaveCSS('background-color', initial.canvas);
+          await expect(tabs).toHaveCSS('background-color', initial.panel);
+          expect(
+            await tabs.evaluate((n) =>
+              getComputedStyle(n).getPropertyValue('--sniptale-color-accent').trim()
+            )
+          ).toBe(initial.accent);
           if (route === 'menu') {
-            await expect(page.locator('[data-ui="shared.ui.popup-footer"]')).toHaveCSS(
-              'border-radius',
-              '6px'
-            );
+            const footer = page.locator('[data-ui="shared.ui.popup-footer"]');
+            await expect(footer).toHaveCSS('background-color', initial.panel);
+            await expect(footer).toHaveCSS('border-radius', '6px');
           }
           const primary = root.locator(
             [
@@ -762,7 +803,7 @@ for (const locale of ['ru', 'en'] as const) {
             );
             await expect(root.locator('h1')).toHaveCSS(
               'color',
-              theme === 'dark' ? 'rgb(222, 222, 227)' : 'rgb(63, 63, 70)'
+              theme === 'dark' ? 'rgb(235, 238, 247)' : 'rgb(29, 35, 54)'
             );
             await expect(root.locator('h1')).toHaveText(translate('popup.home.menuTitle', locale));
             const capture = root.getByRole('button', {

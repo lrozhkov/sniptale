@@ -26,6 +26,36 @@ interface Commands {
   unlock(): void;
 }
 
+function sameRemote(
+  left: SyncPopupRuntimeStatus['remote'],
+  right: SyncPopupRuntimeStatus['remote']
+): boolean {
+  if (left === right) return true;
+  if (left.knowledge !== right.knowledge) return false;
+  return (
+    left.knowledge === 'unknown' ||
+    (right.knowledge === 'observed-pass' && left.outcome === right.outcome)
+  );
+}
+
+function sameStatus(
+  left: SyncPopupRuntimeStatus | null,
+  right: SyncPopupRuntimeStatus | null
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.configuration === right.configuration &&
+    left.connection === right.connection &&
+    left.localPublication === right.localPublication &&
+    left.activity === right.activity &&
+    left.protection === right.protection &&
+    left.issue === right.issue &&
+    left.repair === right.repair &&
+    sameRemote(left.remote, right.remote)
+  );
+}
+
 /** Observes only while mounted. Explicit commands continue in background after the popup closes. */
 export function usePopupSyncStatus() {
   const [view, setView] = useState<Observation>({ status: null, pending: false, failed: false });
@@ -38,6 +68,12 @@ export function usePopupSyncStatus() {
     let actionRunning = false;
     let projectionEpoch = 0;
     let unlockRequest: string | null = null;
+    let published: SyncPopupRuntimeStatus | null = null;
+    const publish = (status: SyncPopupRuntimeStatus) => {
+      if (sameStatus(published, status)) return;
+      published = status;
+      setView((current) => ({ ...current, status }));
+    };
     const finish = (failed: boolean) => {
       if (!active) return;
       actionRunning = false;
@@ -56,7 +92,7 @@ export function usePopupSyncStatus() {
       try {
         const status = await client.readRuntimeStatus();
         if (!active) return;
-        if (epoch === projectionEpoch) setView((current) => ({ ...current, status }));
+        if (epoch === projectionEpoch) publish(status);
         const selected = unlockRequest;
         if (selected) {
           const result = await client.readOwnSyncUnlock(selected).catch(() => {
@@ -81,8 +117,7 @@ export function usePopupSyncStatus() {
           }
         }
       } catch {
-        if (active && epoch === projectionEpoch)
-          setView((current) => ({ ...current, status: UNKNOWN }));
+        if (active && epoch === projectionEpoch) publish(UNKNOWN);
       } finally {
         reading = false;
         if (active && readAgain) {

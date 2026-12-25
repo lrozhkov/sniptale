@@ -1,39 +1,6 @@
-/* Critical popup canvas and route-independent chrome. Full product styles load with React. */
-:root {
-  color-scheme: dark;
-  --sniptale-color-surface-canvas: #09090b;
-  --popup-initial-border: rgba(255, 255, 255, 0.1);
-  --popup-initial-panel: rgba(24, 24, 27, 0.98);
-  --popup-initial-text: rgba(244, 244, 245, 0.58);
-  --popup-initial-active-text: #f4f4f5;
-  --popup-initial-accent: #f97316;
-  --sniptale-font-sans: var(
-    --sniptale-font-interface,
-    'Sniptale Interface',
-    'Segoe UI',
-    sans-serif
-  );
-}
-
-:root[data-theme='light'] {
-  color-scheme: light;
-  --sniptale-color-surface-canvas: #f6f2ed;
-  --popup-initial-border: rgba(51, 42, 35, 0.12);
-  --popup-initial-panel: rgba(255, 253, 250, 0.98);
-  --popup-initial-text: rgba(70, 62, 56, 0.58);
-  --popup-initial-active-text: #18181b;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    color-scheme: light;
-    --sniptale-color-surface-canvas: #f6f2ed;
-    --popup-initial-border: rgba(51, 42, 35, 0.12);
-    --popup-initial-panel: rgba(255, 253, 250, 0.98);
-    --popup-initial-text: rgba(70, 62, 56, 0.58);
-    --popup-initial-active-text: #18181b;
-  }
-}
+/* Theme and type must be available before a lazy route imports the full UI stylesheet. */
+@import '@sniptale/ui/styles/design-tokens';
+@import '@sniptale/ui/styles/fonts';
 
 html,
 body,
@@ -57,7 +24,11 @@ body {
 }
 
 .popup-react-shell {
-  --sniptale-color-text-muted: #92929b;
+  --popup-grain: color-mix(in srgb, var(--sniptale-color-text-primary) 3%, transparent);
+  background-image:
+    radial-gradient(circle at 0.5px 0.5px, var(--popup-grain) 0.5px, transparent 0.8px),
+    radial-gradient(circle at 2.5px 2.5px, var(--popup-grain) 0.5px, transparent 0.8px);
+  background-size: 4px 4px;
   --sniptale-color-text-dim: var(--sniptale-color-text-muted);
   --sniptale-popup-color-text-accent: var(--sniptale-color-accent);
   --sniptale-popup-font-weight-label: 450;
@@ -66,13 +37,6 @@ body {
   --font-weight-medium: var(--sniptale-popup-font-weight-label);
   --font-weight-semibold: var(--sniptale-popup-font-weight-heading);
   --font-weight-bold: var(--sniptale-popup-font-weight-emphasis);
-  --sniptale-color-text-primary: var(--sniptale-color-text-interface);
-  --sniptale-font-sans: var(
-    --sniptale-font-interface,
-    'Sniptale Interface',
-    'Segoe UI',
-    sans-serif
-  );
   box-sizing: border-box;
   position: relative;
   width: 392px;
@@ -81,11 +45,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-:root[data-theme='light'] .popup-react-shell {
-  --sniptale-color-text-muted: #5f6673;
-  --sniptale-popup-color-text-accent: #b13e0d;
 }
 
 .popup-react-shell
@@ -104,9 +63,9 @@ body {
   min-height: 52px;
   padding: 3px 5px;
   overflow: visible;
-  border: 1px solid var(--popup-initial-border);
-  border-radius: 6px;
-  background: var(--popup-initial-panel);
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-panel);
 }
 
 .popup-react-shell__tabs button {
@@ -121,9 +80,9 @@ body {
   gap: 0;
   padding: 4px 2px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sniptale-radius-sm);
   background: transparent;
-  color: var(--popup-initial-text);
+  color: var(--sniptale-color-text-secondary);
   font: 550 9px/1.1 var(--sniptale-font-sans);
   cursor: pointer;
   z-index: 1;
@@ -159,12 +118,12 @@ body {
 }
 
 .popup-react-shell__tab-icon-accent {
-  color: var(--sniptale-color-accent, var(--popup-initial-accent));
+  color: var(--sniptale-color-accent);
   clip-path: inset(0 100% 0 0);
 }
 
 .popup-react-shell__tabs button[data-active='true'] .popup-react-shell__tab-icon-base {
-  color: var(--popup-initial-active-text);
+  color: var(--sniptale-color-text-primary);
 }
 
 .popup-react-shell__tabs button[data-active='true'] .popup-react-shell__tab-icon-accent {
@@ -244,7 +203,7 @@ body {
   left: 0;
   height: 2px;
   border-radius: 999px;
-  background: var(--sniptale-color-accent, var(--popup-initial-accent));
+  background: var(--sniptale-color-accent);
   content: '';
   opacity: 1;
   transition: opacity 80ms ease 120ms;
@@ -262,7 +221,7 @@ body {
 
 .popup-react-shell__menu-ring circle {
   fill: none;
-  stroke: var(--sniptale-color-accent, var(--popup-initial-accent));
+  stroke: var(--sniptale-color-accent);
   stroke-width: 1.8px;
   stroke-linecap: round;
   stroke-dasharray: 102 100;
@@ -333,19 +292,19 @@ body {
 }
 
 .popup-react-shell__tabs button[data-active='true'] {
-  color: var(--sniptale-color-accent, var(--popup-initial-accent));
+  color: var(--sniptale-color-accent);
   background: transparent;
 }
 
 .popup-react-shell__tabs button:hover,
 .popup-react-shell__tabs button:focus-visible {
-  color: var(--sniptale-color-text-primary, var(--popup-initial-active-text));
+  color: var(--sniptale-color-text-primary);
   background: transparent;
 }
 
 .popup-react-shell__tabs button[data-active='true']:hover,
 .popup-react-shell__tabs button[data-active='true']:focus-visible {
-  color: var(--sniptale-color-accent, var(--popup-initial-accent));
+  color: var(--sniptale-color-accent);
 }
 
 .popup-react-shell__tabs button:hover > svg,
@@ -356,7 +315,7 @@ body {
 }
 
 .popup-react-shell__tabs button:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent, var(--popup-initial-accent));
+  outline: 2px solid var(--sniptale-color-accent);
   outline-offset: 1px;
 }
 
@@ -372,10 +331,10 @@ body {
   justify-self: center;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--popup-initial-border);
+  border: 1px solid var(--sniptale-color-border-soft);
   border-radius: 50%;
-  background: var(--sniptale-color-surface-panel, var(--popup-initial-panel));
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
+  background: var(--sniptale-color-surface-input);
+  box-shadow: var(--sniptale-shadow-sm);
 }
 
 .popup-react-shell__tabs button[data-page='menu'] svg {
@@ -389,9 +348,9 @@ body {
 }
 
 .popup-react-shell__tabs button[data-page='menu'][data-active='true'] {
-  color: var(--sniptale-color-accent, var(--popup-initial-accent));
+  color: var(--sniptale-color-accent);
   border-color: transparent;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
+  box-shadow: none;
 }
 
 .popup-react-shell__menu-icon-accent {
@@ -474,7 +433,7 @@ body {
   white-space: normal;
   border: 1px solid
     color-mix(in srgb, var(--sniptale-color-danger) 28%, var(--sniptale-color-border-soft));
-  border-radius: 6px;
+  border-radius: var(--sniptale-radius-sm);
   background: color-mix(
     in srgb,
     var(--sniptale-color-danger-soft) 74%,
@@ -545,10 +504,10 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--popup-initial-border);
-  border-radius: 6px;
-  background: var(--popup-initial-panel);
-  color: var(--popup-initial-active-text);
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-panel);
+  color: var(--sniptale-color-text-primary);
   font: 500 12px/1.25 var(--sniptale-font-sans);
 }
 
@@ -560,15 +519,15 @@ body {
   gap: 12px;
   padding: 15px;
   overflow: hidden;
-  border: 1px solid var(--popup-initial-border);
-  border-radius: 6px;
-  background: var(--sniptale-color-surface-panel, var(--popup-initial-panel));
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-panel);
 }
 
 .popup-react-shell__skeleton > div,
 .popup-react-shell__skeleton-grid > div {
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--popup-initial-text) 12%, transparent);
+  border-radius: var(--sniptale-radius-sm);
+  background: color-mix(in srgb, var(--sniptale-color-text-secondary) 12%, transparent);
 }
 
 .popup-react-shell__skeleton-heading {
@@ -611,9 +570,16 @@ body {
 
 .popup-react-shell__route-error button {
   padding: 6px 10px;
-  border: 1px solid var(--popup-initial-border);
-  border-radius: 6px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
   background: var(--sniptale-color-surface-canvas);
   color: inherit;
   cursor: pointer;
+}
+
+/* Wrapped labels must clear the thumb even before the hover track appears. */
+.popup-react-shell [data-ui='recording.camera.appearance'] .sniptale-parameter-row[data-has-scrub] {
+  --sniptale-parameter-context-space: calc(
+    var(--sniptale-inspector-range-bottom) + var(--sniptale-inspector-range-thumb-size) / 2 + 2px
+  );
 }

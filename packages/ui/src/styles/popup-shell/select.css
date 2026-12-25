@@ -66,6 +66,8 @@
 }
 
 .sniptale-popup-select-menu {
+  --sniptale-control-value-font: var(--sniptale-font-weight-interface) 12px / 1.25
+    var(--sniptale-font-interface);
   max-height: min(11rem, calc(100vh - 168px));
 }
 

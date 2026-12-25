@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { PopupPagePackagePreferenceState } from '../../session/types';
 import type { PopupPagePackageSelection } from '../../../../../composition/persistence/popup-export-preferences';
@@ -24,32 +24,47 @@ export function usePopupExportPreferenceState(
   );
   const [includeWebCopy, setIncludeWebCopy] = useState(initial.includeWebCopy);
 
-  return {
-    actions: {
-      setIncludeAnnotations,
-      setIncludeBasicLogs,
-      setIncludeCssDiagnostics,
-      setIncludeFiles,
-      setIncludeFullPageScreenshot,
-      setIncludeViewportScreenshot,
-      setIncludePageDiagnostics,
-      setIncludeImages,
-      setIncludeJson,
-      setIncludeMarkdown,
-    },
-    values: {
+  return useMemo(
+    () => ({
+      actions: {
+        setIncludeAnnotations,
+        setIncludeBasicLogs,
+        setIncludeCssDiagnostics,
+        setIncludeFiles,
+        setIncludeFullPageScreenshot,
+        setIncludeViewportScreenshot,
+        setIncludePageDiagnostics,
+        setIncludeImages,
+        setIncludeJson,
+        setIncludeMarkdown,
+      },
+      values: {
+        includeAnnotations,
+        includeBasicLogs,
+        includeCssDiagnostics,
+        includeFiles,
+        includeFullPageScreenshot,
+        includeViewportScreenshot,
+        includePageDiagnostics,
+        includeImages,
+        includeJson,
+        includeMarkdown,
+      },
+      includeWebCopy,
+      setIncludeWebCopy,
+    }),
+    [
       includeAnnotations,
-      includeBasicLogs,
-      includeCssDiagnostics,
-      includeFiles,
-      includeFullPageScreenshot,
-      includeViewportScreenshot,
-      includePageDiagnostics,
-      includeImages,
       includeJson,
       includeMarkdown,
-    },
-    includeWebCopy,
-    setIncludeWebCopy,
-  };
+      includeFiles,
+      includeImages,
+      includeBasicLogs,
+      includePageDiagnostics,
+      includeCssDiagnostics,
+      includeFullPageScreenshot,
+      includeViewportScreenshot,
+      includeWebCopy,
+    ]
+  );
 }
