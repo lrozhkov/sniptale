@@ -1175,15 +1175,30 @@ it('purges unrelated Trash and retains known retired Montage references', async 
   });
   expect(rows.get('media_library')?.has(independent.id)).toBe(true);
 
-  await expect(
-    deleteMediaAssetWithProjectCascade(collectable.id, [], undefined, true, {
-      automaticTrashAdmission: { trashedAt: 20, originalSaveId: undefined },
-    })
-  ).rejects.toMatchObject({
-    reason: 'invalid-graph',
-    graphDomain: 'video-project',
-  });
-  expect(rows.get('media_library')?.has(collectable.id)).toBe(true);
+  // Admit project-retained cleanup so this assertion reaches graph validation.
+  // Native Node locks can be held by resource readers in other Vitest workers.
+  const request = vi.fn(
+    async (_name: string, _options: LockOptions, run: (lock: object) => Promise<void>) => run({})
+  );
+  const beforeCollection = structuredClone(rows);
+  vi.stubGlobal('navigator', { locks: { request } });
+  try {
+    await expect(
+      deleteMediaAssetWithProjectCascade(collectable.id, [], undefined, true)
+    ).rejects.toMatchObject({
+      reason: 'invalid-graph',
+      graphDomain: 'video-project',
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    'sniptale:assets:resource-readers',
+    { mode: 'exclusive', ifAvailable: true },
+    expect.any(Function)
+  );
+  expect(rows).toEqual(beforeCollection);
+  expect(harness.complete).not.toHaveBeenCalled();
 
   await deleteMediaAssetWithProjectCascade(independent.id, [], undefined, false, {
     automaticTrashAdmission: { trashedAt: 20, originalSaveId: undefined },
