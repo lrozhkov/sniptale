@@ -1,3 +1,4 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import {
   getTourAudioResources,
   getTourActionTitle,
@@ -15,11 +16,7 @@ import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { Settings2, SquarePen, Image, MousePointer2, Flag, AudioLines } from 'lucide-react';
 import { ScenarioWorkspaceFrame } from '../workspace';
-import {
-  handleInspectorBackKey,
-  ScenarioInspectorBackButton,
-  ScenarioInspectorHeader,
-} from '../panel-header';
+import { handleInspectorBackKey, ScenarioInspectorHeader } from '../panel-header';
 import { GuideResourceDrawer, GuideResourceTrigger } from '../resource-drawer';
 import { TourViewControls, useTourViewMode } from './view-controls';
 import { TourInspector } from './inspector';
@@ -56,8 +53,9 @@ export function TourWorkspace(props: TourWorkspaceProps) {
     setAITargets(targets);
     panels.openRight(panels.rightScope);
   };
-  const closeAI = () => {
+  const closeAI = (restoreFocus = true) => {
     setAITargets(null);
+    if (!restoreFocus) return;
     requestAnimationFrame(() => {
       if (aiOrigin.current?.isConnected) aiOrigin.current.focus();
       else
@@ -106,6 +104,7 @@ export function TourWorkspace(props: TourWorkspaceProps) {
       }}
     >
       <GuideResourceDrawer
+        panelStyle={panels.style}
         t={t}
         disabled={importDisabled}
         slides={project.tour?.slides}
@@ -248,11 +247,12 @@ function TourSettingsPanel({
 }: SelectedTourProps & {
   aiTargets: ScenarioNarrationText[] | null;
   onOpenAI(targets: ScenarioNarrationText[]): void;
-  onCloseAI(): void;
+  onCloseAI(restoreFocus?: boolean): void;
 }) {
+  const scope = !state.selection && project.tour ? 'document' : panels.rightScope;
   const inspectorTitle = aiTargets
     ? t('scenario.editor.tourNarrationAI')
-    : panels.rightScope === 'document'
+    : scope === 'document'
       ? t('scenario.editor.tourSettings')
       : state.selection?.kind === 'end'
         ? t('scenario.editor.tourEnd')
@@ -263,11 +263,11 @@ function TourSettingsPanel({
           );
   const nested =
     Boolean(aiTargets) ||
-    (panels.rightScope === 'selection' &&
+    (scope === 'selection' &&
       state.selection?.kind === 'slide' &&
       Boolean(state.selection.objectId));
   const Icon =
-    panels.rightScope === 'document'
+    scope === 'document'
       ? Settings2
       : state.selection?.kind === 'end'
         ? Flag
@@ -276,14 +276,19 @@ function TourSettingsPanel({
           : state.slide?.kind === 'navigation'
             ? MousePointer2
             : Settings2;
+  const selectedObjectId = state.selection?.kind === 'slide' ? state.selection.objectId : null;
   const grouped =
     !aiTargets &&
-    (panels.rightScope === 'document' ||
+    Boolean(project.tour) &&
+    (scope === 'document' ||
       (state.selection?.kind === 'slide' &&
-        (!state.selection.objectId ||
-          state.slide?.kind === 'image' ||
-          Boolean(onImportNarration))));
-  const goBack = aiTargets ? onCloseAI : () => selectObject(null);
+        Boolean(state.slide) &&
+        (!selectedObjectId ||
+          (state.slide?.kind === 'image'
+            ? state.slide.actions.some((entry) => entry.object.id === selectedObjectId)
+            : Boolean(onImportNarration) &&
+              state.slide?.buttons.some((button) => button.id === selectedObjectId)))));
+  const goBack = aiTargets ? () => onCloseAI() : () => selectObject(null);
   return (
     <FloatingChromePanel
       role="complementary"
@@ -298,9 +303,13 @@ function TourSettingsPanel({
         showSection={!aiTargets}
         leading={
           nested ? (
-            <ScenarioInspectorBackButton
+            <EditorBackButton
               className="tour-inspector-back"
-              label={t('scenario.editor.tourBackToSlide')}
+              label={t(
+                aiTargets
+                  ? 'scenario.editor.guideAiBackInspector'
+                  : 'scenario.editor.tourBackToSlide'
+              )}
               onBack={goBack}
             />
           ) : (
@@ -310,13 +319,14 @@ function TourSettingsPanel({
         presentation={panels.presentation}
         onTogglePresentation={grouped ? panels.togglePresentation : undefined}
         onClose={() => {
-          if (aiTargets) onCloseAI();
+          if (aiTargets) onCloseAI(false);
           panels.toggleRight();
         }}
         t={t}
       />
       <div
         className={aiTargets ? 'guide-panel-scroll tour-narration-ai-scroll' : 'guide-panel-scroll'}
+        data-inspector-presentation={grouped ? panels.presentation : 'all'}
       >
         {aiTargets && narrationAI && (
           <TourNarrationAI
@@ -345,7 +355,7 @@ function TourSettingsPanel({
               tour={project.tour}
               slide={state.slide}
               selection={state.selection}
-              scope={panels.rightScope}
+              scope={scope}
               disabled={disabled}
               t={t}
               onChangeTour={state.changeTour}
@@ -368,7 +378,7 @@ function TourSettingsPanel({
               }
               narration={
                 panels.rightOpen &&
-                panels.rightScope === 'selection' &&
+                scope === 'selection' &&
                 state.selection?.kind === 'slide' &&
                 state.slide &&
                 (state.slide.kind === 'navigation' ||
@@ -433,6 +443,6 @@ function selectedTitle(slide: TourSlide | null, id: string | null, t: Translate)
           object,
           t('point' in object ? 'scenario.editor.tourHotspot' : 'scenario.editor.tourAnnotation')
         )
-      : object.label
+      : object.label || t('scenario.editor.tourButton')
     : slide?.title || t('scenario.editor.tourSlide');
 }

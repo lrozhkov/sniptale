@@ -1,3 +1,5 @@
+import { switchScenarioMode } from './scenario-mode';
+import { openScenarioOutput } from './scenario-editor-visual.helpers';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import type { AIScenarioSelection } from '../../../../apps/extension/src/contracts/settings/ai-catalog';
 import { parseGuideProject } from '@sniptale/runtime-contracts/scenario/guide-parser';
@@ -182,12 +184,7 @@ async function category(
     .getByRole('tab', { name: createTranslator(locale)(`scenario.editor.${key}`), exact: true })
     .click();
 }
-async function slide(page: Page, locale: Locale, index: number) {
-  const t = createTranslator(locale);
-  await page
-    .locator('#guide-library-panel .guide-left-navigation')
-    .getByRole('tab', { name: t('scenario.editor.tourSlides'), exact: true })
-    .click();
+async function slide(page: Page, _locale: Locale, index: number) {
   await page.locator('.tour-slide-select:has(img)').nth(index).click();
   const back = inspector(page).locator('.tour-inspector-back');
   if (await back.isVisible()) await back.click();
@@ -217,7 +214,7 @@ async function closeForm(page: Page, locale: Locale, origin: 'single' | 'batch' 
   await inspector(page)
     .locator('.guide-panel-heading')
     .getByRole('button', {
-      name: createTranslator(locale)('scenario.editor.tourBackToSlide'),
+      name: createTranslator(locale)('scenario.editor.guideAiBackInspector'),
       exact: true,
     })
     .click();
@@ -247,7 +244,7 @@ async function setup(
     pcmSpeechFixture: '1',
   });
   await installCatalog(page);
-  await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   for (const [index, text] of texts.entries()) {
     await slide(page, locale, index < 2 ? 0 : 1);
     await category(page, locale, 'tourObjects');
@@ -278,8 +275,9 @@ async function openSingle(page: Page, locale: Locale, index = 0) {
   await expect(form(page).locator('[data-ai-consent]')).toBeVisible();
   const back = inspector(page).locator('.guide-panel-heading .tour-inspector-back');
   const box = await back.boundingBox();
-  expect(box?.width).toBe(28);
-  expect(box?.height).toBe(28);
+  expect(box?.width).toBe(32);
+  expect(box?.height).toBe(32);
+  await expect(back).toHaveAttribute('data-command-icon', 'back');
   await expect(back.locator('svg')).toHaveAttribute('width', '16');
 }
 async function openBatch(page: Page) {
@@ -296,12 +294,7 @@ async function otherEditor(page: Page, locale: Locale) {
   url.searchParams.set('locale', locale);
   url.searchParams.set('theme', locale === 'ru' ? 'light' : 'dark');
   await other.goto(url.href, { waitUntil: 'domcontentloaded' });
-  await other
-    .getByRole('button', {
-      name: createTranslator(locale)('scenario.editor.tourMode'),
-      exact: true,
-    })
-    .click();
+  await switchScenarioMode(other, 'tour');
   await selectAction(other, locale, 0);
   return other;
 }
@@ -466,7 +459,7 @@ for (const [locale, theme, viewport] of [
     reopen.searchParams.set('locale', locale);
     reopen.searchParams.set('theme', theme);
     await page.goto(reopen.href, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     expect((await saved(page)).actions[0]!.narration).toEqual(accepted);
     await selectAction(page, locale, 0);
     await page
@@ -522,11 +515,9 @@ for (const [locale, theme, viewport] of [
     await page
       .getByRole('button', { name: t('scenario.editor.tourReturnToEditing'), exact: true })
       .click();
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await page.getByRole('button', { name: t('scenario.editor.htmlSave'), exact: true }).click();

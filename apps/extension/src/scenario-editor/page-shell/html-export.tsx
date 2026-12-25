@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileText, X } from 'lucide-react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { Download, FolderArchive, Globe, X } from 'lucide-react';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
 import { exportGuideHtml } from './runtime/html-export';
@@ -104,37 +104,62 @@ export function GuideHtmlExport({
       if (job.current === controller) job.current = null;
     }
   };
+  const isError = status === 'failed' || status === 'missing-image' || status === 'history-failed';
   return (
     <div className="guide-html-export">
-      <ContentToolbarButton
-        className="guide-labeled-action"
+      <ProductActionButton
+        tone="primary"
+        className="guide-export-action guide-export-download"
+        data-command-layout="multiline"
+        data-export-format="html"
         title={t('scenario.editor.guideHtmlExport')}
+        aria-label={t('scenario.editor.guideHtmlExport')}
         disabled={status === 'pending'}
         onClick={() => void save('html')}
       >
-        <Download size={16} aria-hidden="true" />
-        <span>{t('scenario.editor.guideHtmlFormat')}</span>
-      </ContentToolbarButton>
-      <ContentToolbarButton
-        className="guide-labeled-action"
+        <Globe size={16} aria-hidden="true" className="guide-export-action-icon" />
+        <span className="guide-export-action-label">{t('scenario.editor.guideHtmlFormat')}</span>
+        <Download size={14} aria-hidden="true" className="guide-export-action-cue" />
+      </ProductActionButton>
+      <ProductActionButton
+        tone="secondary"
+        className="guide-export-action guide-export-download"
+        data-command-layout="multiline"
+        data-export-format="markdown"
         title={t('scenario.editor.guideMarkdownExport')}
+        aria-label={t('scenario.editor.guideMarkdownExport')}
         disabled={status === 'pending'}
         onClick={() => void save('markdown')}
       >
-        <FileText size={16} aria-hidden="true" />
-        <span>{t('scenario.editor.guideMarkdownFormat')}</span>
-      </ContentToolbarButton>
+        <FolderArchive size={16} aria-hidden="true" className="guide-export-action-icon" />
+        <span className="guide-export-action-label">
+          {t('scenario.editor.guideMarkdownFormat')}
+        </span>
+        <Download size={14} aria-hidden="true" className="guide-export-action-cue" />
+      </ProductActionButton>
       {status === 'pending' && (
-        <ContentToolbarButton
-          className="guide-labeled-action"
+        <ProductActionButton
+          tone="secondary"
+          className="guide-export-action guide-export-cancel"
+          data-command-layout="multiline"
           title={t('common.actions.cancel')}
+          aria-label={t('common.actions.cancel')}
           onClick={() => job.current?.abort()}
         >
-          <X size={16} aria-hidden="true" />
-          <span>{t('common.actions.cancel')}</span>
-        </ContentToolbarButton>
+          <X size={16} aria-hidden="true" className="guide-export-action-icon" />
+          <span className="guide-export-action-label">{t('common.actions.cancel')}</span>
+        </ProductActionButton>
       )}
-      {status !== 'idle' && <span role="status">{exportFeedbackText(feedback, t)}</span>}
+      {status !== 'idle' && (
+        <p
+          role={isError ? 'alert' : 'status'}
+          aria-live={isError ? undefined : 'polite'}
+          className="guide-export-status"
+          data-tone={isError ? 'error' : undefined}
+        >
+          {exportFeedbackText(feedback, t)}
+        </p>
+      )}
     </div>
   );
 }

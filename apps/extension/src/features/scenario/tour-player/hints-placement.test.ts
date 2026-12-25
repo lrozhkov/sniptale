@@ -343,7 +343,7 @@ it.each(['annotation', 'hotspot'] as const)(
   }
 );
 
-it('keeps a bottom caption anchored beneath floating toolbar controls without changing stage geometry', async () => {
+it('anchors a bottom caption behind playback controls without changing stage geometry', async () => {
   const { player, root } = await mount();
   const viewport = root.querySelector<HTMLElement>('[data-tour-viewport]')!;
   const hint = root.querySelector<HTMLElement>('[data-tour-hint]')!;
@@ -360,7 +360,7 @@ it('keeps a bottom caption anchored beneath floating toolbar controls without ch
       type: 'annotation',
       object: {
         id: 'caption',
-        text: 'Caption beneath controls',
+        text: 'Caption above controls',
         anchor: null,
         appearance: null,
       },

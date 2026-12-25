@@ -1,3 +1,4 @@
+import { openProjectMedia, switchScenarioMode } from './scenario-mode';
 import { numericControl, openNumericControl } from '../support/inspector-numeric';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -93,7 +94,6 @@ async function editTourImage(page: Page, t: ReturnType<typeof createTranslator>)
 
 async function authorTourActions(page: Page, t: ReturnType<typeof createTranslator>) {
   const panel = page.locator('#guide-inspector-panel');
-  const library = page.locator('#guide-library-panel');
   const slides = page.locator('.tour-slide-select');
   for (let slide = 0; slide < 3; slide += 1) {
     await slides.nth(slide).click();
@@ -138,26 +138,24 @@ async function authorTourActions(page: Page, t: ReturnType<typeof createTranslat
         panel.getByRole('button', { name: t('scenario.editor.tourAction'), exact: true })
       ).toHaveCount(0);
       if (slide === 0 && action === 0) {
-        await library
-          .locator('.guide-left-navigation')
-          .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
-          .click();
+        await openProjectMedia(page);
+        const materials = page.locator('#guide-project-materials');
+        await expect(materials).toBeVisible();
         await expect(page.getByRole('status').first()).toHaveText(t('scenario.editor.guideSaved'));
-        await expect(library.locator('.tour-audio-acquisition input[type="file"]')).toBeEnabled();
-        await library.locator('.tour-audio-acquisition input[type="file"]').setInputFiles({
+        await expect(materials.locator('.tour-audio-acquisition input[type="file"]')).toBeEnabled();
+        await materials.locator('.tour-audio-acquisition input[type="file"]').setInputFiles({
           name: 'Sequence voice.wav',
           mimeType: 'audio/wav',
           buffer: pcmAudio(5),
         });
-        await expect(library.locator('.tour-audio-resource')).toHaveCount(1);
-        await library.locator('.tour-audio-resource').hover();
-        await library
+        await expect(materials.locator('.tour-audio-resource')).toHaveCount(1);
+        await materials.locator('.tour-audio-resource').hover();
+        await materials
           .getByRole('button', { name: t('scenario.editor.tourAudioAttach'), exact: true })
           .click();
-        await library
-          .locator('.guide-left-navigation')
-          .getByRole('tab', { name: t('scenario.editor.tourSlides'), exact: true })
-          .click();
+        await page.keyboard.press('Escape');
+        await expect(materials).toHaveCount(0);
+        await expect(page.locator('[data-primary-menu]')).toBeFocused();
       }
       const appearance = panel
         .getByRole('navigation')
@@ -382,12 +380,12 @@ for (const [locale, theme, size] of [
       'compare',
       { tourFixture: '1' }
     );
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const slides = page.locator('.tour-slide-select');
     await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
     await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await expect(page.locator('.guide-export-status')).toContainText(
@@ -422,7 +420,7 @@ for (const [locale, theme, size] of [
     reopen.searchParams.set('locale', locale);
     reopen.searchParams.set('theme', theme);
     await page.goto(reopen.href, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const category = panel
       .getByRole('navigation')
       .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true });
@@ -510,7 +508,7 @@ for (const [locale, theme, size] of [
     ).toHaveValue('Instruction Action 2');
     await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
     await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await expect(
@@ -642,7 +640,7 @@ for (const [locale, theme, size] of [
       'compare',
       { tourFixture: '1' }
     );
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     await page.locator('.tour-slide-select').first().click();
     await panel

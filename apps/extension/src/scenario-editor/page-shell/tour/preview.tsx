@@ -1,6 +1,7 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { WorkspacePanelButton, WorkspacePanelHeader } from '../../../ui/workspace-panel-header';
-import { ArrowLeft, RotateCcw, X } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import type { Translate } from '../../../platform/i18n';
 
 /** One mounted scene retains authoring scroll while native modality contains playback focus. */
@@ -59,16 +60,11 @@ export function TourPreview({
             <WorkspacePanelButton title={t('scenario.editor.tourReplayPreview')} onClick={onReplay}>
               <RotateCcw size={16} aria-hidden="true" />
             </WorkspacePanelButton>
-            <WorkspacePanelButton title={t('common.actions.close')} onClick={onClose}>
-              <X size={16} aria-hidden="true" />
-            </WorkspacePanelButton>
           </>
         }
       >
         <div className="guide-inspector-heading">
-          <WorkspacePanelButton title={t('scenario.editor.tourReturnToEditing')} onClick={onClose}>
-            <ArrowLeft size={16} aria-hidden="true" />
-          </WorkspacePanelButton>
+          <EditorBackButton label={t('scenario.editor.tourReturnToEditing')} onBack={onClose} />
           <h2>{t('scenario.editor.previewTitle')}</h2>
         </div>
       </WorkspacePanelHeader>

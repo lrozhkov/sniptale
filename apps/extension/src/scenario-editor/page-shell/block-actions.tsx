@@ -1,10 +1,11 @@
 import { ArrowDown, ArrowUp, Copy, MoreHorizontal, Split, Trash2 } from 'lucide-react';
+import { memo } from 'react';
 import type { GuideStructureOperation } from '../../features/scenario/project/public';
 import type { Translate } from '../../platform/i18n';
 import { GuideActionMenu } from './action-menu';
 
 /** Block commands publish through the same reversible structural mutation path. */
-export function GuideBlockActions({
+export const GuideBlockActions = memo(function GuideBlockActions({
   itemId,
   blockId,
   index,
@@ -33,13 +34,13 @@ export function GuideBlockActions({
           {
             label: t('scenario.editor.guideMoveUp'),
             icon: <ArrowUp size={15} aria-hidden="true" />,
-            disabled: index === 0,
+            disabled: index <= 0,
             onSelect: () => onOperate({ kind: 'move-block', itemId, blockId, direction: -1 }),
           },
           {
             label: t('scenario.editor.guideMoveDown'),
             icon: <ArrowDown size={15} aria-hidden="true" />,
-            disabled: index === count - 1,
+            disabled: index >= count - 1,
             onSelect: () => onOperate({ kind: 'move-block', itemId, blockId, direction: 1 }),
           },
           {
@@ -52,7 +53,7 @@ export function GuideBlockActions({
                 {
                   label: t('scenario.editor.guideSplitHere'),
                   icon: <Split size={15} aria-hidden="true" />,
-                  disabled: index === 0,
+                  disabled: index <= 0,
                   onSelect: () => onOperate({ kind: 'split-step', itemId, blockId }),
                 },
               ]
@@ -67,4 +68,4 @@ export function GuideBlockActions({
       />
     </div>
   );
-}
+});

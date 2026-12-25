@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { clickGuideControl } from './test-support/guide-controls';
 import {
   loadScenarioCatalogFixture,
   prepareScenarioTranslations,
@@ -383,7 +384,7 @@ it('opens the selected tour image and restores its selection and focus after App
     }
   );
   await render();
-  await click('Interactive tour');
+  expect(container.querySelector('.tour-slide-list')).not.toBeNull();
   await act(async () =>
     container.querySelectorAll<HTMLButtonElement>('.tour-slide-select')[1]?.click()
   );
@@ -445,7 +446,7 @@ it('keeps tour settings editable during autosave while imports stay locked', asy
     if (!node) throw new Error(`Missing ${option}`);
     await act(async () => node.click());
   };
-  await click('Interactive tour');
+  expect(container.querySelector('.tour-slide-list')).not.toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('.tour-slide-select')?.click());
   if (!container.querySelector('[aria-label="Camera mode"]')) {
     const showAll = container.querySelector<HTMLButtonElement>('button[title="Show all settings"]');
@@ -459,7 +460,7 @@ it('keeps tour settings editable during autosave while imports stay locked', asy
   expect(
     [...mode.querySelectorAll<HTMLButtonElement>('button')].every((button) => !button.disabled)
   ).toBe(true);
-  await click('Resources');
+  await clickGuideControl('Project media', container);
   const upload = container.querySelector<HTMLButtonElement>(
     '.guide-image-resources button[title="Image"]'
   );
@@ -487,7 +488,7 @@ it('imports narration from the mounted tour inspector through the source-bound p
   io.load.mockResolvedValue(project);
   io.narration.mockResolvedValue({ project: { ...project, updatedAt: 101 }, workspaceRevision: 2 });
   await render();
-  await click('Interactive tour');
+  expect(container.querySelector('.tour-slide-list')).not.toBeNull();
   const selectedSlide = container.querySelector<HTMLButtonElement>('.tour-slide-select');
   expect(selectedSlide).not.toBeNull();
   await act(async () => selectedSlide!.click());
@@ -515,29 +516,17 @@ it('imports narration from the mounted tour inspector through the source-bound p
   );
 });
 
-it('switches representations directly from the header and keeps only the active label', async () => {
+it('switches from the menu without changing the guide or generating slides', async () => {
   await render();
-  const choices = () =>
-    Array.from(container.querySelectorAll<HTMLButtonElement>('.tour-representation-switch button'));
-  expect(choices()).toHaveLength(2);
-  expect(choices().map((button) => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
-  expect(choices()[0]?.textContent?.trim()).not.toBe('');
-  expect(choices()[1]?.textContent?.trim()).toBe('');
-  expect(container.querySelector('.guide-page-header')?.firstElementChild?.className).toBe(
-    'tour-representation-switch'
-  );
-  await act(async () => choices()[0]?.click());
-  expect(choices()[0]?.getAttribute('aria-pressed')).toBe('true');
-  await act(async () => choices()[1]?.click());
-  expect(choices().map((button) => button.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
-  expect(choices()[0]?.textContent?.trim()).toBe('');
-  expect(choices()[1]?.textContent?.trim()).not.toBe('');
-  await act(async () => choices()[0]?.click());
-  expect(choices()[0]?.getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('.tour-representation-switch')).toBeNull();
+  await clickGuideControl('Switch to tour', container);
+  expect(container.querySelector('.tour-slide-list')).not.toBeNull();
+  await clickGuideControl('Switch to guide', container);
   expect(container.querySelector('.guide-document-scroll')).not.toBeNull();
+  expect(io.save).not.toHaveBeenCalled();
 });
 
-it('places tour controls after the title and representation switch only in tour mode', async () => {
+it('opens tour-only projects directly and places controls after the title', async () => {
   const project = createGuideProject('Tour header', 'guide', 100);
   const slide = createTourImageSlide('first');
   slide.image = {
@@ -560,23 +549,20 @@ it('places tour controls after the title and representation switch only in tour 
     }
   );
   await render();
-  expect(container.querySelector('.tour-header-controls')).toBeNull();
-  await click('Interactive tour');
+
   const header = container.querySelector('.guide-page-header')!;
   const title = header.querySelector('.guide-project-name')!;
   const controls = header.querySelector('.tour-header-controls')!;
-  const representation = header.querySelector('.tour-representation-switch')!;
+
   expect(controls).not.toBeNull();
   expect(title.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(
-    representation.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy();
+  expect(header.querySelector('.tour-representation-switch')).toBeNull();
   const actions = [...controls.querySelectorAll('button')].map((button) => button.title);
   expect(actions).toContain('Preview from here');
   expect(actions).toContain('Preview from beginning');
   expect(actions).toContain('Edit image');
   expect(actions).not.toContain('Editing');
-  await click('Guide');
+  await clickGuideControl('Switch to guide', container);
   expect(container.querySelector('.tour-header-controls')).toBeNull();
 });
 
@@ -587,8 +573,8 @@ it('opens standalone tour export and returns to the selected slide', async () =>
   project.tour = { ...createTourDocument(), slides: [slide] };
   io.load.mockResolvedValue(project);
   await render();
-  await click('Interactive tour');
-  await click('Export HTML');
+  expect(container.querySelector('.tour-slide-list')).not.toBeNull();
+  await clickGuideControl('Export HTML', container);
   expect(container.querySelector('.tour-export')).not.toBeNull();
   expect(container.textContent).toContain('Prepare and preview');
   await act(async () =>
@@ -603,7 +589,7 @@ it('uses the project name in the tab and distinguishes reader preview', async ()
   expect(document.title).toBe('Local guide');
   await editField('.guide-project-name input', 'Renamed guide');
   expect(document.title).toBe('Renamed guide');
-  await click('Export');
+  await clickGuideControl('Export', container);
   expect(document.title).toBe('Renamed guide · Preview');
   await click('Back to editing');
   expect(document.title).toBe('Renamed guide');

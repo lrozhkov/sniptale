@@ -1,3 +1,5 @@
+import { switchScenarioMode } from './scenario-mode';
+import { openScenarioOutput } from './scenario-editor-visual.helpers';
 import { expect, type Locator } from '@playwright/test';
 import { test as extensionTest } from '../support/extension-fixture';
 import { startHostServer } from '../support/host-server';
@@ -128,6 +130,7 @@ function playGeometry(play: Locator) {
     return {
       width: box.width,
       height: box.height,
+      radius,
       rounded: parseFloat(radius) >= (radius.endsWith('%') ? 50 : box.width / 2),
       background: css.backgroundColor,
       border: css.borderTop,
@@ -177,30 +180,38 @@ for (const { locale, theme, size } of [
     await expect(advanced).toBeVisible();
     await advanced.click();
     const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
-    const galleryTabs = inspector.getByRole('tablist', {
+    await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+    const projectWorkspace = inspector.locator('[data-ui="gallery.videoReview.projectWorkspace"]');
+    await expect(projectWorkspace).toBeVisible();
+    const galleryTabs = projectWorkspace.getByRole('tablist', {
       name: t('gallery.videoReview.trackSections'),
       exact: true,
     });
-    await galleryTabs
-      .getByRole('tab', { name: t('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-      .click();
+    const canvasTab = galleryTabs.getByRole('tab', {
+      name: t('gallery.videoReview.canvas'),
+      exact: true,
+    });
+    await canvasTab.click();
+    await expect(canvasTab).toHaveAttribute('aria-selected', 'true');
     await page.mouse.move(0, 0);
     const galleryTabsStyle = await trackTabsGeometry(galleryTabs);
     expect(galleryTabsStyle).toMatchObject({ horizontal: true, buttonHeight: '28px' });
-    await expect(
-      inspector
-        .getByRole('tablist', { name: t('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-        .getByRole('tab', { name: t('gallery.videoReview.background'), exact: true })
-    ).toHaveAttribute('aria-selected', 'true');
-    const background = inspector.locator('[data-ui="gallery.videoReview.backgroundInspector"]');
-    const gallerySelect = background.locator('button[aria-haspopup="listbox"]').first();
-    const galleryKind = background.locator('.review-background-kinds .sniptale-parameter-row');
+    const canvas = inspector.locator('[data-ui="gallery.videoReview.canvasSettings"]');
+    await expect(canvas).toBeVisible();
+    const gallerySelect = canvas.getByRole('button', {
+      name: t('videoEditor.sidebar.canvasFormatLabel'),
+      exact: true,
+    });
+    const galleryResolution = canvas.getByRole('button', {
+      name: t('videoEditor.sidebar.canvasResolutionLabel'),
+      exact: true,
+    });
     const menu = page.getByRole('listbox');
     const galleryPlay = await playGeometry(dialog.locator('button[data-play-toggle]'));
     const galleryField = await fieldGeometry(gallerySelect);
     expect(galleryField).toMatchObject({ height: 32, iconCenter: 0, fieldCenter: 0 });
-    const galleryPitch = await rowPitch(gallerySelect, galleryKind);
-    expect(galleryPitch).toBe(36);
+    const galleryPitch = await rowPitch(gallerySelect, galleryResolution);
+    expect(galleryPitch).toBe(38);
     await gallerySelect.click();
     const galleryMenu = await menuGeometry(menu);
     await page.screenshot({
@@ -208,27 +219,16 @@ for (const { locale, theme, size } of [
       animations: 'disabled',
     });
     await page.keyboard.press('Escape');
-    await chooseInspectorValue(
-      page,
-      background,
-      t('gallery.videoReview.background'),
-      t('gallery.videoReview.backgroundSolid')
-    );
     const paintTrigger = '[data-ui="shared.ui.paint-selector.trigger"]';
     const colorTrigger = '[data-ui="shared.ui.color-selector.picker-trigger"]';
     const paintPicker = page.locator('[data-ui="shared.ui.paint-selector.popup"]');
     const colorPicker = page.locator('[data-ui="shared.ui.color-selector.picker"]');
-    const gallerySwatch = await swatchGeometry(background.locator(paintTrigger));
-    expect(gallerySwatch).toMatchObject({ centerX: 0, centerY: 0 });
-    await background.locator(paintTrigger).click();
-    await expect(paintPicker).toBeVisible();
-    const galleryPaint = await pickerGeometry(paintPicker);
-    expect(galleryPaint.inset).toBe('10px');
-    await page.screenshot({ path: info.outputPath('gallery-background-picker.png') });
-    await page.keyboard.press('Escape');
-    await galleryTabs
-      .getByRole('tab', { name: t('gallery.videoReview.watermark'), exact: true })
-      .click();
+    const watermarkTab = galleryTabs.getByRole('tab', {
+      name: t('gallery.videoReview.watermark'),
+      exact: true,
+    });
+    await watermarkTab.click();
+    await expect(watermarkTab).toHaveAttribute('aria-selected', 'true');
     const watermark = inspector.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
     await chooseInspectorValue(
       page,
@@ -241,6 +241,36 @@ for (const { locale, theme, size } of [
     const galleryColor = await pickerGeometry(colorPicker);
     expect(galleryColor).toMatchObject({ inset: '12px', footerInset: '12px' });
     await page.screenshot({ path: info.outputPath('gallery-color-picker.png') });
+    await page.keyboard.press('Escape');
+    const compositionTrack = dialog.locator(
+      '[data-review-header-track="composition"] [data-review-track-select]'
+    );
+    await compositionTrack.scrollIntoViewIfNeeded();
+    await compositionTrack.click();
+    const sequence = inspector.locator('[data-ui="gallery.videoReview.sequencePositionInspector"]');
+    await expect(sequence).toBeVisible();
+    const backdropTab = sequence.getByRole('tab', {
+      name: t('gallery.videoReview.sequenceBackdrop'),
+      exact: true,
+    });
+    await backdropTab.click();
+    await expect(backdropTab).toHaveAttribute('aria-selected', 'true');
+    const background = inspector.locator('[data-ui="gallery.videoReview.backgroundInspector"]');
+    await chooseInspectorValue(
+      page,
+      background,
+      t('gallery.videoReview.background'),
+      t('gallery.videoReview.backgroundSolid')
+    );
+    await expect(background.locator(paintTrigger)).toBeVisible();
+    const gallerySwatch = await swatchGeometry(background.locator(paintTrigger));
+    expect(gallerySwatch).toMatchObject({ centerX: 0, centerY: 0 });
+    await background.locator(paintTrigger).click();
+    await expect(paintPicker).toBeVisible();
+    const galleryPaint = await pickerGeometry(paintPicker);
+    expect(galleryPaint.inset).toBe('10px');
+    await page.screenshot({ path: info.outputPath('gallery-background-picker.png') });
+    await page.keyboard.press('Escape');
 
     await openVisualHarness(page, parityOrigin, theme, locale, size, 'compare', {
       tourFixture: '1',
@@ -271,11 +301,11 @@ for (const { locale, theme, size } of [
     expect(await pickerGeometry(colorPicker)).toEqual(galleryColor);
     await page.keyboard.press('Escape');
 
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await panel.getByRole('tab', { name: t('scenario.editor.tourSlide'), exact: true }).click();
     const fit = panel.getByRole('button', { name: t('scenario.editor.tourFit'), exact: true });
     const title = panel.getByRole('textbox', {
-      name: t('scenario.editor.guideStepTitle'),
+      name: t('scenario.editor.tourNavigationTitle'),
       exact: true,
     });
     await page.mouse.move(0, 0);
@@ -333,7 +363,10 @@ for (const { locale, theme, size } of [
     await styleTrigger.click();
     await expect(stylePopup).toBeVisible();
     await expect(stylePopup).toHaveCSS('padding', galleryMenu.inset);
-    await expect(stylePopup).toHaveCSS('border-radius', galleryMenu.radius);
+    const popupRadius = await stylePopup.evaluate((element) =>
+      getComputedStyle(element).getPropertyValue('--sniptale-control-radius').trim()
+    );
+    await expect(stylePopup).toHaveCSS('border-radius', popupRadius);
     const popup = (await stylePopup.boundingBox())!;
     const anchor = (await styleTrigger.boundingBox())!;
     expect(popup.y - anchor.y - anchor.height).toBeCloseTo(5, 0);
@@ -355,9 +388,7 @@ for (const { locale, theme, size } of [
     expect(await pickerGeometry(paintPicker)).toEqual(galleryPaint);
     await page.keyboard.press('Escape');
 
-    await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     const exportPanel = page.locator('.guide-export-inspector');
     const exportImages = exportPanel
       .getByRole('button', {

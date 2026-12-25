@@ -6,6 +6,7 @@ import {
   createTourImageSlide,
 } from '../../../../apps/extension/src/features/scenario/project/factories';
 import type { TourNavigationSlide } from '@sniptale/runtime-contracts/scenario/types/tour';
+import { switchScenarioMode } from '../scenario-editor-visual/scenario-mode';
 
 const fullText = Array.from(
   { length: 80 },
@@ -151,12 +152,7 @@ for (const [locale, theme] of [
     await page.goto(
       `chrome-extension://${extensionId}/apps/extension/src/scenario-editor/index.html?projectId=caption-proof`
     );
-    await page
-      .getByRole('button', {
-        name: locale === 'ru' ? 'Интерактивный тур' : 'Interactive tour',
-        exact: true,
-      })
-      .click();
+    await switchScenarioMode(page, 'tour');
     const stage = page.locator('.tour-stage-host');
     const hint = stage.locator('[data-tour-hint]');
     const text = stage.locator('[data-tour-hint-text]');

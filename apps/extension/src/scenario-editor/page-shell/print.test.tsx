@@ -92,7 +92,9 @@ it('waits for decoded images, prevents duplicate printing and leaves canonical d
     await act(async () => button(s.host, 'Letter').click());
     await act(async () => button(s.host, 'Each step on a new page').click());
     expect(s.host.querySelector('style')?.textContent).toContain('letter landscape');
-    expect(s.host.querySelector('main')?.dataset['pagination']).toBe('step');
+    expect(s.host.querySelector<HTMLElement>('.guide-print-scroll')?.dataset['pagination']).toBe(
+      'step'
+    );
     await act(async () => {
       button(s.host, 'Print / PDF').click();
       button(s.host, 'Print / PDF').click();
@@ -187,7 +189,9 @@ it('keeps step grouping disposable and retains it when reopening print', async (
     );
     const toggle = () => stateOption(s.host, 'Step grouping', true);
     await act(async () => toggle().click());
-    expect(s.host.querySelector('main')?.dataset['keepSteps']).toBe('true');
+    expect(s.host.querySelector<HTMLElement>('.guide-print-scroll')?.dataset['keepSteps']).toBe(
+      'true'
+    );
     await act(async () => button(s.host, 'Each step on a new page').click());
     expect(findStateChoice(s.host, 'Step grouping')).toBeUndefined();
     await act(async () => button(s.host, 'Back to export').click());
@@ -268,6 +272,61 @@ it('keeps labeled print parameters disposable and activates the selected segment
       expect.objectContaining({ keepStepsTogether: true, orientation: 'landscape' })
     );
     expect(s.project.print).toEqual(original);
+  } finally {
+    await s.close();
+  }
+});
+
+it('renders inside GuideExportWorkspace with GuideInspectorGroup, footer action, Ctrl+P and Escape', async () => {
+  const s = setup();
+  const close = vi.fn();
+  const decode = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+    configurable: true,
+    value: decode,
+  });
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  try {
+    await act(async () =>
+      s.root.render(
+        <GuidePrint project={s.project} images={{ asset: 'blob:image' }} t={t} onClose={close} />
+      )
+    );
+    const main = s.host.querySelector('main.guide-export-workspace.guide-print')!;
+    expect(main).not.toBeNull();
+    expect(
+      main.querySelector('.guide-export-stage .guide-print-scroll .guide-print-paper')
+    ).not.toBeNull();
+    expect(
+      main.querySelector('.guide-export-inspector .guide-inspector-group .guide-print-settings')
+    ).not.toBeNull();
+    expect(main.querySelector('.guide-export-actions .guide-export-status')).not.toBeNull();
+    const action = main.querySelector('.guide-export-actions button');
+    expect(action?.textContent).toContain('Print / PDF');
+    expect(document.activeElement).toBe(button(s.host, 'Back to export'));
+    await act(async () => button(s.host, 'Landscape').click());
+    const ctrlP = new KeyboardEvent('keydown', {
+      key: 'p',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      window.dispatchEvent(ctrlP);
+    });
+    expect(ctrlP.defaultPrevented).toBe(true);
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(print).toHaveBeenCalledTimes(1);
+    const esc = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      window.dispatchEvent(esc);
+    });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledWith(expect.objectContaining({ orientation: 'landscape' }));
   } finally {
     await s.close();
   }

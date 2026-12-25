@@ -90,3 +90,14 @@ it('expands inspector menus to the label while preserving the trigger’s traili
   row.append(label, trigger);
   expect(resolveCompactSelectMenuStyle(trigger)).toMatchObject({ left: 758, width: 334, top: 127 });
 });
+
+it('ignores a hidden parameter label with an empty layout box', () => {
+  const row = anchorRect({ left: 940, right: 1260, width: 320 });
+  row.setAttribute('data-compact-select-menu-bounds', 'parameter');
+  const label = document.createElement('span');
+  label.setAttribute('data-compact-select-menu-label', '');
+  label.style.display = 'none';
+  const trigger = anchorRect({ left: 948, right: 1252, width: 304 });
+  row.append(label, trigger);
+  expect(resolveCompactSelectMenuStyle(trigger)).toMatchObject({ left: 948, width: 304 });
+});

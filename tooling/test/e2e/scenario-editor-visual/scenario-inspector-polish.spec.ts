@@ -1,3 +1,4 @@
+import { switchScenarioMode } from './scenario-mode';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { createTranslator } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
@@ -91,6 +92,11 @@ async function capture(page: Page, panel: Locator, info: TestInfo, name: string)
       .map((element) => ({
         tag: element.tagName.toLowerCase(),
         font: getComputedStyle(element).fontFamily,
+        controlFont: element.closest(
+          'button,input,textarea,select,summary,.sniptale-disclosure-trigger'
+        )
+          ? getComputedStyle(element).getPropertyValue('--sniptale-control-font-family').trim()
+          : null,
         fontRole: element.matches(
           'textarea,input:not([readonly][aria-hidden="true"]):not([type="range"])' +
             ':not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"])'
@@ -125,7 +131,10 @@ async function capture(page: Page, panel: Locator, info: TestInfo, name: string)
   expect(inventory.length, `${name}: visible parameters`).toBeGreaterThan(0);
   expect
     .soft(
-      inventory.filter((element) => !element.font.includes(element.fontRole)),
+      inventory.filter(
+        (element) =>
+          !element.font.includes(element.fontRole) && element.font !== element.controlFont
+      ),
       `${name}: font roles`
     )
     .toEqual([]);
@@ -224,7 +233,7 @@ async function pitch(rows: Locator[]) {
   const rowsInOrder = [...new Set(centers.map(Math.round))].sort((a, b) => a - b);
   expect(rowsInOrder.length).toBeGreaterThan(1);
   for (let index = 1; index < rowsInOrder.length; index++)
-    expect(rowsInOrder[index]! - rowsInOrder[index - 1]!).toBe(36);
+    expect(rowsInOrder[index]! - rowsInOrder[index - 1]!).toBe(38);
 }
 async function addObject(
   page: Page,
@@ -420,13 +429,13 @@ for (const { locale, theme, size } of contexts) {
     await capture(page, panel, info, 'html-full-terminal-apply');
   });
 
-  test(`tour image, region and animation rows keep 36px pitch ${locale}`, async ({
+  test(`tour image, region and animation rows keep 38px pitch ${locale}`, async ({
     page,
     hostOrigin,
   }, info) => {
     const t = createTranslator(locale);
     await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     await category(panel, t('scenario.editor.tourSlide')).click();
     await width(page, 420);
@@ -466,7 +475,7 @@ for (const { locale, theme, size } of contexts) {
       if (!row) throw new Error('Entry animation choice is missing');
       return node.getBoundingClientRect().top - row.getBoundingClientRect().top;
     });
-    expect(Math.abs(distance - 36)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(distance - 38)).toBeLessThanOrEqual(0.5);
     if (await entryChoice.count())
       await entryChoice
         .getByRole('button', { name: t('scenario.editor.tourAnimationNone'), exact: true })
@@ -488,7 +497,7 @@ for (const { locale, theme, size } of contexts) {
   }, info) => {
     const t = createTranslator(locale);
     await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     await addObject(page, panel, t, 'tourHotspot');
     await category(panel, t('scenario.editor.appearance')).click();
@@ -511,7 +520,10 @@ for (const { locale, theme, size } of contexts) {
     await expect(radius).toHaveValue('12');
     await radius.hover();
     await number(panel, radiusLabel)
-      .getByRole('button', { name: `${radiusLabel} decrease`, exact: true })
+      .getByRole('button', {
+        name: t('shared.ui.numericDecrease').replace('{field}', radiusLabel),
+        exact: true,
+      })
       .click();
     await expect(radius).toHaveValue('11');
     await page.screenshot({ path: info.outputPath('tour-frame-radius.png'), fullPage: false });
@@ -526,7 +538,7 @@ for (const { locale, theme, size } of contexts) {
   }, info) => {
     const t = createTranslator(locale);
     await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await page
       .locator('#guide-library-panel')
       .getByRole('button', { name: t('scenario.editor.tourAddNavigation'), exact: true })
@@ -583,7 +595,7 @@ for (const { locale, theme, size } of contexts) {
   }, info) => {
     const t = createTranslator(locale);
     await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const library = page.locator('#guide-library-panel');
     await library
       .getByRole('button', { name: t('scenario.editor.tourAddNavigation'), exact: true })
@@ -612,6 +624,9 @@ for (const { locale, theme, size } of contexts) {
     const accepted = 'https://example.com/accepted';
     await url.fill(accepted);
     await url.press('Enter');
+    await url.fill('https://example.com/cancel');
+    await url.press('Escape');
+    await expect(url).toHaveValue(accepted);
     await expect(url).not.toHaveAttribute('aria-invalid', 'true');
     await url.fill('https://');
     await url.press('Enter');
@@ -672,6 +687,9 @@ for (const { locale, theme, size } of contexts) {
     ).toBeVisible();
     await url.fill(accepted);
     await url.press('Enter');
+    await url.fill('https://example.com/cancel');
+    await url.press('Escape');
+    await expect(url).toHaveValue(accepted);
     await url.fill('https://');
     await url.press('Enter');
     await expect(url).toHaveAttribute('aria-invalid', 'true');
@@ -752,7 +770,7 @@ for (const { locale, theme, size } of contexts) {
     test.setTimeout(360_000);
     const t = createTranslator(locale);
     await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     await family(page, panel, t, info, 'tour-image');
     for (const kind of ['tourHotspot', 'tourAnnotation'] as const) {

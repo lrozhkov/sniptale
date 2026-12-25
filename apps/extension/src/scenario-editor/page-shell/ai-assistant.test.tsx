@@ -75,8 +75,14 @@ function button(text: string) {
   return match;
 }
 
+function scopeSelect() {
+  const match = document.querySelector<HTMLButtonElement>('button[aria-label="Selection scope"]');
+  if (!match) throw new Error('Missing scope select');
+  return match;
+}
+
 async function chooseScope(name: string) {
-  await act(async () => button('Selection scope').click());
+  await act(async () => scopeSelect().click());
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
     (element) => element.textContent?.trim() === name
   );
@@ -560,7 +566,7 @@ it('keeps selected-only filtering reversible and freezes the picker during a req
       (input) => input.disabled
     )
   ).toBe(true);
-  expect(button('Selection scope').disabled).toBe(true);
+  expect(scopeSelect().disabled).toBe(true);
   expect(button('Clear selection').disabled).toBe(true);
   await act(async () => button('Stop waiting').click());
   await act(async () => finish({ baseRevision: 1, changes: [] }));
@@ -702,4 +708,42 @@ it('shows the saved unavailable model name through the Scenario session without 
   expect(io.request).not.toHaveBeenCalled();
   expect(io.remember).not.toHaveBeenCalled();
   expect(change).not.toHaveBeenCalled();
+});
+
+it('uses shared collapsible inspector sections expanded by default and preserves request input', async () => {
+  await open();
+  const dialog = document.querySelector(inspectorSelector)!;
+  const toggles = [
+    ...dialog.querySelectorAll<HTMLButtonElement>('button.guide-inspector-disclosure'),
+  ];
+  expect(toggles.map((toggle) => toggle.textContent)).toEqual([
+    'Selection scope',
+    'What to change',
+    'Request settings',
+  ]);
+  for (const toggle of toggles) {
+    const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(body.hidden).toBe(false);
+  }
+  const textarea = dialog.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      textarea,
+      'Tighten the wording'
+    );
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  for (const toggle of toggles) {
+    const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(body.hidden).toBe(true);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(body.hidden).toBe(false);
+  }
+  expect(dialog.querySelector('textarea')!.value).toBe('Tighten the wording');
+  expect(scopeSelect().getAttribute('aria-label')).toBe('Selection scope');
+  expect(dialog.querySelector('button[data-state="selected"]')?.textContent).toContain('Model');
 });

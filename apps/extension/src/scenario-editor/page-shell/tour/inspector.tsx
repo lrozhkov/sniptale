@@ -1,6 +1,6 @@
 import { SelectField } from '../../../ui/compact-inspector-controls/controls';
 import { TourImageFraming } from './image-framing';
-import { TourImageObjects, TourAddObjectMenu, commitTourImageObject } from './image-object-list';
+import { TourImageObjects } from './image-object-list';
 import { TourDocumentSettings } from './document-settings';
 import { TourCameraSettings } from './camera-settings';
 import { TourTransitionSettings } from './transition-settings';
@@ -85,15 +85,6 @@ function TourSlideCategories({
         t={t}
       />
     ) : null;
-  const objectControl =
-    slide.kind === 'image' && slide.actions.length > 0 ? (
-      <TourAddObjectMenu
-        slide={slide}
-        disabled={disabled}
-        onAdd={(kind) => commitTourImageObject(slide, kind, t, onChangeSlide, onSelectObject)}
-        t={t}
-      />
-    ) : null;
   return slide.kind === 'image'
     ? [
         { id: 'content', icon: Image, label: t('scenario.editor.tourSlide'), categorized: true },
@@ -108,7 +99,6 @@ function TourSlideCategories({
           icon: MousePointerClick,
           label: t('scenario.editor.tourObjects'),
           categorized: true,
-          headingControl: objectControl,
         },
       ]
     : [
@@ -232,7 +222,10 @@ function TourInspectorContent(props: InspectorProps) {
     }
     previousObject.current = selectedObject;
   }, [selectedObject, props.scope]);
-  if (props.scope === 'document') return renderSections('document', TourDocumentCategories(props));
+  if (props.scope === 'document')
+    return renderSections('document', TourDocumentCategories(props), {
+      secondColumnFrom: 'playback',
+    });
   if (selection?.kind === 'end')
     return (
       <InspectorCategorizedContent>
@@ -300,7 +293,7 @@ function TourInspectorContent(props: InspectorProps) {
                   onSelectObject(null);
               }}
             >
-              <Trash2 size={15} />
+              <Trash2 size={15} aria-hidden="true" />
               {t('common.actions.delete')}
             </ScenarioInspectorActionButton>
           </div>
@@ -309,40 +302,44 @@ function TourInspectorContent(props: InspectorProps) {
     );
   return (
     <div ref={list}>
-      {renderSections(slide.kind, [
-        ...TourSlideCategories({
-          slide,
-          disabled,
-          t,
-          onChangeSlide: props.onChangeSlide,
-          onSelectObject,
-        }).map((section) => ({
-          ...section,
-          content: (
-            <>
-              {section.id === 'content' && props.imageActions}
-              {settings(section.id)}
-            </>
-          ),
-        })),
-        {
-          id: 'playback',
-          icon: Timer,
-          label: t('scenario.editor.tourPlayback'),
-          categorized: true,
-          content: (
-            <>
-              <TourTimingSettings
-                tour={tour}
-                slide={slide}
-                disabled={disabled}
-                onChange={props.onChangeSlide}
-                t={t}
-              />
-            </>
-          ),
-        },
-      ])}
+      {renderSections(
+        slide.kind,
+        [
+          ...TourSlideCategories({
+            slide,
+            disabled,
+            t,
+            onChangeSlide: props.onChangeSlide,
+            onSelectObject,
+          }).map((section) => ({
+            ...section,
+            content: (
+              <>
+                {section.id === 'content' && props.imageActions}
+                {settings(section.id)}
+              </>
+            ),
+          })),
+          {
+            id: 'playback',
+            icon: Timer,
+            label: t('scenario.editor.tourPlayback'),
+            categorized: true,
+            content: (
+              <>
+                <TourTimingSettings
+                  tour={tour}
+                  slide={slide}
+                  disabled={disabled}
+                  onChange={props.onChangeSlide}
+                  t={t}
+                />
+              </>
+            ),
+          },
+        ],
+        { secondColumnFrom: slide.kind === 'image' ? 'objects' : 'buttons' }
+      )}
     </div>
   );
 }
@@ -370,7 +367,7 @@ function TourImageSettings(props: ImageSettingsProps) {
       {section === 'content' && (
         <GuideInspectorGroup id="slide" icon={Image} title={t('scenario.editor.tourSlide')}>
           <TourTextField
-            label={t('scenario.editor.guideStepTitle')}
+            label={t('scenario.editor.tourNavigationTitle')}
             singleLine
             value={slide.title}
             disabled={disabled}
@@ -392,7 +389,6 @@ function TourImageSettings(props: ImageSettingsProps) {
               icon={Crop}
               title={t('scenario.editor.tourImageFraming')}
               level="group"
-              collapsible={false}
             >
               <TourImageFraming
                 tour={tour}
@@ -418,14 +414,16 @@ function TourImageSettings(props: ImageSettingsProps) {
           {slide.requiresTargetReview && (
             <div className="tour-review-notice">
               <p>{t('scenario.editor.tourTargetReview')}</p>
-              <ProductActionButton
-                compact
-                tone="secondary"
-                disabled={disabled}
-                onClick={() => onChange({ ...slide, requiresTargetReview: false })}
-              >
-                {t('scenario.editor.tourTargetsReviewed')}
-              </ProductActionButton>
+              <div className="tour-review-notice-actions">
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  disabled={disabled}
+                  onClick={() => onChange({ ...slide, requiresTargetReview: false })}
+                >
+                  {t('scenario.editor.tourTargetsReviewed')}
+                </ProductActionButton>
+              </div>
             </div>
           )}
         </GuideInspectorGroup>
@@ -546,7 +544,7 @@ function TourImageObjectSettings({
       {entry && (
         <div className="tour-object-destructive-actions">
           <ScenarioInspectorActionButton tone="danger" disabled={disabled} onClick={remove}>
-            <Trash2 size={15} />
+            <Trash2 size={15} aria-hidden="true" />
             {t('common.actions.delete')}
           </ScenarioInspectorActionButton>
         </div>

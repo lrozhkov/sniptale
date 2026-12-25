@@ -1,4 +1,5 @@
-import { ScenarioLibraryHeader, ScenarioLibraryTabPanel } from '../panel-header';
+import { GuideResourceDialog } from '../resource-drawer';
+import { ScenarioLibraryHeader } from '../panel-header';
 import { GuideActionMenu } from '../action-menu';
 import { TourAudioResources } from './audio-materials';
 import { TourNarrationAcquisition } from './narration-acquisition';
@@ -55,70 +56,20 @@ export function TourLibraryPanel(
   }
 ) {
   const { panels, project, disabled, importDisabled = disabled, t, state } = props;
+  const { materials, setMaterials } = props.panels;
   return (
-    <FloatingChromePanel
-      role="complementary"
-      id="guide-library-panel"
-      className="guide-library-panel"
-      hidden={!panels.leftOpen}
-      aria-label={t('scenario.editor.tourSlides')}
-    >
-      <ScenarioLibraryHeader representation="tour" panels={panels} t={t} />
-      <ScenarioLibraryTabPanel section={panels.leftSection}>
-        {panels.leftSection === 'structure' ? (
+    <>
+      <FloatingChromePanel
+        role="complementary"
+        id="guide-library-panel"
+        className="guide-library-panel guide-panel-with-actions"
+        hidden={!panels.leftOpen}
+        aria-label={t('scenario.editor.tourSlides')}
+      >
+        <ScenarioLibraryHeader representation="tour" panels={panels} t={t} />
+        <div className="guide-panel-scroll">
           <TourSlideList {...props} />
-        ) : (
-          <>
-            <section
-              className="guide-image-resources"
-              aria-label={t('scenario.editor.guideLibraryImages')}
-            >
-              <h3>
-                <Image size={15} aria-hidden="true" />
-                <span>{t('scenario.editor.guideLibraryImages')}</span>
-              </h3>
-              <GuideImageUpload
-                compact
-                menu={
-                  project.tour?.slides.some((slide) =>
-                    Boolean(slide.kind === 'image' ? slide.image : slide.background.image)
-                  ) ?? false
-                }
-                placement={{ kind: 'tour-slides' }}
-                disabled={importDisabled}
-                onUpload={props.onUpload}
-                t={t}
-              />
-              <TourResources {...props} />
-            </section>
-            {panels.leftOpen && project.tour && (
-              <TourAudioResources
-                tour={project.tour}
-                selection={state.selection}
-                disabled={disabled}
-                command={state.command}
-                t={t}
-                onSelect={(selection) => {
-                  state.select(selection);
-                  panels.openRight('selection');
-                }}
-              >
-                {props.onImportNarration && (
-                  <TourNarrationAcquisition
-                    key={`${project.id}:resources`}
-                    menu={getTourAudioResources(project.tour).length > 0}
-                    destination={{ slideId: null, objectId: null, expectedNarration: null }}
-                    disabled={importDisabled}
-                    onImport={props.onImportNarration}
-                    t={t}
-                  />
-                )}
-              </TourAudioResources>
-            )}
-          </>
-        )}
-      </ScenarioLibraryTabPanel>
-      {panels.leftSection === 'structure' && (
+        </div>
         <footer className="guide-resource-footer">
           <div className="tour-list-actions">
             <ContentToolbarButton
@@ -137,18 +88,87 @@ export function TourLibraryPanel(
               <ListPlus size={16} aria-hidden="true" />
               <span>{t('scenario.editor.tourAddNavigation')}</span>
             </ContentToolbarButton>
-            <ContentToolbarButton
-              disabled={disabled || !project.items.length}
-              title={t('scenario.editor.tourGenerate')}
-              onClick={props.onGenerate}
-            >
-              <BookOpen size={16} aria-hidden="true" />
-              <span>{t('scenario.editor.tourGenerate')}</span>
-            </ContentToolbarButton>
+            {project.items.length > 0 && (
+              <ContentToolbarButton
+                disabled={disabled}
+                title={t('scenario.editor.tourGenerate')}
+                onClick={props.onGenerate}
+              >
+                <BookOpen size={16} aria-hidden="true" />
+                <span>{t('scenario.editor.tourGenerate')}</span>
+              </ContentToolbarButton>
+            )}
           </div>
         </footer>
+      </FloatingChromePanel>
+      {materials && (
+        <GuideResourceDialog
+          id="guide-project-materials"
+          catalog
+          t={t}
+          title={t('scenario.editor.guideResources')}
+          onClose={() => setMaterials(false)}
+        >
+          <div className="guide-project-materials guide-panel-scroll">
+            <>
+              <section
+                className="guide-image-resources"
+                aria-label={t('scenario.editor.guideLibraryImages')}
+              >
+                <h3>
+                  <Image size={15} aria-hidden="true" />
+                  <span>{t('scenario.editor.guideLibraryImages')}</span>
+                </h3>
+                <GuideImageUpload
+                  compact
+                  menu={
+                    project.tour?.slides.some((slide) =>
+                      Boolean(slide.kind === 'image' ? slide.image : slide.background.image)
+                    ) ?? false
+                  }
+                  placement={{ kind: 'tour-slides' }}
+                  disabled={importDisabled}
+                  onUpload={props.onUpload}
+                  t={t}
+                />
+                <TourResources
+                  {...props}
+                  onSelect={(id) => {
+                    setMaterials(false);
+                    props.onSelect(id);
+                  }}
+                />
+              </section>
+              {project.tour && (
+                <TourAudioResources
+                  tour={project.tour}
+                  selection={state.selection}
+                  disabled={disabled}
+                  command={state.command}
+                  t={t}
+                  onSelect={(selection) => {
+                    setMaterials(false);
+                    state.select(selection);
+                    panels.openRight('selection');
+                  }}
+                >
+                  {props.onImportNarration && (
+                    <TourNarrationAcquisition
+                      key={`${project.id}:resources`}
+                      menu={getTourAudioResources(project.tour).length > 0}
+                      destination={{ slideId: null, objectId: null, expectedNarration: null }}
+                      disabled={importDisabled}
+                      onImport={props.onImportNarration}
+                      t={t}
+                    />
+                  )}
+                </TourAudioResources>
+              )}
+            </>
+          </div>
+        </GuideResourceDialog>
       )}
-    </FloatingChromePanel>
+    </>
   );
 }
 
@@ -166,7 +186,7 @@ function TourSlideList({
 }) {
   const startReorder = useTourSlideReorder(
     `${project.id}:${project.tour?.slides.map((slide) => slide.id).join(':')}`,
-    disabled || !panels.leftOpen || panels.leftSection !== 'structure',
+    disabled || !panels.leftOpen,
     (slideId, beforeId) =>
       state.command({ kind: 'move-slide', slideId, ...(beforeId ? { beforeId } : {}) })
   );
@@ -180,6 +200,9 @@ function TourSlideList({
     <nav className="tour-slide-list" aria-label={t('scenario.editor.tourSlides')}>
       {project.tour?.slides.map((slide, index) => {
         const image = slide.kind === 'image' ? slide.image : slide.background.image;
+        const imageSrc = image ? images[image.assetId] : null;
+        const isCurrent = state.selection?.kind === 'slide' && state.selection.slideId === slide.id;
+        const title = slide.title || t('scenario.editor.tourUntitled');
         return (
           <div className="tour-slide-row" key={slide.id} data-tour-before={slide.id}>
             <TourSlideMoveHandle
@@ -191,32 +214,29 @@ function TourSlideList({
               command={state.command}
               onPointerStart={startReorder}
             />
-            <div
-              className="tour-slide-card"
-              data-current={
-                state.selection?.kind === 'slide' && state.selection.slideId === slide.id
-              }
-            >
+            <div className="tour-slide-card" data-current={isCurrent}>
               <button
+                type="button"
                 className="tour-slide-select"
-                aria-current={
-                  state.selection?.kind === 'slide' && state.selection.slideId === slide.id
-                    ? 'step'
-                    : undefined
-                }
+                aria-current={isCurrent ? 'step' : undefined}
                 onClick={() => onSelect(slide.id)}
               >
-                <span className="tour-slide-number">{index + 1}</span>
-                {image && images[image.assetId] ? (
-                  <img src={images[image.assetId]!} alt="" />
-                ) : (
-                  <List size={18} />
-                )}
                 <span
-                  className="tour-slide-title"
-                  title={slide.title || t('scenario.editor.tourUntitled')}
+                  className="tour-slide-thumb"
+                  data-kind={slide.kind}
+                  data-empty={imageSrc ? undefined : 'true'}
                 >
-                  {slide.title || t('scenario.editor.tourUntitled')}
+                  {imageSrc ? (
+                    <img src={imageSrc} alt="" />
+                  ) : slide.kind === 'image' ? (
+                    <Image size={16} aria-hidden="true" />
+                  ) : (
+                    <List size={16} aria-hidden="true" />
+                  )}
+                  <span className="tour-slide-number">{index + 1}</span>
+                </span>
+                <span className="tour-slide-title" title={title}>
+                  {title}
                 </span>
               </button>
               <TourSlideActions
@@ -234,6 +254,7 @@ function TourSlideList({
       })}
       {project.tour && (
         <button
+          type="button"
           className="tour-end-row"
           aria-current={state.selection?.kind === 'end' ? 'step' : undefined}
           onClick={() => {
@@ -241,28 +262,32 @@ function TourSlideList({
             panels.selectRightScope('selection');
           }}
         >
-          <Flag size={16} />
-          {t('scenario.editor.tourEnd')}
+          <span className="tour-end-badge" aria-hidden="true">
+            <Flag size={14} />
+          </span>
+          <span className="tour-end-label">{t('scenario.editor.tourEnd')}</span>
         </button>
       )}
       {removing && (
         <div role="alert" className="tour-review-notice">
           <p>{t('scenario.editor.tourRemoveLinked')}</p>
           {project.tour && <TourIncomingLinks tour={project.tour} targetId={removing} t={t} />}
-          <ProductActionButton compact tone="secondary" onClick={() => setRemoving(null)}>
-            {t('common.actions.cancel')}
-          </ProductActionButton>
-          <ProductActionButton
-            compact
-            tone="danger"
-            disabled={disabled}
-            onClick={() => {
-              state.command({ kind: 'remove-slide', slideId: removing, incoming: 'clear' });
-              setRemoving(null);
-            }}
-          >
-            {t('common.actions.delete')}
-          </ProductActionButton>
+          <div className="tour-review-notice-actions">
+            <ProductActionButton compact tone="secondary" onClick={() => setRemoving(null)}>
+              {t('common.actions.cancel')}
+            </ProductActionButton>
+            <ProductActionButton
+              compact
+              tone="danger"
+              disabled={disabled}
+              onClick={() => {
+                state.command({ kind: 'remove-slide', slideId: removing, incoming: 'clear' });
+                setRemoving(null);
+              }}
+            >
+              {t('common.actions.delete')}
+            </ProductActionButton>
+          </div>
         </div>
       )}
     </nav>
@@ -289,11 +314,15 @@ function TourSlideActions({
   t: Translate;
 }) {
   const slideId = slides[index]!.id;
+  const duplicate = () => {
+    const newId = crypto.randomUUID();
+    if (command({ kind: 'duplicate-slide', slideId, newId })) onSelect(newId);
+  };
   return (
     <div className="tour-slide-actions">
       <GuideActionMenu
         label={t('scenario.editor.tourSlideActions')}
-        icon={<MoreHorizontal size={16} aria-hidden="true" />}
+        icon={<MoreHorizontal size={15} aria-hidden="true" />}
         tone="utility"
         disabled={disabled}
         items={[
@@ -322,10 +351,7 @@ function TourSlideActions({
           {
             label: t('scenario.editor.tourDuplicate'),
             icon: <Copy size={15} />,
-            onSelect: () => {
-              const newId = crypto.randomUUID();
-              if (command({ kind: 'duplicate-slide', slideId: slideId, newId })) onSelect(newId);
-            },
+            onSelect: duplicate,
           },
           {
             label: t('common.actions.delete'),

@@ -106,6 +106,9 @@ vi.mock('../../platform/i18n', async (original) => ({
   useAppLocale: () => 'en',
 }));
 import { GUIDE_AUTOSAVE_IDLE_MS } from './runtime/autosave';
+vi.mock('../../composition/gradient-preset-resources/use-gradient-preset-catalog', () => ({
+  useGradientPresetCatalog: () => ({ presets: [], status: 'ready' }),
+}));
 import { ScenarioEditorPage } from './ScenarioEditorPage';
 import { clickGuideControl } from './test-support/guide-controls';
 let root: Root;
@@ -210,8 +213,7 @@ async function settle() {
 it('keeps autosave paused across guide/tour switching and saves latest edits on resume', async () => {
   await act(async () => root.render(<ScenarioEditorPage />));
   await autosave(false);
-  const modes = host.querySelectorAll<HTMLButtonElement>('.tour-representation-switch button');
-  await act(async () => modes[1]!.click());
+  await clickGuideControl('Switch to tour', host);
   expect(
     host.querySelector('[data-ui="autosave-control"] button')?.getAttribute('aria-label')
   ).toContain('Not saving');
@@ -225,9 +227,7 @@ it('keeps autosave paused across guide/tour switching and saves latest edits on 
   });
   await settle();
   expect(io.save).not.toHaveBeenCalled();
-  await act(async () =>
-    host.querySelectorAll<HTMLButtonElement>('.tour-representation-switch button')[0]!.click()
-  );
+  await clickGuideControl('Switch to guide', host);
   await autosave(true);
   await settle();
   expect(io.save).toHaveBeenCalledWith(expect.objectContaining({ name: 'Paused tour title' }), {
@@ -443,7 +443,7 @@ async function confirmRecoveryReload() {
 
 it('adds frameless content in one undo while preserving preview focus and selected step', async () => {
   await act(async () => root.render(<ScenarioEditorPage />));
-  await clickGuideControl('Resources', host);
+  await clickGuideControl('Project media', host);
   await clickGuideControl('Image library', host);
   await clickGuideControl('Library video', document.body);
   const add = [...document.querySelectorAll<HTMLButtonElement>('button')].find(

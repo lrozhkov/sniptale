@@ -111,7 +111,10 @@ it('edits one global music binding, preserves balances on replacement and remove
   await click('Music');
   expect(host.textContent).not.toContain('Record');
   await click('From resources');
-  await act(async () => host.querySelectorAll<HTMLButtonElement>('.tour-audio-name')[0]!.click());
+  expect(host.querySelector('[data-ui="tour.audio.picker"]')).not.toBeNull();
+  await act(async () =>
+    host.querySelectorAll<HTMLButtonElement>('[data-tour-audio-choice]')[0]!.click()
+  );
   expect(project.tour!.backgroundMusic).toEqual({
     assetId: 'one',
     duration: 5,
@@ -125,7 +128,14 @@ it('edits one global music binding, preserves balances on replacement and remove
   await changeState(host, 'Music ducking');
   expect(host.querySelector('input[aria-label="Volume during narration"]')).toBeNull();
   await click('From resources');
-  await act(async () => host.querySelectorAll<HTMLButtonElement>('.tour-audio-name')[1]!.click());
+  expect(
+    host
+      .querySelector<HTMLButtonElement>('[data-tour-audio-choice="one"]')
+      ?.getAttribute('aria-pressed')
+  ).toBe('true');
+  await act(async () =>
+    host.querySelectorAll<HTMLButtonElement>('[data-tour-audio-choice]')[1]!.click()
+  );
   expect(project.tour!.backgroundMusic).toEqual({
     assetId: 'two',
     duration: 8,

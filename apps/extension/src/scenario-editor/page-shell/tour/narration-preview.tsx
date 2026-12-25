@@ -77,7 +77,7 @@ export function TourNarrationPreview({
   return (
     <div className="flex min-w-0 flex-col gap-2" data-tour-narration-preview>
       {src && <audio ref={audio} src={src} preload="auto" />}
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="tour-narration-playback">
         <ContentToolbarButton
           title={label}
           aria-label={label}
@@ -224,114 +224,119 @@ function NarrationTrimScale({
           disabled={disabled}
           onChange={(event) => onSeek(Number(event.currentTarget.value))}
         />
-        {(['trimStart', 'trimEnd'] as const).map((edge) => {
-          const label = t(
-            edge === 'trimStart' ? 'scenario.editor.tourAudioStart' : 'scenario.editor.tourAudioEnd'
-          );
-          return (
-            <button
-              key={edge}
-              type="button"
-              role="slider"
-              className="tour-narration-trim-handle"
-              aria-label={label}
-              aria-valuemin={edge === 'trimStart' ? 0 : range.trimStart + gap}
-              aria-valuemax={edge === 'trimStart' ? range.trimEnd - gap : narration.duration}
-              aria-valuenow={range[edge]}
-              disabled={disabled || !onCommit}
-              style={{ left: `${(range[edge] / narration.duration) * 100}%` }}
-              onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                event.preventDefault();
-                event.currentTarget.focus();
-                active.current = {
-                  edge,
-                  pointerId: event.pointerId,
-                  range: { trimStart: narration.trimStart, trimEnd: narration.trimEnd },
-                };
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerMove={(event) => {
-                if (active.current?.pointerId === event.pointerId) move(event.clientX);
-              }}
-              onPointerUp={(event) => {
-                if (active.current?.pointerId !== event.pointerId) return;
-                move(event.clientX);
-                const next = active.current.range;
-                commit(next);
-                event.currentTarget.releasePointerCapture(event.pointerId);
-              }}
-              onPointerCancel={cancel}
-              onLostPointerCapture={() => {
-                if (active.current) cancel();
-              }}
-              onKeyDown={(event) => {
-                const delta =
-                  event.key === 'ArrowLeft' || event.key === 'ArrowDown'
-                    ? -0.01
-                    : event.key === 'ArrowRight' || event.key === 'ArrowUp'
-                      ? 0.01
-                      : null;
-                if (delta === null && event.key !== 'Home' && event.key !== 'End') return;
-                event.preventDefault();
-                const value =
-                  event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? narration.duration
-                      : Math.round((range[edge] + (delta ?? 0)) * 100) / 100;
-                commit(normalize(edge, value, range));
-              }}
-            />
-          );
-        })}
-      </div>
-      <div className="tour-narration-trim-values">
-        {(['trimStart', 'trimEnd'] as const).map((edge) => (
-          <label key={edge}>
-            <span>
-              {t(
-                edge === 'trimStart'
-                  ? 'scenario.editor.tourAudioStart'
-                  : 'scenario.editor.tourAudioEnd'
-              )}
-            </span>
-            <ProductInput
-              type="number"
-              aria-label={t(
-                edge === 'trimStart'
-                  ? 'scenario.editor.tourAudioStart'
-                  : 'scenario.editor.tourAudioEnd'
-              )}
-              min={edge === 'trimStart' ? 0 : range.trimStart + gap}
-              max={edge === 'trimStart' ? range.trimEnd - gap : narration.duration}
-              step={0.01}
-              value={range[edge]}
-              disabled={disabled || !onCommit}
-              onChange={(event) => {
-                if (
-                  event.currentTarget.value !== '' &&
-                  Number.isFinite(event.currentTarget.valueAsNumber)
-                )
-                  preview(normalize(edge, event.currentTarget.valueAsNumber, range));
-              }}
-              onBlur={() => {
-                if (draft) commit(draft);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
+        {onCommit &&
+          (['trimStart', 'trimEnd'] as const).map((edge) => {
+            const label = t(
+              edge === 'trimStart'
+                ? 'scenario.editor.tourAudioStart'
+                : 'scenario.editor.tourAudioEnd'
+            );
+            return (
+              <button
+                key={edge}
+                type="button"
+                role="slider"
+                className="tour-narration-trim-handle"
+                aria-label={label}
+                aria-valuemin={edge === 'trimStart' ? 0 : range.trimStart + gap}
+                aria-valuemax={edge === 'trimStart' ? range.trimEnd - gap : narration.duration}
+                aria-valuenow={range[edge]}
+                disabled={disabled}
+                style={{ left: `${(range[edge] / narration.duration) * 100}%` }}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
                   event.preventDefault();
-                  cancel();
-                }
-                if (event.key === 'Enter' && draft) {
+                  event.currentTarget.focus();
+                  active.current = {
+                    edge,
+                    pointerId: event.pointerId,
+                    range: { trimStart: narration.trimStart, trimEnd: narration.trimEnd },
+                  };
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }}
+                onPointerMove={(event) => {
+                  if (active.current?.pointerId === event.pointerId) move(event.clientX);
+                }}
+                onPointerUp={(event) => {
+                  if (active.current?.pointerId !== event.pointerId) return;
+                  move(event.clientX);
+                  const next = active.current.range;
+                  commit(next);
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }}
+                onPointerCancel={cancel}
+                onLostPointerCapture={() => {
+                  if (active.current) cancel();
+                }}
+                onKeyDown={(event) => {
+                  const delta =
+                    event.key === 'ArrowLeft' || event.key === 'ArrowDown'
+                      ? -0.01
+                      : event.key === 'ArrowRight' || event.key === 'ArrowUp'
+                        ? 0.01
+                        : null;
+                  if (delta === null && event.key !== 'Home' && event.key !== 'End') return;
                   event.preventDefault();
-                  commit(draft);
-                }
-              }}
-            />
-          </label>
-        ))}
+                  const value =
+                    event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? narration.duration
+                        : Math.round((range[edge] + (delta ?? 0)) * 100) / 100;
+                  commit(normalize(edge, value, range));
+                }}
+              />
+            );
+          })}
       </div>
+      {onCommit && (
+        <div className="tour-narration-trim-values">
+          {(['trimStart', 'trimEnd'] as const).map((edge) => (
+            <label key={edge}>
+              <span>
+                {t(
+                  edge === 'trimStart'
+                    ? 'scenario.editor.tourAudioStart'
+                    : 'scenario.editor.tourAudioEnd'
+                )}
+              </span>
+              <ProductInput
+                type="number"
+                aria-label={t(
+                  edge === 'trimStart'
+                    ? 'scenario.editor.tourAudioStart'
+                    : 'scenario.editor.tourAudioEnd'
+                )}
+                min={edge === 'trimStart' ? 0 : range.trimStart + gap}
+                max={edge === 'trimStart' ? range.trimEnd - gap : narration.duration}
+                step={0.01}
+                value={range[edge]}
+                disabled={disabled}
+                onChange={(event) => {
+                  if (
+                    event.currentTarget.value !== '' &&
+                    Number.isFinite(event.currentTarget.valueAsNumber)
+                  )
+                    preview(normalize(edge, event.currentTarget.valueAsNumber, range));
+                }}
+                onBlur={() => {
+                  if (draft) commit(draft);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    cancel();
+                  }
+                  if (event.key === 'Enter' && draft) {
+                    event.preventDefault();
+                    commit(draft);
+                  }
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

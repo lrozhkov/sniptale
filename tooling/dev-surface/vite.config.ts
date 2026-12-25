@@ -18,7 +18,10 @@ import { layoutPolicy } from '../../apps/extension/build/layout.ts';
 import { SURFACE_PROFILES } from './profiles.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const sandboxPage = '/apps/extension/src/effect-runtime-sandbox/index.html';
+const sandboxPages = [
+  '/apps/extension/src/effect-runtime-sandbox/index.html',
+  '/apps/extension/src/tour-preview-sandbox/index.html',
+];
 const aliases = Object.entries(layoutPolicy.aliases).map(([find, replacement]) => ({
   find: find === 'zod' ? /^zod$/u : find,
   replacement: resolve(root, replacement),
@@ -49,12 +52,12 @@ function isolatedSandbox(): Plugin {
           target: 'chrome120',
           minify: false,
           watch: {},
-          rollupOptions: { input: resolve(root, sandboxPage.slice(1)) },
+          rollupOptions: { input: sandboxPages.map((page) => resolve(root, page.slice(1))) },
         },
         worker: { format: 'iife' },
       });
       if (!('on' in watcher) || !('close' in watcher))
-        throw new Error('Annotation sandbox watcher is unavailable.');
+        throw new Error('Sandbox watcher is unavailable.');
       let closing: Promise<void> | undefined;
       closeWatcher = () => (closing ??= watcher.close());
       let publicAssets = new Set<string>();
@@ -87,7 +90,7 @@ function isolatedSandbox(): Plugin {
       }
       server.middlewares.use((request, response, next) => {
         const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-        if (path !== sandboxPage && !publicAssets.has(path)) {
+        if (!sandboxPages.includes(path) && !publicAssets.has(path)) {
           next();
           return;
         }

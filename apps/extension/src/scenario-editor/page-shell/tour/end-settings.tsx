@@ -26,7 +26,7 @@ export function TourEndSettings({
     <GuideInspectorGroup id="end" icon={Flag} title={t('scenario.editor.tourEnd')}>
       <TourEndToggle tour={tour} disabled={disabled} onChange={onChange} t={t} />
       <TourTextField
-        label={t('scenario.editor.guideStepTitle')}
+        label={t('scenario.editor.tourNavigationTitle')}
         singleLine
         value={value.title}
         disabled={disabled}
@@ -82,7 +82,8 @@ function TourEndButton({
     setInvalid(false);
   }, [storedUrl]);
   const commit = () => {
-    if (!disabled) setInvalid(!onChange({ label, url }));
+    if (!disabled && (label !== storedLabel || url !== storedUrl))
+      setInvalid(!onChange({ label, url }));
   };
   return (
     <div className="tour-text-field">
@@ -122,7 +123,12 @@ function TourEndButton({
             }}
             onBlur={commit}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') event.preventDefault();
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                setInvalid(false);
+                setUrl(storedUrl ?? '');
+              }
               if (event.key === 'Enter') {
                 event.preventDefault();
                 commit();

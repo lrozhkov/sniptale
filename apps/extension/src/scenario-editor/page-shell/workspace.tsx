@@ -1,3 +1,5 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
+import { GuideResourceDialog } from './resource-drawer';
 import { GuideStepActions } from './step-actions';
 import type { GuideStructureOperation } from '../../features/scenario/project/public';
 import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
@@ -22,10 +24,8 @@ import {
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import {
   handleInspectorBackKey,
-  ScenarioInspectorBackButton,
   ScenarioInspectorHeader,
   ScenarioLibraryHeader,
-  ScenarioLibraryTabPanel,
 } from './panel-header';
 import { GuidePanelDivider, type useGuidePanels } from './panel-layout';
 import type { GuideProject, GuideBlock } from '@sniptale/runtime-contracts/scenario/types/guide';
@@ -105,43 +105,62 @@ export function GuideWorkspace(props: WorkspaceProps) {
 
 function GuideWorkspaceLibrary(props: WorkspaceProps) {
   const { t } = props;
+  const { materials, setMaterials } = props.panels;
   return (
-    <FloatingChromePanel
-      role="complementary"
-      id="guide-library-panel"
-      className="guide-library-panel"
-      hidden={!props.panels.leftOpen}
-      aria-label={t('scenario.editor.guideNavigation')}
-    >
-      <ScenarioLibraryHeader representation="guide" panels={props.panels} t={t} />
-      <ScenarioLibraryTabPanel section={props.panels.leftSection}>
-        {props.panels.leftSection === 'structure' ? (
+    <>
+      <FloatingChromePanel
+        role="complementary"
+        id="guide-library-panel"
+        className="guide-library-panel"
+        hidden={!props.panels.leftOpen}
+        aria-label={t('scenario.editor.guideNavigation')}
+      >
+        <ScenarioLibraryHeader representation="guide" panels={props.panels} t={t} />
+        <div className="guide-panel-scroll">
           <GuideOutline {...props} />
-        ) : (
-          <section
-            className="guide-image-resources"
-            aria-label={t('scenario.editor.guideLibraryImages')}
-          >
-            <h3>
-              <Image size={15} aria-hidden="true" />
-              <span>{t('scenario.editor.guideLibraryImages')}</span>
-            </h3>
-            <GuideImageUpload
-              compact
-              menu={props.project.items.some(
-                (item) =>
-                  item.kind === 'step' && item.blocks.some((block) => block.kind === 'image')
-              )}
-              placement={{ kind: 'steps' }}
-              disabled={props.disabled}
-              onUpload={props.onUploadFile}
-              t={t}
-            />
-            <GuideResources {...props} selectedStepId={props.selectedId} />
-          </section>
-        )}
-      </ScenarioLibraryTabPanel>
-    </FloatingChromePanel>
+        </div>
+      </FloatingChromePanel>
+      {materials && (
+        <GuideResourceDialog
+          id="guide-project-materials"
+          catalog
+          t={t}
+          title={t('scenario.editor.guideResources')}
+          onClose={() => setMaterials(false)}
+        >
+          <div className="guide-project-materials guide-panel-scroll">
+            <section
+              className="guide-image-resources"
+              aria-label={t('scenario.editor.guideLibraryImages')}
+            >
+              <h3>
+                <Image size={15} aria-hidden="true" />
+                <span>{t('scenario.editor.guideLibraryImages')}</span>
+              </h3>
+              <GuideImageUpload
+                compact
+                menu={props.project.items.some(
+                  (item) =>
+                    item.kind === 'step' && item.blocks.some((block) => block.kind === 'image')
+                )}
+                placement={{ kind: 'steps' }}
+                disabled={props.disabled}
+                onUpload={props.onUploadFile}
+                t={t}
+              />
+              <GuideResources
+                {...props}
+                onSelect={(id) => {
+                  setMaterials(false);
+                  props.onSelect(id);
+                }}
+                selectedStepId={props.selectedId}
+              />
+            </section>
+          </div>
+        </GuideResourceDialog>
+      )}
+    </>
   );
 }
 
@@ -312,7 +331,7 @@ function GuideInspector(props: WorkspaceProps & { open: boolean }) {
         title={inspectorTitle(props)}
         leading={
           onBack ? (
-            <ScenarioInspectorBackButton
+            <EditorBackButton
               label={t(
                 props.onCancelImageFraming
                   ? 'common.actions.cancel'
@@ -330,7 +349,12 @@ function GuideInspector(props: WorkspaceProps & { open: boolean }) {
         t={t}
       />
       <InspectorDisclosurePreferences scope={`guide:${family}`}>
-        <div className="guide-panel-scroll">{props.itemActions}</div>
+        <div
+          className="guide-panel-scroll"
+          data-inspector-presentation={grouped ? props.panels.presentation : 'all'}
+        >
+          {props.itemActions}
+        </div>
       </InspectorDisclosurePreferences>
     </FloatingChromePanel>
   );
@@ -370,22 +394,13 @@ export function GuidePanelControls({
           representation === 'tour' ? 'scenario.editor.tourSlides' : 'scenario.editor.outline'
         )}
         aria-controls="guide-library-panel"
-        onClick={() => panels.openLeft('structure')}
+        onClick={panels.toggleLeft}
       >
         {representation === 'tour' ? (
           <List size={16} aria-hidden="true" />
         ) : (
           <FileText size={16} aria-hidden="true" />
         )}
-      </ContentToolbarButton>
-      <ContentToolbarButton
-        tone="utility"
-        className="guide-panel-reopen"
-        title={t('scenario.editor.guideResources')}
-        aria-controls="guide-library-panel"
-        onClick={() => panels.openLeft('resources')}
-      >
-        <Image size={16} aria-hidden="true" />
       </ContentToolbarButton>
     </div>
   );

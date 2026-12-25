@@ -6,6 +6,7 @@ type Category = 'all' | 'video' | 'image';
 type LibraryNavigationProps = {
   presetId: string | null;
   savedViews: GallerySavedView[];
+  compact?: boolean;
   label?: string;
   t?: Translate;
 } & (
@@ -62,6 +63,7 @@ function LibraryCategory(props: LibraryNavigationProps & { categoryKey: Category
     <div>
       <button
         type="button"
+        title={props.compact && category === 'all' ? t(labelKey) : undefined}
         aria-pressed={active && props.presetId === null}
         onClick={() => {
           if (category === 'audio') {

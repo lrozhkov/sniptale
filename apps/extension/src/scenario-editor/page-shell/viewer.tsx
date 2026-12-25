@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { getControlPrimaryButtonClassName } from '@sniptale/ui/control-language';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import '../../ui/compact-inspector-controls/inspector-surface.css';
@@ -82,7 +83,7 @@ function ScenarioViewerContent({ route }: { route: ViewRoute }) {
   const invalid = route.mode === 'invalid';
   const mode = state.status === 'ready' ? state.mode : route.mode === 'tour' ? 'tour' : 'guide';
   return (
-    <main className="scenario-viewer sniptale-compact-workspace">
+    <main className="scenario-viewer sniptale-compact-workspace sniptale-scenario-workspace">
       <header className="scenario-viewer-header">
         <div>
           <h1>{'name' in state ? state.name : t('scenario.editor.previewTitle')}</h1>
@@ -115,7 +116,13 @@ function ScenarioViewerContent({ route }: { route: ViewRoute }) {
               </ProductActionButton>
             )}
             {route.mode !== 'export' && (
-              <a href={buildScenarioEditorUrl({ projectId: route.projectId })}>
+              <a
+                className={`scenario-viewer-editor-link ${getControlPrimaryButtonClassName({
+                  density: 'compact',
+                })}`}
+                data-command-tone="primary"
+                href={buildScenarioEditorUrl({ projectId: route.projectId })}
+              >
                 {t('gallery.preview.openInEditor')}
               </a>
             )}

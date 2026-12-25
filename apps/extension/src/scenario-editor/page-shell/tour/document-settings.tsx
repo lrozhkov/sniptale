@@ -2,7 +2,12 @@ import { SCENE_BACKGROUND_PALETTE } from '../../../ui/workspace-color-palettes';
 import { useState } from 'react';
 import { createSolidPaint } from '@sniptale/foundation/paint';
 import { CompactPaintSelector } from '../../../ui/paint-selector';
-import { BackgroundImagePicker } from '../../../composition/background-resources/picker';
+import { BackgroundLibraryDrawer } from '../../../composition/background-resources/library';
+import {
+  BackgroundLibraryContext,
+  type BackgroundLibraryProps,
+  BackgroundImagePicker,
+} from '../../../composition/background-resources/picker';
 import type { AcquiredBackground } from '../../../composition/background-resources/acquisition';
 import { WindowHeaderSettings } from '../../../workflows/browser-frame/settings';
 import { ScenarioInspectorActionButton } from '../inspector-actions';
@@ -149,6 +154,10 @@ export function TourDocumentSettings({
 }
 
 /** Stage paint and image binding share one background, independently of slide content. */
+function TourBackgroundLibrary(props: BackgroundLibraryProps) {
+  return <BackgroundLibraryDrawer {...props} compactRight />;
+}
+
 function TourStageBackgroundSettings({
   stage,
   disabled,
@@ -182,19 +191,21 @@ function TourStageBackgroundSettings({
         onChange={(paint) => onChange(paintTourStage(stage, paint))}
       />
       {onUploadStage && (
-        <BackgroundImagePicker
-          key={pickerKey}
-          pending={importDisabled}
-          onSelect={async ({ file, originMediaId }: AcquiredBackground, signal) => {
-            setApplying(true);
-            try {
-              if (!(await onUploadStage(file, signal, originMediaId)))
-                throw new Error('Stage background import refused');
-            } finally {
-              if (!signal.aborted) setApplying(false);
-            }
-          }}
-        />
+        <BackgroundLibraryContext.Provider value={TourBackgroundLibrary}>
+          <BackgroundImagePicker
+            key={pickerKey}
+            pending={importDisabled}
+            onSelect={async ({ file, originMediaId }: AcquiredBackground, signal) => {
+              setApplying(true);
+              try {
+                if (!(await onUploadStage(file, signal, originMediaId)))
+                  throw new Error('Stage background import refused');
+              } finally {
+                if (!signal.aborted) setApplying(false);
+              }
+            }}
+          />
+        </BackgroundLibraryContext.Provider>
       )}
       {applying && (
         <ScenarioInspectorActionButton

@@ -7,6 +7,7 @@ import {
   createTourDocument,
   createTourImageSlide,
 } from '../../../../apps/extension/src/features/scenario/project/factories';
+import { switchScenarioMode } from '../scenario-editor-visual/scenario-mode';
 
 function fixtureProject() {
   const project = createGuideProject('Library HTML proof', 'html-proof', 1000);
@@ -574,10 +575,7 @@ for (const { locale, theme } of [
       await editor.goto(
         `chrome-extension://${extensionId}/apps/extension/src/scenario-editor/index.html?projectId=html-proof`
       );
-      if (mode === 'tour')
-        await editor
-          .getByRole('button', { name: /^(Interactive tour|Интерактивный тур)$/, exact: true })
-          .click();
+      if (mode === 'tour') await switchScenarioMode(editor, 'tour');
       await editor.getByRole('button', { name: /^(Export|Экспорт)$/, exact: true }).click();
       if (mode === 'guide') {
         await editor

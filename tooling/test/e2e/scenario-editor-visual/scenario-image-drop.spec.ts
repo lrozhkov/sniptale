@@ -66,9 +66,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(articles).toHaveCount(4);
     await expect(articles.last().locator('[data-kind="image"]')).toHaveCount(1);
     await expect(page.locator('[data-image-drop]')).toHaveCount(0);
-    await expect(
-      page.locator('.guide-page-header').getByRole('button', { name: 'Экспорт', exact: true })
-    ).toBeEnabled();
+    await page.locator('[data-primary-menu]').click();
+    await expect(page.getByRole('menuitem', { name: 'Экспорт', exact: true })).toBeEnabled();
+    await page.keyboard.press('Escape');
     await page.goto(reopenUrl);
     await expect(page.locator('.guide-document > article')).toHaveCount(4);
     const addStep = page

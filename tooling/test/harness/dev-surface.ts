@@ -231,6 +231,8 @@ async function prepareAdapters(config: DevSurfaceConfig) {
   let installProfileMocks: (() => void) | undefined;
   if (libraryDemo(config)) {
     runtimeResponses = { [MessageType.SYNC_PRODUCT_COMMAND]: demoCacheStatus };
+  }
+  if (libraryDemo(config) || config.profile === 'scenario-editor') {
     // Keep clipboard reads and binary writes isolated in the demo.
     const clipboard = navigator.clipboard;
     if (clipboard?.writeText) {
@@ -305,6 +307,20 @@ async function prepareCatalogs(config: DevSurfaceConfig): Promise<void> {
   };
   const profile = catalogProfiles[config.profile];
   if (profile) await prepareTranslations(profile);
+  if (
+    config.profile === 'scenario-editor' &&
+    !config.fixtureUrl &&
+    (config.id === 'guide-demo' || config.id === 'guide-long')
+  ) {
+    const { seedGuide, seedLibrary } = await import('./scenario-editor-example');
+    await seedLibrary(
+      typeof MediaRecorder !== 'undefined' &&
+        MediaRecorder.isTypeSupported('video/webm;codecs=vp8'),
+      true,
+      true
+    );
+    await seedGuide(config.id, true, true, false, config.locale === 'ru');
+  }
 }
 async function readInventory(): Promise<Inventory> {
   const [

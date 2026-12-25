@@ -241,7 +241,13 @@ export function ColorField({
     return (
       <InspectorParameterRow
         label={props.label}
-        labelAccessory={labelAccessory}
+        labelAccessory={
+          labelAccessory && layout === 'inline' ? (
+            <span className="inline-flex me-5">{labelAccessory}</span>
+          ) : (
+            labelAccessory
+          )
+        }
         stacked={layout === 'stacked'}
         dataUi="shared.ui.compact-inspector.color-field"
         className={className}
@@ -321,6 +327,7 @@ export function SelectField<T extends string>(props: {
       <InspectorParameterRow
         label={props.label}
         hideLabel={props.hideLabel}
+        stacked={Boolean(props.hideLabel)}
         dataUi="shared.ui.compact-inspector.select-field"
         className={props.className}
       >

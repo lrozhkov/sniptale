@@ -1,3 +1,4 @@
+import { openProjectMedia, switchScenarioMode } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { createTranslator } from '../support/catalog-fixture';
@@ -16,33 +17,29 @@ for (const { locale, theme, viewport } of [
       tourFixture: '1',
     });
     const library = page.locator('#guide-library-panel');
-    const leftTabs = library.getByRole('tablist');
-    const resources = leftTabs.getByRole('tab', {
-      name: t('scenario.editor.guideResources'),
-      exact: true,
-    });
-    const outline = leftTabs.getByRole('tab', { name: t('scenario.editor.outline'), exact: true });
-    await expect(leftTabs).toHaveAttribute('data-variant', 'track');
-    const tabBox = (await leftTabs.boundingBox())!;
-    const closeBox = (await library
-      .locator('.guide-panel-heading button[aria-controls="guide-library-panel"]')
-      .boundingBox())!;
-    expect(tabBox.y + tabBox.height / 2).toBeCloseTo(closeBox.y + closeBox.height / 2, 0);
-    for (const tab of [outline, resources]) {
-      const button = (await tab.boundingBox())!;
-      for (const selector of ['.review-inspector-tab-label', 'svg']) {
-        const child = (await tab.locator(selector).boundingBox())!;
-        expect(child.y + child.height / 2).toBeCloseTo(button.y + button.height / 2, 0);
-      }
+    await expect(library.getByRole('tablist')).toHaveCount(0);
+    const heading = library.locator('.guide-panel-heading .guide-inspector-heading');
+    await expect(heading.locator('h2')).toHaveText(t('scenario.editor.outline'));
+    const closeButton = library.locator(
+      '.guide-panel-heading button[aria-controls="guide-library-panel"]'
+    );
+    await expect(library.locator('.guide-panel-heading button')).toHaveCount(1);
+    const headingBox = (await heading.boundingBox())!;
+    const closeBox = (await closeButton.boundingBox())!;
+    expect(headingBox.y + headingBox.height / 2).toBeCloseTo(closeBox.y + closeBox.height / 2, 0);
+    for (const selector of ['h2', 'svg']) {
+      const child = (await heading.locator(selector).boundingBox())!;
+      expect(child.y + child.height / 2).toBeCloseTo(headingBox.y + headingBox.height / 2, 0);
     }
-    await outline.press('ArrowRight');
-    await expect(resources).toBeFocused();
-    await expect(resources).toHaveAttribute('aria-selected', 'true');
-    await expect(
-      library.getByRole('tabpanel', { name: t('scenario.editor.guideResources'), exact: true })
-    ).toBeVisible();
-    await resources.press('ArrowLeft');
-    await expect(outline).toBeFocused();
+    await openProjectMedia(page);
+    const materials = page.locator('#guide-project-materials');
+    await expect(materials).toBeVisible();
+    await expect(materials).toHaveAttribute('aria-label', t('scenario.editor.guideResources'));
+    const materialsDialogBox = (await materials.boundingBox())!;
+    expect(materialsDialogBox.x + materialsDialogBox.width).toBeCloseTo(viewport.width - 8, 0);
+    await page.keyboard.press('Escape');
+    await expect(materials).toHaveCount(0);
+    await expect(page.locator('[data-primary-menu]')).toBeFocused();
     const right = page.locator('#guide-inspector-panel');
     const divider = page.locator('.guide-panel-divider-right');
     await expect(divider).toHaveAttribute('aria-valuemin', '320');
@@ -58,6 +55,35 @@ for (const { locale, theme, viewport } of [
       if ((await command.getAttribute('aria-pressed')) === 'false') await command.click();
       await expect(command).toHaveAttribute('data-command-property', 'true');
     }
+    await header
+      .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
+      .click();
+    const accent = right.locator('.guide-style-accent').first();
+    const trigger = right.locator('.sniptale-disclosure-trigger').first();
+    const resting = await trigger.evaluate((node) => getComputedStyle(node).color);
+    await trigger.hover();
+    await expect(trigger).not.toHaveCSS('color', resting);
+    const fields = right.locator('.guide-inspector-group-body:visible').first();
+    const firstField = (await fields.locator(':scope > *').first().boundingBox())!;
+    const styleHeading = (await trigger.boundingBox())!;
+    expect(firstField.y - styleHeading.y - styleHeading.height).toBeGreaterThanOrEqual(4);
+    await accent.hover();
+    const copy = accent.locator('.sniptale-inline-color-copy');
+    await expect(copy).toHaveCSS('opacity', '1');
+    const reset = (await accent.locator('[data-parameter-label-accessory] button').boundingBox())!;
+    expect(reset.x + reset.width).toBeLessThanOrEqual((await copy.boundingBox())!.x);
+    const content = right
+      .locator('button[aria-haspopup="listbox"]')
+      .and(right.getByLabel(t('scenario.editor.htmlContent'), { exact: true }));
+    const value = content.locator('.truncate').first();
+    const restingText = await value.evaluate((node) => getComputedStyle(node).color);
+    await content.hover();
+    await expect(value).not.toHaveCSS('color', restingText);
+    await content.click();
+    await page.mouse.move(0, 0);
+    await expect(content).toHaveAttribute('aria-expanded', 'true');
+    await expect(value).not.toHaveCSS('color', restingText);
+    await page.keyboard.press('Escape');
     await library.locator('.guide-outline a[href="#intro"]').click();
     await expect(right.locator('.guide-panel-scroll .guide-inspector-group').first()).toHaveCSS(
       'border-top-width',
@@ -73,12 +99,8 @@ for (const { locale, theme, viewport } of [
     await stateOption(numbering, t('scenario.editor.guideRestartNumbering'), false).click();
     expect(await toggleTop()).toBeCloseTo(oldTop, 0);
     await library.locator('.guide-outline a[href="#compare"]').click();
-    const mode = header.getByRole('button', {
-      name: t('scenario.editor.referenceMode'),
-      exact: true,
-    });
-    await expect(mode).toHaveAttribute('aria-pressed', 'true');
-    await expect(mode).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(header.locator('[data-primary-menu]')).toBeVisible();
+    await expect(header.locator('.tour-representation-switch')).toHaveCount(0);
     const labelHeading = right.locator('[data-ui="shared.categorized-inspector.section-heading"]');
     await expect(labelHeading).toHaveCount(0);
     const breadcrumb = right.locator('[data-ui="shared.workspace-panel.selected-section"]');
@@ -99,7 +121,29 @@ for (const { locale, theme, viewport } of [
       }
     };
     await expectAdaptiveHeading();
-    await header.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
+    const slideTitle = right.locator('.guide-voice-field input').first();
+    const format = right.locator('button.sniptale-inspector-select').first();
+    await expect(slideTitle).toBeVisible();
+    await expect(format).toBeVisible();
+    for (const key of [
+      'height',
+      'font-size',
+      'font-weight',
+      'font-family',
+      'line-height',
+      'border-radius',
+    ]) {
+      const expected = await format.evaluate(
+        (node, prop) => getComputedStyle(node).getPropertyValue(prop),
+        key
+      );
+      await expect(slideTitle).toHaveCSS(key, expected);
+    }
+    await expect(right.locator('.sniptale-workspace-inspector-tabs > nav').first()).toHaveCSS(
+      'border-bottom-width',
+      '1px'
+    );
     await right.getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true }).click();
     await expectAdaptiveHeading();
     await right
@@ -181,8 +225,12 @@ for (const { locale, theme, viewport } of [
       .getByRole('button', { name: t('scenario.editor.inspectorShowAll'), exact: true })
       .click();
     const disclosure = right.locator('.guide-inspector-disclosure').first();
+    const restingTitle = await disclosure.evaluate((node) => getComputedStyle(node).color);
     await disclosure.hover();
-    await expect(disclosure).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(disclosure).not.toHaveCSS('color', restingTitle);
+    await expect(
+      disclosure.locator('xpath=ancestor::section[contains(@class,"sniptale-disclosure-shell")][1]')
+    ).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await page.screenshot({
       path: info.outputPath('disclosure-hover.png'),
       animations: 'disabled',

@@ -64,7 +64,6 @@ export function GuideAiRequestForm({
         id="ai-instruction"
         icon={PencilLine}
         title={t('scenario.editor.guideAiInstruction')}
-        collapsible={false}
       >
         <GuideAiPromptField
           value={instruction}
@@ -77,7 +76,6 @@ export function GuideAiRequestForm({
         id="ai-parameters"
         icon={SlidersHorizontal}
         title={t('scenario.editor.guideAiParameters')}
-        collapsible={false}
       >
         <InspectorParameterRow label={t('scenario.editor.aiEditorModel')} stacked>
           <AIModelSelector
@@ -90,11 +88,13 @@ export function GuideAiRequestForm({
           />
         </InspectorParameterRow>
         {!configuration && configurationFailed && (
-          <p role="status">{t('scenario.editor.guideAiConfigurationFailed')}</p>
+          <p role="status" className="guide-ai-note">
+            {t('scenario.editor.guideAiConfigurationFailed')}
+          </p>
         )}
         {selectionFailed && <p role="alert">{t('scenario.editor.guideAiSelectionFailed')}</p>}
         {selectionUnavailable && (
-          <p role="status">
+          <p role="status" className="guide-ai-note">
             <bdi className="[overflow-wrap:anywhere]">{session.unavailableModelName}</bdi>{' '}
             {t('scenario.editor.guideAiModelUnavailable')}
           </p>
@@ -103,6 +103,7 @@ export function GuideAiRequestForm({
           <ProductActionButton
             compact
             tone="secondary"
+            className="guide-ai-retry"
             disabled={locked}
             onClick={retryConfiguration}
           >
@@ -110,7 +111,7 @@ export function GuideAiRequestForm({
           </ProductActionButton>
         )}
         {configuration && !configuration.models.length && (
-          <p>{t('scenario.editor.guideAiConfigure')}</p>
+          <p className="guide-ai-note">{t('scenario.editor.guideAiConfigure')}</p>
         )}
         {imageCount > 0 && (
           <div className="guide-ai-attachments">

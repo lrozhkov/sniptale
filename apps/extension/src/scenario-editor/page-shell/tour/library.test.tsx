@@ -71,6 +71,9 @@ function Probe({ importer = true }: { importer?: boolean }) {
       >
         Select action
       </button>
+      <button title="Project media" onClick={() => panels.setMaterials(true)}>
+        Project media
+      </button>
       <TourLibraryPanel
         project={project}
         images={{ image: 'data:image/png;base64,aA==' }}
@@ -102,8 +105,8 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
 });
-async function click(title: string) {
-  const button = host.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
+async function click(title: string, scope: ParentNode = host) {
+  const button = scope.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
   if (!button) throw new Error(`Missing ${title}`);
   await act(async () => button.click());
 }
@@ -114,8 +117,8 @@ async function choose(input: HTMLInputElement, file: File) {
 
 it('groups acquisition with media and preserves exact usage, attachment and import destinations', async () => {
   await act(async () => root.render(<Probe />));
-  await click('Resources');
-  expect(host.querySelector('.guide-resource-footer')).toBeNull();
+  await click('Project media');
+  expect(host.querySelector('.guide-resource-footer')).not.toBeNull();
   const images = host.querySelector('.guide-image-resources')!;
   expect(images.querySelector('h3')?.textContent).toBe('Images');
   expect(images.querySelector('.guide-image-upload-compact')?.nextElementSibling?.className).toBe(
@@ -124,6 +127,7 @@ it('groups acquisition with media and preserves exact usage, attachment and impo
   await click('Used in slides: 1');
   expect(select).toHaveBeenCalledWith('first');
   await click('Select action');
+  await click('Project media');
   await click('Attach to selection');
   expect(
     current.tour?.slides[0]?.kind === 'image' &&
@@ -140,11 +144,11 @@ it('groups acquisition with media and preserves exact usage, attachment and impo
     expect.objectContaining({ slideId: null, objectId: null, expectedNarration: null })
   );
   await choose(
-    images.querySelector('input')!,
+    host.querySelector<HTMLInputElement>('.guide-image-resources input')!,
     new File(['image'], 'image.png', { type: 'image/png' })
   );
   expect(upload).toHaveBeenCalledOnce();
-  await click('Slides');
+  await click('Close', host.querySelector('#guide-project-materials')!);
   expect(host.querySelector('.guide-resource-footer')).not.toBeNull();
   expect(host.querySelector('.tour-audio-acquisition')).toBeNull();
 });
@@ -156,14 +160,14 @@ it('keeps structure commands available and omits unsupported audio acquisition',
   expect(current.tour?.slides.map((slide) => slide.kind)).toEqual(['image', 'image', 'navigation']);
   await click('From guide');
   expect(generate).toHaveBeenCalledOnce();
-  await click('Resources');
+  await click('Project media');
   expect(host.querySelector('.tour-audio-resource')).not.toBeNull();
   expect(host.querySelector('.tour-audio-acquisition')).toBeNull();
 });
 
 it('offers acquisition from plus menus and previews images outside the library panel', async () => {
   await act(async () => root.render(<Probe />));
-  await click('Resources');
+  await click('Project media');
   const audioMenu = host.querySelector<HTMLButtonElement>(
     '.tour-audio-acquisition .guide-action-menu-anchor > button'
   )!;

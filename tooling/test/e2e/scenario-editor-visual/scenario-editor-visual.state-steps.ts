@@ -1,4 +1,5 @@
 import { stateOption } from './scenario-editor-visual.helpers';
+import { openProjectMedia } from './scenario-mode';
 import { readFile } from 'node:fs/promises';
 import { expect, type Page, type TestInfo, type Locator } from '@playwright/test';
 import {
@@ -8,7 +9,7 @@ import {
 
 export async function openGuideImageLibrary(page: Page): Promise<Locator> {
   const trigger = page.locator(
-    '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
+    '#guide-project-materials .guide-image-upload-compact .guide-action-menu-anchor > button'
   );
   await trigger.click();
   await page
@@ -79,7 +80,7 @@ export async function verifyIndependentProjectCopy(page: Page): Promise<void> {
   const originalTitle = await page.locator('article#text-only .guide-step-title').inputValue();
   await page.locator('article#text-only .guide-step-title').fill('Unsaved content copied');
   await page.locator('.guide-page-header .guide-action-menu-anchor button').click();
-  await page.getByRole('button', { name: 'Duplicate project', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Duplicate project', exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('projectId')).not.toBe(originalId);
   await expect(page.getByRole('status').first()).toHaveText('Saved');
   await expect(page.locator('article .guide-step-title').nth(1)).toHaveValue(
@@ -95,12 +96,12 @@ export async function verifyIndependentProjectCopy(page: Page): Promise<void> {
   await page.goto(original.toString(), { waitUntil: 'domcontentloaded' });
   await expect(page.locator('article#text-only .guide-step-title')).toHaveValue(originalTitle);
   await page.locator('.guide-page-header .guide-action-menu-anchor button').click();
-  await page.getByRole('button', { name: 'Delete project', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete project', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.locator('article')).toHaveCount(2);
   await page.locator('.guide-page-header .guide-action-menu-anchor button').click();
-  await page.getByRole('button', { name: 'Delete project', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete project', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.locator('article')).toHaveCount(0);
   await expect.poll(() => new URL(page.url()).searchParams.get('projectId')).toBeNull();
@@ -126,9 +127,12 @@ export async function verifyIndependentProjectCopy(page: Page): Promise<void> {
 }
 
 export async function verifyWorkspacePanelsAndFocus(page: Page): Promise<void> {
-  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
-  const resource = page.locator('.guide-resource-main').first();
+  await openProjectMedia(page);
+  const materials = page.locator('#guide-project-materials');
+  await expect(materials).toBeVisible();
+  const resource = materials.locator('.guide-resource-main').first();
   await resource.click();
+  await expect(materials).toHaveCount(0);
   await expect(page.locator('article#compare')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.locator('article#compare .guide-step-title')).toBeFocused();
@@ -243,7 +247,9 @@ export async function verifyGuideComposition(page: Page): Promise<void> {
 
 export async function verifyImageImport(page: Page, testInfo: TestInfo): Promise<void> {
   const before = await page.locator('article').count();
-  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
+  await openProjectMedia(page);
+  const materials = page.locator('#guide-project-materials');
+  await expect(materials).toBeVisible();
   await openGuideImageLibrary(page);
   await page
     .getByRole('button', { name: 'Select item: Library screenshot.png', exact: true })
@@ -256,9 +262,12 @@ export async function verifyImageImport(page: Page, testInfo: TestInfo): Promise
   await expect(page.getByRole('status').first()).toHaveText('Saved');
   await expect(page.locator('article')).toHaveCount(before + 1);
   await page
-    .getByRole('dialog', { name: 'Resources', exact: true })
+    .locator('#guide-resource-drawer')
     .getByRole('button', { name: 'Close', exact: true })
     .click();
+  await page.keyboard.press('Escape');
+  await expect(materials).toHaveCount(0);
+  await expect(page.locator('[data-primary-menu]')).toBeFocused();
   await expect(page.locator('article').nth(before).locator('header .guide-step-title')).toHaveValue(
     'Library screenshot.png'
   );
@@ -281,7 +290,7 @@ export async function verifyImageImport(page: Page, testInfo: TestInfo): Promise
     )
     .toBe(true);
   await page.locator('.guide-page-header .guide-action-menu-anchor button').click();
-  await page.getByRole('button', { name: 'Delete project', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete project', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.locator('article')).toHaveCount(0);
 }

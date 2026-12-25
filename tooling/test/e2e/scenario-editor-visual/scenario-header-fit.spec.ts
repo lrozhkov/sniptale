@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import { switchScenarioMode } from './scenario-mode';
 
 test('tour header collapses labels in priority order and keeps commands on one row', async ({
   page,
@@ -10,7 +11,7 @@ test('tour header collapses labels in priority order and keeps commands on one r
   await openVisualHarness(page, hostOrigin, 'dark', 'ru', { width: 1920, height: 900 }, 'compare', {
     tourFixture: '1',
   });
-  await page.getByRole('button', { name: 'Интерактивный тур', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   const header = page.locator('.guide-page-header');
   await expect(header.locator('.tour-header-controls')).toBeVisible();
   for (const width of [1920, 1600, 1440, 1280, 1920]) {

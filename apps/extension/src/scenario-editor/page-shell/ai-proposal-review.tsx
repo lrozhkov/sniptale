@@ -46,7 +46,9 @@ export function GuideAiProposalReview({
       <h3 ref={headingRef} tabIndex={-1}>
         {t('scenario.editor.guideAiReview')}
       </h3>
-      {!proposal.changes.length && <p>{t('scenario.editor.guideAiNoChanges')}</p>}
+      {!proposal.changes.length && (
+        <p className="guide-ai-note">{t('scenario.editor.guideAiNoChanges')}</p>
+      )}
       {proposal.changes.length > 1 && (
         <div className="guide-ai-selection-commands">
           <ProductActionButton
@@ -71,7 +73,7 @@ export function GuideAiProposalReview({
         <section className="guide-ai-review-group" key={id ?? ''}>
           <h4>
             {id
-              ? proposal.project.items.find((item) => item.id === id)?.title ||
+              ? proposal.project.items.find((item) => item.id === id)?.title.trim() ||
                 t('scenario.editor.untitledStep')
               : t('scenario.editor.guideAiAllSteps')}
           </h4>
@@ -114,7 +116,7 @@ function GuideAiReviewChange({
   const id = useId();
   const label = t(operationLabels[change.operation.type]);
   return (
-    <div className="guide-ai-change">
+    <div className="guide-ai-change" data-accepted={accepted}>
       <div className="guide-ai-change-heading">
         <input
           type="checkbox"
@@ -144,7 +146,7 @@ function GuideAiReviewChange({
             <GuideAiChangeValue images={images} change={change} side="before" t={t} />
           </div>
         </div>
-        <div>
+        <div className="guide-ai-after">
           <small>{t('scenario.editor.guideAiAfter')}</small>
           {change.operation.type === 'setStepParameters' && change.operation.parameters.layout && (
             <small>{t('scenario.editor.appearanceLayoutHelp')}</small>

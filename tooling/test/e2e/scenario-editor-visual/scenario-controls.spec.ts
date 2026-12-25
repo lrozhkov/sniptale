@@ -1,27 +1,39 @@
 import { expect } from '@playwright/test';
+import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import { test } from '../support/extension-fixture';
 import {
   openVisualHarness,
   createPageIssueCollector,
   SCENARIO_VISUAL_LOCALES,
 } from './scenario-editor-visual.helpers';
+import { openProjectMedia, switchScenarioMode } from './scenario-mode';
 
 const HEADER_LABELS = {
   ru: {
     appearance: 'Оформление',
-    document: 'Весь сценарий',
-    menu: 'Сценарий',
-    menuAppearance: 'Оформление сценария',
+    document: 'Всё руководство',
+    menu: 'Меню',
+    menuAppearance: 'Оформление руководства',
     tour: 'Интерактивный тур',
     tourDocument: 'Оформление тура',
+    previewBeginning: 'Просмотреть сначала',
+    previewHere: 'Просмотреть отсюда',
+    previewDialog: 'Просмотр',
+    returnToEditing: 'К редактированию',
+    replayPreview: 'Повторить',
   },
   en: {
     appearance: 'Appearance',
     document: 'Entire guide',
-    menu: 'Scenario',
+    menu: 'Menu',
     menuAppearance: 'Guide appearance',
     tour: 'Interactive tour',
     tourDocument: 'Tour appearance',
+    previewBeginning: 'Preview from beginning',
+    previewHere: 'Preview from here',
+    previewDialog: 'Preview',
+    returnToEditing: 'Return to editing',
+    replayPreview: 'Replay',
   },
 } as const;
 
@@ -45,7 +57,7 @@ for (const locale of SCENARIO_VISUAL_LOCALES) {
     await expect(menu).toBeVisible();
     await expect(menu).not.toContainText(labels.menuAppearance);
     await page.keyboard.press('Escape');
-    await header.getByRole('button', { name: labels.tour, exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await appearance.click();
     await expect(panel.locator('h2')).toHaveText(labels.tourDocument);
     issues.assertClean();
@@ -130,7 +142,7 @@ test('tour inspector and canvas controls keep contextual geometry', async ({
   const issues = createPageIssueCollector(page);
   await openVisualHarness(page, hostOrigin, 'light', 'ru', { width: 1280, height: 900 });
   const header = page.locator('.guide-page-header');
-  await header.getByRole('button', { name: 'Интерактивный тур', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   await page.getByRole('button', { name: 'Из руководства', exact: true }).first().click();
   const review = page.locator('.tour-generation');
   const accept = review.getByRole('button', { name: 'Из руководства', exact: true });
@@ -142,31 +154,27 @@ test('tour inspector and canvas controls keep contextual geometry', async ({
   const panel = page.locator('#guide-inspector-panel');
   await expect(panel.locator('h2')).toBeVisible();
 
-  // Contextual tour controls live in the central header between the title and the
-  // representation switch instead of overlaying the slide canvas.
+  // Contextual tour controls live in the header after the title instead of
+  // overlaying the slide canvas.
   const controls = header.locator('.tour-header-controls');
   await expect(controls).toBeVisible();
+  await expect(header.locator('.tour-representation-switch')).toHaveCount(0);
   await expect(
     controls.getByRole('button', { name: 'Просмотреть отсюда', exact: true })
   ).toBeVisible();
   const geometry = await page.evaluate(() => {
     const controls = document.querySelector('.tour-header-controls')!;
-    const representation = document.querySelector('.tour-representation-switch')!;
     const title = document.querySelector('.guide-project-name')!;
     const stage = document.querySelector('.tour-stage-host')!;
     return {
       afterTitle: Boolean(
         title.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING
       ),
-      beforeSwitch: Boolean(
-        representation.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
-      ),
       controlsBottom: controls.getBoundingClientRect().bottom,
       stageTop: stage.getBoundingClientRect().top,
     };
   });
   expect.soft(geometry.afterTitle, 'tour controls follow the project title').toBe(true);
-  expect.soft(geometry.beforeSwitch, 'representation switch precedes the project title').toBe(true);
   expect
     .soft(
       geometry.controlsBottom <= geometry.stageTop + 1,
@@ -215,8 +223,8 @@ test('tour inspector and canvas controls keep contextual geometry', async ({
     .toHaveCount(1);
   await expect.soft(panel.locator('[data-tour-edit-image]')).toHaveCount(0);
 
-  // Object creation uses the heading-level Add menu once objects exist.
-  await panel.getByRole('button', { name: 'Действия', exact: true }).click();
+  // Object creation uses the Add menu below the list once objects exist.
+  await panel.getByRole('tab', { name: 'Действия', exact: true }).click();
   const emptyActions = panel.locator('.tour-object-actions > button');
   if (await emptyActions.count()) {
     await emptyActions.filter({ hasText: 'Точка действия' }).click();
@@ -224,8 +232,7 @@ test('tour inspector and canvas controls keep contextual geometry', async ({
   }
   const add = panel.getByRole('button', { name: 'Добавить', exact: true });
   await expect(add).toBeVisible();
-  expect((await add.boundingBox())!.width).toBeLessThanOrEqual(32);
-  await expect(add).toHaveText('');
+  await expect(panel.locator('.tour-object-add')).toContainText('Добавить');
   await add.click();
   for (const label of ['Точка действия', 'Текстовое действие']) {
     await expect
@@ -272,7 +279,7 @@ test('tour inspector and canvas controls keep contextual geometry', async ({
   await expect(objects).toHaveCount(count);
 
   // Nested numeric inputs leave focus decoration to the full field in the tour inspector too.
-  await panel.getByRole('button', { name: 'Камера', exact: true }).click();
+  await panel.getByRole('tab', { name: 'Камера', exact: true }).click();
   await panel.getByRole('button', { name: 'Приближение', exact: true }).click();
   await page.getByRole('option', { name: 'Вручную', exact: true }).click();
   const zoom = panel.locator('input[aria-label="Масштаб"]');
@@ -333,6 +340,12 @@ for (const theme of ['light', 'dark'] as const) {
           .locator('.guide-action-menu--insert')
           .getByRole('button', { name, exact: true })
           .click();
+        if (name === 'Подзаголовок') {
+          await expect(
+            step.locator('.guide-block[data-kind="heading"]:focus-within')
+          ).toBeVisible();
+          await page.keyboard.press('Escape');
+        }
       }
       const blocks = page.locator('.guide-document article .guide-block');
       for (const block of await blocks.all()) {
@@ -350,26 +363,42 @@ for (const theme of ['light', 'dark'] as const) {
           return selectors.map((selector) => {
             const button = node.querySelector<HTMLElement>(selector)!;
             const rect = button.getBoundingClientRect();
+            const isVoice = selector.includes('voice-control');
+            const anchor = isVoice
+              ? button.closest<HTMLElement>('.guide-voice-field')!.getBoundingClientRect()
+              : bounds;
             return {
               selector,
+              isVoice,
               width: rect.width,
               height: rect.height,
-              top: rect.top - bounds.top,
-              inside: rect.left >= bounds.left && rect.right <= bounds.right,
+              top: rect.top - anchor.top,
+              expectedTop: isVoice ? Math.min(6, (anchor.height - rect.height) / 2) : 6,
+              inside:
+                rect.left >= anchor.left &&
+                rect.right <= anchor.right &&
+                rect.top >= anchor.top - 1 &&
+                rect.bottom <= anchor.bottom + 1,
             };
           });
         });
         for (const control of controls) {
           expect(control.width, control.selector).toBe(24);
           expect(control.height, control.selector).toBe(24);
-          expect(control.top, control.selector).toBe(6);
-          if (control.selector.includes('actions')) expect(control.inside).toBe(true);
+          if (control.isVoice) {
+            expect(control.top, control.selector).toBeCloseTo(control.expectedTop, 1);
+            expect(control.inside, control.selector).toBe(true);
+          } else {
+            expect(control.top, control.selector).toBe(6);
+            if (control.selector.includes('actions')) expect(control.inside).toBe(true);
+          }
         }
       }
       const id = await step.locator('.guide-block').first().getAttribute('data-block-id');
       const block = step.locator(`[data-block-id="${id}"]`);
       await block.evaluate((node) => node.scrollIntoView({ block: 'start' }));
-      await block.hover();
+      await block.click();
+      await expect(block).toHaveAttribute('data-selected', 'true');
       const grip = block.locator('.guide-block-grip');
       await grip.click();
       await expect(grip).toBeFocused();
@@ -393,7 +422,10 @@ for (const theme of ['light', 'dark'] as const) {
       await page.mouse.up();
       await expect(step.locator('.guide-block').nth(1)).toHaveAttribute('data-block-id', id!);
       await expect(grip).not.toBeFocused();
-      await expect(grip).toHaveCSS('opacity', '0');
+      // The selected block keeps its actions in place when the pointer leaves.
+      await expect(block).toHaveAttribute('data-selected', 'true');
+      await page.mouse.move(0, 0);
+      await expect(grip).toHaveCSS('opacity', '1');
       await block.hover();
       await expect(grip).toHaveCSS('opacity', '1');
       await expect(page.locator('html')).not.toHaveAttribute('data-guide-reordering');
@@ -427,16 +459,14 @@ for (const locale of SCENARIO_VISUAL_LOCALES) {
     const readMetrics = () =>
       page.evaluate(() => {
         const header = document.querySelector('.guide-page-header');
-        const reference = header?.querySelector<HTMLElement>(
-          '.tour-representation-switch .guide-section-tab[aria-pressed="true"]'
-        );
-        if (!header || !reference) return { missing: true } as const;
+        if (!header) return { missing: true } as const;
         const measure = (node: HTMLElement) => {
           const style = getComputedStyle(node.querySelector('span') ?? node);
           const boxStyle = getComputedStyle(node);
           const rect = node.getBoundingClientRect();
           const icon = node.querySelector('svg')?.getBoundingClientRect();
           return {
+            width: rect.width,
             height: rect.height,
             fontSize: style.fontSize,
             fontWeight: style.fontWeight,
@@ -458,37 +488,46 @@ for (const locale of SCENARIO_VISUAL_LOCALES) {
           })
           .map((button) => ({
             label: name(button),
-            iconOnly: ![...button.childNodes].some(
-              (child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()
+            kind: button.classList.contains('tour-play') ? ('play' as const) : ('toolbar' as const),
+            activeProperty: button.matches(
+              '[data-command-property="true"][data-active="true"], [data-command-property="true"][aria-pressed="true"]'
             ),
             text: button.textContent?.trim() ?? '',
             metrics: measure(button),
           }));
         return {
           missing: false as const,
-          reference: measure(reference),
-          referenceLabel: name(reference),
-          referenceHasText: Boolean(
-            [...reference.querySelectorAll('span')].some(
-              (span) => span.getBoundingClientRect().width > 0
-            )
-          ),
+          hasRepresentationSwitch: Boolean(header.querySelector('.tour-representation-switch')),
           controls,
         };
       });
     const assertUniform = async (phase: string) => {
       const report = await readMetrics();
-      expect(report.missing, `${phase}: header and selected tab mount`).toBe(false);
+      expect(report.missing, `${phase}: header mounts`).toBe(false);
       if (report.missing) return;
-      expect(report.referenceHasText, `${phase}: selected tab keeps a text label`).toBe(true);
-      expect(report.controls.length, `${phase}: top bar exposes controls`).toBeGreaterThan(4);
-      for (const control of report.controls) {
+      expect(
+        report.hasRepresentationSwitch,
+        `${phase}: representation switch is removed from header`
+      ).toBe(false);
+      const toolbarControls = report.controls;
+      const toolbarReference = toolbarControls.find(
+        (control) => control.kind === 'toolbar' && !control.activeProperty
+      );
+      expect(toolbarControls.length, `${phase}: top bar exposes toolbar controls`).toBeGreaterThan(
+        4
+      );
+      expect(toolbarReference, `${phase}: top bar exposes a baseline toolbar button`).toBeTruthy();
+      if (!toolbarReference) return report;
+
+      expect
+        .soft(toolbarReference.metrics.height, `${phase}: toolbar button height is 32px`)
+        .toBe(32);
+
+      for (const control of toolbarControls) {
         for (const key of [
           'height',
           'fontSize',
-          'fontWeight',
           'lineHeight',
-          'borderRadius',
           'borderWidth',
           'iconWidth',
           'iconHeight',
@@ -496,26 +535,117 @@ for (const locale of SCENARIO_VISUAL_LOCALES) {
           expect
             .soft(
               control.metrics[key],
-              `${phase}: ${control.label || control.text} ${key} matches ${report.referenceLabel}`
+              `${phase}: ${control.label || control.text} ${key} matches ${toolbarReference.label}`
             )
-            .toBe(report.reference[key]);
+            .toBe(toolbarReference.metrics[key]);
         }
+        if (control.kind === 'play') {
+          expect.soft(control.metrics.width, `${phase}: play button stays square`).toBe(32);
+          expect
+            .soft(control.metrics.borderRadius, `${phase}: play button uses medium corners`)
+            .toBe(toolbarReference.metrics.borderRadius);
+        } else {
+          expect
+            .soft(
+              control.metrics.borderRadius,
+              `${phase}: ${control.label || control.text} borderRadius matches ${toolbarReference.label}`
+            )
+            .toBe(toolbarReference.metrics.borderRadius);
+        }
+        expect
+          .soft(
+            control.metrics.fontWeight,
+            `${phase}: ${control.label || control.text} fontWeight matches state`
+          )
+          .toBe(control.activeProperty ? '500' : toolbarReference.metrics.fontWeight);
       }
       return report;
     };
     await assertUniform('guide');
-    await page.getByRole('button', { name: labels.tour, exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await assertUniform('tour');
-    await headerPreview();
-    await assertUniform('tour preview');
-    issues.assertClean();
 
-    async function headerPreview() {
-      await page
-        .locator('.tour-header-controls')
-        .getByRole('button', { name: locale === 'ru' ? 'Просмотр' : 'Preview', exact: true })
-        .click();
+    const tourControls = page.locator('.tour-header-controls');
+    const previewFromBeginning = tourControls.getByRole('button', {
+      name: labels.previewBeginning,
+      exact: true,
+    });
+    const previewFromHere = tourControls.getByRole('button', {
+      name: labels.previewHere,
+      exact: true,
+    });
+    await expect(previewFromBeginning).toBeVisible();
+    await expect(previewFromHere).toBeVisible();
+
+    await expect(previewFromBeginning).toBeDisabled();
+    const panel = page.locator('#guide-inspector-panel');
+    await panel
+      .getByRole('tab', { name: locale === 'ru' ? 'Действия' : 'Actions', exact: true })
+      .click();
+    await panel
+      .getByRole('button', {
+        name: locale === 'ru' ? 'Текстовое действие' : 'Text action',
+        exact: true,
+      })
+      .click();
+    await expect(previewFromBeginning).toBeEnabled();
+    await previewFromBeginning.click();
+    const previewDialog = page.locator('.tour-preview-dialog[data-preview="true"]');
+    await expect(previewDialog).toBeVisible();
+    await expect(
+      page.getByRole('dialog', { name: labels.previewDialog, exact: true })
+    ).toBeVisible();
+    const returnButton = previewDialog.getByRole('button', {
+      name: labels.returnToEditing,
+      exact: true,
+    });
+    const replayButton = previewDialog.getByRole('button', {
+      name: labels.replayPreview,
+      exact: true,
+    });
+    await expect(returnButton).toBeVisible();
+    await expect(replayButton).toBeVisible();
+    const previewHeaderMetrics = await previewDialog
+      .locator('.tour-preview-header')
+      .evaluate((header) =>
+        [...header.querySelectorAll<HTMLElement>('button')].map((button) => {
+          const rect = button.getBoundingClientRect();
+          const style = getComputedStyle(button);
+          const icon = button.querySelector('svg')?.getBoundingClientRect();
+          return {
+            label: (button.getAttribute('aria-label') ?? button.title ?? '').trim(),
+            width: rect.width,
+            height: rect.height,
+            borderRadius: style.borderTopLeftRadius,
+            borderWidth: style.borderTopWidth,
+            iconWidth: icon?.width ?? 0,
+            iconHeight: icon?.height ?? 0,
+          };
+        })
+      );
+    expect(previewHeaderMetrics).toHaveLength(2);
+    const [firstPreviewControl, secondPreviewControl] = previewHeaderMetrics;
+    expect(firstPreviewControl!.iconWidth).toBe(16);
+    expect(firstPreviewControl!.iconHeight).toBe(16);
+    for (const key of [
+      'width',
+      'height',
+      'borderRadius',
+      'borderWidth',
+      'iconWidth',
+      'iconHeight',
+    ] as const) {
+      expect
+        .soft(
+          secondPreviewControl![key],
+          `tour preview dialog: ${secondPreviewControl!.label} ${key} matches ${firstPreviewControl!.label}`
+        )
+        .toBe(firstPreviewControl![key]);
     }
+    await returnButton.click();
+    await expect(previewDialog).toHaveCount(0);
+    await assertUniform('tour after preview');
+    issues.assertClean();
   });
 }
 
@@ -529,13 +659,14 @@ test('scenario header undo and redo stay icon-only and accessible', async ({
   for (const name of ['Undo', 'Redo']) {
     const button = header.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible();
-    await expect(button.locator('span')).toHaveCount(0);
+    await expect(button).toHaveText('');
+    await expect(button.locator('span:not(.sniptale-command-content)')).toHaveCount(0);
     await expect(button.locator('svg')).toBeVisible();
   }
   issues.assertClean();
 });
 
-test('scenario title keeps available width across hover and editing', async ({
+test('scenario title expands only for editing without moving commands', async ({
   page,
   hostOrigin,
 }, testInfo) => {
@@ -547,27 +678,24 @@ test('scenario title keeps available width across hover and editing', async ({
   const compact = await width();
   await title.hover();
   expect(await width()).toBeCloseTo(compact, 0);
+  const menu = header.locator('[data-primary-menu]');
+  const commandX = (await menu.boundingBox())!.x;
   await input.focus();
-  expect(await width()).toBeCloseTo(compact, 0);
+  await expect.poll(width).toBeCloseTo(compact + 64, 0);
+  expect((await menu.boundingBox())!.x).toBeCloseTo(commandX, 0);
   await input.press('Tab');
   await header.getByRole('button', { name: 'Appearance', exact: true }).focus();
-  expect(await width()).toBeCloseTo(compact, 0);
+  await expect.poll(width).toBeCloseTo(compact, 0);
+  await expect(header.locator('.tour-representation-switch')).toHaveCount(0);
+  await expect(header.locator('.guide-collapsed-sections')).toHaveCount(0);
+  await page.locator('#guide-library-panel button[aria-controls="guide-library-panel"]').click();
+  await expect(header.locator('.guide-collapsed-sections')).toBeVisible();
   const order = await header.evaluate((node) => {
-    const representation = node.querySelector('.tour-representation-switch')!;
+    const collapsed = node.querySelector('.guide-collapsed-sections')!;
     const title = node.querySelector('.guide-project-name')!;
-    return Boolean(
-      representation.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
-    );
+    return Boolean(collapsed.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING);
   });
   expect(order).toBe(true);
-  const switcher = header.locator('.tour-representation-switch');
-  expect(await switcher.evaluate((node) => getComputedStyle(node).borderInlineStartWidth)).toBe(
-    '0px'
-  );
-  await page.locator('#guide-library-panel button[aria-controls="guide-library-panel"]').click();
-  expect(await switcher.evaluate((node) => getComputedStyle(node).borderInlineStartWidth)).toBe(
-    '1px'
-  );
   await testInfo.attach('header-title-layout', {
     body: await page.screenshot(),
     contentType: 'image/png',
@@ -587,7 +715,7 @@ for (const theme of ['light', 'dark'] as const) {
     await inspector.getByRole('button', { name: 'Third width', exact: true }).click();
     await expect(text).toHaveAttribute('data-width', '33');
     for (let index = 0; index < 2; index++) {
-      await text.locator('.guide-block-actions button').focus();
+      await text.focus();
       await text.locator('.guide-block-actions button').click();
       await page.getByRole('button', { name: 'Duplicate block', exact: true }).click();
     }
@@ -601,13 +729,19 @@ for (const theme of ['light', 'dark'] as const) {
       await inspector.getByRole('button', { name: 'Quarter width', exact: true }).click();
       await expect(block).toHaveAttribute('data-width', '25');
     }
-    await text.locator('.guide-block-actions button').focus();
+    await text.focus();
     await text.locator('.guide-block-actions button').click();
     await page.getByRole('button', { name: 'Duplicate block', exact: true }).click();
     await expect(row).toHaveCount(4);
     expect(new Set(await tops()).size).toBe(1);
     await expect(page.getByRole('status').first()).toHaveText('Saved');
-    await page.reload();
+    // Editor navigation replaces the harness URL with the packaged extension entry.
+    const reopen = new URL(page.url());
+    reopen.pathname = SCENARIO_EDITOR_VISUAL_HARNESS_PATH;
+    reopen.searchParams.set('skipSeed', '1');
+    reopen.searchParams.set('locale', 'en');
+    reopen.searchParams.set('theme', theme);
+    await page.goto(reopen.href, { waitUntil: 'domcontentloaded' });
     await expect(row).toHaveCount(4);
     for (const block of await row.all()) await expect(block).toHaveAttribute('data-width', '25');
     expect(new Set(await tops()).size).toBe(1);
@@ -622,7 +756,6 @@ for (const [locale, theme] of [
     page,
     hostOrigin,
   }) => {
-    const ru = locale === 'ru';
     await openVisualHarness(
       page,
       hostOrigin,
@@ -632,9 +765,10 @@ for (const [locale, theme] of [
       'compare',
       { tourFixture: '1' }
     );
-    const library = page.locator('#guide-library-panel');
-    await library.getByRole('tab', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
-    const guideActions = library.locator('.guide-resource-actions').first();
+    const materials = page.locator('#guide-project-materials');
+    await openProjectMedia(page);
+    await expect(materials).toBeVisible();
+    const guideActions = materials.locator('.guide-resource-actions').first();
     const preview = guideActions.locator('button').first();
     const uses = guideActions.locator('button').nth(1);
     await expect(preview.locator('.lucide-expand')).toBeVisible();
@@ -650,13 +784,13 @@ for (const [locale, theme] of [
     await expect(uses).toHaveAttribute('aria-expanded', 'true');
     await expect(uses).toHaveCSS('box-shadow', 'none');
     await page.locator('.guide-action-menu').getByRole('button').first().click();
+    await expect(materials).toHaveCount(0);
     await expect(page.locator('#guide-resource-preview')).toHaveCount(0);
     await expect(page.locator('article#compare .guide-image-frame').first()).toBeInViewport();
-    await page
-      .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-      .click();
-    await library.getByRole('tab', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
-    const tourActions = library.locator('.guide-resource-actions').first();
+    await switchScenarioMode(page, 'tour');
+    await openProjectMedia(page);
+    await expect(materials).toBeVisible();
+    const tourActions = materials.locator('.guide-resource-actions').first();
     const tourPreview = tourActions.locator('button').first();
     const tourUses = tourActions.locator('button').nth(1);
     await expect(tourPreview.locator('.lucide-expand')).toBeVisible();
@@ -670,6 +804,7 @@ for (const [locale, theme] of [
     await page.keyboard.press('Escape');
     await expect(tourPreview).toBeFocused();
     await tourUses.click();
+    await expect(materials).toHaveCount(0);
     await expect(page.locator('#tour-resource-preview')).toHaveCount(0);
     await expect(page.locator('.tour-stage-host [data-tour-scene] img').first()).toBeVisible();
   });
@@ -749,7 +884,7 @@ for (const locale of ['ru', 'en'] as const) {
         const idleName = (await nameInput.boundingBox())!;
         await nameInput.focus();
         await expect(nameClear).toBeVisible();
-        expect((await nameInput.boundingBox())!.width).toBeCloseTo(idleName.width, 0);
+        expect((await nameInput.boundingBox())!.width).toBeGreaterThanOrEqual(idleName.width);
         const clearButton = (await nameClear.boundingBox())!;
         expect(clearButton.y + clearButton.height / 2).toBeCloseTo(
           idleName.y + idleName.height / 2,
@@ -921,7 +1056,8 @@ for (const locale of SCENARIO_VISUAL_LOCALES)
           .poll(() => name.evaluate((node) => getComputedStyle(node, '::placeholder').opacity))
           .toBe('0');
         const after = (await name.boundingBox())!;
-        expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(1);
+        expect(after.width).toBeGreaterThanOrEqual(before.width - 1);
+        expect(after.width).toBeLessThanOrEqual(before.width + 65);
         expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
         await page.screenshot({ path: info.outputPath('placeholder-caret.png'), fullPage: false });
         await name.fill(locale === 'ru' ? 'Проверка текста' : 'Authored text check');

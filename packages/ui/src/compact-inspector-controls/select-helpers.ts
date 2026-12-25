@@ -32,7 +32,9 @@ export function resolveParameterMenuLeft(bounds: HTMLElement | null, rect: DOMRe
     bounds?.dataset['compactSelectMenuBounds'] === 'parameter'
       ? bounds.querySelector<HTMLElement>(':scope > [data-compact-select-menu-label]')
       : null;
-  return label ? Math.min(label.getBoundingClientRect().left, rect.left) : undefined;
+  const box = label?.getBoundingClientRect();
+  // A display:none label has a zero rect at the viewport origin.
+  return box && box.width > 0 ? Math.min(box.left, rect.left) : undefined;
 }
 
 export function resolveCompactSelectMenuStyle(anchor: HTMLElement): CSSProperties {
@@ -43,7 +45,9 @@ export function resolveCompactSelectMenuStyle(anchor: HTMLElement): CSSPropertie
   const horizontal =
     labelLeft !== undefined
       ? { left: labelLeft, width: rect.right - labelLeft }
-      : (bounds?.getBoundingClientRect() ?? rect);
+      : bounds && bounds.dataset['compactSelectMenuBounds'] !== 'parameter'
+        ? bounds.getBoundingClientRect()
+        : rect;
   const gap = 5;
   const viewportPadding = 8;
   const viewportWidth = window.innerWidth || rect.right + viewportPadding;

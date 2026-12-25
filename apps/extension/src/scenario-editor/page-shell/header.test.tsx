@@ -38,10 +38,11 @@ async function draw(
     commandsDisabled?: boolean;
     appearanceActive?: boolean;
     contextControls?: ReactNode;
-    representationControls?: ReactNode;
     feedback?: ReactNode;
     showSnap?: boolean;
     disabled?: boolean;
+    previewLabel?: string;
+    previewDisabled?: boolean;
   } = {}
 ) {
   const autosave = vi.fn();
@@ -50,6 +51,8 @@ async function draw(
   const remove = vi.fn();
   const reload = vi.fn();
   const change = vi.fn();
+  const preview = vi.fn();
+  const previewRef = createRef<HTMLButtonElement>();
   const project = createGuideProject('Project', 'guide', 1);
   const t = createTranslator('en');
   await act(async () =>
@@ -63,16 +66,18 @@ async function draw(
           status="failed"
           commandsDisabled={options.commandsDisabled ?? false}
           contextControls={options.contextControls}
-          representationControls={options.representationControls}
+          onMaterials={vi.fn()}
+          alternateMode={{ target: options.showSnap === false ? 'guide' : 'tour', open: vi.fn() }}
           disabled={options.disabled ?? false}
           showSnap={options.showSnap ?? true}
           onAppearance={appearance}
           appearanceActive={options.appearanceActive ?? false}
           onDuplicate={duplicate}
           onDelete={remove}
-          onPreview={vi.fn()}
-          previewRef={createRef<HTMLButtonElement>()}
-          previewDisabled={false}
+          onPreview={preview}
+          previewRef={previewRef}
+          previewLabel={options.previewLabel}
+          previewDisabled={options.previewDisabled ?? false}
           canUndo={false}
           canRedo={false}
           onUndo={vi.fn()}
@@ -83,7 +88,7 @@ async function draw(
       </GuideLayoutAssistance>
     )
   );
-  return { appearance, duplicate, remove, reload, autosave, change };
+  return { appearance, duplicate, remove, reload, autosave, change, preview, previewRef };
 }
 
 function headerButton(name: string) {
@@ -93,35 +98,78 @@ function headerButton(name: string) {
   );
 }
 
-it('shows Appearance as a persistent labeled header action outside the overflow menu', async () => {
-  const { appearance } = await draw();
+it('keeps Appearance in the header and groups Export and shortcuts in both modes', async () => {
+  const { appearance, preview, previewRef } = await draw({ showSnap: true });
   const button = headerButton('Appearance');
   expect(button, 'persistent labeled Appearance action').toBeDefined();
   expect(button!.closest('.guide-action-menu')).toBeNull();
+  expect(headerButton('Export')).toBeUndefined();
   await act(async () => button!.click());
   expect(appearance).toHaveBeenCalledOnce();
-  const trigger = headerButton('Scenario')!;
+
+  const trigger = headerButton('Menu')!;
+  expect(previewRef.current).toBe(trigger);
+  expect(trigger.hasAttribute('data-primary-menu')).toBe(true);
+  expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(trigger.textContent).toBe('');
+  expect(trigger.querySelector('.lucide-menu')).not.toBeNull();
+
   await act(async () => trigger.click());
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
   const menu = document.querySelector('.guide-action-menu');
   expect(menu).not.toBeNull();
-  const labels = [...menu!.querySelectorAll<HTMLButtonElement>('button')].map((item) =>
-    item.textContent?.trim()
-  );
+  const items = [...menu!.querySelectorAll<HTMLButtonElement>('button')];
+  const labels = items.map((item) => item.textContent?.trim());
+  expect(
+    [...menu!.querySelectorAll('.sniptale-dropdown-section')].map((node) => node.textContent)
+  ).toEqual(['Workspace', 'Manage project']);
+  expect(items[0]?.dataset['accent']).toBe('true');
+  expect(labels).toContain('Project media');
+  expect(labels).toContain('Switch to tour');
+  expect(labels).toContain('Export');
   expect(labels).toContain('Duplicate project');
+  expect(labels).toContain('Keyboard commands');
   expect(labels).toContain('Delete project');
   expect(labels).not.toContain('Guide appearance');
   expect(labels).not.toContain('Appearance');
+  await act(async () => items.find((item) => item.textContent?.trim() === 'Export')!.click());
+  expect(preview).toHaveBeenCalledOnce();
+
+  // Tour mode uses the same primary menu trigger with its own export label and disabled state.
+  const tour = await draw({
+    showSnap: false,
+    previewLabel: 'Export HTML',
+    previewDisabled: true,
+  });
+  expect(headerButton('Export HTML')).toBeUndefined();
+  expect(host.querySelector('.guide-project-kind')?.textContent).toBe('Interactive tour');
+  const tourTrigger = headerButton('Menu')!;
+  expect(tour.previewRef.current).toBe(tourTrigger);
+  expect(tourTrigger.hasAttribute('data-primary-menu')).toBe(true);
+  expect(tourTrigger.querySelector('.lucide-menu')).not.toBeNull();
+  await act(async () => tourTrigger.click());
+  const tourExport = [
+    ...document.querySelectorAll<HTMLButtonElement>('.guide-action-menu button'),
+  ].find((item) => item.textContent?.trim() === 'Export HTML')!;
+  expect(tourExport.disabled).toBe(true);
+  await act(async () => tourExport.click());
+  expect(tour.preview).not.toHaveBeenCalled();
 });
 
-it('renders contextual controls between the project title and the representation switch', async () => {
+it('marks the current mode before the title and keeps contextual actions after it', async () => {
   await draw({
     contextControls: <div className="context-slot">context</div>,
-    representationControls: <div className="representation-slot">switch</div>,
   });
   const header = host.querySelector('.guide-page-header')!;
   const title = header.querySelector('.guide-project-name')!;
   const context = header.querySelector('.context-slot')!;
-  const representation = header.querySelector('.representation-slot')!;
+  const representation = header.querySelector('.guide-project-kind')!;
+  expect(representation.textContent).toBe('Guide');
+  expect(representation.matches('button')).toBe(false);
+  expect(
+    representation.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
   expect(context.closest('.guide-header-actions')).not.toBeNull();
   expect(title.compareDocumentPosition(context) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(
@@ -133,18 +181,23 @@ it('renders contextual controls between the project title and the representation
   ).toBeTruthy();
 });
 
-it('keeps Appearance enabled across an autosave lock while project mutations stay disabled', async () => {
-  const { appearance, duplicate, remove, reload } = await draw({ commandsDisabled: true });
+it('keeps Appearance and shortcuts available while autosave locks project edits', async () => {
+  const { appearance, duplicate, remove, reload } = await draw({
+    commandsDisabled: true,
+    previewDisabled: true,
+  });
   const button = headerButton('Appearance')!;
   expect(button.disabled).toBe(false);
   await act(async () => button.click());
   expect(appearance).toHaveBeenCalledOnce();
-  const trigger = headerButton('Scenario')!;
+  const trigger = headerButton('Menu')!;
   await act(async () => trigger.click());
   const items = [...document.querySelectorAll<HTMLButtonElement>('.guide-action-menu button')];
-  for (const item of items) {
-    expect(item.disabled).toBe(true);
-    await act(async () => item.click());
+  const byLabel = (label: string) => items.find((item) => item.textContent?.trim() === label)!;
+  expect(byLabel('Keyboard commands').disabled).toBe(false);
+  for (const label of ['Export', 'Duplicate project', 'Delete project']) {
+    expect(byLabel(label).disabled).toBe(true);
+    await act(async () => byLabel(label).click());
   }
   expect(duplicate).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();

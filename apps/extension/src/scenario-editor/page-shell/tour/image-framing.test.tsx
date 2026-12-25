@@ -3,7 +3,11 @@ import type { TourDocument, TourImageSlide } from '@sniptale/runtime-contracts/s
 import { hideAllToasts } from '@sniptale/ui/product-feedback/toast-service';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  loadScenarioCatalogFixture,
+  prepareScenarioTranslations,
+} from '../test-support/translations.test-support';
+import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import {
   createTourDocument,
@@ -13,6 +17,12 @@ import { createTranslator, translate } from '../../../platform/i18n';
 import { TourImageFraming } from './image-framing';
 import { TourDocumentSettings } from './document-settings';
 import { TourInspectorNumericRow } from './numeric-row';
+
+vi.mock('../../../platform/i18n/catalog-transport', () => ({
+  loadCatalogMessages: (locale: Parameters<typeof loadScenarioCatalogFixture>[0]) =>
+    loadScenarioCatalogFixture(locale),
+}));
+beforeAll(prepareScenarioTranslations);
 
 vi.mock('../../../composition/background-resources/catalog', () => ({
   useBackgroundCatalog: () => ({ status: 'ready', presets: [] }),

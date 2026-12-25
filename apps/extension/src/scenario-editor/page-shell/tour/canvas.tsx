@@ -57,7 +57,7 @@ export function TourCanvas(props: TourCanvasProps) {
       ) : (
         <TourEmptyCanvas
           disabled={importDisabled}
-          canGenerate={!disabled && Boolean(project.items.length)}
+          canGenerate={Boolean(project.items.length)}
           onUpload={upload}
           onGenerate={() => setGenerating(true)}
           t={t}
@@ -256,7 +256,7 @@ function TourEmptyCanvas({
     <div className="tour-empty">
       <Image size={36} />
       <h2>{t('scenario.editor.tourEmpty')}</h2>
-      <p>{t('scenario.editor.tourEmptyHint')}</p>
+      <p>{t(canGenerate ? 'scenario.editor.tourEmptyHint' : 'scenario.editor.newTourHint')}</p>
       <GuideImageUpload
         compact
         placement={{ kind: 'tour-slides' }}
@@ -264,9 +264,11 @@ function TourEmptyCanvas({
         onUpload={upload}
         t={t}
       />
-      <ProductActionButton compact tone="secondary" disabled={!canGenerate} onClick={onGenerate}>
-        {t('scenario.editor.tourGenerate')}
-      </ProductActionButton>
+      {canGenerate && (
+        <ProductActionButton compact tone="secondary" disabled={disabled} onClick={onGenerate}>
+          {t('scenario.editor.tourGenerate')}
+        </ProductActionButton>
+      )}
     </div>
   );
 }

@@ -48,6 +48,7 @@ function Workspace() {
       images={{}}
       header={
         <>
+          <button onClick={() => panels.setMaterials(true)}>Project media</button>
           <button onClick={() => panels.openRight('document')}>Document entry</button>
           <button
             onClick={() => {
@@ -114,15 +115,13 @@ it('keeps document entry separate and shows presentation controls for the step a
   await click('Select step');
   expect(panel.querySelector('[aria-label="Show settings sections"]')).not.toBeNull();
 });
-it('keeps structure and resources selection explicit in the shared left panel', async () => {
+it('keeps the outline available while opening project media in the right drawer', async () => {
   await act(async () => root.render(<Workspace />));
-  const tabs = host.querySelectorAll<HTMLButtonElement>('.guide-left-navigation [role="tab"]');
-  expect([...tabs].map((tab) => [tab.title, tab.getAttribute('aria-selected')])).toEqual([
-    ['Outline', 'true'],
-    ['Resources', 'false'],
-  ]);
-  await act(async () => tabs[1]?.click());
-  expect([...tabs].map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+  const outline = host.querySelector('.guide-outline')!;
+  expect(host.querySelector('#guide-library-panel [role="tab"]')).toBeNull();
+  await click('Project media');
+  expect(host.querySelector('.guide-outline')).toBe(outline);
+  expect(host.querySelector('#guide-project-materials .guide-image-resources')).not.toBeNull();
 });
 
 it('preserves placement, text size and alignment order and active state', async () => {
@@ -159,7 +158,9 @@ it('labels text reset separately and restores inherited formatting without alter
       <GuideBlockInspector item={step} block={block} disabled={false} onChange={change} t={t} />
     )
   );
-  const reset = host.querySelector('.guide-inspector-reset button');
+  const reset = host.querySelector(
+    '.guide-inspector-reset button[aria-label="Reset text appearance"]'
+  );
   expect(reset?.textContent).toBe('Reset text appearance');
   expect(host.querySelector('nav')).toBeNull();
   await click('Reset text appearance');

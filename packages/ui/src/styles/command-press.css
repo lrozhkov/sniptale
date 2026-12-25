@@ -98,10 +98,7 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
     background: var(--sniptale-color-field) !important;
   }
 
-  button[data-command-surface='field']:is(
-      [aria-pressed],
-      [data-command-icon='back']
-    ):enabled:hover {
+  button[data-command-surface='field'][aria-pressed]:enabled:hover {
     border-color: var(--sniptale-color-border-strong) !important;
     background: var(--sniptale-color-surface-hover) !important;
   }
@@ -112,6 +109,12 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
 
   button[data-command-press][data-command-tone='danger'] {
     color: var(--sniptale-color-danger) !important;
+  }
+
+  button[data-command-press][data-inspector-tone='danger']:not(
+      :enabled:is(:hover, :focus-visible)
+    ) {
+    color: var(--sniptale-color-text-secondary) !important;
   }
 
   button[data-command-press][data-command-chrome='true'],

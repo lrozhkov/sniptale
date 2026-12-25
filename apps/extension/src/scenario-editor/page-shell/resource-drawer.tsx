@@ -6,6 +6,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type ComponentProps,
 } from 'react';
@@ -33,8 +34,12 @@ export function GuideResourceDrawer({
   children,
   t,
   slides,
+  panelStyle,
   ...props
-}: ResourceDrawerProps & { slides?: readonly ResourceDestination[] | undefined } & Pick<
+}: ResourceDrawerProps & {
+  panelStyle?: CSSProperties;
+  slides?: readonly ResourceDestination[] | undefined;
+} & Pick<
     ComponentProps<typeof GuideImageResources>,
     'onImport' | 'onAddTextStep' | 'disabled' | 'selectedStepId' | 'steps'
   >) {
@@ -80,6 +85,7 @@ export function GuideResourceDrawer({
       {target &&
         createPortal(
           <div
+            style={panelStyle}
             data-theme={theme ?? undefined}
             className={[
               'sniptale-compact-workspace sniptale-scenario-workspace sniptale-ai-modal-root',
@@ -97,6 +103,7 @@ export function GuideResourceDrawer({
                 toolbarTarget={toolbarTarget}
                 onLibraryDragStart={() => {
                   // Let Chromium capture the native drag image before hiding its source.
+                  if (dragTimer.current !== null) clearTimeout(dragTimer.current);
                   dragTimer.current = setTimeout(() => {
                     dragTimer.current = null;
                     setDragging(true);
@@ -183,15 +190,18 @@ export function GuideResourceDialog({
   onClose,
   title,
   toolbarRef,
+  catalog = Boolean(toolbarRef),
   id = 'guide-resource-drawer',
   ...props
 }: ResourceDrawerProps & {
   onClose: () => void;
   title?: string | undefined;
   id?: string;
+  catalog?: boolean;
   toolbarRef?: (node: HTMLDivElement | null) => void;
 }) {
   const panel = useRef<HTMLElement>(null);
+  const heading = title ?? props.t('scenario.editor.guideOpenImageLibrary');
   useEffect(() => {
     const previous = document.activeElement;
     const step = previous?.closest<HTMLElement>('article');
@@ -204,11 +214,14 @@ export function GuideResourceDialog({
   return (
     <ProductModal
       onClose={onClose}
-      width="max(960px, 80vw)"
+      width={catalog ? 'var(--guide-catalog-width)' : 840}
+      backdropClassName={catalog ? 'guide-catalog-backdrop' : ''}
       maxWidth="calc(100vw - 24px)"
       maxHeight="100dvh"
       role="presentation"
-      dialogClassName="guide-resource-drawer-surface"
+      dialogClassName={
+        catalog ? 'guide-resource-drawer-surface guide-catalog' : 'guide-resource-drawer-surface'
+      }
       onKeyDown={(event) => {
         if (event.defaultPrevented) return;
         if (event.key === 'Escape') {
@@ -220,7 +233,10 @@ export function GuideResourceDialog({
         if (event.key !== 'Tab') return;
         const buttons = [
           ...(panel.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),video[controls],a[href],[tabindex="0"]'
+            [
+              'button:not(:disabled),input:not(:disabled),select:not(:disabled)',
+              'textarea:not(:disabled),video[controls],a[href],[tabindex="0"]',
+            ].join(',')
           ) ?? []),
         ].filter((element) => element.getClientRects().length > 0 && !element.closest('[hidden]'));
         const first = buttons[0];
@@ -242,6 +258,16 @@ export function GuideResourceDialog({
     >
       <aside
         ref={panel}
+        onDragStart={(event) => {
+          if (event.target instanceof Element && event.target.closest('.guide-resource-row'))
+            event.currentTarget.dataset['mediaDrag'] = 'true';
+        }}
+        onDragEnd={(event) => {
+          if (!event.currentTarget.dataset['mediaDrag']) return;
+          delete event.currentTarget.dataset['mediaDrag'];
+          // A drop can move keyboard focus to the document behind the drawer.
+          if (event.target instanceof HTMLElement) event.target.focus({ preventScroll: true });
+        }}
         id={id}
         className="guide-resource-drawer"
         role="dialog"
@@ -263,9 +289,7 @@ export function GuideResourceDialog({
         >
           <div className="guide-resource-drawer-title">
             <Image size={16} aria-hidden="true" />
-            <strong title={title}>
-              {title ?? props.t('scenario.editor.guideOpenImageLibrary')}
-            </strong>
+            <strong title={heading}>{heading}</strong>
           </div>
         </WorkspacePanelHeader>
         {toolbarRef && <div className="guide-resource-header-actions" ref={toolbarRef} />}

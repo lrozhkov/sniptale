@@ -1,7 +1,11 @@
 import { expect, type Locator } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
-import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import {
+  openScenarioOutput,
+  openVisualHarness,
+  createPageIssueCollector,
+} from './scenario-editor-visual.helpers';
 
 async function geometry(block: Locator) {
   return block.evaluate((node) => {
@@ -55,7 +59,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Redo', exact: true }).click();
     await expect(block).toHaveAttribute('data-width', '63');
     await expect(page.getByRole('status').first()).toHaveText('Saved');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     const readerBlock = page.locator(`.guide-reader [data-block-id="${id}"]`);
     await expect(readerBlock).toHaveAttribute('data-width', '63');
     const read = await geometry(readerBlock);
@@ -74,7 +78,7 @@ for (const theme of ['light', 'dark'] as const) {
       'data-width',
       '63'
     );
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.evaluate(() => {
       const chunks: Uint8Array[] = [];
       Object.defineProperty(window, 'showSaveFilePicker', {

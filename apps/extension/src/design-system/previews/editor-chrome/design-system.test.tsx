@@ -145,7 +145,7 @@ it('returns from a nested panel using the shared back button', () => {
   act(() => {
     root?.render(preview?.preview);
   });
-  expect(clickButton('Back to layers').dataset['commandSurface']).toBe('field');
+  expect(clickButton('Back to layers').dataset['commandSurface']).toBeUndefined();
   expect(container?.querySelector('[data-command-icon="back"]')).toBeNull();
   act(() => container?.querySelector('button')?.click());
   expect(container?.querySelector('[data-command-icon="back"]')).not.toBeNull();

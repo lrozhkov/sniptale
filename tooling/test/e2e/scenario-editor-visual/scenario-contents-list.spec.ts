@@ -1,3 +1,4 @@
+import { switchScenarioMode } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { createTranslator } from '../support/catalog-fixture';
@@ -20,9 +21,7 @@ for (const theme of ['light', 'dark'] as const) {
         'compare',
         { tourFixture: '1' }
       );
-      await page
-        .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-        .click();
+      await switchScenarioMode(page, 'tour');
       const panel = page.locator('#guide-inspector-panel');
       const slides = page.locator('.tour-slide-select');
       for (const index of [0, 1]) {

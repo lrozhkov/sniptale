@@ -62,3 +62,8 @@ export function stateOption(scope: Locator | Page, label: string, value: boolean
     .getByRole('radiogroup', { name: label, exact: true })
     .getByRole('radio', { name, exact: true });
 }
+
+export async function openScenarioOutput(page: Page, name: string) {
+  await page.locator('[data-primary-menu]').click();
+  await page.locator('.guide-action-menu').getByRole('menuitem', { name, exact: true }).click();
+}

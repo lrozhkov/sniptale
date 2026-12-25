@@ -228,3 +228,14 @@ it('preserves the native receipt object through create and save acknowledgement 
   expect(await createScenarioProjectRecord('Created')).toBe(acknowledgement);
   expect(project).not.toHaveProperty('checkpointReceipt');
 });
+
+it('creates an independent empty tour in the initial revision and retries with a new identity', async () => {
+  saveScenarioProjectMock.mockRejectedValueOnce(new Error('refused'));
+  await expect(createScenarioProjectRecord('Tour', 'tour')).rejects.toThrow('refused');
+  const { project } = await createScenarioProjectRecord('Tour', 'tour');
+  expect(project.tour?.slides).toEqual([]);
+  expect(project.items).toEqual([]);
+  const [failed, retry] = saveScenarioProjectMock.mock.calls.slice(-2);
+  expect(failed![0].id).not.toBe(project.id);
+  expect(retry![1]).toEqual({ expectedRevision: null, storageClass: 'library' });
+});

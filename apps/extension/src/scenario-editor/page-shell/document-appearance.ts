@@ -8,7 +8,7 @@ const palettes = {
     text: '#202124',
     muted: '#606773',
     border: '#dfe2e7',
-    accent: '#b94719',
+    accent: '#514ac4',
   },
   warm: {
     surface: '#fffaf0',
@@ -18,11 +18,11 @@ const palettes = {
     accent: '#98541b',
   },
   graphite: {
-    surface: '#24262b',
+    surface: '#20222c',
     text: '#f3f4f6',
     muted: '#b8bec9',
     border: '#535966',
-    accent: '#ffad70',
+    accent: '#b4b2ff',
   },
 };
 

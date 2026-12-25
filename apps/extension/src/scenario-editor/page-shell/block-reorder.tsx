@@ -118,7 +118,6 @@ function startPointerReorder(
     if (preview) {
       handle.blur();
       block.focus({ preventScroll: true });
-      block.dataset['reorderResting'] = 'true';
     }
     preview?.element.remove();
     preview = null;
@@ -296,11 +295,6 @@ export function GuideBlockReorder({
         className="guide-step-blocks"
         data-reorder-step={item.id}
         data-reorder-disabled={disabled}
-        onPointerMove={(event) => {
-          event.currentTarget.querySelectorAll('[data-reorder-resting]').forEach((block) => {
-            block.removeAttribute('data-reorder-resting');
-          });
-        }}
       >
         {children}
       </div>

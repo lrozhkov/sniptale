@@ -6,8 +6,12 @@ const retainedGuideRuntimeHashes = [
   'Om79Cdbfp0CYdQb8K01kOmAsY7YHTTtCrkrwSnNfFHo=', // Before viewer controls (2367c5e618).
 ];
 
+// Last bundled Tour player before the library controls (1383c6293f). Its CSP includes local fonts.
+const previousControlsHash = 'eHF4m5wLo4mOGB7ec5XN2p3yv85lM2YXiVLALPqibtA=';
+
 // Exact retired Tour bundles; guide policy never admits them.
 const retainedTourRuntimeHashes = [
+  previousControlsHash,
   'jzt4t/Wf1bFi1SD4t0EQBTs9jMKo5sgyFOjRD5YxEZQ=', // Before background music (2268d620).
   'o3ryzPcxTclrjbQO1ieSTooJacwufoHPbXyMQqfxgX8=', // Before narration controls (529c129c).
   '3OvTIcJwTvV7uuNtL7CppFRivBKeMe8r4Qv8Pz4f+28=', // Before highlight animation (15e3f0b7).
@@ -46,13 +50,13 @@ export async function admitSavedScenarioHtml(
         ? `default-src 'none'; script-src 'sha256-${hash}'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`
         : `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; media-src data:; base-uri 'none'; form-action 'none'`;
     const policy = policies[0]?.getAttribute('content');
-    if (policy === expectedPolicy) return true;
-    // Font data is admitted only with the current extension-supplied Tour executable.
-    return (
-      mode === 'tour' &&
-      hash === scriptHash &&
-      policy === expectedPolicy.replace('media-src data:;', 'media-src data:; font-src data:;')
+    if (mode === 'guide') return policy === expectedPolicy;
+    const fontPolicy = expectedPolicy.replace(
+      'media-src data:;',
+      'media-src data:; font-src data:;'
     );
+    if (hash === previousControlsHash) return policy === fontPolicy;
+    return policy === expectedPolicy || (hash === scriptHash && policy === fontPolicy);
   });
   if (!admittedHash) return false;
   if (document.querySelector('base, iframe, frame, object, embed')) return false;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Keyboard, MousePointer2, Minus, Plus } from 'lucide-react';
+import { Check, Keyboard, ListOrdered, MousePointer2, Minus, Plus } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import type { GuideVideoAction } from '@sniptale/runtime-contracts/scenario/types/guide';
@@ -9,16 +9,31 @@ import { guideVideoActionAt } from './runtime/video-actions';
 import './video-action-navigation.css';
 type Playback = ReturnType<typeof useLibraryPlayback>;
 
+const FRAME_TIME_MATCH_EPSILON = 0.005;
+
+function isTimeSelected(selectedTimes: readonly number[] | undefined, time: number): boolean {
+  if (!selectedTimes?.length) return false;
+  return selectedTimes.some((value) => Math.abs(value - time) < FRAME_TIME_MATCH_EPSILON);
+}
+
 /** Source-only navigation keeps hover disposable and seeks through the shared player owner. */
 export function GuideVideoActionNavigation({
   playback,
   actions,
   onHover,
+  selectedTimes,
+  onToggleTime,
+  onSelectAllActions,
+  selectionDisabled = false,
   t,
 }: {
   playback: Playback;
   actions: readonly GuideVideoAction[];
   onHover(action: GuideVideoAction | null): void;
+  selectedTimes?: readonly number[];
+  onToggleTime?: (time: number) => void;
+  onSelectAllActions?: (times: readonly number[]) => void;
+  selectionDisabled?: boolean;
   t: Translate;
 }) {
   const [zoom, setZoom] = useState(1);
@@ -34,12 +49,25 @@ export function GuideVideoActionNavigation({
     playback.video.current?.pause();
     playback.seek(time);
   };
+  const selectAllLabel = t('scenario.editor.guideVideoSelectAllActions');
   return (
     <div className="guide-video-action-timeline">
       <WorkspacePanelHeader
         className="guide-video-action-heading"
         actions={
           <>
+            {onSelectAllActions && available.length > 0 && (
+              <WorkspacePanelButton
+                className="guide-video-select-all-actions"
+                title={selectAllLabel}
+                aria-label={selectAllLabel}
+                disabled={!playback.ready || selectionDisabled}
+                onClick={() => onSelectAllActions(available.map((action) => action.time))}
+              >
+                <ListOrdered size={14} aria-hidden="true" />
+                <span>{selectAllLabel}</span>
+              </WorkspacePanelButton>
+            )}
             <WorkspacePanelButton
               title={t('scenario.editor.guideTimelineZoomOut')}
               disabled={zoom === 1}
@@ -60,25 +88,84 @@ export function GuideVideoActionNavigation({
         <span>{t('scenario.editor.guideVideoActions')}</span>
       </WorkspacePanelHeader>
       <div className="guide-video-action-list" aria-label={t('scenario.editor.guideVideoActions')}>
-        {available.map((action) => (
-          <ContentToolbarButton
-            key={action.id}
-            title={actionTitle(action)}
-            aria-pressed={current?.id === action.id}
-            disabled={!playback.ready}
-            onMouseEnter={() => onHover(action)}
-            onMouseLeave={() => onHover(null)}
-            onFocus={() => onHover(action)}
-            onBlur={() => onHover(null)}
-            onClick={() => seek(action.time)}
-          >
-            {action.kind === 'KEY' ? <Keyboard size={14} /> : <MousePointer2 size={14} />}
-            <span>{action.label || action.time.toFixed(2)}</span>
-          </ContentToolbarButton>
-        ))}
+        {available.map((action) => {
+          const selected = isTimeSelected(selectedTimes, action.time);
+          const timeText = action.time.toFixed(2);
+          const seekButton = (
+            <ContentToolbarButton
+              title={actionTitle(action)}
+              aria-pressed={current?.id === action.id}
+              disabled={!playback.ready}
+              onMouseEnter={() => onHover(action)}
+              onMouseLeave={() => onHover(null)}
+              onFocus={() => onHover(action)}
+              onBlur={() => onHover(null)}
+              onClick={() => seek(action.time)}
+            >
+              {action.kind === 'KEY' ? <Keyboard size={14} /> : <MousePointer2 size={14} />}
+              <span>{action.label || timeText}</span>
+            </ContentToolbarButton>
+          );
+          if (!onToggleTime) {
+            return (
+              <ContentToolbarButton
+                key={action.id}
+                title={actionTitle(action)}
+                aria-pressed={current?.id === action.id}
+                disabled={!playback.ready}
+                onMouseEnter={() => onHover(action)}
+                onMouseLeave={() => onHover(null)}
+                onFocus={() => onHover(action)}
+                onBlur={() => onHover(null)}
+                onClick={() => seek(action.time)}
+              >
+                {action.kind === 'KEY' ? <Keyboard size={14} /> : <MousePointer2 size={14} />}
+                <span>{action.label || timeText}</span>
+              </ContentToolbarButton>
+            );
+          }
+          const toggleLabel = t(
+            selected
+              ? 'scenario.editor.guideVideoRemoveSelectedFrame'
+              : 'scenario.editor.guideVideoToggleActionFrame'
+          ).replace('{time}', timeText);
+          return (
+            <div
+              key={action.id}
+              className="guide-video-action-item"
+              data-selected={selected ? 'true' : undefined}
+            >
+              {seekButton}
+              <ContentToolbarButton
+                className="guide-video-action-toggle"
+                title={toggleLabel}
+                aria-label={toggleLabel}
+                aria-pressed={selected}
+                disabled={!playback.ready || selectionDisabled}
+                onMouseEnter={() => onHover(action)}
+                onMouseLeave={() => onHover(null)}
+                onFocus={() => onHover(action)}
+                onBlur={() => onHover(null)}
+                onClick={() => onToggleTime(action.time)}
+              >
+                {selected ? (
+                  <Check size={12} aria-hidden="true" />
+                ) : (
+                  <Plus size={12} aria-hidden="true" />
+                )}
+              </ContentToolbarButton>
+            </div>
+          );
+        })}
         {!available.length && <small>{t('scenario.editor.guideVideoNoActions')}</small>}
       </div>
-      <GuideVideoTimePlane playback={playback} actions={available} zoom={zoom} t={t} />
+      <GuideVideoTimePlane
+        playback={playback}
+        actions={available}
+        selectedTimes={selectedTimes}
+        zoom={zoom}
+        t={t}
+      />
     </div>
   );
 }
@@ -87,11 +174,13 @@ export function GuideVideoActionNavigation({
 function GuideVideoTimePlane({
   playback,
   actions,
+  selectedTimes,
   zoom,
   t,
 }: {
   playback: Playback;
   actions: readonly GuideVideoAction[];
+  selectedTimes?: readonly number[] | undefined;
   zoom: number;
   t: Translate;
 }) {
@@ -166,6 +255,17 @@ function GuideVideoTimePlane({
             style={{ left: `${(action.time / duration) * 100}%` }}
           />
         ))}
+        {duration > 0 &&
+          selectedTimes?.map((time, index) => (
+            <i
+              key={`${time}-${index}`}
+              className="guide-video-selected-tick"
+              aria-hidden="true"
+              style={{
+                left: `${(Math.max(0, Math.min(duration, time)) / duration) * 100}%`,
+              }}
+            />
+          ))}
         {hover && (
           <span
             className="guide-video-hover-guide"

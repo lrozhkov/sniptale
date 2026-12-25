@@ -5,6 +5,7 @@ import {
   createTourImageSlide,
 } from '../../../../apps/extension/src/features/scenario/project/factories';
 import type { TourNavigationSlide } from '@sniptale/runtime-contracts/scenario/types/tour';
+import { switchScenarioMode } from '../scenario-editor-visual/scenario-mode';
 
 function projectFixture() {
   const project = createGuideProject('Action navigation', 'navigation-proof', 1000);
@@ -84,12 +85,7 @@ for (const [locale, theme] of [
     await page.goto(
       `chrome-extension://${extensionId}/apps/extension/src/scenario-editor/index.html?projectId=navigation-proof`
     );
-    await page
-      .getByRole('button', {
-        name: locale === 'ru' ? 'Интерактивный тур' : 'Interactive tour',
-        exact: true,
-      })
-      .click();
+    await switchScenarioMode(page, 'tour');
     const stage = page.locator('.tour-stage-host');
     const player = stage.locator('#tour-player');
     const previous = stage.locator('[data-tour-previous]');

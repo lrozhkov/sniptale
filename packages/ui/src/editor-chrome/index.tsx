@@ -165,7 +165,7 @@ export const EditorIconButton = React.forwardRef<
   const buttonClassName = getEditorIconButtonClassName({
     scoped,
     compact: density === 'compact',
-    property: variant === 'property',
+    property: variant === 'property' || variant === 'back',
     ...(active === undefined ? {} : { active }),
     ...(className === undefined ? {} : { className }),
     ...(danger === undefined ? {} : { danger }),
@@ -186,7 +186,6 @@ export const EditorIconButton = React.forwardRef<
       data-pressing={press.pressed ? 'true' : undefined}
       data-command-chrome={scoped && variant === 'utility' ? 'true' : undefined}
       data-command-property={scoped && variant === 'property' ? 'true' : undefined}
-      data-command-surface={variant === 'back' ? 'field' : undefined}
       data-command-icon={scoped ? variant : undefined}
       disabled={disabled}
       data-active={active ? 'true' : 'false'}

@@ -48,7 +48,6 @@ export function TourPlaybackSettings({
         step={0.5}
         precision={1}
         disabled={disabled}
-        onPreview={changeMinimum}
         onChange={changeMinimum}
       />
     </GuideInspectorGroup>
@@ -101,7 +100,6 @@ export function TourTimingSettings({
             step={0.5}
             precision={1}
             disabled={disabled}
-            onPreview={changeHold}
             onChange={changeHold}
           />
           {(hasNarration ?? Boolean(slide.narration)) && (

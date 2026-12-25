@@ -108,7 +108,9 @@ export function TourNarrationAI({
       data-tour-narration-ai
       className="tour-narration-ai"
       aria-label={t('scenario.editor.tourNarrationAI')}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') event.stopPropagation();
+      }}
     >
       <div className="tour-narration-ai-body sniptale-parameter-stack">
         <p className="guide-inspector-hint">{t('scenario.editor.tourNarrationAISave')}</p>

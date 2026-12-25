@@ -82,3 +82,58 @@ it('shows section context, hidden numbering and image descriptions with reversib
   act(() => root.unmount());
   node.remove();
 });
+
+it('uses the shared collapsible inspector section expanded by default without losing filter input', () => {
+  const project = createGuideProject('Guide');
+  const step = createGuideStep('Upload', 'upload');
+  project.items = [step];
+  const node = document.createElement('div');
+  document.body.append(node);
+  const root = createRoot(node);
+  const chooseMode = vi.fn();
+  const chooseSteps = vi.fn();
+  const session = {
+    mode: 'steps' as const,
+    stepIds: ['upload'],
+    scope: { stepIds: ['upload'], blockIds: [] },
+    pending: false,
+    chooseMode,
+    chooseStep: vi.fn(),
+    chooseSteps,
+  };
+  act(() =>
+    root.render(
+      <GuideAiScopePicker
+        project={project}
+        session={session}
+        selectedStepId="upload"
+        selectedBlockId={null}
+        t={createTranslator('en')}
+      />
+    )
+  );
+  const toggle = node.querySelector<HTMLButtonElement>('.guide-inspector-disclosure')!;
+  const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+  const select = node.querySelector<HTMLButtonElement>('button[aria-label="Selection scope"]')!;
+  expect(toggle.textContent).toBe('Selection scope');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(body.hidden).toBe(false);
+  expect(select).not.toBeNull();
+
+  const input = node.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Up');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => toggle.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(body.hidden).toBe(true);
+  act(() => toggle.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(body.hidden).toBe(false);
+  expect(input.value).toBe('Up');
+  expect(chooseMode).not.toHaveBeenCalled();
+  expect(chooseSteps).not.toHaveBeenCalled();
+  act(() => root.unmount());
+  node.remove();
+});

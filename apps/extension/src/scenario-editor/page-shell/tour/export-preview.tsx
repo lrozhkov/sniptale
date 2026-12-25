@@ -48,6 +48,7 @@ export function TourExportPreview({
       {status !== 'failed' && (
         <iframe
           ref={frame}
+          style={{ visibility: status === 'ready' ? 'visible' : 'hidden' }}
           title={title}
           src={`/apps/extension/src/tour-preview-sandbox/index.html#${nonce}`}
           sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"

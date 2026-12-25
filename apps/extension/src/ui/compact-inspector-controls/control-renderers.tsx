@@ -237,6 +237,94 @@ function SegmentedOption<T extends string>(props: {
   );
 }
 
+type CompactIconRadioOption<T extends string | number> = {
+  value: T;
+  label: string;
+  title?: string | undefined;
+  content: React.ReactNode;
+  disabled?: boolean | undefined;
+};
+
+/** Keeps arrow, Home, and End navigation within enabled radios of the group. */
+function handleRadioGroupKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  const key = event.key;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
+  const buttons = [
+    ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+  ].filter((button) => !button.disabled);
+  const index = buttons.findIndex((button) => button === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const next =
+    key === 'Home'
+      ? 0
+      : key === 'End'
+        ? buttons.length - 1
+        : (index + (key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1) + buttons.length) %
+          buttons.length;
+  buttons[next]!.focus();
+  buttons[next]!.click();
+}
+
+/** Framed icon or compact-glyph radio group with roving tabIndex and keyboard navigation. */
+export function CompactIconRadioGroup<T extends string | number>(props: {
+  ariaLabel: string;
+  options: readonly CompactIconRadioOption<T>[];
+  value: T;
+  disabled?: boolean | undefined;
+  iconOnly?: boolean | undefined;
+  onChange: (value: T) => void;
+}) {
+  const iconOnly = props.iconOnly ?? true;
+  const isOptionDisabled = (option: CompactIconRadioOption<T>) =>
+    Boolean(props.disabled || option.disabled);
+  const selectedFocusableIndex = props.options.findIndex(
+    (option) => !isOptionDisabled(option) && option.value === props.value
+  );
+  const tabStopIndex =
+    selectedFocusableIndex >= 0
+      ? selectedFocusableIndex
+      : props.options.findIndex((option) => !isOptionDisabled(option));
+
+  return (
+    <div className="sniptale-property-choice">
+      <div
+        role="radiogroup"
+        aria-label={props.ariaLabel}
+        data-property-segments=""
+        data-icon-only={iconOnly ? 'true' : undefined}
+        className="sniptale-property-segments sniptale-framed-segments"
+        style={{ gridTemplateColumns: `repeat(${props.options.length}, minmax(0, 1fr))` }}
+        onKeyDown={handleRadioGroupKeyDown}
+      >
+        {props.options.map((option, index) => {
+          const optionDisabled = isOptionDisabled(option);
+          const selected = option.value === props.value;
+          return (
+            <button
+              type="button"
+              key={String(option.value)}
+              data-segment-face=""
+              aria-label={option.label}
+              title={option.title ?? option.label}
+              disabled={optionDisabled}
+              role="radio"
+              aria-checked={selected}
+              tabIndex={!optionDisabled && index === tabStopIndex ? 0 : -1}
+              onClick={() => {
+                if (!optionDisabled) props.onChange(option.value);
+              }}
+            >
+              {option.content}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function OptionRowValue({ value }: { value?: React.ReactNode | undefined }) {
   if (!value) {
     return null;

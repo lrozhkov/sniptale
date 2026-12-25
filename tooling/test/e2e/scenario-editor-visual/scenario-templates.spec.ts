@@ -118,9 +118,9 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await page.goto(sourceUrl.toString());
     await page
       .locator('.guide-page-header')
-      .getByRole('button', { name: 'Сценарий', exact: true })
+      .getByRole('button', { name: 'Меню', exact: true })
       .click();
-    await page.getByRole('button', { name: 'Удалить проект', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Удалить проект', exact: true }).click();
     await page
       .getByRole('alertdialog')
       .getByRole('button', { name: 'Удалить', exact: true })

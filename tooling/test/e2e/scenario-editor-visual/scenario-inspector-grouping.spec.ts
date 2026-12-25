@@ -1,7 +1,8 @@
+import { openProjectMedia, switchScenarioMode } from './scenario-mode';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { createTranslator } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { openScenarioOutput, openVisualHarness } from './scenario-editor-visual.helpers';
 import { insertGuideBlock } from './scenario-editor-visual.state-steps';
 
 async function presentation(panel: Locator, label: string) {
@@ -144,7 +145,7 @@ for (const context of [
       await presentation(panel, t('scenario.editor.inspectorShowSections'));
       await expect(numbering).toHaveAttribute('aria-selected', 'true');
     }
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await presentation(panel, t('scenario.editor.inspectorShowSections'));
     await category(t('scenario.editor.tourObjects')).click();
     await panel
@@ -301,7 +302,7 @@ test('tour action and narration groups remain reachable at the minimum width', a
     'compare',
     { tourFixture: '1' }
   );
-  await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   const panel = page.locator('#guide-inspector-panel');
   await presentation(panel, t('scenario.editor.inspectorShowAll'));
   const actions = panel.getByRole('region', {
@@ -451,16 +452,15 @@ test('framing utilities belong to the heading and editor fonts follow their role
     });
   }
   await page.keyboard.press('Escape');
-  await page
-    .locator('#guide-library-panel')
-    .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
-    .click();
+  await openProjectMedia(page);
+  const materials = page.locator('#guide-project-materials');
+  await expect(materials).toBeVisible();
   expect(await fontErrors()).toEqual([]);
   await page.screenshot({ path: info.outputPath('resources-fonts-qhd.png'), fullPage: false });
-  await page
-    .locator('.guide-page-header')
-    .getByRole('button', { name: t('scenario.editor.guideReaderOpen'), exact: true })
-    .click();
+  await page.keyboard.press('Escape');
+  await expect(materials).toHaveCount(0);
+  await expect(page.locator('[data-primary-menu]')).toBeFocused();
+  await openScenarioOutput(page, t('scenario.editor.guideReaderOpen'));
   await expect(page.locator('.guide-export-workspace')).toBeVisible();
   expect(await fontErrors()).toEqual([]);
   await page.screenshot({ path: info.outputPath('export-fonts-qhd.png'), fullPage: false });

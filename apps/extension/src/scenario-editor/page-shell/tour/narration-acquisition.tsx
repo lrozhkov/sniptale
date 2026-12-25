@@ -1,4 +1,5 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { GuideActionMenu } from '../action-menu';
 import { FolderOpen, Mic, Upload, Plus } from 'lucide-react';
 import type { importScenarioNarration } from '../../../composition/persistence/scenario/store/public';
@@ -19,6 +20,8 @@ export type TourNarrationSource = 'ai' | 'microphone' | 'file';
 type AudioCatalog = {
   resources: TourAudioResource[];
   disabled: boolean;
+  selectedAssetId?: string | null | undefined;
+  parentTitle?: string | undefined;
   onChoose: (resource: TourAudioResource) => boolean;
 };
 
@@ -45,6 +48,11 @@ export function TourNarrationAcquisition({
   catalog?: AudioCatalog;
 }) {
   const placement = useContext(TourNarrationPlacement);
+  const placementRef = useRef(placement);
+  placementRef.current = placement;
+  const placementActive = useRef(false);
+  const chooseOpener = useRef<HTMLButtonElement | null>(null);
+  const restoreChooseFocus = useRef(false);
   const [choosing, setChoosing] = useState(false);
   const [recording, setRecording] = useState<NarrationDestination | null>(null);
   const [pending, setPending] = useState(false);
@@ -52,7 +60,43 @@ export function TourNarrationAcquisition({
   const busy = useRef(false);
   const upload = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => () => upload.current?.abort(), []);
+  const setPlacementActive = useCallback((active: boolean) => {
+    if (placementActive.current === active) return;
+    placementActive.current = active;
+    placementRef.current?.setActive(active);
+  }, []);
+  const choosingVisible = Boolean(
+    choosing && catalog && source !== 'microphone' && source !== 'ai'
+  );
+  const closeChoosing = (restoreFocus: boolean) => {
+    restoreChooseFocus.current = restoreFocus;
+    setChoosing(false);
+    if (!recording) setPlacementActive(false);
+  };
+  useEffect(() => {
+    if (choosing && !choosingVisible) {
+      restoreChooseFocus.current = false;
+      setChoosing(false);
+      if (!recording) setPlacementActive(false);
+    }
+  }, [choosing, choosingVisible, recording, setPlacementActive]);
+  useEffect(() => {
+    if (!choosing && restoreChooseFocus.current) {
+      restoreChooseFocus.current = false;
+      const button = chooseOpener.current;
+      if (button?.isConnected && !button.disabled) button.focus({ preventScroll: true });
+    }
+  }, [choosing]);
+  useEffect(
+    () => () => {
+      upload.current?.abort();
+      if (placementActive.current) {
+        placementActive.current = false;
+        placementRef.current?.setActive(false);
+      }
+    },
+    []
+  );
   const apply = async (blob: Blob, signal: AbortSignal, target: NarrationDestination) => {
     if (busy.current || disabled || signal.aborted) return false;
     busy.current = true;
@@ -70,6 +114,21 @@ export function TourNarrationAcquisition({
       if (!signal.aborted) setPending(false);
     }
   };
+  const picker =
+    choosingVisible && catalog ? (
+      <TourAudioPicker
+        resources={catalog.resources}
+        disabled={catalog.disabled}
+        selectedAssetId={catalog.selectedAssetId}
+        parentTitle={catalog.parentTitle}
+        t={t}
+        onClose={() => closeChoosing(true)}
+        restoreFocus={() => chooseOpener.current}
+        onChoose={(resource) => {
+          if (catalog.onChoose(resource)) closeChoosing(true);
+        }}
+      />
+    ) : null;
   return (
     <>
       <fieldset
@@ -84,8 +143,9 @@ export function TourNarrationAcquisition({
           source={source}
           disabled={disabled || pending}
           onRecord={() => {
+            setChoosing(false);
             setRecording(structuredClone(destination));
-            placement?.setActive(true);
+            setPlacementActive(true);
           }}
           onUpload={() => input.current?.click()}
           t={t}
@@ -93,10 +153,18 @@ export function TourNarrationAcquisition({
         {catalog && source !== 'microphone' && (
           <ScenarioInspectorActionButton
             disabled={catalog.disabled || !catalog.resources.length}
-            aria-expanded={choosing}
-            onClick={() => setChoosing(!choosing)}
+            aria-expanded={choosingVisible}
+            onClick={(event) => {
+              if (choosingVisible) {
+                closeChoosing(true);
+                return;
+              }
+              chooseOpener.current = event.currentTarget;
+              setChoosing(true);
+              setPlacementActive(true);
+            }}
           >
-            <FolderOpen size={15} />
+            <FolderOpen size={15} aria-hidden="true" />
             {t('scenario.editor.tourAudioChoose')}
           </ScenarioInspectorActionButton>
         )}
@@ -138,21 +206,24 @@ export function TourNarrationAcquisition({
           }
           onClose={() => {
             setRecording(null);
-            placement?.setActive(false);
+            setPlacementActive(false);
           }}
           onApply={(blob, signal) => apply(blob, signal, recording)}
         />
       )}
-      {choosing && catalog && source !== 'microphone' && source !== 'ai' && (
-        <TourAudioPicker
-          resources={catalog.resources}
-          disabled={catalog.disabled}
-          t={t}
-          onChoose={(resource) => {
-            if (catalog.onChoose(resource)) setChoosing(false);
-          }}
-        />
-      )}
+      {picker &&
+        (placement?.host ? (
+          createPortal(
+            <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+              <div className="review-preset-host">{picker}</div>
+            </div>,
+            placement.host
+          )
+        ) : (
+          <div className="review-preset-host" data-inline="true">
+            {picker}
+          </div>
+        ))}
     </>
   );
 }

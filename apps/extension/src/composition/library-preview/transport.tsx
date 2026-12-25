@@ -20,6 +20,7 @@ function formatDuration(duration: number) {
 }
 /** Shared transport controls never mutate project timing. */
 export function LibraryMediaTransport(props: {
+  locked?: boolean;
   image: boolean;
   timeline?: ReactNode;
   playback: ReturnType<typeof useLibraryPlayback>;
@@ -39,6 +40,7 @@ export function LibraryMediaTransport(props: {
   return (
     <div
       className="sniptale-toolbar-root flex min-w-0 shrink-0 flex-wrap items-center justify-start gap-2"
+      inert={props.locked}
       data-ui="library-media-transport"
     >
       {!props.image ? (

@@ -8,6 +8,7 @@ import {
 } from '../../../../apps/extension/src/features/scenario/project/factories';
 import { translate } from '../support/catalog-fixture';
 import { getSystemSurfaceStylePresets } from '../../../../apps/extension/src/features/highlighter/surface-style/system-presets';
+import { switchScenarioMode } from '../scenario-editor-visual/scenario-mode';
 
 function fixtureProject() {
   const project = createGuideProject('Hint style proof', 'hint-style-proof', 1000);
@@ -142,12 +143,7 @@ for (const [locale, theme] of [
     const url = `${base}/scenario-editor/index.html?projectId=hint-style-proof`;
     await page.goto(url);
     const text = (key: Parameters<typeof translate>[0]) => translate(key, locale);
-    await page
-      .getByRole('button', {
-        name: locale === 'ru' ? 'Интерактивный тур' : 'Interactive tour',
-        exact: true,
-      })
-      .click();
+    await switchScenarioMode(page, 'tour');
     const inspector = page.locator('#guide-inspector-panel');
     const selectObject = async (id: string) => {
       const back = inspector.getByRole('button', {
@@ -257,12 +253,7 @@ for (const [locale, theme] of [
       },
     });
     await page.reload();
-    await page
-      .getByRole('button', {
-        name: locale === 'ru' ? 'Интерактивный тур' : 'Interactive tour',
-        exact: true,
-      })
-      .click();
+    await switchScenarioMode(page, 'tour');
     for (const id of ['style-hotspot', 'style-annotation']) {
       await selectObject(id);
       const selector = inspector.locator('[data-ui="shared.ui.surface-style-selector"]');

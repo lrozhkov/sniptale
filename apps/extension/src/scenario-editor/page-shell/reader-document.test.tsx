@@ -203,9 +203,9 @@ it.each([undefined, 'start', 'center', 'end'] as const)(
 );
 
 it.each([
-  ['paper', '#b94719'],
+  ['paper', '#514ac4'],
   ['warm', '#98541b'],
-  ['graphite', '#ffad70'],
+  ['graphite', '#b4b2ff'],
 ] as const)(
   'resolves saved accents for linked plain numbers in the %s reader',
   (theme, fallback) => {

@@ -1,3 +1,4 @@
+import { switchScenarioMode } from './scenario-mode';
 import { expect, type Locator } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
@@ -41,7 +42,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         })
       ).toBeGreaterThanOrEqual(8);
       await page.screenshot({ path: info.outputPath('guide-appearance.png'), fullPage: false });
-      await page.getByRole('button', { name: 'Интерактивный тур', exact: true }).click();
+      await switchScenarioMode(page, 'tour');
       await category('Воспроизведение').click();
       await checkOptionalNote(panel);
       await page.screenshot({ path: info.outputPath('slide-timing.png'), fullPage: false });

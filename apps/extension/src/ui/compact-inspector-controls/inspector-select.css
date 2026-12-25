@@ -15,6 +15,7 @@ button.sniptale-inspector-select[aria-haspopup] {
   );
   font-variant-numeric: tabular-nums;
   transition:
+    color var(--sniptale-control-hover-duration, 120ms),
     background-color var(--sniptale-control-hover-duration, 120ms),
     border-color var(--sniptale-control-hover-duration, 120ms);
 }
@@ -39,10 +40,10 @@ button.sniptale-inspector-select[aria-haspopup]:is(
     [aria-expanded='true']
   ):not(:disabled) {
   border-color: var(--sniptale-control-focus-edge, var(--sniptale-color-field-focus));
+  color: var(--sniptale-color-accent);
 }
 
 button.sniptale-inspector-select[aria-haspopup][aria-expanded='true']:enabled {
-  color: var(--sniptale-color-accent);
   outline: none;
 }
 
@@ -63,7 +64,12 @@ button.sniptale-inspector-select[aria-haspopup] > svg:last-child {
     color var(--sniptale-control-hover-duration, 120ms);
 }
 
-button.sniptale-inspector-select[aria-haspopup][aria-expanded='true']:enabled > svg:last-child {
+button.sniptale-inspector-select[aria-haspopup]:is(
+    :hover,
+    :focus-visible,
+    [aria-expanded='true']
+  ):enabled
+  > svg:last-child {
   color: var(--sniptale-color-accent);
 }
 

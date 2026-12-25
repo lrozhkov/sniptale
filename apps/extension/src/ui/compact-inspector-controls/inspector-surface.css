@@ -122,7 +122,8 @@
   outline: none !important;
   box-shadow: none !important;
 }
-.sniptale-inspector-surface[data-focus-modality='keyboard'] button:focus-visible {
+.sniptale-inspector-surface[data-focus-modality='keyboard']
+  button:focus-visible:not([data-command-icon='back']) {
   outline: 1px solid var(--sniptale-color-border-strong) !important;
   outline-offset: -1px;
   box-shadow: none !important;
@@ -134,15 +135,9 @@
 .sniptale-inspector-surface button:disabled {
   cursor: not-allowed;
 }
-.sniptale-inspector-surface .sniptale-input,
-.sniptale-inspector-surface .sniptale-textarea {
-  border-radius: var(--sniptale-radius-sm);
-  font: var(--sniptale-font-weight-interface) 12px / 1.5 var(--sniptale-font-sans);
-}
+/* The form controls own value typography, radius, border and state colors. */
 .sniptale-inspector-surface .sniptale-input {
-  height: 32px;
-  min-height: 32px;
-  padding: 5px 8px;
+  height: var(--sniptale-control-height, 32px);
 }
 .sniptale-inspector-surface [data-ui='shared.ui.compact-inspector.numeric-range-scrub'] {
   --sniptale-range-fill-color: var(--sniptale-color-accent);
@@ -1473,7 +1468,7 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
 ) {
   &
     :where(button, a[href], input, textarea, select, summary, [tabindex]):where(
-      :not(canvas, .sr-only, [data-focus-restoration='pointer'])
+      :not(canvas, [data-command-icon='back'], .sr-only, [data-focus-restoration='pointer'])
     ):focus-visible {
     outline: var(--sniptale-inspector-focus-outline) !important;
     outline-offset: var(--sniptale-inspector-focus-outline-offset) !important;

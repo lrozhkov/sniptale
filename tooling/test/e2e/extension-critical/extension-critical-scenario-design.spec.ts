@@ -10,6 +10,7 @@ import {
   createTourImageSlide,
 } from '../../../../apps/extension/src/features/scenario/project/factories';
 import { translate } from '../support/catalog-fixture';
+import { switchScenarioMode } from '../scenario-editor-visual/scenario-mode';
 
 test.use({ actionTimeout: 10_000 });
 
@@ -367,20 +368,7 @@ async function chromeFeedback(page: Page, info: TestInfo) {
   await expect(left).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await left.hover();
   await expect(left).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  const active = page.locator('.tour-representation-switch button[aria-pressed="true"]');
-  await expect(active).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  const marker = () =>
-    active.evaluate((node) => {
-      const css = getComputedStyle(node, '::before');
-      return { height: css.height, transform: css.transform, bottom: css.bottom };
-    });
-  await expect.poll(marker).toMatchObject({ height: '2px', bottom: '0px' });
-  await active.hover();
-  const before = await marker();
-  await page.mouse.down();
-  expect(await marker()).toEqual(before);
-  await page.mouse.move(0, 550);
-  await page.mouse.up();
+  await expect(page.locator('.tour-representation-switch')).toHaveCount(0);
   await recordRoles(page, info, 'guide-chrome-navigation');
 }
 
@@ -494,7 +482,7 @@ async function exerciseNative(page: Page, locale: Locale, info: TestInfo) {
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
   await expect(resourceTrigger).toBeFocused();
-  await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   const action = page.locator('.tour-stage-host [data-tour-object-id="continue-action"]');
   await action.click();
   await expect(action).toHaveAttribute('data-selected', 'true');
@@ -571,7 +559,7 @@ async function exerciseNative(page: Page, locale: Locale, info: TestInfo) {
   await back.click();
   await expect(preview).toBeFocused();
   await expect(action).toHaveAttribute('data-selected', 'true');
-  await page.getByRole('button', { name: t('scenario.editor.referenceMode'), exact: true }).click();
+  await switchScenarioMode(page, 'guide');
   const exportTrigger = page
     .locator('.guide-page-header')
     .getByRole('button', { name: t('scenario.editor.guideReaderOpen'), exact: true });

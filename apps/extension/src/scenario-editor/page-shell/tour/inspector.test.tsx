@@ -196,7 +196,7 @@ async function fill(label: string, value: string) {
 }
 it('edits hotspot visuals and copy through canonical history without click commands', async () => {
   const source = structuredClone(current().image!.source);
-  await fill('Step title', 'New title');
+  await fill('Title', 'New title');
   await fill('Image description', 'Accessible image');
   await choose('Image fit', 'Fill');
   await click('Hotspot');
@@ -233,8 +233,12 @@ it('edits hotspot visuals and copy through canonical history without click comma
   const opacityRow = host
     .querySelector('input[aria-label="Opacity"]')
     ?.closest('[data-ui="shared.ui.compact-inspector.numeric-row"]');
-  expect(opacityRow?.querySelector('.opacity-track input[type="range"]')).not.toBeNull();
-  expect(opacityRow?.querySelector('button[aria-label="Opacity"]')).not.toBeNull();
+  expect(
+    opacityRow?.querySelector(
+      '.sniptale-numeric-dial input[type="range"][aria-label="Opacity range"]'
+    )
+  ).not.toBeNull();
+  expect(opacityRow?.querySelector('input[type="text"][aria-label="Opacity"]')).not.toBeNull();
   await choose('Focus style', 'Pulsating point');
   expect(getTourHotspots(current())[0]!.point.x).toBeCloseTo(0.3);
   expect(getTourHotspots(current())[0]!.point.y).toBeCloseTo(0.4);
@@ -304,7 +308,7 @@ it('shows global action numbers and reorders actions without moving image treatm
   expect(current().masks[0]?.id).toBe('private');
 });
 
-it('derives the object list without a stored order and swaps the actions for one Add menu', async () => {
+it('derives the object list without a stored order and swaps the actions for one under-list Add menu', async () => {
   expect(host.querySelectorAll('.tour-object-actions > button')).toHaveLength(2);
   expect(host.querySelector('[aria-label="Add"]')).toBeNull();
   await click('Text action');
@@ -313,11 +317,15 @@ it('derives the object list without a stored order and swaps the actions for one
   const objectsGroup = host.querySelector('section[aria-label="Actions"]')!;
   expect(
     objectsGroup.querySelector('.guide-inspector-group-heading [aria-label="Add"]')
-  ).not.toBeNull();
-  expect(objectsGroup.querySelector('.guide-inspector-group-body [aria-label="Add"]')).toBeNull();
-  const add = host.querySelector<HTMLButtonElement>('[aria-label="Add"]')!;
+  ).toBeNull();
+  const list = objectsGroup.querySelector('.tour-object-list')!;
+  const add = objectsGroup.querySelector<HTMLButtonElement>(
+    '.guide-inspector-group-body .tour-object-add [aria-label="Add"]'
+  )!;
   expect(add).not.toBeNull();
-  expect(add.textContent).toBe('');
+  expect(list.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(add.textContent?.trim()).toBe('Add an action');
+  expect(add.querySelectorAll('svg')).toHaveLength(1);
   await act(async () => add.click());
   const option = [...document.querySelectorAll<HTMLElement>('.guide-action-menu button')].find(
     (node) => node.textContent?.trim() === 'Text action'
@@ -351,7 +359,7 @@ it('restores empty-state direct actions after the last object is deleted', async
   expect(host.querySelector('[aria-label="Add"]')).toBeNull();
 });
 
-it('deletes directly from the object row and removes its ordering entry', async () => {
+it('deletes directly from the object row without a permanent danger surface and restores focus', async () => {
   await click('Text action');
   await click('Back to slide settings');
   const slide = current();
@@ -363,37 +371,188 @@ it('deletes directly from the object row and removes its ordering entry', async 
   draw();
   const remove = host.querySelector<HTMLButtonElement>('.tour-object-delete')!;
   expect(remove).not.toBeNull();
+  expect(remove.classList.contains('sniptale-btn-danger')).toBe(true);
   await act(async () => remove.click());
   expect(getTourAnnotations(current())).toHaveLength(0);
   expect(current().actions.map((entry) => entry.object.id)).toEqual([]);
-  expect(host.querySelectorAll('.tour-object-actions > button')).toHaveLength(2);
+  const emptyButtons = host.querySelectorAll<HTMLButtonElement>('.tour-object-actions > button');
+  expect(emptyButtons).toHaveLength(2);
+  expect(document.activeElement).toBe(emptyButtons[0]);
 });
 
-it('moves the Add control into the objects heading seam in both presentations', async () => {
+it('places the Add control beneath the action list in both presentations', async () => {
   await click('Text action');
   await click('Back to slide settings');
   const group = host.querySelector('section[aria-label="Actions"]')!;
-  expect(group.querySelector('.guide-inspector-group-heading [aria-label="Add"]')).not.toBeNull();
-  expect(group.querySelector('.guide-inspector-group-body [aria-label="Add"]')).toBeNull();
+  expect(group.querySelector('.guide-inspector-group-heading [aria-label="Add"]')).toBeNull();
+  expect(
+    group.querySelector('.guide-inspector-group-body .tour-object-add [aria-label="Add"]')
+  ).not.toBeNull();
   presentation = 'sections';
   draw();
   await click('Actions');
   const heading = () =>
     host.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')!;
   expect(heading().textContent).toContain('Actions');
-  expect(heading().querySelector('[aria-label="Add"]')).not.toBeNull();
-  expect(host.querySelector('.guide-inspector-group-body [aria-label="Add"]')).toBeNull();
+  expect(heading().querySelector('[aria-label="Add"]')).toBeNull();
+  const list = host.querySelector('.tour-object-list')!;
+  const add = host.querySelector(
+    '.guide-inspector-group-body .tour-object-add [aria-label="Add"]'
+  )!;
+  expect(add).not.toBeNull();
+  expect(list.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await choose('Add', 'Hotspot');
   expect(getTourHotspots(current())).toHaveLength(1);
   await click('Back to slide settings');
-  expect(heading().querySelector('[aria-label="Add"]')).not.toBeNull();
+  expect(heading().querySelector('[aria-label="Add"]')).toBeNull();
+  expect(
+    host.querySelector('.guide-inspector-group-body .tour-object-add [aria-label="Add"]')
+  ).not.toBeNull();
   await click('Hotspot');
   await click('Delete');
   expect(getTourHotspots(current())).toHaveLength(0);
   await click('Text action');
   await click('Delete');
   expect(heading().querySelector('[aria-label="Add"]')).toBeNull();
+  expect(host.querySelector('.tour-object-add')).toBeNull();
   expect(host.querySelectorAll('.tour-object-actions > button')).toHaveLength(2);
+});
+
+it('duplicates, reorders by drag and keyboard hotkeys, and preserves focus in the action list', async () => {
+  current().actions = [
+    {
+      type: 'annotation',
+      object: { id: 'note', text: 'First note', anchor: null, appearance: null },
+    },
+    {
+      type: 'hotspot',
+      object: {
+        id: 'point',
+        label: 'Point',
+        text: 'Step two',
+        point: { x: 0.25, y: 0.75 },
+        targetRect: null,
+        appearance: null,
+        visual: { kind: 'point', pulse: true },
+      },
+    },
+  ];
+  draw();
+  const rowButton = (id: string) =>
+    host.querySelector<HTMLButtonElement>(`.tour-object-row[data-inspector-object="${id}"]`)!;
+
+  // Duplicate from row action button
+  const firstItem = host.querySelectorAll('.tour-object-item')[0]!;
+  const duplicateButton = firstItem.querySelector<HTMLButtonElement>('.tour-object-duplicate')!;
+  expect(duplicateButton.getAttribute('aria-label')).toBe('Duplicate item');
+  await act(async () => duplicateButton.click());
+  expect(current().actions).toHaveLength(3);
+  const duplicatedId = current().actions[1]!.object.id;
+  expect(duplicatedId).not.toBe('note');
+  expect(current().actions[1]).toMatchObject({
+    type: 'annotation',
+    object: { id: duplicatedId, text: 'First note' },
+  });
+  expect(document.activeElement).toBe(rowButton(duplicatedId));
+
+  // Keyboard reorder with Alt+ArrowDown and Alt+ArrowUp keeps focus on moved row
+  await act(async () =>
+    rowButton(duplicatedId).dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  expect(current().actions.map((entry) => entry.object.id)).toEqual([
+    'note',
+    'point',
+    duplicatedId,
+  ]);
+  expect(document.activeElement).toBe(rowButton(duplicatedId));
+  await act(async () =>
+    rowButton(duplicatedId).dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  expect(current().actions.map((entry) => entry.object.id)).toEqual([
+    'note',
+    duplicatedId,
+    'point',
+  ]);
+  expect(document.activeElement).toBe(rowButton(duplicatedId));
+
+  // Keyboard duplicate with Ctrl+D
+  await act(async () =>
+    rowButton('point').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true })
+    )
+  );
+  expect(current().actions).toHaveLength(4);
+  const duplicatedPointId = current().actions[3]!.object.id;
+  expect(duplicatedPointId).not.toBe('point');
+  expect(current().actions[3]).toMatchObject({
+    type: 'hotspot',
+    object: { id: duplicatedPointId, text: 'Step two', point: { x: 0.25, y: 0.75 } },
+  });
+  expect(document.activeElement).toBe(rowButton(duplicatedPointId));
+
+  // Keyboard delete with Delete moves focus to neighboring row
+  await act(async () =>
+    rowButton(duplicatedPointId).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })
+    )
+  );
+  expect(current().actions.map((entry) => entry.object.id)).toEqual([
+    'note',
+    duplicatedId,
+    'point',
+  ]);
+  expect(document.activeElement).toBe(rowButton('point'));
+
+  // Drag-and-drop reorder still works
+  const list = host.querySelector<HTMLOListElement>('.tour-object-list')!;
+  const targetItem = host.querySelector<HTMLLIElement>(
+    '.tour-object-item[data-action-before="note"]'
+  )!;
+  const dataTransfer = { effectAllowed: 'none', setData: vi.fn() };
+  await act(async () => {
+    const start = new Event('dragstart', { bubbles: true, cancelable: true });
+    Object.defineProperty(start, 'dataTransfer', { value: dataTransfer });
+    rowButton('point').dispatchEvent(start);
+  });
+  await act(async () => {
+    targetItem.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }));
+  });
+  await act(async () => {
+    list.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+  });
+  expect(current().actions.map((entry) => entry.object.id)).toEqual([
+    'point',
+    'note',
+    duplicatedId,
+  ]);
+
+  // Disabled state blocks keyboard hotkeys
+  disabled = true;
+  draw();
+  await act(async () =>
+    rowButton('point').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })
+    )
+  );
+  expect(current().actions.map((entry) => entry.object.id)).toEqual([
+    'point',
+    'note',
+    duplicatedId,
+  ]);
 });
 
 it('edits navigation and end screen in independent scopes', async () => {
@@ -412,7 +571,7 @@ it('edits navigation and end screen in independent scopes', async () => {
   selected = { kind: 'end' };
   draw();
   await changeState(host, 'End screen');
-  await fill('Step title', 'Finished');
+  await fill('Title', 'Finished');
   await fill('Text', 'Thank you');
   await changeState(host, 'Restart button');
   expect(project.tour!.endScreen.title).toBe('Finished');
@@ -713,12 +872,14 @@ it('uses exact steppers for camera timing and a range with exact zoom entry', as
     expect(field.getAttribute('data-focus-appearance')).toBe('accent-box');
     expect(row.querySelector('input[type=range]')).toBeNull();
   }
-  expect(host.querySelector('input[type="range"][aria-label="Zoom"]')).not.toBeNull();
-  await click('Zoom');
-  expect(host.querySelector('input[role="spinbutton"][aria-label="Zoom"]')).not.toBeNull();
+  expect(host.querySelector('input[type="range"][aria-label="Zoom range"]')).not.toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="text"][aria-label="Zoom"]')!.focus()
+  );
+  expect(host.querySelector('input[type="text"][aria-label="Zoom"]')).not.toBeNull();
   await fill('Zoom', '250');
   expect(
-    host.querySelector<HTMLInputElement>('input[type="range"][aria-label="Zoom"]')?.value
+    host.querySelector<HTMLInputElement>('input[type="range"][aria-label="Zoom range"]')?.value
   ).toBe('250');
 });
 
@@ -735,7 +896,7 @@ it('preserves image categories through All and object drill-down without editing
   presentation = 'all';
   draw();
   expect(host.querySelector('nav')).toBeNull();
-  expect(host.querySelector('input[aria-label="Step title"]')).not.toBeNull();
+  expect(host.querySelector('input[aria-label="Title"]')).not.toBeNull();
   presentation = 'sections';
   draw();
   expect(
@@ -916,8 +1077,9 @@ it.each(['navigation', 'end'] as const)(
     );
     expect(document.activeElement).toBe(field());
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(field().value).toBe('invalid destination');
+    expect(field().value).toBe(savedUrl);
     expect(acceptedUrl()).toBe(savedUrl);
+    await edit('invalid destination');
     await act(async () => field().dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(field().getAttribute('aria-invalid')).toBe('true');
@@ -1044,3 +1206,44 @@ it.each(['all', 'sections'] as const)(
     expect(selected).toEqual({ kind: 'slide', slideId: 'nav', objectId: null });
   }
 );
+
+it('splits nested hotspot and text action groups into two independent columns in All mode', async () => {
+  await click('Hotspot');
+  await fill('Text', 'Column draft');
+  const hotspotColumns = host.querySelectorAll(
+    '.tour-object-inspector .guide-inspector-columns > .guide-inspector-column'
+  );
+  expect(hotspotColumns).toHaveLength(2);
+  expect(hotspotColumns[0]?.querySelector('section[aria-label="Text"]')).not.toBeNull();
+  expect(hotspotColumns[0]?.querySelector('section[aria-label="Appearance"]')).not.toBeNull();
+  expect(hotspotColumns[1]?.querySelector('section[aria-label="Auto-zoom area"]')).not.toBeNull();
+  expect(
+    hotspotColumns[1]?.querySelector('section[aria-label="Timing and autoplay"]')
+  ).not.toBeNull();
+  expect(
+    host.querySelector('.tour-object-destructive-actions')?.closest('.guide-inspector-columns')
+  ).toBeNull();
+  presentation = 'sections';
+  draw();
+  expect(host.querySelector('[data-ui="scenario-editor.inspector-categories"]')).not.toBeNull();
+  expect(host.querySelector('.guide-inspector-columns')).toBeNull();
+  presentation = 'all';
+  draw();
+  expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Text"]')?.value).toBe(
+    'Column draft'
+  );
+  await click('Back to slide settings');
+  await choose('Add', 'Text action');
+  const annotationColumns = host.querySelectorAll(
+    '.tour-object-inspector .guide-inspector-columns > .guide-inspector-column'
+  );
+  expect(annotationColumns).toHaveLength(2);
+  expect(annotationColumns[0]?.querySelector('section[aria-label="Text"]')).not.toBeNull();
+  expect(
+    annotationColumns[0]?.querySelector('section[aria-label="Explanation style"]')
+  ).not.toBeNull();
+  expect(
+    annotationColumns[1]?.querySelector('section[aria-label="Timing and autoplay"]')
+  ).not.toBeNull();
+  expect(annotationColumns[1]?.querySelector('section[aria-label="Camera"]')).not.toBeNull();
+});

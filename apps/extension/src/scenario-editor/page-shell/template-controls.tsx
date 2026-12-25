@@ -86,13 +86,18 @@ export function GuideTemplateControls({
           status={catalog.status}
           busy={busy}
           content={content}
-          onSelect={setSelected}
+          onSelect={(next) => {
+            setSelected(next);
+            setFeedback(null);
+          }}
           onRetry={() => void catalog.reload()}
           onApply={(mode) => void run(() => onApply(selection, mode))}
           t={t}
         />
         <ScenarioInspectorActionButton
+          type="button"
           hidden={saving}
+          aria-expanded={saving}
           disabled={busy}
           onClick={(event) => {
             trigger.current = event.currentTarget;
@@ -153,11 +158,16 @@ function GuideTemplateSaveForm({
         if (name.trim()) onSave();
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !busy) {
-          event.preventDefault();
-          event.stopPropagation();
-          onCancel();
-        }
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.key !== 'Escape' ||
+          busy
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
       }}
     >
       <div className="sniptale-text-value">

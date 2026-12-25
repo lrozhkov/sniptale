@@ -59,6 +59,7 @@ export function BackgroundLibraryThumbnail({
 
 /** Native modal owns focus trapping, Escape and restoration, including inside quick-editor dialogs. */
 export function BackgroundLibraryDrawer(props: {
+  compactRight?: boolean;
   anchor: HTMLElement | null;
   onClose(): void;
   onSelect(id: string): void;
@@ -66,6 +67,7 @@ export function BackgroundLibraryDrawer(props: {
 }) {
   return (
     <NativeDrawer
+      compactRight={props.compactRight ?? false}
       anchor={props.anchor}
       onClose={props.onClose}
       title={translate('settings.editor.backgrounds.library')}

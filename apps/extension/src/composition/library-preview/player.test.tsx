@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { LibraryNavigation } from './navigation';
 import { LibraryMediaPlayer } from './player';
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
@@ -610,4 +611,48 @@ it('keeps consumer form actions inside fullscreen without intercepting their nat
   } finally {
     Reflect.deleteProperty(document, 'fullscreenElement');
   }
+});
+
+it('retains the source on StrictMode effect replay and releases the detached video', () => {
+  act(() =>
+    root.render(
+      <StrictMode>
+        <LibraryMediaPlayer src="blob:clip" filename="Clip">
+          <span>Loading</span>
+        </LibraryMediaPlayer>
+      </StrictMode>
+    )
+  );
+  const clip = container.querySelector('video')!;
+  expect(clip.getAttribute('src')).toBe('blob:clip');
+  act(() => root.render(null));
+  expect(clip.hasAttribute('src')).toBe(false);
+});
+
+it('labels the compact library icon and keeps full navigation available for audio', () => {
+  const change = vi.fn();
+  const render = (compact: boolean) =>
+    act(() =>
+      root.render(
+        <LibraryNavigation
+          compact={compact}
+          includeAudio
+          category="all"
+          presetId={null}
+          savedViews={[]}
+          onCategoryChange={change}
+          onPresetChange={vi.fn()}
+        />
+      )
+    );
+  render(true);
+  const buttons = container.querySelectorAll<HTMLButtonElement>('nav button');
+  expect(buttons[0]!.title).toBe('gallery.preview.folderAll');
+  expect(buttons[1]!.title).toBe('');
+  act(() => buttons[1]!.click());
+  expect(change).toHaveBeenLastCalledWith('image');
+  render(false);
+  expect(container.querySelector('nav button')?.hasAttribute('title')).toBe(false);
+  act(() => container.querySelectorAll<HTMLButtonElement>('nav button')[3]!.click());
+  expect(change).toHaveBeenLastCalledWith('audio');
 });

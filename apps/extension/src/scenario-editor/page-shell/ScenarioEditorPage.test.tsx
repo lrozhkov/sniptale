@@ -162,7 +162,10 @@ it('requires explicit creation for an empty editor route', async () => {
   );
   await render();
   expect(io.create).not.toHaveBeenCalled();
-  await click('New scenario');
+  await click('New project');
+  expect(io.create).not.toHaveBeenCalled();
+  await click('Guide', container.querySelector('[role=dialog]')!);
+  expect(io.create).toHaveBeenCalledWith('Guide', 'guide');
   expect(io.select).toHaveBeenCalledWith({ projectId: 'new-guide' });
   expect(container.querySelector('input')?.value).toBe('New guide');
 });
@@ -357,7 +360,7 @@ it('confirms project deletion and clears the project route only after success', 
   expect(io.remove).toHaveBeenLastCalledWith('guide');
   expect(io.select).toHaveBeenLastCalledWith({ projectId: null });
   expect(container.querySelectorAll('article')).toHaveLength(0);
-  expect(container.textContent).toContain('Create a guide and add its first step');
+  expect(container.textContent).toContain('Create a guide or an interactive tour');
 });
 
 it('confirms replacing failed edits with the persisted version', async () => {
@@ -438,7 +441,7 @@ it('navigates from current resources and collapses panels without changing the d
   project.items = [step];
   io.load.mockResolvedValue(project);
   await render();
-  await click('Resources');
+  await click('Project media');
   await click('Image step', document.body);
   expect(document.activeElement?.id).toBe('image-step');
   await click('Close', container.querySelector('#guide-library-panel')!);
@@ -455,8 +458,8 @@ it('navigates from current resources and collapses panels without changing the d
   expect(container.querySelector('#guide-inspector-panel')?.hasAttribute('hidden')).toBe(false);
   expect(actions.querySelector(reopenSelector)).toBeNull();
   await click('Appearance');
-  await click('Interactive tour');
-  await click('Guide');
+  await click('Switch to tour');
+  await click('Switch to guide');
   expect(container.querySelectorAll('article')).toHaveLength(1);
   expect(io.save).not.toHaveBeenCalled();
 });

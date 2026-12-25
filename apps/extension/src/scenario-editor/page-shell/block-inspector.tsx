@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { WorkspaceInspectorTabs } from '../../ui/workspace-inspector-categories';
 import {
   ToggleField,
@@ -13,13 +13,16 @@ import type {
   GuideStep,
   GuideTextStyle,
 } from '@sniptale/runtime-contracts/scenario/types/guide';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { RotateCcw, Type, Columns2, AlignLeft, AlignCenter, AlignRight } from 'lucide-react';
 import { resolveGuideBlockWidth } from '../../features/scenario/project/public';
 import type { Translate } from '../../platform/i18n';
-import { GuideInspectorGroup, InspectorCategorizedContent } from './inspector';
-import { CompactSegmentedSelector } from '../../ui/compact-inspector-controls/control-renderers';
-import { NumericRow } from '../../ui/compact-inspector-controls/numeric';
+import {
+  GuideInspectorColumns,
+  GuideInspectorGroup,
+  GuideInspectorNumber,
+  InspectorCategorizedContent,
+} from './inspector';
+import { ScenarioInspectorActionButton } from './inspector-actions';
 import { guideNoteTypes } from './note-block';
 
 /** Selected block controls publish existing typed properties through the canonical updater. */
@@ -62,7 +65,9 @@ export function GuideBlockInspector({
             id: 'addText',
             label: t('scenario.editor.guideAddText'),
             icon: Type,
-            content: <GuideTextSettings block={block} onChange={onChange} t={t} />,
+            content: (
+              <GuideTextSettings block={block} disabled={disabled} onChange={onChange} t={t} />
+            ),
           },
         ]
       : []),
@@ -74,7 +79,7 @@ export function GuideBlockInspector({
           <WorkspaceInspectorTabs
             sectionFamily={`guide:${block.kind}`}
             dataUi="scenario-editor.inspector-categories"
-            ariaLabel={t('scenario.editor.guideAddText')}
+            ariaLabel={t('scenario.editor.inspectorShowSections')}
             initialSection={activeSections[block.kind] ?? 'placement'}
             onSectionChange={(section) =>
               setActiveSections((current) => ({ ...current, [block.kind]: section }))
@@ -87,7 +92,7 @@ export function GuideBlockInspector({
             )}
           />
         ) : (
-          sections.map(({ id, content }) => <Fragment key={id}>{content}</Fragment>)
+          <GuideInspectorColumns items={sections.map(({ id, content }) => ({ id, content }))} />
         )}
       </fieldset>
     </div>
@@ -97,10 +102,12 @@ export function GuideBlockInspector({
 /** Text options preserve other block properties; reset omits optional canonical metadata. */
 function GuideTextSettings({
   block,
+  disabled,
   onChange,
   t,
 }: {
   block: Extract<GuideBlock, { kind: 'text' | 'heading' | 'note' }>;
+  disabled: boolean;
   onChange: (block: GuideBlock, group?: string | null) => void;
   t: Translate;
 }) {
@@ -113,6 +120,7 @@ function GuideTextSettings({
         <SelectField
           label={t('scenario.editor.guideNoteType')}
           value={block.tone}
+          disabled={disabled}
           options={guideNoteTypes.map(({ tone, key }) => ({ value: tone, label: t(key) }))}
           onChange={(tone) => onChange({ ...block, tone }, null)}
         />
@@ -123,16 +131,17 @@ function GuideTextSettings({
         ariaLabel={t('scenario.editor.guideTextSize')}
         value={style.size}
         options={[
-          { value: 'small', label: t('scenario.editor.guideTextSmall') },
+          { value: 'small', disabled, label: t('scenario.editor.guideTextSmall') },
           {
             value: 'normal',
+            disabled,
             label: t(
               block.kind === 'heading'
                 ? 'scenario.editor.guideHeadingMedium'
                 : 'scenario.editor.guideTextNormal'
             ),
           },
-          { value: 'large', label: t('scenario.editor.guideTextLarge') },
+          { value: 'large', disabled, label: t('scenario.editor.guideTextLarge') },
         ]}
         onChange={(size) => change({ size })}
       />
@@ -144,16 +153,19 @@ function GuideTextSettings({
         options={[
           {
             value: 'start',
+            disabled,
             icon: <AlignLeft size={15} aria-hidden="true" />,
             label: t('scenario.editor.guideTextStart'),
           },
           {
             value: 'center',
+            disabled,
             icon: <AlignCenter size={15} aria-hidden="true" />,
             label: t('scenario.editor.guideTextCenter'),
           },
           {
             value: 'end',
+            disabled,
             icon: <AlignRight size={15} aria-hidden="true" />,
             label: t('scenario.editor.guideTextEnd'),
           },
@@ -161,11 +173,10 @@ function GuideTextSettings({
         onChange={(alignment) => change({ alignment })}
       />
       <div className="guide-inspector-reset">
-        <ProductActionButton
-          compact
-          tone="secondary"
+        <ScenarioInspectorActionButton
+          type="button"
           title={t('scenario.editor.guideTextReset')}
-          disabled={!block.textStyle}
+          disabled={disabled || !block.textStyle}
           onClick={() => {
             const { textStyle, ...rest } = block;
             void textStyle;
@@ -174,7 +185,7 @@ function GuideTextSettings({
         >
           <RotateCcw size={15} aria-hidden="true" />
           {t('scenario.editor.guideTextReset')}
-        </ProductActionButton>
+        </ScenarioInspectorActionButton>
       </div>
     </GuideInspectorGroup>
   );
@@ -199,6 +210,7 @@ export function GuideBlockPlacement<T extends GuideBlock>({
     value: string;
     width: GuideBlockWidth;
     percent: number;
+    disabled: boolean;
     label: string;
     icon: React.ReactNode;
   }> = [
@@ -206,6 +218,7 @@ export function GuideBlockPlacement<T extends GuideBlock>({
       value: 'full',
       width: 'full',
       percent: 100,
+      disabled,
       label: t('scenario.editor.guideFullWidth'),
       icon: <span aria-label={t('scenario.editor.guideFullWidth')}>1:1</span>,
     },
@@ -213,6 +226,7 @@ export function GuideBlockPlacement<T extends GuideBlock>({
       value: 'half',
       width: 'half',
       percent: 50,
+      disabled,
       label: t('scenario.editor.guideHalfWidth'),
       icon: <span aria-label={t('scenario.editor.guideHalfWidth')}>1:2</span>,
     },
@@ -220,6 +234,7 @@ export function GuideBlockPlacement<T extends GuideBlock>({
       value: 'third',
       width: 33,
       percent: 33,
+      disabled,
       label: t('scenario.editor.guideThirdWidth'),
       icon: <span aria-label={t('scenario.editor.guideThirdWidth')}>1:3</span>,
     },
@@ -227,6 +242,7 @@ export function GuideBlockPlacement<T extends GuideBlock>({
       value: 'quarter',
       width: 25,
       percent: 25,
+      disabled,
       label: t('scenario.editor.guideQuarterWidth'),
       icon: <span aria-label={t('scenario.editor.guideQuarterWidth')}>1:4</span>,
     },
@@ -239,7 +255,7 @@ export function GuideBlockPlacement<T extends GuideBlock>({
       title={t('scenario.editor.guidePlacementGroup')}
     >
       <StatusRow label={t('scenario.editor.guideBlockWidth')} value={<output>{width}%</output>} />
-      <CompactSegmentedSelector
+      <SegmentedRow
         columns={4}
         ariaLabel={t('scenario.editor.guideBlockWidth')}
         value={selected}
@@ -281,39 +297,32 @@ function GuideBlockHeight({
   onChange: (height: number) => void;
   t: Translate;
 }) {
-  const [preview, setPreview] = useState<number | null>(null);
-  useEffect(() => setPreview(null), [value, disabled]);
   const commit = (height: number) => {
-    setPreview(null);
-    if (height !== value) onChange(height);
+    const next = Math.round(height);
+    if (next !== value) onChange(next);
   };
   return (
     <>
-      <NumericRow
-        appearance="plain"
+      <GuideInspectorNumber
         label={t('scenario.editor.guideBlockHeight')}
         unit="px"
-        value={preview ?? value}
+        value={value}
         min={0}
         max={GUIDE_LIMITS.maxDimension}
         step={1}
-        precision={0}
-        normalizeValue={Math.round}
         disabled={disabled}
-        focusAppearance="accent-box"
-        onPreviewValue={setPreview}
-        onCancelValue={() => setPreview(null)}
-        onCommitValue={commit}
+        onChange={commit}
       />
-      <ProductActionButton
-        compact
-        tone="secondary"
-        disabled={disabled || !value}
-        onClick={() => commit(0)}
-      >
-        <RotateCcw size={15} aria-hidden="true" />
-        {t('scenario.editor.guideAutoHeight')}
-      </ProductActionButton>
+      <div className="guide-inspector-reset">
+        <ScenarioInspectorActionButton
+          type="button"
+          disabled={disabled || !value}
+          onClick={() => commit(0)}
+        >
+          <RotateCcw size={15} aria-hidden="true" />
+          {t('scenario.editor.guideAutoHeight')}
+        </ScenarioInspectorActionButton>
+      </div>
     </>
   );
 }

@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import {
+  openScenarioOutput,
   stateOption,
   openVisualHarness,
   SCENARIO_VISUAL_THEMES,
@@ -182,7 +183,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await expect(
       page.locator('article#text-only > header > span:not(.guide-voice-field)')
     ).toHaveCSS('color', 'rgb(35, 103, 171)');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await expect(page.locator('.guide-reader article#compare > header > span')).toHaveCSS(
       'color',
       'rgb(35, 103, 171)'
@@ -203,7 +204,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     );
     await page.emulateMedia({ media: 'screen' });
     await page.goto(reopen.toString());
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.evaluate(() => {
       const chunks: Uint8Array[] = [];
       Object.defineProperty(window, 'showSaveFilePicker', {

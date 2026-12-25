@@ -4,6 +4,7 @@ import { useLibraryPlayback } from './playback';
 import { LibraryMediaTransport, LibraryViewControls } from './transport';
 import { useLibraryViewport } from './viewport';
 type PlayerProps = {
+  transportLocked?: boolean;
   src: string | null;
   filename: string;
   kind?: 'video' | 'image';
@@ -20,7 +21,7 @@ export function LibraryMediaPlayer(props: PlayerProps) {
     props.src,
     props.videoRef,
     props.onReadyChange,
-    props.kind !== 'image'
+    props.kind !== 'image' && !props.transportLocked
   );
   const { failed, setFailed } = playback;
   const state = useLibraryViewport(props.src, setFailed);
@@ -42,6 +43,7 @@ export function LibraryMediaPlayer(props: PlayerProps) {
     >
       <div
         ref={viewport}
+        inert={props.transportLocked}
         {...pan.handlers}
         style={{
           cursor: zoom > 1 ? (pan.dragging ? 'grabbing' : 'grab') : undefined,
@@ -79,6 +81,7 @@ export function LibraryMediaPlayer(props: PlayerProps) {
         </p>
       ) : null}
       <LibraryMediaTransport
+        locked={Boolean(props.transportLocked)}
         playback={playback}
         timeline={props.renderTimeline?.(playback)}
         image={props.kind === 'image'}

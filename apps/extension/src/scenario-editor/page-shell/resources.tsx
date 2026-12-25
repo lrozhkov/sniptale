@@ -53,8 +53,14 @@ function useGuideImageResources({
     };
   }, []);
   const remove = (id: string) => {
-    setSelection(selection.filter((entry) => entry.id !== id));
+    setFailed(false);
+    setSelection((current) => current.filter((entry) => entry.id !== id));
   };
+  const destination: NonNullable<ResourceProps['target']> =
+    target ??
+    (placement === 'blocks' && selectedStepId
+      ? { kind: 'blocks', stepId: selectedStepId }
+      : { kind: 'steps' });
   const submit = async () => {
     if (
       controller.current ||
@@ -71,11 +77,7 @@ function useGuideImageResources({
     try {
       const accepted = await onImport({
         sources: selection.map((item) => item.source),
-        placement:
-          target ??
-          (placement === 'blocks' && selectedStepId
-            ? { kind: 'blocks', stepId: selectedStepId }
-            : { kind: 'steps' }),
+        placement: destination,
         signal: operation.signal,
         onProgress: (completed) => {
           if (alive.current) setProgress(completed);
@@ -124,6 +126,7 @@ function useGuideImageResources({
   return {
     selection,
     placement,
+    destination,
     setPlacement,
     pending,
     progress,
@@ -139,10 +142,11 @@ function useGuideImageResources({
 export function GuideImageResources(props: ResourceProps) {
   const { t, target, selectedStepId } = props;
   const state = useGuideImageResources(props);
+  const [videoBusy, setVideoBusy] = useState(false);
   const [videoId, setVideoId] = useState<string | null>(null);
   const destination = importDestinationLabel(props, state.placement);
   const actions = (
-    <div hidden={Boolean(videoId)} className="guide-import-actions" aria-busy={state.pending}>
+    <div className="guide-import-actions" aria-busy={state.pending}>
       <div className="guide-import-destination">
         {!target && (
           <CompactSegmentedSelector
@@ -154,12 +158,12 @@ export function GuideImageResources(props: ResourceProps) {
               {
                 value: 'steps',
                 label: t('scenario.editor.guideImportAsSteps'),
-                disabled: state.locked,
+                disabled: state.locked || videoBusy,
               },
               {
                 value: 'blocks',
                 label: t('scenario.editor.guideImportAsBlocks'),
-                disabled: state.locked || !selectedStepId,
+                disabled: state.locked || videoBusy || !selectedStepId,
               },
             ]}
           />
@@ -168,8 +172,8 @@ export function GuideImageResources(props: ResourceProps) {
           {destination}
         </p>
       </div>
-      <div className="guide-import-submit">
-        <span className="guide-import-count" role="status">
+      <div hidden={Boolean(videoId)} className="guide-import-submit">
+        <span className="guide-import-count tabular-nums" role="status">
           {t('scenario.editor.guideImportSelectedCount').replace(
             '{count}',
             String(state.selection.length)
@@ -190,14 +194,20 @@ export function GuideImageResources(props: ResourceProps) {
         </ProductActionButton>
       </div>
       {state.pending && (
-        <div role="status">
-          {t('scenario.editor.guideImportProgress')} {state.progress} / {state.selection.length}
+        <div role="status" className="guide-import-feedback">
+          <span className="tabular-nums">
+            {t('scenario.editor.guideImportProgress')} {state.progress} / {state.selection.length}
+          </span>
           <ProductActionButton tone="secondary" compact onClick={state.cancel}>
             {t('scenario.editor.guideImportCancel')}
           </ProductActionButton>
         </div>
       )}
-      {state.failed && <p role="alert">{t('scenario.editor.guideImportFailed')}</p>}
+      {state.failed && (
+        <p role="alert" className="guide-import-feedback guide-import-error">
+          {t('scenario.editor.guideImportFailed')}
+        </p>
+      )}
     </div>
   );
   return (
@@ -205,7 +215,7 @@ export function GuideImageResources(props: ResourceProps) {
       {props.toolbarTarget ? createPortal(actions, props.toolbarTarget) : actions}
       <GuideLibraryBrowser
         t={t}
-        disabled={state.locked}
+        disabled={state.locked || videoBusy}
         selectedIds={state.selection.flatMap((item) =>
           item.source.kind === 'library' ? [item.source.mediaId] : []
         )}
@@ -219,8 +229,10 @@ export function GuideImageResources(props: ResourceProps) {
           videoId ? (
             <GuideVideoFrameResources
               key={videoId}
+              onPendingChange={setVideoBusy}
               mediaId={videoId}
               {...props}
+              target={state.destination}
               onAddTextStep={
                 !target && state.placement === 'steps' && props.onAddTextStep
                   ? (title, description) =>

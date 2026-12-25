@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { openScenarioOutput, openVisualHarness } from './scenario-editor-visual.helpers';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`saves and opens a self-contained HTML guide in ${theme}`, async ({
@@ -29,7 +29,7 @@ for (const theme of ['light', 'dark'] as const) {
       .getByRole('button', { name: theme === 'dark' ? 'Plain' : 'Badge', exact: true })
       .click();
     await expect(page.getByRole('status').first()).toHaveText('Saved');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.evaluate(() => {
       const chunks: Uint8Array[] = [];
       Object.defineProperty(window, 'showSaveFilePicker', {

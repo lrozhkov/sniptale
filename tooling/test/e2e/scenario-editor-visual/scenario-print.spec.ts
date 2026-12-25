@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { openScenarioOutput, openVisualHarness } from './scenario-editor-visual.helpers';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`prints the complete guide with paper settings in ${theme}`, async ({
@@ -36,7 +36,7 @@ for (const theme of ['light', 'dark'] as const) {
         await page.getByRole('option', { name: value, exact: true }).click();
       } else await page.getByRole('button', { name: value, exact: true }).click();
     };
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await choose('Reading mode', 'Step by step');
     await expect(page.locator('.guide-reader article')).toHaveCount(1);
     await page.getByRole('button', { name: 'Print / PDF', exact: true }).click();

@@ -28,7 +28,7 @@ export function TourResources({
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   const theme = useResolvedPortalTheme(anchor.current);
-  const [preview, setPreview] = useState<{ src: string; title: string } | null>(null);
+  const [preview, setPreview] = useState<{ id: string; src: string; title: string } | null>(null);
   const resources = new Map<string, { slide: TourSlide; ids: string[] }>();
   for (const slide of project.tour?.slides ?? []) {
     const image = slide.kind === 'image' ? slide.image : slide.background.image;
@@ -40,6 +40,9 @@ export function TourResources({
   return (
     <>
       <div className="tour-resource-list" ref={anchor}>
+        {resources.size === 0 && (
+          <p className="guide-inspector-hint">{t('scenario.editor.guideNoResources')}</p>
+        )}
         {[...resources].map(([id, { slide, ids }]) => (
           <div
             key={id}
@@ -58,12 +61,17 @@ export function TourResources({
             }}
           >
             <button
+              type="button"
               className="guide-resource-main"
               onClick={() => onSelect(slide.id)}
               title={slide.title || t('scenario.editor.tourUntitled')}
             >
               <span className="guide-resource-thumb">
-                {images[id] ? <img src={images[id]!} alt="" /> : <Image size={20} />}
+                {images[id] ? (
+                  <img src={images[id]!} alt="" draggable={false} />
+                ) : (
+                  <Image size={18} aria-hidden="true" />
+                )}
               </span>
               <span className="guide-resource-name">
                 {slide.title || t('scenario.editor.tourUntitled')}
@@ -74,9 +82,11 @@ export function TourResources({
                 tone="utility"
                 disabled={!images[id]}
                 title={t('scenario.editor.tourPreviewImage')}
+                aria-expanded={preview?.id === id}
+                aria-controls={preview?.id === id ? 'tour-resource-preview' : undefined}
                 onClick={() => {
                   const src = images[id];
-                  if (src) setPreview({ src, title: slide.title });
+                  if (src) setPreview({ id, src, title: slide.title });
                 }}
               >
                 <Expand size={16} aria-hidden="true" />
@@ -99,14 +109,21 @@ export function TourResources({
       </div>
       {preview &&
         createPortal(
-          <div className="sniptale-ai-modal-root" data-theme={theme ?? undefined}>
+          <div
+            className="sniptale-compact-workspace sniptale-scenario-workspace sniptale-ai-modal-root"
+            data-theme={theme ?? undefined}
+          >
             <GuideResourceDialog
               title={preview.title || t('scenario.editor.tourPreviewImage')}
               id="tour-resource-preview"
               onClose={() => setPreview(null)}
               t={t}
             >
-              <img className="tour-resource-preview" src={preview.src} alt={preview.title} />
+              <img
+                className="tour-resource-preview"
+                src={preview.src}
+                alt={preview.title || t('scenario.editor.tourPreviewImage')}
+              />
             </GuideResourceDialog>
           </div>,
           resolveThemeSafePortalTarget(anchor.current)

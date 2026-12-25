@@ -212,3 +212,37 @@ it('reports the missing image occurrence and permits a successful retry', async 
     vi.unstubAllGlobals();
   }
 });
+
+it('distinguishes HTML and ZIP direct download buttons while preserving accessible names', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <GuideHtmlExport project={createGuideProject('Guide')} t={createTranslator('en')} />
+      )
+    );
+    const buttons = [...host.querySelectorAll('button')];
+    expect(buttons).toHaveLength(2);
+    const [htmlButton, zipButton] = buttons as [HTMLButtonElement, HTMLButtonElement];
+    expect(htmlButton.getAttribute('aria-label')).toBe('Save standalone HTML');
+    expect(htmlButton.dataset['exportFormat']).toBe('html');
+    expect(zipButton.getAttribute('aria-label')).toBe('Save Markdown with images (ZIP)');
+    expect(zipButton.dataset['exportFormat']).toBe('markdown');
+    const htmlIcon = htmlButton.querySelector('svg.guide-export-action-icon');
+    const zipIcon = zipButton.querySelector('svg.guide-export-action-icon');
+    expect(htmlIcon).not.toBeNull();
+    expect(zipIcon).not.toBeNull();
+    expect(htmlIcon!.innerHTML).not.toBe(zipIcon!.innerHTML);
+    expect(
+      htmlButton.querySelector('svg.guide-export-action-cue')?.getAttribute('aria-hidden')
+    ).toBe('true');
+    expect(
+      zipButton.querySelector('svg.guide-export-action-cue')?.getAttribute('aria-hidden')
+    ).toBe('true');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

@@ -229,21 +229,21 @@ function HtmlImage({
         >
           <use href={`#guide-media-${index}`} />
         </svg>
+        {settings.viewer && (
+          <button
+            hidden
+            type="button"
+            data-guide-open={`guide-media-${index}`}
+            data-alt={block.alt}
+            data-caption={block.caption}
+            data-caption-alignment={block.captionAlignment ?? 'center'}
+            aria-label={t('scenario.editor.htmlImageOpen')}
+            title={t('scenario.editor.htmlImageOpen')}
+          >
+            <Search size={18} aria-hidden="true" />
+          </button>
+        )}
       </div>
-      {settings.viewer && (
-        <button
-          hidden
-          type="button"
-          data-guide-open={`guide-media-${index}`}
-          data-alt={block.alt}
-          data-caption={block.caption}
-          data-caption-alignment={block.captionAlignment ?? 'center'}
-          aria-label={t('scenario.editor.htmlImageOpen')}
-          title={t('scenario.editor.htmlImageOpen')}
-        >
-          <Search size={18} aria-hidden="true" />
-        </button>
-      )}
       {block.caption && (
         <figcaption style={{ textAlign: block.captionAlignment ?? 'center' }}>
           {block.caption}

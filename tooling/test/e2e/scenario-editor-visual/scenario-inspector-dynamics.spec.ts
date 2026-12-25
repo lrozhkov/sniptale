@@ -1,3 +1,4 @@
+import { openProjectMedia, switchScenarioMode } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { createTranslator } from '../support/catalog-fixture';
@@ -32,7 +33,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       );
     });
     expect.soft(gap).toBeGreaterThanOrEqual(12);
-    await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await page
       .locator('.guide-page-header')
       .getByRole('button', { name: 'Appearance', exact: true })
@@ -115,9 +116,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       await choice.hover();
       await expect.poll(segmentFill).not.toBe(idle);
       await expect(choice).toHaveAttribute('aria-pressed', 'false');
-      await page
-        .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-        .click();
+      await switchScenarioMode(page, 'tour');
       await panel
         .getByRole('navigation')
         .getByRole('tab', { name: ru ? 'Действия' : 'Actions', exact: true })
@@ -199,16 +198,12 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         contentType: 'image/png',
       });
       const library = page.locator('#guide-library-panel');
-      const tabs = library.locator('.guide-left-navigation');
-      const resourceTab = tabs.getByRole('tab', {
-        name: ru ? 'Ресурсы' : 'Resources',
-        exact: true,
-      });
-      await resourceTab.click();
-      await expect(resourceTab).toHaveAttribute('aria-selected', 'true');
-      await expect(resourceTab).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(library.locator('.guide-resource-footer')).toHaveCount(0);
-      const images = library.locator('.guide-image-resources');
+      await expect(library.getByRole('tablist')).toHaveCount(0);
+      await openProjectMedia(page);
+      const materials = page.locator('#guide-project-materials');
+      await expect(materials).toBeVisible();
+      await expect(materials.locator('.guide-resource-footer')).toHaveCount(0);
+      const images = materials.locator('.guide-image-resources');
       const previewButton = images
         .getByRole('button', {
           name: ru ? 'Посмотреть изображение' : 'View image',
@@ -247,31 +242,38 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       await expect(
         images.locator('.guide-image-upload-compact .guide-action-menu-anchor > button')
       ).toBeFocused();
-      await expect(library.locator('.tour-audio-resources .tour-audio-acquisition')).toBeVisible();
-      await library.locator('.tour-audio-acquisition input[type="file"]').setInputFiles({
+      await expect(
+        materials.locator('.tour-audio-resources .tour-audio-acquisition')
+      ).toBeVisible();
+      await materials.locator('.tour-audio-acquisition input[type="file"]').setInputFiles({
         name: 'Narration.wav',
         mimeType: 'audio/wav',
         buffer: silentAudio(),
       });
-      await expect(library.locator('.tour-audio-resource')).toHaveCount(1);
-      await expect(library.locator('.tour-audio-acquisition [aria-expanded]')).toHaveCount(1);
+      await expect(materials.locator('.tour-audio-resource')).toHaveCount(1);
+      await expect(materials.locator('.tour-audio-acquisition [aria-expanded]')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(materials).toHaveCount(0);
+      await expect(page.locator('[data-primary-menu]')).toBeFocused();
       await panel
         .getByRole('navigation')
         .getByRole('tab', { name: ru ? 'Действия' : 'Actions', exact: true })
         .click();
       await panel.locator('[data-inspector-object]').first().click();
-      await library.locator('.tour-audio-resource').hover();
-      await library
+      await openProjectMedia(page);
+      await expect(materials).toBeVisible();
+      await materials.locator('.tour-audio-resource').hover();
+      await materials
         .getByRole('button', {
           name: ru ? 'Озвучить выбранное' : 'Attach to selection',
           exact: true,
         })
         .click();
       await expect(
-        library.getByRole('button', { name: ru ? 'Привязки: 1' : 'Bindings: 1', exact: true })
+        materials.getByRole('button', { name: ru ? 'Привязки: 1' : 'Bindings: 1', exact: true })
       ).toBeVisible();
-      await library.locator('.tour-audio-resource .tour-audio-name').click();
-      await expect(library.locator('[data-tour-narration-preview]')).toBeVisible();
+      await materials.locator('.tour-audio-resource .tour-audio-name').click();
+      await expect(materials.locator('[data-tour-narration-preview]')).toBeVisible();
       await info.attach(`resources-full-${locale}-${theme}`, {
         body: await page.screenshot({
           path: info.outputPath(`resources-full-${locale}-${theme}.png`),
@@ -279,6 +281,9 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         }),
         contentType: 'image/png',
       });
+      await page.keyboard.press('Escape');
+      await expect(materials).toHaveCount(0);
+      await expect(page.locator('[data-primary-menu]')).toBeFocused();
       const resize = page.locator('.guide-panel-divider-left');
       await resize.focus();
       for (let index = 0; index < 9; index++) await page.keyboard.press('ArrowLeft');
@@ -300,10 +305,11 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         }),
         contentType: 'image/png',
       });
-      await page.getByRole('button', { name: ru ? 'Руководство' : 'Guide', exact: true }).click();
-      await library.getByRole('tab', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
-      await expect(library.locator('.guide-image-upload-compact [aria-expanded]')).toHaveCount(1);
-      const guideRow = library.locator('.guide-resource-row').first();
+      await switchScenarioMode(page, 'guide');
+      await openProjectMedia(page);
+      await expect(materials).toBeVisible();
+      await expect(materials.locator('.guide-image-upload-compact [aria-expanded]')).toHaveCount(1);
+      const guideRow = materials.locator('.guide-resource-row').first();
       await guideRow.hover();
       const guidePreview = guideRow.getByRole('button', {
         name: ru ? 'Посмотреть изображение' : 'Preview image',
@@ -311,7 +317,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       });
       await guidePreview.click();
       await expect(page.locator('#guide-resource-preview')).toBeVisible();
-      await expect(library.locator('#guide-resource-preview')).toHaveCount(0);
+      await expect(materials.locator('#guide-resource-preview')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(guidePreview).toBeFocused();
       await info.attach(`guide-resources-${locale}-${theme}`, {
@@ -321,6 +327,9 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         }),
         contentType: 'image/png',
       });
+      await page.keyboard.press('Escape');
+      await expect(materials).toHaveCount(0);
+      await expect(page.locator('[data-primary-menu]')).toBeFocused();
     });
   }
 }
@@ -355,9 +364,7 @@ for (const [locale, size] of [
     await openVisualHarness(page, hostOrigin, ru ? 'light' : 'dark', locale, size, 'compare', {
       tourFixture: '1',
     });
-    await page
-      .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-      .click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
       panel.getByRole('navigation').getByRole('tab', { name, exact: true });

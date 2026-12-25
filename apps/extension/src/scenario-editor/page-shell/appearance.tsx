@@ -12,7 +12,7 @@ import { RotateCcw, LayoutTemplate, ListOrdered, Palette } from 'lucide-react';
 import { resolveGuideStyle, applyGuideLayout } from '../../features/scenario/project/public';
 import type { Translate } from '../../platform/i18n';
 import { GuideNumberingControls } from './numbering-controls';
-import { InspectorCategorizedContent } from './inspector';
+import { GuideInspectorGroup, InspectorCategorizedContent } from './inspector';
 import { GuideStyleFields, GuideLayoutFields } from './style-controls';
 
 type AppearanceProps = {
@@ -58,23 +58,46 @@ export function GuideAppearance({
     { id: 'numbering', label: t('scenario.editor.inspectorNumbering'), icon: ListOrdered },
     { id: 'appearance', label: t('scenario.editor.appearance'), icon: Palette },
   ];
+  const resetControl =
+    item.kind === 'step' ? (
+      <ContentToolbarButton
+        type="button"
+        title={t('scenario.editor.appearanceReset')}
+        aria-label={t('scenario.editor.appearanceReset')}
+        disabled={disabled || Object.keys(item.styleOverrides).length === 0}
+        onClick={() => change({ ...item, styleOverrides: {} })}
+      >
+        <RotateCcw size={15} aria-hidden="true" />
+      </ContentToolbarButton>
+    ) : null;
   const renderSection = (section: string) => (
     <>
       {item.kind === 'step' && section === 'layout' && (
-        <InspectorCategorizedContent flatten={presentation === 'sections'}>
-          <GuideLayoutFields
-            layout={item.layout}
-            disabled={disabled}
-            t={t}
-            onChange={(layout) => change(applyGuideLayout(item, layout))}
-          />
-          {item.blocks.length > 0 && (
-            <InformationDisclosure label={t('common.actions.details')}>
-              <p>{t('scenario.editor.appearanceLayoutHelp')}</p>
-            </InformationDisclosure>
-          )}
+        <>
+          <div className="guide-inspector-section">
+            <InspectorCategorizedContent flatten={presentation === 'sections'}>
+              <GuideInspectorGroup
+                id="stepLayout"
+                icon={LayoutTemplate}
+                title={t('scenario.editor.appearanceLayout')}
+                collapsible={false}
+              >
+                <GuideLayoutFields
+                  layout={item.layout}
+                  disabled={disabled}
+                  t={t}
+                  onChange={(layout) => change(applyGuideLayout(item, layout))}
+                />
+                {item.blocks.length > 0 && (
+                  <InformationDisclosure label={t('common.actions.details')}>
+                    <p>{t('scenario.editor.appearanceLayoutHelp')}</p>
+                  </InformationDisclosure>
+                )}
+              </GuideInspectorGroup>
+            </InspectorCategorizedContent>
+          </div>
           {onSaveTemplate && onApplyTemplate && (
-            <InspectorCategorizedContent flatten={false}>
+            <div className="guide-inspector-section">
               <GuideTemplateControls
                 key={item.id}
                 step={item}
@@ -83,9 +106,9 @@ export function GuideAppearance({
                 onSave={(name) => onSaveTemplate(item.id, name)}
                 onApply={(templateId, mode) => onApplyTemplate(item.id, templateId, mode)}
               />
-            </InspectorCategorizedContent>
+            </div>
           )}
-        </InspectorCategorizedContent>
+        </>
       )}
       {section === 'numbering' &&
         (item.kind === 'step' ? (
@@ -111,14 +134,13 @@ export function GuideAppearance({
         <>
           {presentation !== 'sections' && (
             <div className="guide-appearance-heading">
-              <h3>{t('scenario.editor.appearance')}</h3>
-              <ContentToolbarButton
-                title={t('scenario.editor.appearanceReset')}
-                disabled={disabled || Object.keys(item.styleOverrides).length === 0}
-                onClick={() => change({ ...item, styleOverrides: {} })}
-              >
-                <RotateCcw size={15} aria-hidden="true" />
-              </ContentToolbarButton>
+              <h3>
+                <span className="guide-inspector-static-heading">
+                  <Palette size={16} aria-hidden="true" />
+                  <span>{t('scenario.editor.appearance')}</span>
+                </span>
+              </h3>
+              {resetControl}
             </div>
           )}
           <InspectorCategorizedContent flatten={false}>
@@ -134,22 +156,16 @@ export function GuideAppearance({
       )}
     </>
   );
-  const resetControl =
-    item.kind === 'step' ? (
-      <ContentToolbarButton
-        title={t('scenario.editor.appearanceReset')}
-        disabled={disabled || Object.keys(item.styleOverrides).length === 0}
-        onClick={() => change({ ...item, styleOverrides: {} })}
-      >
-        <RotateCcw size={15} aria-hidden="true" />
-      </ContentToolbarButton>
-    ) : null;
   return (
     <div className="guide-appearance">
       {item.kind !== 'step' ? (
         renderSection('numbering')
       ) : presentation === 'all' ? (
-        sections.map(({ id }) => <div key={id}>{renderSection(id)}</div>)
+        sections.map(({ id }) => (
+          <div key={id} className="guide-inspector-section">
+            {renderSection(id)}
+          </div>
+        ))
       ) : (
         <WorkspaceInspectorTabs
           sectionFamily="guide:step"

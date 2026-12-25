@@ -4,8 +4,6 @@ import '../../ui/compact-inspector-controls/inspector-surface.css';
 import './interface.css';
 import { GuideImageFramingProvider, useGuideImageFramingSession } from './image-framing-session';
 import { TourHtmlExport } from './tour/export';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { BookOpen, MousePointerClick } from 'lucide-react';
 import { TourWorkspace } from './tour/workspace';
 import type { TourSelection } from './tour/selection';
 import type {
@@ -42,7 +40,7 @@ type GuideAiHeaderControl = { control: ReactNode; active: boolean; dismiss: () =
 /** Keeps the desktop editing surface reachable by scrolling below the supported HD viewport. */
 function ScenarioEditorViewport() {
   return (
-    <div className="guide-editor-viewport">
+    <div className="guide-editor-viewport sniptale-scroll-compact sniptale-scroll-compact-children">
       <CommandPressScope value={true}>
         <InspectorLayout>
           <div className="sniptale-compact-workspace sniptale-scenario-workspace">
@@ -63,8 +61,8 @@ function ScenarioEditorPage() {
   const locale = useAppLocale();
   const t = useMemo(() => createTranslator(locale), [locale]);
   const state = useGuidePageState();
-  const [representation, setRepresentation] = useState<'guide' | 'tour'>('guide');
-  const panels = useGuidePanels(representation);
+  const [choice, setChoice] = useState<{ id: string; mode: 'guide' | 'tour' } | null>(null);
+  const panels = useGuidePanels();
   const [tourSelection, setTourSelection] = useState<{ projectId: string; value: TourSelection }>();
   const imageEditor = useGuideImageEditorMode(state.images);
   const { project, status, editingLocked: disabled } = state;
@@ -77,7 +75,16 @@ function ScenarioEditorPage() {
   const commandsDisabled = disabled || state.mutationPending;
   const importDisabled = commandsDisabled || status === 'conflict';
   const imports = guideImageImportCommands(state.commitChange);
-  const tourMode = representation === 'tour' && project?.purpose !== 'step-template';
+  // Resolve once on entry. Removing the last step must never switch workspaces.
+  const representation =
+    project && choice?.id === project.id
+      ? choice.mode
+      : project?.tour && !project.items.length && project.purpose !== 'step-template'
+        ? 'tour'
+        : 'guide';
+  if (choice?.id !== project?.id)
+    setChoice(project ? { id: project.id, mode: representation } : null);
+  const tourMode = representation === 'tour';
   const { focusRequest, selectItem, selectedStepId, operate } = useGuideNavigation(state);
   const framing = useGuideBlockSelection(state, panels, selectItem);
   const feedback = (
@@ -133,7 +140,9 @@ function ScenarioEditorPage() {
       framing={framing}
       tourMode={tourMode}
       representation={representation}
-      onRepresentation={setRepresentation}
+      onRepresentation={(mode) => {
+        if (project) setChoice({ id: project.id, mode });
+      }}
       contextControls={contextControls}
       ai={ai}
       feedback={feedback}
@@ -144,6 +153,7 @@ function ScenarioEditorPage() {
   return (
     <main
       className="guide-page"
+      data-project-mode={representation}
       tabIndex={-1}
       onPointerDownCapture={(event) => {
         const field = event.target;
@@ -297,6 +307,7 @@ function GuideDocumentWorkspace({
   return (
     <GuideImageFramingProvider value={framing.session}>
       <GuideResourceDrawer
+        panelStyle={panels.style}
         t={t}
         disabled={importDisabled}
         selectedStepId={selectedStepId}
@@ -457,40 +468,22 @@ function ScenarioHeader({
       )}
       previewDisabled={disabled || (tourMode && !project?.tour?.slides.length)}
       showSnap={!tourMode}
-      representationControls={
-        project &&
-        project.purpose !== 'step-template' && (
-          <div
-            className="tour-representation-switch"
-            role="group"
-            aria-label={t('scenario.editor.representation')}
-          >
-            {(
-              [
-                { value: 'guide', Icon: BookOpen, label: t('scenario.editor.referenceMode') },
-                { value: 'tour', Icon: MousePointerClick, label: t('scenario.editor.tourMode') },
-              ] as const
-            ).map(({ value, Icon, label }) => (
-              <ContentToolbarButton
-                key={value}
-                className="guide-section-tab"
-                tone="outline"
-                title={label}
-                aria-label={label}
-                aria-pressed={representation === value}
-                data-header-collapse={representation === value ? '9' : undefined}
-                onClick={() => {
-                  if (representation === value) return;
-                  state.sealEdit();
-                  onRepresentation(value);
-                }}
-              >
-                <Icon size={16} aria-hidden="true" />
-                {representation === value && <span>{label}</span>}
-              </ContentToolbarButton>
-            ))}
-          </div>
-        )
+      onMaterials={() => {
+        state.sealEdit();
+        panels.setMaterials(true);
+      }}
+      alternateMode={
+        project && project.purpose !== 'step-template'
+          ? {
+              target: tourMode ? 'guide' : 'tour',
+              open: () => {
+                state.sealEdit();
+                ai?.dismiss();
+                panels.openRight('selection');
+                onRepresentation(tourMode ? 'guide' : 'tour');
+              },
+            }
+          : undefined
       }
       status={status}
       commandsDisabled={commandsDisabled}

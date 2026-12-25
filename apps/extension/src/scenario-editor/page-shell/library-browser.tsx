@@ -1,11 +1,12 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { MaterialBrowser } from '@sniptale/ui/material-browser';
 import { LibraryNavigation } from '../../composition/library-preview/navigation';
 import { LibraryMediaPlayer } from '../../composition/library-preview/player';
 import { GUIDE_LIBRARY_IMAGE_DRAG_TYPE } from './image-drop';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Image, Film } from 'lucide-react';
-import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
+import { Image, Film } from 'lucide-react';
+import { WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import { SearchField } from '../../ui/compact-inspector-controls/row-controls';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -224,109 +225,121 @@ export function GuideLibraryBrowser({
       (!view || matchesLibraryFilters(item, view.filters, Date.now()))
   );
   const preview = items.find((item) => item.id === previewId);
+  useEffect(() => {
+    if (previewId !== null && !preview) {
+      setPreviewId(null);
+      onClosePreview?.();
+    }
+  }, [previewId, preview, onClosePreview]);
   const searchLabel = t(
     category === 'video'
       ? 'scenario.editor.guideLibraryVideoSearch'
       : 'scenario.editor.guideLibrarySearch'
   );
   return (
-    <MaterialBrowser
-      className="guide-library-browser"
-      listClassName="guide-library-grid"
-      labels={{
-        list: t('gallery.preview.materialsList'),
-        show: t('gallery.preview.showMaterials'),
-        hide: t('gallery.preview.hideMaterials'),
-      }}
-      navigation={
-        <LibraryNavigation
-          t={t}
-          label={t('scenario.editor.guideLibraryNavigation')}
-          category={category}
-          presetId={viewId}
-          savedViews={catalog.views}
-          onCategoryChange={(value) => {
-            setCategory(value);
-            setViewId(null);
-          }}
-          onPresetChange={(id, nextCategory) => {
-            setCategory(nextCategory);
-            setViewId(id);
-          }}
-        />
-      }
-      search={
-        <div className="guide-library-search">
-          <SearchField
-            label={searchLabel}
-            placeholder={searchLabel}
-            disableTextAssistance
-            value={query}
-            onChange={setQuery}
-          />
-        </div>
-      }
-      status={
-        <>
-          {catalog.status === 'loading' && !catalog.items.length && (
-            <p role="status">{t('scenario.editor.loading')}</p>
-          )}
-          {catalog.status === 'failed' && (
-            <div role="alert">
-              <p>{t('scenario.editor.guideLibraryLoadFailed')}</p>
-              <ProductActionButton compact tone="secondary" onClick={() => void catalog.reload()}>
-                {t('scenario.editor.guideRetry')}
-              </ProductActionButton>
-            </div>
-          )}
-        </>
-      }
-      preview={
-        preview ? (
-          <LibraryPreview
-            item={preview}
+    <>
+      <MaterialBrowser
+        className="guide-library-browser"
+        listClassName="guide-library-grid"
+        labels={{
+          list: t('gallery.preview.materialsList'),
+          show: t('gallery.preview.showMaterials'),
+          hide: t('gallery.preview.hideMaterials'),
+        }}
+        navigation={
+          <LibraryNavigation
+            compact
             t={t}
-            videoContent={previewContent}
-            onReturn={() => {
-              returnFocus.current = preview.id;
-              setPreviewId(null);
-              onClosePreview?.();
+            label={t('scenario.editor.guideLibraryNavigation')}
+            category={category}
+            presetId={viewId}
+            savedViews={catalog.views}
+            onCategoryChange={(value) => {
+              setCategory(value);
+              setViewId(null);
+            }}
+            onPresetChange={(id, nextCategory) => {
+              setCategory(nextCategory);
+              setViewId(id);
             }}
           />
-        ) : undefined
-      }
-    >
-      {items.map((item) => (
-        <LibraryCard
-          key={item.id}
-          cardRef={(node) => {
-            if (node) cards.current.set(item.id, node);
-            else cards.current.delete(item.id);
-          }}
-          item={item}
-          t={t}
+        }
+        search={
+          <div className="guide-library-search">
+            <SearchField
+              label={searchLabel}
+              placeholder={searchLabel}
+              disableTextAssistance
+              value={query}
+              onChange={setQuery}
+            />
+          </div>
+        }
+        status={
+          <>
+            {catalog.status === 'loading' && !catalog.items.length && (
+              <p role="status" className="guide-library-status">
+                {t('scenario.editor.loading')}
+              </p>
+            )}
+            {catalog.status === 'failed' && (
+              <div role="alert" className="guide-library-status">
+                <p>{t('scenario.editor.guideLibraryLoadFailed')}</p>
+                <ProductActionButton compact tone="secondary" onClick={() => void catalog.reload()}>
+                  {t('scenario.editor.guideRetry')}
+                </ProductActionButton>
+              </div>
+            )}
+          </>
+        }
+      >
+        {items.map((item) => (
+          <LibraryCard
+            key={item.id}
+            cardRef={(node) => {
+              if (node) cards.current.set(item.id, node);
+              else cards.current.delete(item.id);
+            }}
+            item={item}
+            t={t}
+            disabled={disabled}
+            selected={selectedIds.includes(item.id) || preview?.id === item.id}
+            order={selectedIds.indexOf(item.id) + 1}
+            onSelect={() => onChoose(item.id, item.filename, 'image')}
+            onDragStart={onDragStart}
+            onChoose={() => {
+              setPreviewId(item.id);
+              if (item.kind === 'image' || item.kind === 'screenshot') onPreview?.();
+              else onChoose(item.id, item.filename, 'video');
+            }}
+          />
+        ))}
+        {catalog.status === 'ready' && !items.length && (
+          <p className="guide-library-empty">
+            {t(
+              category === 'video'
+                ? 'scenario.editor.guideLibraryVideoEmpty'
+                : 'scenario.editor.guideLibraryEmpty'
+            )}
+          </p>
+        )}
+      </MaterialBrowser>
+      {preview ? (
+        <LibraryPreview
+          item={preview}
+          selected={selectedIds.includes(preview.id)}
           disabled={disabled}
-          selected={selectedIds.includes(item.id) || preview?.id === item.id}
-          order={selectedIds.indexOf(item.id) + 1}
-          onSelect={() => onChoose(item.id, item.filename, 'image')}
-          onDragStart={onDragStart}
-          onChoose={() => {
-            setPreviewId(item.id);
-            if (item.kind === 'image' || item.kind === 'screenshot') onPreview?.();
-            else onChoose(item.id, item.filename, 'video');
+          onSelect={() => onChoose(preview.id, preview.filename, 'image')}
+          t={t}
+          videoContent={previewContent}
+          onReturn={() => {
+            returnFocus.current = preview.id;
+            setPreviewId(null);
+            onClosePreview?.();
           }}
         />
-      ))}
-      {catalog.status === 'ready' && !items.length && (
-        <p>
-          {t(
-            category === 'video'
-              ? 'scenario.editor.guideLibraryVideoEmpty'
-              : 'scenario.editor.guideLibraryEmpty'
-          )}
-        </p>
-      )}
-    </MaterialBrowser>
+      ) : null}
+    </>
   );
 }
 
@@ -335,33 +348,68 @@ function LibraryPreview({
   item,
   t,
   videoContent,
+  selected,
+  disabled,
+  onSelect,
   onReturn,
 }: {
   item: MediaLibraryItem;
   t: Translate;
   videoContent: ReactNode;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: () => void;
   onReturn: () => void;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panel.current?.focus({ preventScroll: true });
+  }, [item.id]);
   const image = item.kind === 'image' || item.kind === 'screenshot';
   return (
     <aside
+      ref={panel}
+      tabIndex={-1}
       className="guide-library-preview flex-1"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || document.fullscreenElement) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onReturn();
+      }}
       aria-label={t('scenario.editor.guideLibraryPreview')}
     >
       <WorkspacePanelHeader
         className="guide-library-preview-header"
         actions={
           image && (
-            <span>
-              {item.width} × {item.height}
-            </span>
+            <>
+              {' '}
+              {item.width && item.height && (
+                <span className="tabular-nums">
+                  {item.width} × {item.height}
+                </span>
+              )}
+              <ProductActionButton
+                compact
+                tone="toggle"
+                active={selected}
+                aria-pressed={selected}
+                disabled={disabled}
+                onClick={onSelect}
+              >
+                {t('gallery.app.selectItem')}
+              </ProductActionButton>
+            </>
           )
         }
       >
         <div className="guide-inspector-heading">
-          <WorkspacePanelButton title={t('scenario.editor.guideLibraryBack')} onClick={onReturn}>
-            <ArrowLeft size={16} aria-hidden="true" />
-          </WorkspacePanelButton>
+          <EditorBackButton
+            label={t('scenario.editor.guideLibraryBack')}
+            disabled={disabled}
+            onBack={onReturn}
+          />
           <h2 title={item.filename}>{item.filename}</h2>
         </div>
       </WorkspacePanelHeader>
@@ -435,7 +483,7 @@ function LibraryCard({
           {...selectPress.props}
           data-command-press=""
           data-pressing={selectPress.pressed ? 'true' : undefined}
-          className="guide-library-card-select"
+          className="guide-library-card-select tabular-nums"
           disabled={disabled}
           aria-label={`${t('gallery.app.selectItem')}: ${item.filename}`}
           aria-pressed={order > 0}

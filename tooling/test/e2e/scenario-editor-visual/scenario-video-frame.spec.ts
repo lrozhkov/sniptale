@@ -1,4 +1,5 @@
 import { openGuideImageLibrary } from './scenario-editor-visual.state-steps';
+import { openProjectMedia } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
@@ -47,7 +48,8 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto(guideUrl);
     };
     const open = async (name: string) => {
-      await page.getByRole('tab', { name: 'Resources', exact: true }).click();
+      await openProjectMedia(page);
+      await expect(page.locator('#guide-project-materials')).toBeVisible();
       await openGuideImageLibrary(page);
       const drawer = page.locator('#guide-resource-drawer');
       await drawer.getByRole('button', { name: 'Video', exact: true }).click();
@@ -108,11 +110,12 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(drawer.getByRole('status')).toContainText('Frame added');
     await drawer.getByRole('button', { name: 'Close', exact: true }).click();
     await page.goto(`${hostOrigin}${GALLERY_HARNESS_PATH}`);
-    await page.getByRole('button', { name: libraryName, exact: true }).first().click();
-    await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    const deletion = page.locator('[data-ui="gallery.deletion.menu"]');
-    await deletion.getByRole('menuitem', { name: 'Delete permanently', exact: true }).click();
-    await deletion.getByRole('menuitem', { name: 'Click again to confirm', exact: true }).click();
+    const card = page.getByRole('group', { name: libraryName, exact: true });
+    await card.getByLabel('Select item', { exact: true }).click();
+    await page.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+    const confirm = page.getByRole('button', { name: 'Click again to confirm', exact: true });
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
     await expect(page.getByRole('button', { name: libraryName, exact: true })).toHaveCount(0);
     await page.goto(guideUrl);
     await expect(page.locator('article')).toHaveCount(4);
