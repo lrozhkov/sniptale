@@ -16,14 +16,15 @@ export type PreviewSelection =
   | { kind: 'package'; file: ViewerPackageFile };
 
 const previewActionClassName = [
-  'inline-flex h-8 min-h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2.5',
+  'inline-flex h-8 min-h-8 cursor-pointer items-center justify-center gap-1.5',
+  'rounded-[var(--sniptale-control-radius)] px-2.5',
   'text-[13px] leading-[18px] font-normal',
   'text-[var(--sniptale-color-text-primary)]',
   'focus-visible:outline-none focus-visible:ring-2',
   'focus-visible:ring-[var(--sniptale-color-focus-ring)] disabled:opacity-50',
 ].join(' ');
 const previewBodyClassName = [
-  'min-h-64 overflow-auto rounded-[4px] border',
+  'sniptale-scroll-compact min-h-64 overflow-auto rounded-[var(--sniptale-control-radius)] border',
   'border-[var(--sniptale-color-border-soft)]',
   'bg-[var(--sniptale-color-surface-muted)] p-4',
 ].join(' ');
@@ -188,7 +189,7 @@ export function WebSnapshotAssetPreview(props: {
   return (
     <section
       aria-label={`${translate('webSnapshotViewer.app.previewAsset', props.locale)}: ${name}`}
-      className="space-y-4"
+      className="space-y-3 pt-3"
       data-testid="snapshot-asset-preview"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -197,7 +198,10 @@ export function WebSnapshotAssetPreview(props: {
         }
       }}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div
+        className="flex flex-wrap items-center gap-2 rounded-[var(--sniptale-control-radius)]
+        bg-[var(--sniptale-color-surface-panel)] p-1.5"
+      >
         <ContentToolbarButton
           tone="utility"
           className="h-8 cursor-pointer !w-auto !min-w-0 !gap-1.5 !px-2.5"

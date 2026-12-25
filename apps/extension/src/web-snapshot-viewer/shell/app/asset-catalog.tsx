@@ -1,6 +1,7 @@
 import './command-parity.css';
 import { Download, ExternalLink, Eye, File, FileCode2, Image, Type } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { SearchField } from '../../../ui/compact-inspector-controls/row-controls';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
@@ -32,18 +33,20 @@ function groupAssetsByFormat(
   const groups = new Map<string, LoadedWebSnapshotAsset[]>();
   for (const asset of assets) {
     const format = getCatalogFileFormat(asset);
-    groups.set(format, [...(groups.get(format) ?? []), asset]);
+    const group = groups.get(format);
+    if (group) group.push(asset);
+    else groups.set(format, [asset]);
   }
   return groups;
 }
 
 const assetCardClassName = [
-  'min-w-0 overflow-hidden rounded-[4px] border',
-  'border-[var(--sniptale-color-border-soft)]',
+  'snapshot-file-row min-w-0 overflow-hidden rounded-[var(--sniptale-control-radius)] border',
+  'border-transparent',
   'bg-[var(--sniptale-color-surface-panel)]',
 ].join(' ');
 const assetPreviewClassName = [
-  'flex h-32 items-center justify-center overflow-hidden',
+  'group relative flex w-full h-32 cursor-pointer items-center justify-center overflow-hidden',
   'bg-[var(--sniptale-color-surface-muted)] p-2',
 ].join(' ');
 const assetGroupTitleClassName = [
@@ -51,7 +54,8 @@ const assetGroupTitleClassName = [
   'text-[var(--sniptale-color-text-secondary)]',
 ].join(' ');
 const assetActionClassName = [
-  'snapshot-file-action inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[4px]',
+  'snapshot-file-action inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center',
+  'rounded-[var(--sniptale-control-radius)]',
   'text-[13px] leading-[18px] font-normal text-[var(--sniptale-color-text-primary)]',
   'focus-visible:outline-none',
   'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
@@ -114,16 +118,28 @@ function AssetCard(props: {
   return (
     <article className={assetCardClassName}>
       {kind === 'image' ? (
-        <div className={assetPreviewClassName}>
+        <button
+          type="button"
+          className={assetPreviewClassName}
+          aria-label={`${previewLabel}: ${assetName}`}
+          onClick={(event) => props.onPreview(props.asset, event.currentTarget)}
+        >
           <img
             alt={getCatalogFileName(props.asset.path)}
             className="max-h-full max-w-full object-contain"
             loading="lazy"
             src={props.asset.url}
           />
-        </div>
+          <span
+            className="absolute right-2 bottom-2 rounded-[var(--sniptale-control-radius)]
+            bg-[var(--sniptale-color-surface-panel)] p-1.5 opacity-0 transition-opacity
+            group-hover:opacity-100 group-focus-visible:opacity-100"
+          >
+            <Eye aria-hidden size={16} />
+          </span>
+        </button>
       ) : null}
-      <div className={kind === 'image' ? 'p-2' : 'flex min-h-14 min-w-0 items-center gap-2 p-2'}>
+      <div className="flex min-h-14 min-w-0 items-center gap-2 p-2">
         {kind === 'image' ? null : (
           <Icon
             aria-hidden
@@ -149,18 +165,20 @@ function AssetCard(props: {
             {props.asset.mimeType} · {formatCatalogFileSize(props.asset.size)}
           </p>
         </div>
-        <div className={kind === 'image' ? 'mt-1 flex justify-end gap-2' : 'flex shrink-0 gap-2'}>
-          <ProductActionButton
-            compact
-            tone="secondary"
-            aria-label={`${previewLabel}: ${assetName}`}
-            className={assetActionClassName}
-            onClick={(event) => props.onPreview(props.asset, event.currentTarget)}
-            title={previewLabel}
-            type="button"
-          >
-            <Eye aria-hidden="true" size={16} />
-          </ProductActionButton>
+        <div className="flex shrink-0 gap-1">
+          {kind !== 'image' ? (
+            <ProductActionButton
+              compact
+              tone="secondary"
+              aria-label={`${previewLabel}: ${assetName}`}
+              className={assetActionClassName}
+              onClick={(event) => props.onPreview(props.asset, event.currentTarget)}
+              title={previewLabel}
+              type="button"
+            >
+              <Eye aria-hidden="true" size={16} />
+            </ProductActionButton>
+          ) : null}
           <ProductActionButton
             compact
             tone="secondary"
@@ -235,17 +253,27 @@ function ResourceAssetGroups(props: {
         <h3 className={assetGroupTitleClassName}>
           <GroupIcon aria-hidden className="size-4" />
           {translate(group.labelKey, props.locale)} ({assets.length})
+          {assetsByFormat.size === 1 ? (
+            <span
+              className="rounded-[var(--sniptale-control-radius)] bg-[var(--sniptale-color-surface-panel)]
+              px-1.5 py-0.5 text-[12px] font-normal text-[var(--sniptale-color-text-secondary)]"
+            >
+              {Array.from(assetsByFormat.keys())[0]}
+            </span>
+          ) : null}
         </h3>
         <div className="space-y-4">
           {Array.from(assetsByFormat.entries()).map(([format, formatAssets]) => (
             <div key={format}>
-              <h4 className={assetFormatTitleClassName}>
-                {format} ({formatAssets.length})
-              </h4>
+              {assetsByFormat.size > 1 ? (
+                <h4 className={assetFormatTitleClassName}>
+                  {format} ({formatAssets.length})
+                </h4>
+              ) : null}
               <div
                 className={
                   group.kind === 'image'
-                    ? 'grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3'
+                    ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,252px),1fr))] gap-3'
                     : 'grid grid-cols-1 gap-1'
                 }
               >
@@ -279,12 +307,27 @@ export function WebSnapshotAssetCatalog(props: {
   const [selectedSection, setSelectedSection] = useState<CatalogSection>('exported-images');
   const [selection, setSelection] = useState<PreviewSelection | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (!selection) triggerRef.current?.focus();
+  const catalogRef = useRef<HTMLDivElement>(null);
+  const savedTop = useRef(0);
+  const [query, setQuery] = useState('');
+  useLayoutEffect(() => {
+    const surface = catalogRef.current?.parentElement;
+    if (!surface) return;
+    if (selection) surface.scrollTop = 0;
+    else if (triggerRef.current) {
+      surface.scrollTop = savedTop.current;
+      triggerRef.current.focus({ preventScroll: true });
+      triggerRef.current = null;
+    }
   }, [selection]);
   const showPreview = (nextSelection: PreviewSelection, trigger: HTMLButtonElement) => {
+    savedTop.current = catalogRef.current?.parentElement?.scrollTop ?? 0;
     triggerRef.current = trigger;
     setSelection(nextSelection);
+  };
+  const resetScroll = () => {
+    const surface = catalogRef.current?.parentElement;
+    if (surface) surface.scrollTop = 0;
   };
   const exportedImages = props.packageFiles.filter((file) => file.kind === 'exported-image');
   const attachments = props.packageFiles.filter((file) => file.kind === 'attachment');
@@ -321,39 +364,71 @@ export function WebSnapshotAssetCatalog(props: {
     );
   }
 
+  const needle = query.trim().toLowerCase();
+  const matches = (file: LoadedWebSnapshotAsset | ViewerPackageFile) =>
+    [file.path, 'name' in file ? file.name : '', file.mimeType, getCatalogFileFormat(file)].some(
+      (value) => value.toLowerCase().includes(needle)
+    );
+  const files = resolvedSection === 'attachments' ? attachments : exportedImages;
+  const visibleFiles = needle && resolvedSection !== 'resources' ? files.filter(matches) : files;
+  const visibleAssets =
+    needle && resolvedSection === 'resources' ? props.assets.filter(matches) : props.assets;
+  const noMatches = resolvedSection === 'resources' ? !visibleAssets.length : !visibleFiles.length;
+  const searchLabel = translate('webSnapshotViewer.app.searchFiles', props.locale);
   return (
-    <div className="mx-auto max-w-[1200px] space-y-4 p-4" data-testid="snapshot-asset-catalog">
-      <div className="space-y-4" hidden={selection !== null}>
-        <div>
-          <h2
-            className="text-[14px] leading-5 font-[var(--sniptale-font-weight-interface-heading)]
-            text-[var(--sniptale-color-text-primary)]"
-          >
-            {translate('webSnapshotViewer.app.assetsTitle', props.locale)}
-          </h2>
-          <p className="mt-1 text-[14px] leading-5 font-normal text-[var(--sniptale-color-text-secondary)]">
-            {translate('webSnapshotViewer.app.assetsDescription', props.locale)}
-          </p>
-        </div>
+    <div
+      ref={catalogRef}
+      className="mx-auto max-w-[1200px] px-4 pb-4"
+      data-testid="snapshot-asset-catalog"
+    >
+      <div hidden={selection !== null}>
         <div
-          aria-label={translate('webSnapshotViewer.app.assetsTitle', props.locale)}
-          className="flex gap-1 overflow-x-auto"
-          role="tablist"
-          data-ui="web-snapshot-viewer.catalog-tabs"
-          onKeyDown={handleViewerTabNavigation}
+          className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2
+          bg-[var(--sniptale-color-surface-canvas)] py-3"
         >
-          {sections.map((section) => {
-            const selected = section.id === resolvedSection;
-            return (
-              <CatalogTab
-                section={section.id}
-                selected={selected}
-                label={`${section.label} (${section.count})`}
-                key={section.id}
-                onClick={() => setSelectedSection(section.id)}
-              />
-            );
-          })}
+          <div
+            aria-label={translate('webSnapshotViewer.app.assetsTitle', props.locale)}
+            className="flex flex-wrap gap-1"
+            role="tablist"
+            data-ui="web-snapshot-viewer.catalog-tabs"
+            onKeyDown={handleViewerTabNavigation}
+          >
+            {sections.map((section) => {
+              const selected = section.id === resolvedSection;
+              return (
+                <CatalogTab
+                  section={section.id}
+                  selected={selected}
+                  label={`${section.label} (${section.count})`}
+                  key={section.id}
+                  onClick={() => {
+                    if (selected) return;
+                    resetScroll();
+                    setQuery('');
+                    setSelectedSection(section.id);
+                  }}
+                />
+              );
+            })}
+          </div>
+          <SearchField
+            className="w-72 max-w-full"
+            label={searchLabel}
+            placeholder={searchLabel}
+            disableTextAssistance
+            value={query}
+            onChange={(value) => {
+              resetScroll();
+              setQuery(value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query) {
+                event.preventDefault();
+                setQuery('');
+                resetScroll();
+              }
+            }}
+          />
         </div>
         <div
           className="space-y-4"
@@ -362,16 +437,24 @@ export function WebSnapshotAssetCatalog(props: {
           aria-labelledby={`web-snapshot-catalog-${resolvedSection}-tab`}
           tabIndex={0}
         >
+          {noMatches ? (
+            <p
+              role="status"
+              className="py-8 text-center text-[13px] text-[var(--sniptale-color-text-secondary)]"
+            >
+              {translate('webSnapshotViewer.app.noMatchingFiles', props.locale)}
+            </p>
+          ) : null}
           {resolvedSection === 'resources' ? (
             <ResourceAssetGroups
-              assets={props.assets}
+              assets={visibleAssets}
               locale={props.locale}
               onOpen={props.onOpenResourceAsset}
               onPreview={(asset, trigger) => showPreview({ kind: 'resource', asset }, trigger)}
             />
           ) : (
             <ViewerPackageFileList
-              files={resolvedSection === 'attachments' ? attachments : exportedImages}
+              files={visibleFiles}
               locale={props.locale}
               onDownloadPackageFile={props.onDownloadPackageFile}
               onOpenPackageFile={props.onOpenPackageFile}

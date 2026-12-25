@@ -3,7 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate, type AppLocale } from '../../../platform/i18n';
 import type { ViewerPackageFile } from '../../viewer/package-files';
-import { formatCatalogFileSize, getCatalogFileFormat } from './file-presentation';
+import {
+  formatCatalogFileSize,
+  getCatalogFileFormat,
+  getCatalogFileName,
+} from './file-presentation';
 
 export function ViewerPackageFileList(props: {
   files: ViewerPackageFile[];
@@ -12,7 +16,10 @@ export function ViewerPackageFileList(props: {
   onOpenPackageFile: (file: ViewerPackageFile) => Promise<void>;
   onPreviewPackageFile: (file: ViewerPackageFile, trigger: HTMLButtonElement) => void;
 }) {
-  const [activePath, setActivePath] = useState<string | null>(null);
+  const [activeAction, setActiveAction] = useState<{
+    kind: 'download' | 'open';
+    path: string;
+  } | null>(null);
   const [error, setError] = useState<{ kind: 'download' | 'open'; path: string } | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -29,26 +36,56 @@ export function ViewerPackageFileList(props: {
     kind: 'download' | 'open',
     action: () => Promise<void>
   ) => {
-    if (activePath !== null) return;
-    setActivePath(file.path);
+    if (activeAction !== null) return;
+    setActiveAction({ kind, path: file.path });
     setError(null);
     void action()
       .catch(() => {
         if (mountedRef.current) setError({ kind, path: file.path });
       })
       .finally(() => {
-        if (mountedRef.current) setActivePath(null);
+        if (mountedRef.current) setActiveAction(null);
       });
   };
 
+  const action = activeAction ?? error;
+  const hiddenAction =
+    action && !props.files.some((file) => file.path === action.path) ? action : null;
+  const failureLabel = (kind: 'open' | 'download') =>
+    translate(
+      kind === 'open'
+        ? 'webSnapshotViewer.app.assetOpenFailed'
+        : 'webSnapshotViewer.app.packageFileDownloadFailed',
+      props.locale
+    );
   return (
-    <div className="overflow-hidden rounded-[4px] border border-[var(--sniptale-color-border-soft)]">
+    <div className="flex flex-col gap-1">
+      {hiddenAction ? (
+        <p
+          role="status"
+          className="flex items-center gap-2 px-2 py-1 text-[13px] text-[var(--sniptale-color-text-secondary)]"
+        >
+          {activeAction ? (
+            <LoaderCircle aria-hidden size={16} className="shrink-0 animate-spin" />
+          ) : null}
+          <span className="truncate">
+            {activeAction
+              ? activeAction.kind === 'open'
+                ? openLabel
+                : downloadLabel
+              : failureLabel(hiddenAction.kind)}{' '}
+            · {getCatalogFileName(hiddenAction.path)}
+          </span>
+        </p>
+      ) : null}
       {props.files.map((file) => {
-        const isActive = activePath === file.path;
+        const isOpening = activeAction?.path === file.path && activeAction.kind === 'open';
+        const isDownloading = activeAction?.path === file.path && activeAction.kind === 'download';
         const Icon = file.kind === 'exported-image' ? Image : File;
         return (
           <article
-            className="border-b border-[var(--sniptale-color-border-soft)] last:border-b-0"
+            className="snapshot-file-row rounded-[var(--sniptale-control-radius)]
+              bg-[var(--sniptale-color-surface-panel)]"
             key={file.path}
           >
             <div className="flex min-h-14 min-w-0 items-center gap-2 px-2 py-2">
@@ -90,14 +127,14 @@ export function ViewerPackageFileList(props: {
                 tone="utility"
                 aria-label={`${openLabel}: ${file.name}`}
                 className="h-8 w-8 cursor-pointer !p-0 disabled:cursor-wait"
-                disabled={activePath !== null}
+                disabled={activeAction !== null}
                 onClick={() =>
                   runPackageFileAction(file, 'open', () => props.onOpenPackageFile(file))
                 }
                 title={openLabel}
                 type="button"
               >
-                {isActive ? (
+                {isOpening ? (
                   <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
                 ) : (
                   <ExternalLink aria-hidden="true" size={16} />
@@ -108,13 +145,13 @@ export function ViewerPackageFileList(props: {
                 type="button"
                 aria-label={`${downloadLabel}: ${file.name}`}
                 className="h-8 w-8 cursor-pointer !p-0 disabled:cursor-wait"
-                disabled={activePath !== null}
+                disabled={activeAction !== null}
                 onClick={() =>
                   runPackageFileAction(file, 'download', () => props.onDownloadPackageFile(file))
                 }
                 title={downloadLabel}
               >
-                {isActive ? (
+                {isDownloading ? (
                   <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
                 ) : (
                   <Download aria-hidden="true" size={16} />
@@ -126,12 +163,7 @@ export function ViewerPackageFileList(props: {
                 className="select-text px-2 pb-2 text-[14px] leading-5 font-normal text-[var(--sniptale-color-danger)]"
                 role="status"
               >
-                {translate(
-                  error.kind === 'open'
-                    ? 'webSnapshotViewer.app.assetOpenFailed'
-                    : 'webSnapshotViewer.app.packageFileDownloadFailed',
-                  props.locale
-                )}
+                {failureLabel(error.kind)}
               </p>
             ) : null}
           </article>

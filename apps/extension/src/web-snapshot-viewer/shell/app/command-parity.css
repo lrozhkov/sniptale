@@ -38,3 +38,10 @@
     height: 16px;
   }
 }
+
+.snapshot-file-row {
+  transition: background-color var(--sniptale-control-hover-duration, 120ms);
+}
+.snapshot-file-row:is(:hover, :focus-within) {
+  background-color: var(--sniptale-color-surface-input);
+}

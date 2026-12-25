@@ -93,6 +93,56 @@ it('reports a failed separate open beside the file and keeps download usable', a
   vi.unstubAllGlobals();
 });
 
+it.each(['Open in new tab', 'Download original'])(
+  'shows progress only for %s and preserves pending state while filtering',
+  async (label) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const operation = Promise.withResolvers<void>();
+    const run = vi.fn(() => operation.promise);
+    const render = (names: string[]) =>
+      root.render(
+        <ViewerPackageFileList
+          files={names.map((name) => ({
+            name,
+            path: 'attachments/' + name,
+            kind: 'attachment',
+            size: 2048,
+            mimeType: 'application/pdf',
+          }))}
+          locale="en"
+          onOpenPackageFile={run}
+          onDownloadPackageFile={run}
+          onPreviewPackageFile={vi.fn()}
+        />
+      );
+    try {
+      await act(async () => render(['one.pdf', 'two.pdf']));
+      const button = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}: one.pdf"]`
+      );
+      await act(async () => button?.click());
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(container.querySelectorAll('.animate-spin')).toHaveLength(1);
+      expect(button?.querySelector('.animate-spin')).toBeTruthy();
+      expect(container.querySelectorAll('button:disabled')).toHaveLength(4);
+      await act(async () => render(['two.pdf']));
+      expect(container.querySelector('[role="status"]')?.textContent).toContain(
+        label + ' · one.pdf'
+      );
+      expect(container.querySelectorAll('button:disabled')).toHaveLength(2);
+      await act(async () => {
+        operation.resolve();
+        await operation.promise;
+      });
+      expect(container.querySelector('button:disabled,.animate-spin,[role="status"]')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  }
+);
 beforeEach(async () => {
   await prepareViewerTranslations();
 });

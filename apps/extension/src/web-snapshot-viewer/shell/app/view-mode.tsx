@@ -1,3 +1,4 @@
+import { Files, Globe, Image } from 'lucide-react';
 import { useState, type KeyboardEvent } from 'react';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import type { WebSnapshotViewport } from '@sniptale/runtime-contracts/web-snapshot';
@@ -81,7 +82,7 @@ export function WebSnapshotViewerModeSwitch(props: {
       role="tablist"
       aria-label={translate('webSnapshotViewer.app.modeLabel', props.locale)}
       data-ui="web-snapshot-viewer.mode-tabs"
-      className="ml-auto flex min-w-0 max-w-full gap-1 overflow-x-auto"
+      className="ml-auto flex min-w-0 max-w-full gap-1 flex-wrap"
       onKeyDown={handleViewerTabNavigation}
     >
       <ModeButton
@@ -112,6 +113,7 @@ function ModeButton(props: {
   mode: WebSnapshotViewerMode;
   onClick: () => void;
 }) {
+  const Icon = props.mode === 'assets' ? Files : props.mode === 'visual' ? Image : Globe;
   const press = useCommandPress({ onClick: props.onClick });
   return (
     <button
@@ -125,8 +127,8 @@ function ModeButton(props: {
       data-command-press=""
       data-pressing={press.pressed ? 'true' : undefined}
       className={[
-        'inline-flex h-8 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap',
-        'rounded-none border-0 border-b-2 border-solid px-2.5 text-[13px] leading-[18px] font-medium',
+        'inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap',
+        'rounded-none border-0 border-b-2 border-solid px-2 text-[13px] leading-[18px] font-medium',
         'bg-transparent focus-visible:outline-none focus-visible:ring-2',
         'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
         props.active
@@ -135,7 +137,10 @@ function ModeButton(props: {
         'hover:text-[var(--sniptale-color-text-primary)]',
       ].join(' ')}
     >
-      <span className="sniptale-command-content">{props.label}</span>
+      <span className="sniptale-command-content">
+        <Icon size={15} aria-hidden />
+        {props.label}
+      </span>
     </button>
   );
 }
