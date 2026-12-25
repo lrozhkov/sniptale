@@ -91,7 +91,8 @@ details.sniptale-disclosure > summary:hover,
 .sniptale-disclosure[data-variant='information'] > summary {
   gap: 6px;
 }
-.sniptale-disclosure > div:not(.sniptale-disclosure-header) {
+.sniptale-disclosure > div:not(.sniptale-disclosure-header),
+.sniptale-disclosure-shell > .sniptale-disclosure-body {
   padding: var(--sniptale-control-gap, 6px) 12px 12px;
   --sniptale-color-field: var(--sniptale-color-surface-panel);
   --sniptale-color-surface-hover: var(--sniptale-disclosure-hover);

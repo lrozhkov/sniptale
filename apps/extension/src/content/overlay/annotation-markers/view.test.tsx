@@ -35,15 +35,23 @@ let nextAnimationFrameId: number;
 const designTokensStylesheet = readFileSync('packages/ui/src/styles/design-tokens.css', 'utf8');
 
 function readHexTokenValues(token: string): string[] {
-  const sections = designTokensStylesheet.split("\n.sniptale-theme-light,\n[data-theme='light'],");
-  const themeSections =
-    sections.length >= 2 ? [sections[0]!, sections.slice(1).join('')] : [designTokensStylesheet];
-  return themeSections.flatMap((section) => {
-    const declarations = new Map<string, string>();
+  const [sharedSection = '', themedRest = ''] = designTokensStylesheet.split(
+    "\n:root,\n.sniptale-theme-dark,\n[data-theme='dark'],"
+  );
+  const [darkSection = '', lightSection = ''] = themedRest.split(
+    "\n.sniptale-theme-light,\n[data-theme='light'],"
+  );
+  const collect = (section: string, target: Map<string, string>) => {
     for (const line of section.split('\n')) {
       const match = line.trim().match(/^(--[\w-]+):\s*([^;]+);?$/);
-      if (match) declarations.set(match[1]!, match[2]!.trim());
+      if (match) target.set(match[1]!, match[2]!.trim());
     }
+  };
+  const shared = new Map<string, string>();
+  collect(sharedSection, shared);
+  return [darkSection, lightSection].flatMap((section) => {
+    const declarations = new Map(shared);
+    collect(section, declarations);
     let value = declarations.get(token);
     let hops = 0;
     while (value && value.startsWith('var(') && hops < 5) {

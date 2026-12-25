@@ -9,10 +9,7 @@ button.sniptale-inspector-select[aria-haspopup] {
   color: var(--sniptale-color-text-primary);
   box-shadow: none;
   text-align: start;
-  font: var(
-    --sniptale-control-value-font,
-    var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)
-  );
+  font: var(--sniptale-inspector-value-font);
   font-variant-numeric: tabular-nums;
   transition:
     color var(--sniptale-control-hover-duration, 120ms),
@@ -74,17 +71,6 @@ button.sniptale-inspector-select[aria-haspopup]:is(
 }
 
 .sniptale-inspector-select-menu:is([role='listbox'], [data-searchable]) {
-  padding: 4px;
-  scroll-padding: 4px;
-  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
-  border-radius: var(--sniptale-radius-md);
-  background: var(--sniptale-color-surface-panel);
-  color: var(--sniptale-color-text-primary);
-  box-shadow: var(--sniptale-shadow-floating-strong);
-  font: var(
-    --sniptale-control-value-font,
-    var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)
-  );
   font-variant-numeric: tabular-nums;
 }
 .sniptale-inspector-select-menu:is([role='listbox'], [data-searchable]) [role='option'] {
@@ -94,10 +80,7 @@ button.sniptale-inspector-select[aria-haspopup]:is(
   border-radius: var(--sniptale-control-radius, 6px);
   background: transparent;
   color: var(--sniptale-color-text-primary);
-  font: var(
-    --sniptale-control-value-font,
-    var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)
-  );
+  font: var(--sniptale-inspector-value-font);
   transition:
     background-color var(--sniptale-control-hover-duration, 120ms),
     color var(--sniptale-control-hover-duration, 120ms);
@@ -159,10 +142,7 @@ button.sniptale-inspector-select[aria-haspopup]:is(
 }
 
 .sniptale-property-choice {
-  font: var(
-    --sniptale-control-value-font,
-    var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)
-  );
+  font: var(--sniptale-inspector-value-font);
 }
 
 .sniptale-select-wrap .truncate {

@@ -162,20 +162,13 @@
 }
 
 .sniptale-range.sniptale-video-volume::-webkit-slider-thumb {
-  width: var(--sniptale-range-thumb-size);
-  height: var(--sniptale-range-thumb-size);
   border: 0;
-  border-radius: 999px;
   background: var(--sniptale-player-thumb);
   box-shadow: 0 0 0 1.5px var(--sniptale-player-thumb-halo);
-  margin-top: calc((var(--sniptale-range-track-height) - var(--sniptale-range-thumb-size)) / 2);
 }
 
 .sniptale-range.sniptale-video-volume::-moz-range-thumb {
-  width: var(--sniptale-range-thumb-size);
-  height: var(--sniptale-range-thumb-size);
   border: 0;
-  border-radius: 999px;
   background: var(--sniptale-player-thumb);
   box-shadow: 0 0 0 1.5px var(--sniptale-player-thumb-halo);
 }

@@ -42,6 +42,19 @@ const inactiveFolderClassName = [
   'hover:text-[var(--sniptale-color-text-primary)]',
 ].join(' ');
 
+function renderSavedViewRows(props: FolderListProps, folder: FolderFilter) {
+  return (
+    <GallerySavedViewRows
+      activeSavedView={props.activeSavedView ?? null}
+      folder={folder}
+      savedViews={props.savedViews ?? []}
+      {...(props.onDeleteSavedView ? { onDeleteSavedView: props.onDeleteSavedView } : {})}
+      {...(props.onMoveSavedView ? { onMoveSavedView: props.onMoveSavedView } : {})}
+      {...(props.onSavedViewSelect ? { onSavedViewSelect: props.onSavedViewSelect } : {})}
+    />
+  );
+}
+
 function GalleryFolderRow(
   props: FolderListProps & {
     buttonRef?: Ref<HTMLButtonElement>;
@@ -159,14 +172,7 @@ function GalleryFolderRow(
       )}
       {hasViews && !collapsed ? (
         <div className={hasToggle ? 'col-span-full' : undefined}>
-          <GallerySavedViewRows
-            activeSavedView={props.activeSavedView ?? null}
-            folder={props.folder}
-            savedViews={props.savedViews ?? []}
-            {...(props.onDeleteSavedView ? { onDeleteSavedView: props.onDeleteSavedView } : {})}
-            {...(props.onMoveSavedView ? { onMoveSavedView: props.onMoveSavedView } : {})}
-            {...(props.onSavedViewSelect ? { onSavedViewSelect: props.onSavedViewSelect } : {})}
-          />
+          {renderSavedViewRows(props, props.folder)}
         </div>
       ) : null}
     </div>
@@ -295,18 +301,7 @@ export function GalleryFolderList(props: FolderListProps) {
                   <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-muted)]">
                     {FOLDER_LABELS[folder]}
                   </p>
-                  <GallerySavedViewRows
-                    activeSavedView={props.activeSavedView ?? null}
-                    folder={folder}
-                    savedViews={props.savedViews ?? []}
-                    {...(props.onDeleteSavedView
-                      ? { onDeleteSavedView: props.onDeleteSavedView }
-                      : {})}
-                    {...(props.onMoveSavedView ? { onMoveSavedView: props.onMoveSavedView } : {})}
-                    {...(props.onSavedViewSelect
-                      ? { onSavedViewSelect: props.onSavedViewSelect }
-                      : {})}
-                  />
+                  {renderSavedViewRows(props, folder)}
                 </div>
               ))}
             </section>

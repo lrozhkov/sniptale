@@ -688,6 +688,21 @@ export function GalleryMediaList(
   const units = [...unitIndexes].flatMap((index) =>
     index === undefined ? [] : [layout.positionedUnits[index]!]
   );
+  const renderListCard = (item: GalleryItem, cardHeight: number) => (
+    <GalleryGridCard
+      key={item.id}
+      style={{ height: `${cardHeight}px` }}
+      rowIndex={layout.rowIndices.get(item.id)}
+      item={item}
+      {...(props.navigation ? { navigation: props.navigation } : {})}
+      onPreviewOpen={actions.onPreviewOpen}
+      {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
+      onToggleSelection={actions.onToggleSelection}
+      selected={props.selectedIds.has(item.id)}
+      previewRecoveryAllowed={!props.trashMode}
+      viewMode="list"
+    />
+  );
 
   return (
     <div className="isolate" style={{ position: 'relative', height: layout.totalHeight }}>
@@ -702,18 +717,7 @@ export function GalleryMediaList(
                 width: '100%',
               }}
             >
-              <GalleryGridCard
-                style={{ height: `${height}px` }}
-                rowIndex={layout.rowIndices.get(unit.item.id)}
-                item={unit.item}
-                {...(props.navigation ? { navigation: props.navigation } : {})}
-                onPreviewOpen={actions.onPreviewOpen}
-                {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
-                onToggleSelection={actions.onToggleSelection}
-                selected={props.selectedIds.has(unit.item.id)}
-                previewRecoveryAllowed={!props.trashMode}
-                viewMode="list"
-              />
+              {renderListCard(unit.item, height)}
             </div>
           );
         }
@@ -780,21 +784,7 @@ export function GalleryMediaList(
               aria-hidden="true"
               style={{ height: Math.max(0, firstVisible) * GALLERY_LIST_ROW_HEIGHT }}
             />
-            {visibleMembers.map((item) => (
-              <GalleryGridCard
-                style={{ height: `${GALLERY_LIST_ROW_HEIGHT}px` }}
-                key={item.id}
-                rowIndex={layout.rowIndices.get(item.id)}
-                item={item}
-                {...(props.navigation ? { navigation: props.navigation } : {})}
-                onPreviewOpen={actions.onPreviewOpen}
-                {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
-                onToggleSelection={actions.onToggleSelection}
-                selected={props.selectedIds.has(item.id)}
-                previewRecoveryAllowed={!props.trashMode}
-                viewMode="list"
-              />
-            ))}
+            {visibleMembers.map((item) => renderListCard(item, GALLERY_LIST_ROW_HEIGHT))}
             <div
               aria-hidden="true"
               style={{

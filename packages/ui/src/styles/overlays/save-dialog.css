@@ -121,10 +121,6 @@
   height: var(--sniptale-control-height);
   min-height: var(--sniptale-control-height);
   padding: 0 10px;
-  border: 1px solid var(--sniptale-control-edge);
-  border-radius: var(--sniptale-control-radius);
-  background: var(--sniptale-color-field);
-  color: var(--sniptale-color-text-primary);
   font: var(--sniptale-control-value-font);
   text-align: start;
   box-shadow: none;
@@ -203,10 +199,7 @@
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
   text-align: start;
   cursor: pointer;
-  transition:
-    background-color var(--sniptale-control-hover-duration, 120ms) ease,
-    border-color var(--sniptale-control-hover-duration, 120ms) ease,
-    color var(--sniptale-control-hover-duration, 120ms) ease;
+  transition: var(--sniptale-control-surface-transition);
 }
 
 :is(.sniptale-save-dialog-item, .sniptale-save-dialog-system):enabled:hover {
@@ -331,11 +324,11 @@
   height: 16px;
   margin: 0;
   accent-color: var(--sniptale-color-accent);
-}
 
-.sniptale-save-dialog-checkbox-row input:focus-visible:not([data-focus-restoration='pointer']) {
-  outline: 2px solid var(--sniptale-color-focus-ring);
-  outline-offset: 2px;
+  &:focus-visible:not([data-focus-restoration='pointer']) {
+    outline: 2px solid var(--sniptale-color-focus-ring);
+    outline-offset: 2px;
+  }
 }
 
 [data-sniptale-input-modality='pointer']

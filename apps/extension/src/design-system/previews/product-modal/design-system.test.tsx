@@ -42,6 +42,15 @@ describe('buildProductModalPreviews', () => {
       })
     );
     expect(container?.textContent).toContain('Continue');
+    const dialog = container?.querySelector<HTMLElement>('[role="dialog"]');
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(container?.querySelector('[role="dialog"]')).not.toBeNull();
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container?.querySelector('[role="dialog"]')).toBeNull();
   });
 });
 

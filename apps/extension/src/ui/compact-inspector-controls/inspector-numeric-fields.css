@@ -427,12 +427,6 @@
   height: var(--sniptale-control-height);
   min-height: var(--sniptale-control-height);
   padding: 3px 3px 3px 9px;
-  border: 1px solid var(--sniptale-control-edge);
-  border-radius: var(--sniptale-control-radius);
-  background: var(--sniptale-color-field);
-  color: var(--sniptale-color-text-primary);
-  font: var(--sniptale-control-value-font);
-  font-variant-numeric: tabular-nums;
   transition:
     border-color 160ms ease,
     box-shadow 160ms ease;
@@ -461,6 +455,14 @@
 }
 
 .sniptale-numeric-dial-range {
+  --dial-track-bg: linear-gradient(
+    90deg,
+    var(--sniptale-color-accent) var(--dial-pct, 0%),
+    var(--sniptale-color-field-border) var(--dial-pct, 0%)
+  );
+  --dial-thumb-transition: transform 160ms ease, box-shadow 160ms ease;
+  --dial-thumb-border: 2px solid var(--sniptale-color-accent);
+  --dial-thumb-halo: 0 0 0 4px var(--sniptale-control-tint);
   appearance: none;
   width: 100%;
   min-width: 0;
@@ -485,21 +487,13 @@
 .sniptale-numeric-dial-range::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 99px;
-  background: linear-gradient(
-    90deg,
-    var(--sniptale-color-accent) var(--dial-pct, 0%),
-    var(--sniptale-color-field-border) var(--dial-pct, 0%)
-  );
+  background: var(--dial-track-bg);
 }
 
 .sniptale-numeric-dial-range::-moz-range-track {
   height: 3px;
   border-radius: 99px;
-  background: linear-gradient(
-    90deg,
-    var(--sniptale-color-accent) var(--dial-pct, 0%),
-    var(--sniptale-color-field-border) var(--dial-pct, 0%)
-  );
+  background: var(--dial-track-bg);
 }
 
 .sniptale-numeric-dial-range::-webkit-slider-thumb {
@@ -507,33 +501,29 @@
   width: 11px;
   height: 11px;
   margin-top: -4px;
-  border: 2px solid var(--sniptale-color-accent);
+  border: var(--dial-thumb-border);
   border-radius: 50%;
   background: var(--sniptale-color-surface-panel);
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  transition: var(--dial-thumb-transition);
 }
 
 .sniptale-numeric-dial-range::-moz-range-thumb {
   width: 11px;
   height: 11px;
-  border: 2px solid var(--sniptale-color-accent);
+  border: var(--dial-thumb-border);
   border-radius: 50%;
   background: var(--sniptale-color-surface-panel);
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  transition: var(--dial-thumb-transition);
 }
 
 .sniptale-numeric-dial-range:enabled:is(:hover, :focus-visible)::-webkit-slider-thumb {
   transform: scale(1.12);
-  box-shadow: 0 0 0 4px var(--sniptale-control-tint);
+  box-shadow: var(--dial-thumb-halo);
 }
 
 .sniptale-numeric-dial-range:enabled:is(:hover, :focus-visible)::-moz-range-thumb {
   transform: scale(1.12);
-  box-shadow: 0 0 0 4px var(--sniptale-control-tint);
+  box-shadow: var(--dial-thumb-halo);
 }
 
 .sniptale-numeric-dial > .sniptale-numeric-dial-field.sniptale-numeric-value {

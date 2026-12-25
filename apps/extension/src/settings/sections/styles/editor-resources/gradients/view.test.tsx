@@ -241,6 +241,28 @@ it('renders empty and error states with retry from explicit catalog status', () 
   }
 });
 
+it('ignores stale reorder intent when the moved preset disappears before commit', () => {
+  const originalPresets = resources.value.presets;
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  try {
+    act(() => root.render(<GradientPresetsSettings />));
+    const handle = node.querySelector<HTMLButtonElement>(
+      '[data-settings-collection-item="user-enabled"] [aria-label="Изменить позицию"]'
+    );
+    act(() => handle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    act(() =>
+      handle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    );
+    resources.value.presets = originalPresets.slice(0, 2);
+    act(() => handle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    expect(resources.value.actions.onReorder).not.toHaveBeenCalled();
+  } finally {
+    resources.value.presets = originalPresets;
+    act(() => root.unmount());
+  }
+});
+
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: (locale: Parameters<typeof loadSettingsCatalogFixture>[0]) =>
     loadSettingsCatalogFixture(locale),

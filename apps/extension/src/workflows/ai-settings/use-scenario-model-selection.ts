@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AIPersistedScenario } from '../../contracts/settings/ai-catalog';
+import type { AISpeechModelParameters } from '../../contracts/settings/model-operation';
 import {
   rememberAIScenarioModelSelection,
   requestAIScenarioModelSelection,
@@ -7,6 +8,57 @@ import {
 } from './query';
 
 type Context = Awaited<ReturnType<typeof requestAIScenarioModelSelection>>;
+
+/** Resolves the speech profile for the active model, or null when unchanged or unavailable. */
+function resolveSelectedSpeechProfile(
+  catalog: Context | null,
+  modelId: string | null,
+  currentModelId: string | null | undefined,
+  replace: boolean
+): (AISpeechModelParameters & { modelId: string }) | null {
+  const model = catalog?.models.find((entry) => entry.id === modelId);
+  if (!model || (currentModelId === model.id && !replace)) return null;
+  const provider = catalog?.providers.find((entry) => entry.id === model.providerId);
+  return model.audio?.speech
+    ? { modelId: model.id, ...model.audio.speech }
+    : {
+        modelId: model.id,
+        voiceId: '',
+        responseFormat: provider?.connectionType === 'google' ? 'wav' : 'mp3',
+      };
+}
+/** Synchronizes a mounted speech profile with the active scenario model selection. */
+export function useSyncedAISpeechProfile<
+  TProfile extends AISpeechModelParameters & { modelId: string },
+>(
+  selection: {
+    configuration: Context | null;
+    modelId: string | null;
+    selectionPending: boolean;
+    selectionFailed: boolean;
+  },
+  profile: TProfile | null | undefined,
+  profileReset: { current: string | null },
+  applyProfile: (next: AISpeechModelParameters & { modelId: string }) => void
+): void {
+  const { configuration, modelId, selectionPending, selectionFailed } = selection;
+  useEffect(() => {
+    if (selectionPending) return;
+    const replace = profileReset.current === modelId && !selectionFailed;
+    profileReset.current = null;
+    const next = resolveSelectedSpeechProfile(configuration, modelId, profile?.modelId, replace);
+    if (next) applyProfile(next);
+  }, [
+    configuration,
+    modelId,
+    selectionPending,
+    selectionFailed,
+    profile,
+    profileReset,
+    applyProfile,
+  ]);
+}
+
 type Choice = {
   context: Context | null;
   modelId: string;

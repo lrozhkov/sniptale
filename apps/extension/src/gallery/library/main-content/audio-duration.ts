@@ -3,19 +3,33 @@ import { formatDurationLabel } from '../../../composition/audio-recording/format
 import type { GalleryMediaItem } from '../items';
 
 const lengths = new WeakMap<GalleryMediaItem, string>();
-const queue = new Set<() => Promise<void>>();
-let running = 0;
 
-function pump() {
-  const next = queue.values().next().value;
-  if (!next || running >= 2) return;
-  queue.delete(next);
-  running++;
-  void next().finally(() => {
-    running--;
-    pump();
-  });
+function createProbeScheduler(limit: number) {
+  const waiting: Array<() => Promise<void>> = [];
+  let active = 0;
+  const pump = () => {
+    if (active >= limit) return;
+    const next = waiting.shift();
+    if (!next) return;
+    active += 1;
+    void next().finally(() => {
+      active -= 1;
+      pump();
+    });
+  };
+  return {
+    add(task: () => Promise<void>) {
+      waiting.push(task);
+      pump();
+      return () => {
+        const index = waiting.indexOf(task);
+        if (index >= 0) waiting.splice(index, 1);
+      };
+    },
+  };
 }
+
+const probeScheduler = createProbeScheduler(2);
 
 function measure(file: File, signal: AbortSignal) {
   return new Promise<number>((resolve) => {
@@ -65,10 +79,9 @@ export function observeAudioLength(item: GalleryMediaItem, publish: (length: str
       // Unavailable metadata must not prevent opening the original or retrying playback.
     }
   };
-  queue.add(run);
-  pump();
+  const cancel = probeScheduler.add(run);
   return () => {
-    queue.delete(run);
+    cancel();
     controller.abort();
   };
 }

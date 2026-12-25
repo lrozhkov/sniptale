@@ -4,7 +4,12 @@ import { Check } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { resolveCompactGridClassName } from '@sniptale/ui/compact-inspector-controls/grid';
 import { cx } from './shared';
-import { measureSegmentWidth, useInspectorFitting, useInspectorLayout } from './layout';
+import {
+  InspectorParameterRow,
+  measureSegmentWidth,
+  useInspectorFitting,
+  useInspectorLayout,
+} from './layout';
 import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import { CompactSelect } from './select';
 
@@ -244,6 +249,58 @@ type CompactIconRadioOption<T extends string | number> = {
   content: React.ReactNode;
   disabled?: boolean | undefined;
 };
+
+/** Handles vertical arrow, Home, and End navigation for custom radio button lists. */
+export function handleRadioChoiceKeyDown<T extends string>(
+  event: React.KeyboardEvent<HTMLButtonElement>,
+  options: {
+    disabled?: boolean | undefined;
+    index: number;
+    items: readonly { value: T }[];
+    current: T | '';
+    onSelect(value: T): void;
+  }
+): void {
+  if (options.disabled) return;
+  const count = options.items.length;
+  const next = {
+    Home: 0,
+    End: count - 1,
+    ArrowDown: (options.index + 1) % count,
+    ArrowUp: (options.index + count - 1) % count,
+  }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  const target = event.currentTarget.parentElement?.children[next];
+  if (target instanceof HTMLElement) target.focus();
+  const nextOption = options.items[next];
+  if (nextOption && nextOption.value !== options.current) options.onSelect(nextOption.value);
+}
+
+/** Parameter row hosting a typed segmented selector that supports an empty mixed state. */
+export function CompactSegmentedChoiceRow<T extends string>(props: {
+  label: string;
+  stacked?: boolean | undefined;
+  columns: 1 | 2 | 3 | 4 | 5;
+  value: T | '';
+  options: Array<{ value: T; label: string }>;
+  onChange(value: T): void;
+}) {
+  return (
+    <InspectorParameterRow label={props.label} stacked={!!props.stacked}>
+      <CompactSegmentedSelector
+        ariaLabel={props.label}
+        value={props.value}
+        columns={props.columns}
+        options={props.options}
+        onChange={(value) => {
+          const selected = props.options.find((option) => option.value === value);
+          if (selected) props.onChange(selected.value);
+        }}
+      />
+    </InspectorParameterRow>
+  );
+}
 
 /** Keeps arrow, Home, and End navigation within enabled radios of the group. */
 function handleRadioGroupKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {

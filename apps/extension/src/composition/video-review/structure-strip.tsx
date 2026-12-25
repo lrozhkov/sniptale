@@ -17,7 +17,14 @@ import { useReviewInbox, reviewAgentHint } from './review-inbox';
 import { GripVertical, Flag, Clapperboard, Plus, Rows3, Scissors } from 'lucide-react';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { ProjectMarker } from '../../features/video/review/montage/structure';
-import { sceneCreation, useStructure, story, stamp, type StoryModel } from './project-structure';
+import {
+  sceneCreation,
+  sceneItemDataAttributes,
+  useStructure,
+  story,
+  stamp,
+  type StoryModel,
+} from './project-structure';
 import { MarkerForm, Tool, SceneButton, Poster } from './structure-panel';
 
 export function StructureTools() {
@@ -802,10 +809,7 @@ export function StructureOverview() {
           key={s.id}
           className="story-card"
           data-review-hint={s.title + ' · ' + stamp(s.start) + ' – ' + stamp(s.end)}
-          data-selected={m.selected.includes(s.id)}
-          data-before={m.destination !== undefined && m.drag?.at === s.start}
-          data-after={m.destination !== undefined && m.drag?.at === s.end}
-          data-moving={!!m.drag && m.selected.includes(s.id)}
+          {...sceneItemDataAttributes(m, s)}
           data-excluded={s.excluded}
           onDoubleClick={() => m.fit(s)}
         >

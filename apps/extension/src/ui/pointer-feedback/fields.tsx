@@ -8,8 +8,10 @@ import {
   ToggleField,
   type NumericRowProps,
 } from '../compact-inspector-controls';
-import { InspectorParameterRow } from '../compact-inspector-controls/layout';
-import { CompactSegmentedSelector } from '../compact-inspector-controls/control-renderers';
+import {
+  CompactSegmentedChoiceRow,
+  handleRadioChoiceKeyDown,
+} from '../compact-inspector-controls/control-renderers';
 import type { InspectorDisclosureProps } from '../compact-inspector-controls/shared';
 import { translate, useAppLocale } from '../../platform/i18n';
 import { reviewGestureAreaBounds } from '../../features/video/project/action-feedback/validation';
@@ -118,18 +120,13 @@ function PointerChoice<T extends string>(props: {
   onChange(value: T): void;
 }) {
   return (
-    <InspectorParameterRow label={props.label}>
-      <CompactSegmentedSelector
-        ariaLabel={props.label}
-        value={props.value}
-        columns={props.options.length > 3 ? 5 : props.options.length > 2 ? 3 : 2}
-        options={props.options}
-        onChange={(value) => {
-          const selected = props.options.find((option) => option.value === value);
-          if (selected) props.onChange(selected.value);
-        }}
-      />
-    </InspectorParameterRow>
+    <CompactSegmentedChoiceRow
+      label={props.label}
+      columns={props.options.length > 3 ? 5 : props.options.length > 2 ? 3 : 2}
+      value={props.value}
+      options={props.options}
+      onChange={props.onChange}
+    />
   );
 }
 
@@ -410,21 +407,15 @@ function ClickEffectChoice({
             onClick={() => {
               if (!selected) select(option.value);
             }}
-            onKeyDown={(event) => {
-              if (props.disabled) return;
-              const next = {
-                Home: 0,
-                End: options.length - 1,
-                ArrowDown: (index + 1) % options.length,
-                ArrowUp: (index + options.length - 1) % options.length,
-              }[event.key];
-              if (next === undefined) return;
-              event.preventDefault();
-              const target = event.currentTarget.parentElement?.children[next];
-              if (target instanceof HTMLElement) target.focus();
-              const nextOption = options[next];
-              if (nextOption && nextOption.value !== value) select(nextOption.value);
-            }}
+            onKeyDown={(event) =>
+              handleRadioChoiceKeyDown(event, {
+                disabled: props.disabled,
+                index,
+                items: options,
+                current: value,
+                onSelect: select,
+              })
+            }
           >
             <span className="sniptale-example-choice-demo" aria-hidden="true" style={demoStyle}>
               {option.value === 'off' ? (

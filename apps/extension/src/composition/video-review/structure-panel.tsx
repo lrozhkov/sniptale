@@ -58,7 +58,14 @@ import {
 } from '../../features/video/review/montage/structure';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import { ScenePoster } from './sequence-posters';
-import { sceneCreation, stamp, story, useStructure, type StoryModel } from './project-structure';
+import {
+  sceneCreation,
+  sceneItemDataAttributes,
+  stamp,
+  story,
+  useStructure,
+  type StoryModel,
+} from './project-structure';
 
 export function Tool({
   label,
@@ -1255,14 +1262,7 @@ export function StructurePanel({
                 )}
                 <div className="story-list">
                   {m.scenes.map((s) => (
-                    <div
-                      key={s.id}
-                      data-selected={m.selected.includes(s.id)}
-                      data-before={m.destination !== undefined && m.drag?.at === s.start}
-                      data-after={m.destination !== undefined && m.drag?.at === s.end}
-                      data-moving={!!m.drag && m.selected.includes(s.id)}
-                      className="story-item"
-                    >
+                    <div key={s.id} {...sceneItemDataAttributes(m, s)} className="story-item">
                       {m.renaming && selected === s ? (
                         <div className="story-inline-name">
                           <SceneName m={m} s={s} />

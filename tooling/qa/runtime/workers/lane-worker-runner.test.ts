@@ -9,6 +9,29 @@ import { expect, it, vi } from 'vitest';
 
 import { runQaLaneWorker } from './lane-worker-runner.mjs';
 
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform !== 'linux') return true;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const closeParen = stat.lastIndexOf(')');
+    const state =
+      closeParen >= 0
+        ? stat
+            .slice(closeParen + 2)
+            .trim()
+            .split(/\s+/u)[0]
+        : '';
+    return state !== 'Z' && state !== 'X';
+  } catch {
+    return false;
+  }
+}
+
 it('rejects a clean worker exit that never publishes a result', async () => {
   await expect(
     runQaLaneWorker({
@@ -40,7 +63,7 @@ it('escalates and awaits a SIGTERM-resistant lane process group before rejecting
   const childPid = Number(fs.readFileSync(pidFile, 'utf8'));
   cancellation.abort(new Error('stop lane'));
   await expect(result).rejects.toThrow('stop lane');
-  await vi.waitFor(() => expect(() => process.kill(childPid, 0)).toThrow());
+  await vi.waitFor(() => expect(isProcessAlive(childPid)).toBe(false));
   fs.rmSync(root, { recursive: true, force: true });
 }, 10_000);
 
@@ -59,7 +82,7 @@ it('cleans up resistant descendants after a lane parent exits without a result',
   await vi.waitFor(() => expect(fs.existsSync(pidFile)).toBe(true));
   const childPid = Number(fs.readFileSync(pidFile, 'utf8'));
   await expect(result).rejects.toThrow('exited QA worker exited without a result (code 7');
-  await vi.waitFor(() => expect(() => process.kill(childPid, 0)).toThrow());
+  await vi.waitFor(() => expect(isProcessAlive(childPid)).toBe(false));
   fs.rmSync(root, { recursive: true, force: true });
 }, 10_000);
 
@@ -74,6 +97,6 @@ it('kills the detached lane process group when the orchestrator exits', async ()
   orchestrator.kill('SIGTERM');
   await once(orchestrator, 'exit');
 
-  await vi.waitFor(() => expect(() => process.kill(childPid, 0)).toThrow());
+  await vi.waitFor(() => expect(isProcessAlive(childPid)).toBe(false));
   fs.rmSync(root, { recursive: true, force: true });
 }, 10_000);

@@ -3,6 +3,11 @@
   --sniptale-modal-bg: var(--sniptale-color-surface-overlay);
   --sniptale-modal-border: var(--sniptale-color-border-soft);
   --sniptale-panel-bg: var(--sniptale-color-surface-panel);
+  --sniptale-ai-tinted-surface: color-mix(
+    in srgb,
+    var(--sniptale-panel-bg) 90%,
+    var(--sniptale-color-surface-canvas) 10%
+  );
   --sniptale-input-bg: var(--sniptale-color-surface-input);
   --sniptale-input-border: var(--sniptale-color-border-strong);
   --sniptale-input-focus: var(--sniptale-color-accent);

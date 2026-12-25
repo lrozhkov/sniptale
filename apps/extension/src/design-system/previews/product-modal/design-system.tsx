@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { AppLocale } from '../../../platform/i18n';
 import {
   DesignSystemFloatingPreviewFrame,
@@ -16,12 +16,17 @@ import {
 } from '@sniptale/ui/product-modal';
 import { getProductPreviewCopy } from '../support/product';
 
-function buildDefaultModalPreview(
-  locale: AppLocale,
-  copy: ReturnType<typeof getProductPreviewCopy>
-) {
+function ModalPreviewFrame({
+  locale,
+  minHeight,
+  children,
+}: {
+  locale: AppLocale;
+  minHeight: number;
+  children: (close: () => void) => ReactNode;
+}) {
   return (
-    <DesignSystemFloatingPreviewFrame minHeight={210}>
+    <DesignSystemFloatingPreviewFrame minHeight={minHeight}>
       <DialogExample locale={locale}>
         {(close) => (
           <ProductModal
@@ -33,24 +38,39 @@ function buildDefaultModalPreview(
             maxWidth="420px"
             dialogClassName="sniptale-compact-workspace"
           >
-            <ProductModalHeader onClose={close} title={copy.modalShellDefaultTitle} />
-            <ProductModalBody>
-              <div className="text-sm text-[var(--sniptale-color-text-secondary)]">
-                {copy.modalShellDefaultBody}
-              </div>
-            </ProductModalBody>
-            <ProductModalFooter compact>
-              <ProductActionButton onClick={close} tone="secondary">
-                {copy.cancel}
-              </ProductActionButton>
-              <ProductActionButton onClick={close} tone="primary">
-                {copy.continue}
-              </ProductActionButton>
-            </ProductModalFooter>
+            {children(close)}
           </ProductModal>
         )}
       </DialogExample>
     </DesignSystemFloatingPreviewFrame>
+  );
+}
+
+function buildDefaultModalPreview(
+  locale: AppLocale,
+  copy: ReturnType<typeof getProductPreviewCopy>
+) {
+  return (
+    <ModalPreviewFrame locale={locale} minHeight={210}>
+      {(close) => (
+        <>
+          <ProductModalHeader onClose={close} title={copy.modalShellDefaultTitle} />
+          <ProductModalBody>
+            <div className="text-sm text-[var(--sniptale-color-text-secondary)]">
+              {copy.modalShellDefaultBody}
+            </div>
+          </ProductModalBody>
+          <ProductModalFooter compact>
+            <ProductActionButton onClick={close} tone="secondary">
+              {copy.cancel}
+            </ProductActionButton>
+            <ProductActionButton onClick={close} tone="primary">
+              {copy.continue}
+            </ProductActionButton>
+          </ProductModalFooter>
+        </>
+      )}
+    </ModalPreviewFrame>
   );
 }
 
@@ -59,46 +79,36 @@ function buildCompactModalPreview(
   copy: ReturnType<typeof getProductPreviewCopy>
 ) {
   return (
-    <DesignSystemFloatingPreviewFrame minHeight={220}>
-      <DialogExample locale={locale}>
-        {(close) => (
-          <ProductModal
-            onClose={close}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') close();
+    <ModalPreviewFrame locale={locale} minHeight={220}>
+      {(close) => (
+        <>
+          <ProductModalHeader onClose={close} title={copy.modalShellCompactTitle} compact />
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              close();
             }}
-            width="100%"
-            maxWidth="420px"
-            dialogClassName="sniptale-compact-workspace"
           >
-            <ProductModalHeader onClose={close} title={copy.modalShellCompactTitle} compact />
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                close();
-              }}
-            >
-              <ProductModalBody compact>
-                <ProductInput
-                  required
-                  pattern=".*\S.*"
-                  defaultValue={copy.modalShellCompactValue}
-                  aria-label={copy.modalShellCompactTitle}
-                />
-              </ProductModalBody>
-              <ProductModalFooter compact>
-                <ProductActionButton tone="secondary" compact onClick={close}>
-                  {copy.cancel}
-                </ProductActionButton>
-                <ProductActionButton type="submit" tone="primary" compact>
-                  {copy.save}
-                </ProductActionButton>
-              </ProductModalFooter>
-            </form>
-          </ProductModal>
-        )}
-      </DialogExample>
-    </DesignSystemFloatingPreviewFrame>
+            <ProductModalBody compact>
+              <ProductInput
+                required
+                pattern=".*\S.*"
+                defaultValue={copy.modalShellCompactValue}
+                aria-label={copy.modalShellCompactTitle}
+              />
+            </ProductModalBody>
+            <ProductModalFooter compact>
+              <ProductActionButton tone="secondary" compact onClick={close}>
+                {copy.cancel}
+              </ProductActionButton>
+              <ProductActionButton type="submit" tone="primary" compact>
+                {copy.save}
+              </ProductActionButton>
+            </ProductModalFooter>
+          </form>
+        </>
+      )}
+    </ModalPreviewFrame>
   );
 }
 

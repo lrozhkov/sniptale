@@ -1,7 +1,12 @@
-import { projectPresetCollectionFlags, dispatchPresetCollectionAction } from '../preset-collection';
+import {
+  dispatchPresetCollectionAction,
+  editorPresetDialogProps,
+  PresetCollectionDeleteDialog,
+  projectPresetCollectionFlags,
+  type DeletingPresetTarget,
+} from '../preset-collection';
 import { movePresetOrder } from '../preset-order';
 import { useState } from 'react';
-import { SettingsCollectionDeleteDialog } from '../../../../section-surface/collection';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
 import { translate } from '../../../../../platform/i18n';
 import { projectCanonicalSurfaceCss } from '../../../../../features/highlighter/surface-style/surface-css';
@@ -19,8 +24,7 @@ import { SurfaceStylePresetEditor } from './editor';
 export function SurfaceStylePresetsSettings() {
   const resources = useSurfaceStylePresetCatalog();
   const [editor, setEditor] = useState<ManagedSurfaceStylePreset | 'new' | null>(null);
-  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
-  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deleting, setDeleting] = useState<DeletingPresetTarget | null>(null);
   const catalog = resources.catalog;
   const presets = resources.presets;
   const items: readonly SettingsCollectionItem[] = presets.map((preset) => ({
@@ -42,12 +46,9 @@ export function SurfaceStylePresetsSettings() {
     ...projectPresetCollectionFlags(preset),
   }));
   const onAction = (action: SettingsCollectionAction) => {
-    if (action.type === 'delete') {
-      const target = presets.find((preset) => preset.id === action.itemId);
-      if (target) setDeleting({ id: target.id, name: target.name });
-      return;
-    }
-    dispatchPresetCollectionAction(presets, action, setEditor, resources.actions);
+    dispatchPresetCollectionAction(presets, action, setEditor, resources.actions, (preset) =>
+      setDeleting({ id: preset.id, name: preset.name })
+    );
   };
   return (
     <section className={settingsSectionClassName} data-ui="settings.editor-resources.surfaces">
@@ -67,29 +68,17 @@ export function SurfaceStylePresetsSettings() {
         state={catalog ? 'ready' : 'loading'}
       />
       <SurfaceStylePresetEditor
-        onClose={() => setEditor(null)}
-        onSave={(name, style) =>
-          editor === 'new'
-            ? resources.actions.onCreate(name, style)
-            : resources.actions.onEdit(editor!.id, name, style)
-        }
-        open={editor !== null}
-        preset={editor === 'new' ? null : editor}
+        {...editorPresetDialogProps(
+          editor,
+          setEditor,
+          resources.actions.onCreate,
+          resources.actions.onEdit
+        )}
       />
-      <SettingsCollectionDeleteDialog
-        name={deleting?.name}
-        isLoading={deletingBusy}
-        onCancel={() => setDeleting(null)}
-        onConfirm={async () => {
-          if (!deleting || deletingBusy) return;
-          setDeletingBusy(true);
-          try {
-            const deleted = await resources.actions.onDelete(deleting.id);
-            if (deleted !== false) setDeleting(null);
-          } finally {
-            setDeletingBusy(false);
-          }
-        }}
+      <PresetCollectionDeleteDialog
+        target={deleting}
+        onClear={() => setDeleting(null)}
+        onDelete={resources.actions.onDelete}
       />
     </section>
   );

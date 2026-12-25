@@ -36,7 +36,7 @@ import {
   ParameterSample,
   QuickOptionButton,
 } from '../../../ui/drawing-tools/parameter';
-import { rasterParameters, type RasterParameter } from '../../raster-editing/parameters';
+import { rasterParameters, type RasterParameter } from '../../../features/editor/raster-parameters';
 import { CompactColorSelector } from '../../../ui/color-selector';
 
 type RasterSnapshot = ReturnType<EditorRasterRuntime['getSnapshot']>;

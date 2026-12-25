@@ -29,6 +29,24 @@
   --sniptale-duration-normal: 250ms;
   --sniptale-glass-transition: 300ms;
   --sniptale-motion-emphasis: all var(--sniptale-duration-fast) cubic-bezier(0.16, 1, 0.3, 1);
+  --sniptale-control-hover-duration: 120ms;
+  --sniptale-control-surface-transition:
+    background-color var(--sniptale-control-hover-duration, 120ms) ease,
+    border-color var(--sniptale-control-hover-duration, 120ms) ease,
+    color var(--sniptale-control-hover-duration, 120ms) ease;
+  --sniptale-dialog-title-font: var(--sniptale-font-weight-interface-heading) 14px / 20px
+    var(--sniptale-font-interface);
+
+  @media (prefers-reduced-motion: reduce) {
+    --sniptale-duration-fast: 0ms;
+    --sniptale-duration-normal: 0ms;
+    --sniptale-glass-transition: 0ms;
+    --sniptale-motion-spring: ease;
+    --sniptale-motion-smooth: ease;
+    --sniptale-ease-standard: ease;
+    --sniptale-motion-emphasis: all 0ms ease;
+    --sniptale-control-hover-duration: 0ms;
+  }
 
   --sniptale-radius-sm: var(--sniptale-control-radius);
   --sniptale-radius-md: 8px;
@@ -160,7 +178,6 @@
   );
   --sniptale-disclosure-gap: 8px;
   --sniptale-control-inner-radius: calc(var(--sniptale-control-radius) - 2px);
-  --sniptale-control-hover-duration: 120ms;
 }
 
 :root,
@@ -316,23 +333,4 @@
 :host([data-ui-platform='windows'][data-theme='dark']),
 :host([data-ui-platform='windows']) [data-theme='dark'] {
   --sniptale-interface-label-ink-strength: 82%;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root,
-  .sniptale-theme-dark,
-  .sniptale-theme-light,
-  [data-theme='dark'],
-  [data-theme='light'],
-  :host([data-theme='dark']),
-  :host([data-theme='light']) {
-    --sniptale-duration-fast: 0ms;
-    --sniptale-duration-normal: 0ms;
-    --sniptale-glass-transition: 0ms;
-    --sniptale-motion-spring: ease;
-    --sniptale-motion-smooth: ease;
-    --sniptale-ease-standard: ease;
-    --sniptale-motion-emphasis: all 0ms ease;
-    --sniptale-control-hover-duration: 0ms;
-  }
 }

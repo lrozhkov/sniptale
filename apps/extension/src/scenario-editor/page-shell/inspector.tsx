@@ -157,7 +157,7 @@ export function GuideInspectorGroup({
       )}
       <div
         id={bodyId}
-        className="guide-inspector-group-body sniptale-parameter-stack"
+        className="guide-inspector-group-body sniptale-disclosure-body sniptale-parameter-stack"
         data-compact-select-menu-bounds="parameter"
         hidden={canCollapse && !categorized && !expanded}
       >

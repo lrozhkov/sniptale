@@ -4,25 +4,13 @@
 }
 
 .sniptale-popup-select {
-  --sniptale-field-height: var(--sniptale-control-height, 32px);
-  --sniptale-field-padding-block: 6px;
   --sniptale-field-padding-inline-start: 10px;
   --sniptale-field-padding-inline-end: 30px;
   --sniptale-field-gap: 8px;
-  --sniptale-field-radius: var(--sniptale-control-radius, 6px);
   --sniptale-field-font-size: 12px;
   --sniptale-field-bg-idle: transparent;
   --sniptale-field-border-idle: transparent;
-  --sniptale-field-shadow-idle: none;
-  --sniptale-field-bg-hover: var(--sniptale-color-field);
   --sniptale-field-border-hover: var(--sniptale-control-edge, var(--sniptale-color-field-border));
-  --sniptale-field-shadow-hover: none;
-  --sniptale-field-bg-active: var(--sniptale-color-field);
-  --sniptale-field-border-active: var(
-    --sniptale-control-focus-edge,
-    var(--sniptale-color-field-focus)
-  );
-  --sniptale-field-shadow-active: none;
   font-family: var(--sniptale-font-interface);
   font-size: var(--sniptale-field-font-size);
   font-weight: var(--sniptale-font-weight-interface);

@@ -119,9 +119,14 @@ async function makeGuide(dataUrl: string) {
       },
     });
   }
-  const bytes = new TextEncoder().encode(
-    `<!doctype html><meta charset="utf-8"><title>${project.name}</title><h1>${project.name}</h1><ol>${steps.map((step) => '<li>' + step + '</li>').join('')}</ol><img width="720" src="${dataUrl}" alt="${title}">`
-  );
+  const html = [
+    '<!doctype html><meta charset="utf-8">',
+    `<title>${project.name}</title>`,
+    `<h1>${project.name}</h1>`,
+    `<ol>${steps.map((step) => `<li>${step}</li>`).join('')}</ol>`,
+    `<img width="720" src="${dataUrl}" alt="${title}">`,
+  ].join('');
+  const bytes = new TextEncoder().encode(html);
   const capture = await createScenarioHtmlCapture();
   try {
     await capture.append(bytes);

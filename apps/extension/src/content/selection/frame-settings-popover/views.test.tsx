@@ -212,11 +212,14 @@ describe('FrameSettingsPopoverContent', () => {
       [focusMarkup, translate('content.overlayControls.focusDimmingLabelPrefix'), '65', 0.65],
     ] as const) {
       const document = parser.parseFromString(markup, 'text/html');
-      const field = document.querySelector('.opacity-field');
-      const track = field?.querySelector<HTMLElement>('.opacity-track');
-      expect(Number(track?.style.getPropertyValue('--progress'))).toBeCloseTo(progress);
-      expect(field?.querySelector<HTMLInputElement>('input[type="range"]')?.value).toBe(value);
-      expect(field?.querySelector('button.field-action')?.getAttribute('aria-label')).toBe(label);
+      const dial = document.querySelector<HTMLElement>(
+        '[data-ui="shared.ui.compact-inspector.numeric-dial"]'
+      );
+      expect(Number.parseFloat(dial?.style.getPropertyValue('--dial-pct') ?? '')).toBeCloseTo(
+        progress * 100
+      );
+      expect(dial?.querySelector<HTMLInputElement>('input[type="range"]')?.value).toBe(value);
+      expect(dial?.querySelector('input[type="text"]')?.getAttribute('aria-label')).toBe(label);
     }
     expect(blurMarkup.match(/sniptale-toolbar-menu-title/g)).toHaveLength(1);
     expect(focusMarkup.match(/sniptale-toolbar-menu-title/g)).toHaveLength(1);

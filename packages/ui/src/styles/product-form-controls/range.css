@@ -14,6 +14,7 @@
   --sniptale-range-shell-shadow-active: none;
   --sniptale-range-thumb-size: 11px;
   --sniptale-range-track-height: 3px;
+  --sniptale-range-thumb-transition: transform 160ms ease, box-shadow 160ms ease;
   width: 100%;
   -webkit-appearance: none;
   appearance: none;
@@ -65,8 +66,8 @@
   background: transparent;
 }
 
-.sniptale-range.sniptale-color-selector-hue-range::-webkit-slider-runnable-track {
-  background: linear-gradient(
+.sniptale-range.sniptale-color-selector-hue-range {
+  --sniptale-hue-range-gradient: linear-gradient(
     90deg,
     #ff0000 0%,
     #ffff00 16.666%,
@@ -76,6 +77,10 @@
     #ff00ff 83.333%,
     #ff0000 100%
   );
+}
+
+.sniptale-range.sniptale-color-selector-hue-range::-webkit-slider-runnable-track {
+  background: var(--sniptale-hue-range-gradient);
 }
 
 .sniptale-range::-moz-range-track {
@@ -90,16 +95,7 @@
 }
 
 .sniptale-range.sniptale-color-selector-hue-range::-moz-range-track {
-  background: linear-gradient(
-    90deg,
-    #ff0000 0%,
-    #ffff00 16.666%,
-    #00ff00 33.333%,
-    #00ffff 50%,
-    #0000ff 66.666%,
-    #ff00ff 83.333%,
-    #ff0000 100%
-  );
+  background: var(--sniptale-hue-range-gradient);
 }
 
 .sniptale-range::-moz-range-progress {
@@ -123,9 +119,7 @@
   border-radius: 50%;
   background: var(--sniptale-color-surface-panel);
   cursor: pointer;
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  transition: var(--sniptale-range-thumb-transition);
 }
 
 .sniptale-range:enabled:is(:hover, :focus-visible)::-webkit-slider-thumb {
@@ -152,9 +146,7 @@
   border-radius: 50%;
   background: var(--sniptale-color-surface-panel);
   cursor: pointer;
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  transition: var(--sniptale-range-thumb-transition);
 }
 
 .sniptale-range:enabled:is(:hover, :focus-visible)::-moz-range-thumb {

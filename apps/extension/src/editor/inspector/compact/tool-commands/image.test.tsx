@@ -142,12 +142,11 @@ it('edits shadow strength, direction, distance, blur and color through their nat
     }
     expect(commit).toHaveBeenCalledTimes(4);
     const range = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    act(() => range.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })));
     act(() => setValue(range, '50'));
     expect(previewPatch).toHaveBeenCalledWith({ shadow: 50 });
     expect(commit).toHaveBeenCalledTimes(4);
-    act(() =>
-      range.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }))
-    );
+    act(() => range.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 })));
     expect(commit).toHaveBeenCalledTimes(5);
     act(() =>
       host

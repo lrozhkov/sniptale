@@ -66,30 +66,6 @@
       "line": 68,
       "messageHash": "239b81f153ffe6d1b47bd0cabb87ba80adbb4b7715b3c5e573308f0849285a13",
       "rule": "js/request-forgery"
-    },
-    {
-      "contentHash": "c0e2507cd64d6c92edb3c4b5471f597432028ee07436136a1cee691f4906d9e0",
-      "debtId": "noise.codeql.project-resources-optional-sequence-read",
-      "file": "apps/extension/src/gallery/video-review/project-resources.ts",
-      "line": 135,
-      "messageHash": "333033b9d315900d96ec8e480ba287035fe99ae1599f708d3e44a4ce3363dfb1",
-      "rule": "js/missing-await"
-    },
-    {
-      "contentHash": "44b8ffcaa38f5d818b613f53eb506d5290845abac5dc5bde1ee206a1e2fac1bb",
-      "debtId": "noise.codeql.sequence-position-trailing-gap-scan",
-      "file": "apps/extension/src/composition/video-review/sequence-position.tsx",
-      "line": 84,
-      "messageHash": "018f0d5f1e625f1c365cff77b40797a46d44bb8bf653a1c34e7e5bbaa8717661",
-      "rule": "js/index-out-of-bounds"
-    },
-    {
-      "contentHash": "f7e37a27510e7d2a65a3808808ef5186d4ae65473b83be1c9bff489aa77719cf",
-      "debtId": "noise.codeql.effective-audio-trailing-gain-segment",
-      "file": "apps/extension/src/features/video/review/advanced/effective.ts",
-      "line": 1165,
-      "messageHash": "018f0d5f1e625f1c365cff77b40797a46d44bb8bf653a1c34e7e5bbaa8717661",
-      "rule": "js/index-out-of-bounds"
     }
   ]
 }

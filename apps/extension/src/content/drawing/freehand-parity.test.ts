@@ -16,11 +16,17 @@ it('keeps page pencil geometry identical to the speed-based image-editor pencil'
   });
   // Frozen from the image-editor dynamic-width path for this exact mouse-speed sample set.
   expect(drawingOutline).toHaveLength(76);
-  expect(drawingOutline.reduce((sum, point) => sum + point.x, 0)).toBeCloseTo(2203.918933986989, 8);
-  expect(drawingOutline.reduce((sum, point) => sum + point.y, 0)).toBeCloseTo(2505.427084892861, 8);
-  expect(drawingOutline[0]).toEqual({ x: 8.087290717470228, y: 24.194633271076817 });
+  expect(drawingOutline.reduce((sum, point) => sum + point.x, 0)).toBeCloseTo(
+    2208.1357168024174,
+    8
+  );
+  expect(drawingOutline.reduce((sum, point) => sum + point.y, 0)).toBeCloseTo(
+    2507.3498941379717,
+    8
+  );
+  expect(drawingOutline[0]).toEqual({ x: 8.340433356973321, y: 23.63948328164221 });
   expect(drawingOutline[37]).toEqual({ x: 49.564329384611824, y: 39.671205433815445 });
-  expect(drawingOutline.at(-1)).toEqual({ x: 7.066813728046293, y: 23.556659018281408 });
+  expect(drawingOutline.at(-1)).toEqual({ x: 7.455014131431453, y: 23.085943442253342 });
 });
 
 it.each(['pencil', 'marker'] as const)(

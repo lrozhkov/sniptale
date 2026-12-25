@@ -307,6 +307,21 @@ export function cancelReviewRangeDrag<
   return true;
 }
 
+export function flushReviewRangeDrag<
+  T extends { pointerId: number; moved: boolean; latestX: number; bypass: boolean },
+>(
+  drag: MutableRefObject<T | null>,
+  event: Pick<React.PointerEvent<HTMLDivElement>, 'pointerId' | 'clientX' | 'altKey'>,
+  applyMove: (current: T, clientX: number, bypass: boolean, emitSnap: boolean) => void
+): void {
+  const pending = drag.current;
+  if (pending && pending.pointerId === event.pointerId && pending.moved) {
+    if (event.clientX !== pending.latestX || event.altKey !== pending.bypass) {
+      applyMove(pending, event.clientX, event.altKey, false);
+    }
+  }
+}
+
 export function finishReviewRangeDrag<T extends { pointerId?: number }>(
   drag: MutableRefObject<T | null>,
   event: React.PointerEvent<HTMLDivElement>,

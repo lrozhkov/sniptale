@@ -1921,23 +1921,26 @@ html[data-guide-width-resizing] * {
   transition-property: opacity, background-color, border-color, color, box-shadow;
   transition-duration: calc(var(--sniptale-duration-fast) / 3);
   transform: none;
-}
-.guide-document
-  :is(
-    .guide-block-grip,
-    .guide-block-width,
-    .guide-block-height,
-    .guide-action-menu-anchor > button,
-    .guide-image-tools > button,
-    .guide-insertion-chrome > button
-  ):hover:not(:disabled):not([aria-pressed='true']) {
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-text-primary) 10%,
-    var(--sniptale-color-surface-canvas)
-  ) !important;
-  border-color: var(--sniptale-color-text-secondary);
-  color: var(--sniptale-color-text-primary) !important;
+
+  &:where(:not(.guide-voice-control > button)):hover:not(:disabled):not([aria-pressed='true']) {
+    background: color-mix(
+      in srgb,
+      var(--sniptale-color-text-primary) 10%,
+      var(--sniptale-color-surface-canvas)
+    ) !important;
+    border-color: var(--sniptale-color-text-secondary);
+    color: var(--sniptale-color-text-primary) !important;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--sniptale-color-accent);
+    outline-offset: 2px;
+  }
+
+  > svg {
+    width: 14px;
+    height: 14px;
+  }
 }
 .guide-document
   :is(.guide-action-menu-anchor > button, .guide-insertion-chrome > button):active:not(:disabled) {
@@ -1947,33 +1950,6 @@ html[data-guide-width-resizing] * {
     var(--sniptale-color-surface-canvas)
   ) !important;
   color: var(--sniptale-color-text-primary) !important;
-}
-.guide-document
-  :is(
-    .guide-block-grip,
-    .guide-block-width,
-    .guide-block-height,
-    .guide-action-menu-anchor > button,
-    .guide-image-tools > button,
-    .guide-insertion-chrome > button,
-    .guide-voice-control > button
-  ):focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
-  outline-offset: 2px;
-}
-.guide-document
-  :is(
-    .guide-block-grip,
-    .guide-block-width,
-    .guide-block-height,
-    .guide-action-menu-anchor > button,
-    .guide-image-tools > button,
-    .guide-insertion-chrome > button,
-    .guide-voice-control > button
-  )
-  > svg {
-  width: 14px;
-  height: 14px;
 }
 @media (hover: none) {
   .guide-center-panel :is(.guide-block-actions, .guide-item-actions, .guide-image-tools),
@@ -2073,19 +2049,10 @@ html[data-guide-height-resizing] * {
   color: var(--guide-ink) !important;
   background: var(--guide-tool-surface) !important;
   box-shadow: var(--sniptale-shadow-sm);
-}
-.guide-page
-  .guide-document
-  :is(
-    .guide-item-actions .guide-action-menu-anchor > button,
-    .guide-block-actions .guide-action-menu-anchor > button,
-    .guide-note-type .guide-action-menu-anchor > button,
-    .guide-block-grip,
-    .guide-block-width,
-    .guide-block-height,
-    .guide-image-tools > button
-  ):not(:hover):not(:active):not([aria-expanded='true']):not([aria-pressed='true']) {
-  background: var(--guide-tool-surface) !important;
+
+  &:not(:hover):not(:active):not([aria-expanded='true']):not([aria-pressed='true']) {
+    background: var(--guide-tool-surface) !important;
+  }
 }
 .guide-page
   .guide-document

@@ -1,4 +1,4 @@
-import type { RasterPreferences } from './parameters';
+import type { RasterPreferences } from '../../features/editor/raster-parameters';
 import { Color, type FabricObject } from 'fabric';
 import type { RasterTarget, RasterTargetAdapter, RasterPublication } from './adapters';
 import type { BackgroundRasterCandidate } from '../controller/background/sync';

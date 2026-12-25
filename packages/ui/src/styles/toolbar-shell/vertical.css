@@ -231,11 +231,6 @@
 
 .sniptale-content-toolbar-adopted[data-menu-side='right'],
 .sniptale-content-toolbar-adopted [data-menu-side='right'] {
-  --sniptale-toolbar-indicator-top: auto;
-  --sniptale-toolbar-indicator-bottom: 2px;
-  --sniptale-toolbar-indicator-left: auto;
-  --sniptale-toolbar-indicator-right: 2px;
-  --sniptale-toolbar-indicator-rotation: 0deg;
   --sniptale-toolbar-chevron-rotation: -90deg;
 }
 

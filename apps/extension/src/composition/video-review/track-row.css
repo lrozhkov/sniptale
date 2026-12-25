@@ -9,6 +9,7 @@
 [data-review-track] {
   --review-track-tone: var(--sniptale-timeline-tone-event);
   --review-track-bed: var(--sniptale-timeline-bed);
+  --review-lane-surface: var(--review-track-bed);
 }
 [data-review-track='source']:not([data-review-detail='style']),
 [data-review-track='webcam'] {
@@ -265,6 +266,7 @@
   color: var(--review-muted-foreground);
 }
 [data-review-track-muted='true'] [data-review-track-content] {
+  --review-lane-surface: var(--review-muted-surface);
   --review-interaction-item-background: var(--review-muted-plate-surface);
   --review-item-foreground: var(--review-muted-foreground);
   --review-item-icon: var(--review-muted-foreground);
@@ -272,31 +274,6 @@
 }
 [data-review-track-muted='true'] [data-review-track-content] .review-interaction-item {
   --review-interaction-item-background: var(--review-muted-plate-surface);
-}
-[data-review-track-muted='true']
-  [data-review-track-content]
-  > :first-child:not(
-    :has(
-      [data-ui='gallery.videoReview.sourceLane'],
-      [data-ui='gallery.videoReview.zoomLane'],
-      [data-ui='gallery.videoReview.graphicMotionLane'],
-      [data-ui='gallery.videoReview.audioLane'],
-      [data-ui='gallery.videoReview.annotationEffectsLane'],
-      [data-ui='gallery.videoReview.textTrack'],
-      [data-ui='gallery.videoReview.webcamTrack']
-    )
-  ),
-[data-review-track-muted='true']
-  [data-review-track-content]
-  :is(
-    [data-ui='gallery.videoReview.audioLane'],
-    [data-ui='gallery.videoReview.zoomLane'],
-    [data-ui='gallery.videoReview.graphicMotionLane']:not([data-graphic-shared-grid='true']),
-    [data-ui='gallery.videoReview.annotationEffectsLane'],
-    [data-ui='gallery.videoReview.textTrack'],
-    [data-ui='gallery.videoReview.webcamTrack']
-  ) {
-  background-color: var(--review-muted-surface);
 }
 [data-review-track-muted='true']
   [data-review-track-content]
@@ -477,6 +454,12 @@
 [data-review-track]:not([data-review-track-muted='true']) > [data-review-track-content],
 [data-review-track]:not([data-review-track-muted='true'])
   [data-review-track-content]
+  [data-ui='gallery.videoReview.sourceLane'] {
+  background-color: var(--review-track-bed);
+  border-radius: 0;
+}
+[data-review-track]
+  [data-review-track-content]
   > :first-child:not(
     :has(
       [data-ui='gallery.videoReview.sourceLane'],
@@ -488,10 +471,9 @@
       [data-ui='gallery.videoReview.webcamTrack']
     )
   ),
-[data-review-track]:not([data-review-track-muted='true'])
+[data-review-track]
   [data-review-track-content]
   :is(
-    [data-ui='gallery.videoReview.sourceLane'],
     [data-ui='gallery.videoReview.zoomLane'],
     [data-ui='gallery.videoReview.graphicMotionLane']:not([data-graphic-shared-grid='true']),
     [data-ui='gallery.videoReview.audioLane'],
@@ -499,7 +481,7 @@
     [data-ui='gallery.videoReview.textTrack'],
     [data-ui='gallery.videoReview.webcamTrack']
   ) {
-  background-color: var(--review-track-bed);
+  background-color: var(--review-lane-surface);
   border-radius: 0;
 }
 [data-ui='gallery.videoReview.trackHeader'][data-review-header-selected='true'][data-review-header-muted='true'] {
@@ -1262,11 +1244,6 @@
   .review-task-marker[data-selected='true'] {
     border-color: Highlight;
     color: Highlight;
-  }
-
-  /* Keep a point reachable over an interval, including its hover state. */
-  .review-task-marker[data-marker-kind='point'] {
-    z-index: 23;
   }
   .review-task-marker:focus-visible {
     outline: 2px solid Highlight;

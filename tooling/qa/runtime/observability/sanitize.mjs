@@ -148,6 +148,14 @@ function replaceHomePaths(value) {
   return result;
 }
 
+function replaceRepositoryRoot(text, root) {
+  const escaped = root.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  return text.replace(
+    new RegExp(`(?<![A-Za-z0-9._-])${escaped}(?![A-Za-z0-9._-])`, 'gu'),
+    '<repo>'
+  );
+}
+
 export function sanitizeLogText(
   value,
   { repositoryRoot = process.cwd(), repositoryRoots = [repositoryRoot], sensitiveValues = [] } = {}
@@ -156,8 +164,8 @@ export function sanitizeLogText(
   text = stripUnsafeControls(stripAnsiSequences(text));
   for (const root of repositoryRoots.filter(Boolean)) {
     const normalizedRoot = path.resolve(root);
-    text = text.replaceAll(normalizedRoot, '<repo>');
-    text = text.replaceAll(normalizedRoot.replaceAll('/', '\\'), '<repo>');
+    text = replaceRepositoryRoot(text, normalizedRoot);
+    text = replaceRepositoryRoot(text, normalizedRoot.replaceAll('/', '\\'));
   }
   text = redactRecognizedSecretShapes(replaceHomePaths(text));
   for (const sensitiveValue of normalizeSensitiveValues(sensitiveValues)) {

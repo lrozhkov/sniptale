@@ -1184,14 +1184,16 @@ function audibleVoiceIntervals(
   if (!points?.length) return [{ timelineStart, duration }];
   const spans: { timelineStart: number; duration: number }[] = [];
   let start = 0;
-  for (let i = firstGainPointAfter(points, sourceOffset); i <= points.length; i++) {
-    const left = points[i - 1],
-      right = points[i];
-    const end = right ? Math.min(duration, (right.at - sourceOffset) / playbackRate) : duration;
-    if (end > start && (left?.gain || right?.gain))
+  for (let i = firstGainPointAfter(points, sourceOffset); i < points.length; i++) {
+    const left = i > 0 ? points[i - 1] : undefined;
+    const right = points[i]!;
+    const end = Math.min(duration, (right.at - sourceOffset) / playbackRate);
+    if (end > start && (left?.gain || right.gain))
       spans.push({ timelineStart: timelineStart + start, duration: end - start });
-    if (end >= duration) break;
+    if (end >= duration) return spans;
     start = end;
   }
+  if (duration > start && points[points.length - 1]?.gain)
+    spans.push({ timelineStart: timelineStart + start, duration: duration - start });
   return spans;
 }

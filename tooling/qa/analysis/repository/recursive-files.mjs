@@ -6,6 +6,7 @@ export function collectRecursiveFiles(
   {
     baseDir = rootDir,
     ignoredSegments = new Set(),
+    skipDirectory = () => false,
     predicate = () => true,
     returnAbsolute = false,
   } = {}
@@ -25,14 +26,15 @@ export function collectRecursiveFiles(
       }
 
       const absolutePath = path.join(currentDir, entry.name);
+      const relativePath = path.relative(baseDir, absolutePath).replaceAll(path.sep, '/');
       if (entry.isDirectory()) {
-        stack.push(absolutePath);
+        if (!skipDirectory(relativePath, entry, absolutePath)) {
+          stack.push(absolutePath);
+        }
         continue;
       }
 
-      const candidate = returnAbsolute
-        ? absolutePath
-        : path.relative(baseDir, absolutePath).replaceAll(path.sep, '/');
+      const candidate = returnAbsolute ? absolutePath : relativePath;
       if (predicate(candidate, entry, absolutePath)) {
         result.push(candidate);
       }

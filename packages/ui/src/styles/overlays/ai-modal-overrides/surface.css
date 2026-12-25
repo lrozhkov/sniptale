@@ -88,7 +88,8 @@
   -webkit-line-clamp: unset;
 }
 
-.sniptale-ai-modal-inline-settings {
+.sniptale-ai-modal-inline-settings,
+.sniptale-ai-data-selected-filter {
   display: inline-flex;
   width: 28px;
   height: 28px;
@@ -109,7 +110,8 @@
   color: var(--sniptale-color-text-primary);
 }
 
-.sniptale-ai-modal-inline-settings:disabled {
+.sniptale-ai-modal-inline-settings:disabled,
+.sniptale-ai-data-selected-filter:disabled {
   opacity: 0.42;
   cursor: not-allowed;
 }
@@ -202,30 +204,10 @@
   flex-shrink: 1;
 }
 
-.sniptale-ai-data-selected-filter {
-  display: inline-flex;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--sniptale-color-text-dim);
-  cursor: pointer;
-}
-
 .sniptale-ai-data-selected-filter:hover:not(:disabled),
 .sniptale-ai-data-selected-filter.active {
   border-color: color-mix(in srgb, var(--sniptale-color-accent) 34%, transparent);
   color: var(--sniptale-color-accent);
-}
-
-.sniptale-ai-data-selected-filter:disabled {
-  opacity: 0.42;
-  cursor: not-allowed;
 }
 
 .sniptale-ai-modal-root .sniptale-data-container {

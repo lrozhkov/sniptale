@@ -2,10 +2,7 @@ import { Clapperboard, Copy, Move, Paintbrush, RotateCcw, Trash2, Type } from 'l
 import { useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { type ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
 import { shapeParent } from '../../features/video/project/motion/shape-parent';
-import {
-  bindReviewGraphic,
-  reviewShapeAt,
-} from '../../features/video/review/annotation-effects/shape';
+import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
 import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
 import { graphicName } from './graphic-kind';
 import { translate } from '../../platform/i18n';
@@ -32,7 +29,7 @@ import {
   reviewTextButtonClassName,
 } from './controls';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
-import { InspectorTimingBindingField } from './inspector-timing-binding-field';
+import { ReviewGraphicBindingField } from './inspector-timing-binding-field';
 
 import { ReviewTextPresetPreview } from './preset-preview';
 
@@ -155,14 +152,12 @@ export function ReviewAnnotationTextInspector({
           segments={segments}
           disabled={disabled}
           binding={
-            <InspectorTimingBindingField
+            <ReviewGraphicBindingField
               kind="label"
-              itemId={visible.id}
-              disabled={disabled || !segments?.length || visible.graphicTrack === null}
-              value={visible.graphicTrack === null ? 'timeline' : visible.binding}
-              onChange={(binding) =>
-                change((current) => bindReviewGraphic(current, binding, segments ?? []))
-              }
+              clip={visible}
+              disabled={disabled}
+              segments={segments}
+              change={change}
             />
           }
         />

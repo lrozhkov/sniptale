@@ -147,19 +147,15 @@
 
 .sniptale-template-empty,
 .sniptale-template-loading {
+  background: var(--sniptale-ai-tinted-surface);
+  border: 1px solid color-mix(in srgb, var(--sniptale-text-main) 6%, transparent);
+  font-size: 12px;
   color: var(--sniptale-text-dim);
 }
 
 .sniptale-template-empty {
   padding: 7px 12px;
-  background: color-mix(
-    in srgb,
-    var(--sniptale-panel-bg) 90%,
-    var(--sniptale-color-surface-canvas) 10%
-  );
-  border: 1px solid color-mix(in srgb, var(--sniptale-text-main) 6%, transparent);
   border-radius: 6px;
-  font-size: 12px;
 }
 
 .sniptale-template-loading {
@@ -168,12 +164,5 @@
   justify-content: center;
   gap: 6px;
   padding: 10px 12px;
-  background: color-mix(
-    in srgb,
-    var(--sniptale-panel-bg) 90%,
-    var(--sniptale-color-surface-canvas) 10%
-  );
-  border: 1px solid color-mix(in srgb, var(--sniptale-text-main) 6%, transparent);
   border-radius: 8px;
-  font-size: 12px;
 }

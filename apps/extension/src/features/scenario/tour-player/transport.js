@@ -1,16 +1,13 @@
 const SVG = 'http://www.w3.org/2000/svg';
+const PLAY_PATH =
+  'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z';
+const PAUSE_SHAPES = [
+  ['rect', { x: '14', y: '3', width: '5', height: '18', rx: '1' }],
+  ['rect', { x: '5', y: '3', width: '5', height: '18', rx: '1' }],
+];
 const FACES = {
-  play: {
-    fill: 'currentColor',
-    d: 'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z',
-  },
-  pause: {
-    fill: 'currentColor',
-    shapes: [
-      ['rect', { x: '14', y: '3', width: '5', height: '18', rx: '1' }],
-      ['rect', { x: '5', y: '3', width: '5', height: '18', rx: '1' }],
-    ],
-  },
+  play: { fill: 'currentColor', d: PLAY_PATH },
+  pause: { fill: 'currentColor', shapes: PAUSE_SHAPES },
   retry: { fill: 'none', d: 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6' },
   volume: { fill: 'none', d: 'M11 5 6 9H3v6h3l5 4V5zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14' },
   volumeMuted: { fill: 'none', d: 'M11 5 6 9H3v6h3l5 4V5zm11 4-6 6m0-6 6 6' },
@@ -27,17 +24,8 @@ const FACES = {
 
 // Lucide Play, Pause, RotateCcw and X geometry matches the surrounding editor controls.
 const NARRATION_FACES = {
-  play: {
-    fill: 'none',
-    d: 'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z',
-  },
-  pause: {
-    fill: 'none',
-    shapes: [
-      ['rect', { x: '14', y: '3', width: '5', height: '18', rx: '1' }],
-      ['rect', { x: '5', y: '3', width: '5', height: '18', rx: '1' }],
-    ],
-  },
+  play: { fill: 'none', d: PLAY_PATH },
+  pause: { fill: 'none', shapes: PAUSE_SHAPES },
   replay: { fill: 'none', d: 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5' },
   close: { fill: 'none', d: 'M18 6 6 18m0-12 12 12' },
 };

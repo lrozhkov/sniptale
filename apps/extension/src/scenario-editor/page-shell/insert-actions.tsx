@@ -17,6 +17,12 @@ import {
 } from '@sniptale/ui/theme/safe-portal';
 import { useGuideMenuHover } from './menu-hover';
 import { useGuideInsertLayout } from './insert-layout';
+import {
+  focusGuideMenuEdge,
+  handleGuideMenuBlur,
+  handleGuideMenuKeyDown,
+  handleGuideMenuMouseDown,
+} from './menu-events';
 
 type InsertAction = {
   label: string;
@@ -91,16 +97,9 @@ function useInsertDisclosure(disabled: boolean, width: number) {
     width,
     close: setOpenFromDismiss,
   });
-  const focusRowEdge = (edge: 'first' | 'last') => {
-    const buttons = [
-      ...(row.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []),
-    ];
-    const target = edge === 'last' ? buttons.at(-1) : buttons[0];
-    target?.focus({ preventScroll: true });
-  };
   useEffect(() => {
     if (open && (focus.current === 'first' || focus.current === 'last'))
-      focusRowEdge(focus.current);
+      focusGuideMenuEdge(row.current, focus.current);
     if (!open && focus.current === 'trigger') trigger.current?.focus({ preventScroll: true });
     focus.current = null;
   }, [open]);
@@ -113,7 +112,7 @@ function useInsertDisclosure(disabled: boolean, width: number) {
   function enterRow(edge: 'first' | 'last' = 'first') {
     if (disabled) return;
     cancel();
-    if (open) focusRowEdge(edge);
+    if (open) focusGuideMenuEdge(row.current, edge);
     else {
       focus.current = edge;
       setOpen(true);
@@ -170,15 +169,9 @@ export function GuideInsertActions({
       }}
       data-insert-open={ui.open || undefined}
       onMouseLeave={ui.hover.leave}
-      onBlurCapture={(event) => {
-        const next = event.relatedTarget;
-        if (
-          next instanceof Node &&
-          (ui.anchor.current?.contains(next) || ui.row.current?.contains(next))
-        )
-          return;
-        ui.close(false);
-      }}
+      onBlurCapture={(event) =>
+        handleGuideMenuBlur(event, ui.anchor.current, ui.row.current, () => ui.close(false))
+      }
     >
       <ContentToolbarButton
         ref={ui.trigger}
@@ -217,56 +210,23 @@ export function GuideInsertActions({
             style={menuStyle}
             onMouseEnter={ui.hover.cancel}
             onMouseLeave={ui.hover.leave}
-            onMouseDown={(event) => {
-              if (event.target instanceof Element && !event.target.closest('button:not(:disabled)'))
-                event.preventDefault();
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                ui.close(true);
-                return;
-              }
-              if (event.key === 'Tab') {
-                if (ui.row.current) ui.row.current.hidden = true;
-                if (ui.trigger.current) {
-                  ui.trigger.current.removeAttribute('tabindex');
-                  ui.trigger.current.focus({ preventScroll: true });
-                }
-                ui.close(false);
-                return;
-              }
-              const buttons = [
-                ...(ui.row.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ??
-                  []),
-              ];
-              if (!buttons.length) return;
-              if (event.key === 'Home') {
-                event.preventDefault();
-                event.stopPropagation();
-                buttons[0]?.focus({ preventScroll: true });
-                return;
-              }
-              if (event.key === 'End') {
-                event.preventDefault();
-                event.stopPropagation();
-                buttons.at(-1)?.focus({ preventScroll: true });
-                return;
-              }
-              if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(event.key)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const current = buttons.findIndex((button) => button === event.target);
-              const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight';
-              const next =
-                current === -1
-                  ? forward
-                    ? 0
-                    : buttons.length - 1
-                  : (current + (forward ? 1 : -1) + buttons.length) % buttons.length;
-              buttons[next]?.focus({ preventScroll: true });
-            }}
+            onMouseDown={handleGuideMenuMouseDown}
+            onKeyDown={(event) =>
+              handleGuideMenuKeyDown(event, {
+                menu: ui.row.current,
+                orientation: 'both',
+                matchCurrent: 'target',
+                focusOptions: { preventScroll: true },
+                onEscape: () => ui.close(true),
+                onTab: () => {
+                  if (ui.trigger.current) {
+                    ui.trigger.current.removeAttribute('tabindex');
+                    ui.trigger.current.focus({ preventScroll: true });
+                  }
+                  ui.close(false);
+                },
+              })
+            }
           >
             <div role="group" aria-label={label} className="guide-insert-actions">
               {items.map((item) => (

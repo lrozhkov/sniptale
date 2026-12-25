@@ -140,7 +140,7 @@ export function projectResources(
           return { value: await blobToDataUrl(blob) };
         }
         case 'sequence-original':
-          return sequence?.read(request.id) ?? null;
+          return sequence ? await sequence.read(request.id) : null;
         case 'presentation-thumbnail': {
           const { getMediaLibraryEntry } =
             await import('../../composition/persistence/media-library');

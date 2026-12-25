@@ -45,6 +45,18 @@
     right bottom / 8px 8px no-repeat;
 }
 
+.sniptale-field-surface,
+.sniptale-input,
+.sniptale-textarea,
+.sniptale-text-value > :is(input, textarea) {
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-control-radius);
+  background: var(--sniptale-color-field);
+  color: var(--sniptale-color-text-primary);
+  font: var(--sniptale-control-value-font);
+  font-variant-numeric: tabular-nums;
+}
+
 .sniptale-input,
 .sniptale-textarea,
 .sniptale-text-value > :is(input, textarea) {
@@ -56,12 +68,6 @@
   cursor: text;
   user-select: text;
   -webkit-user-select: text;
-  border: 1px solid var(--sniptale-control-edge);
-  border-radius: var(--sniptale-control-radius);
-  background: var(--sniptale-color-field);
-  color: var(--sniptale-color-text-primary);
-  font: var(--sniptale-control-value-font);
-  font-variant-numeric: tabular-nums;
   letter-spacing: normal;
   outline: none;
   box-shadow: none;

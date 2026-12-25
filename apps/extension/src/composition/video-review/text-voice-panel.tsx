@@ -1,7 +1,7 @@
 import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy';
 import type { VoiceProviderSelection } from '@sniptale/runtime-contracts/voice-input';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
@@ -11,7 +11,10 @@ import { ReviewTextVoiceGallery } from './text-voice-gallery';
 import type { ReviewSpeechProfile } from '../../features/video/review/speech-transcript';
 import { useReviewTextVoiceOperation, type ReviewTextVoiceAccess } from './use-text-voice';
 import { SpeechSynthesisProfileFields } from '../../ui/video-text/speech/profile';
-import { useAIScenarioModelSelection } from '../../workflows/ai-settings/use-scenario-model-selection';
+import {
+  useAIScenarioModelSelection,
+  useSyncedAISpeechProfile,
+} from '../../workflows/ai-settings/use-scenario-model-selection';
 import { ReviewButton, ReviewDetails, reviewTextButtonClassName } from './controls';
 import { formatNumber, translate, useAppLocale } from '../../platform/i18n';
 import { ReviewTextInspectorForm } from './text-inspector-form';
@@ -193,30 +196,14 @@ function useTextVoiceProfile(operation: VoiceOperation) {
   const [profile, setProfile] = useState<ReviewSpeechProfile>();
   const profileReset = useRef<string | null>(null);
   const { changeProfile } = operation;
-  useEffect(() => {
-    if (selection.selectionPending) return;
-    const replace = profileReset.current === selection.modelId && !selection.selectionFailed;
-    profileReset.current = null;
-    const model = catalog?.models.find((entry) => entry.id === selection.modelId);
-    if (!model || (profile?.modelId === model.id && !replace)) return;
-    const provider = catalog?.providers.find((entry) => entry.id === model.providerId);
-    const next: ReviewSpeechProfile = model.audio?.speech
-      ? { modelId: model.id, ...model.audio.speech }
-      : {
-          modelId: model.id,
-          voiceId: '',
-          responseFormat: provider?.connectionType === 'google' ? 'wav' : 'mp3',
-        };
-    changeProfile(next);
-    setProfile(next);
-  }, [
-    catalog,
-    selection.modelId,
-    selection.selectionPending,
-    selection.selectionFailed,
-    profile,
-    changeProfile,
-  ]);
+  const applySpeechProfile = useCallback(
+    (next: ReviewSpeechProfile) => {
+      changeProfile(next);
+      setProfile(next);
+    },
+    [changeProfile]
+  );
+  useSyncedAISpeechProfile(selection, profile, profileReset, applySpeechProfile);
   const model = catalog?.models.find((entry) => entry.id === profile?.modelId);
   const provider = catalog?.providers.find((entry) => entry.id === model?.providerId);
   const prepareSelection = async (signal: AbortSignal, approved: VoiceProviderSelection) => {

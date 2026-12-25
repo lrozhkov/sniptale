@@ -91,16 +91,12 @@
     [role='button']:not([aria-disabled='true']),
     [role='menuitem']:not([aria-disabled='true']),
     a[href]
-  ),
-:where(.sniptale-extension-surface)
-  :where(
-    button:not(:disabled),
-    [role='button']:not([aria-disabled='true']),
-    [role='menuitem']:not([aria-disabled='true']),
-    a[href]
-  )
-  * {
+  ) {
   cursor: pointer;
+
+  & * {
+    cursor: pointer;
+  }
 }
 
 :where(.sniptale-extension-surface) :where(input, textarea, select, [contenteditable]),

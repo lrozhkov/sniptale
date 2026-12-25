@@ -280,6 +280,13 @@
   --sniptale-range-track-height: 6px;
   --sniptale-seek-thumb-size: 14px;
   --review-selected: color-mix(in srgb, var(--sniptale-player-fill) 42%, transparent);
+  --review-seek-track-bg: linear-gradient(
+    to right,
+    var(--sniptale-player-track) 0 var(--trim-start),
+    var(--sniptale-player-fill) var(--trim-start) var(--trim-played),
+    var(--review-selected) var(--trim-played) var(--trim-end),
+    var(--sniptale-player-track) var(--trim-end) 100%
+  );
 }
 
 @container player (max-width: 440px) {
@@ -290,23 +297,11 @@
 }
 
 .review-source-screen .sniptale-range.sniptale-video-seek::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    to right,
-    var(--sniptale-player-track) 0 var(--trim-start),
-    var(--sniptale-player-fill) var(--trim-start) var(--trim-played),
-    var(--review-selected) var(--trim-played) var(--trim-end),
-    var(--sniptale-player-track) var(--trim-end) 100%
-  );
+  background: var(--review-seek-track-bg);
 }
 
 .review-source-screen .sniptale-range.sniptale-video-seek::-moz-range-track {
-  background: linear-gradient(
-    to right,
-    var(--sniptale-player-track) 0 var(--trim-start),
-    var(--sniptale-player-fill) var(--trim-start) var(--trim-played),
-    var(--review-selected) var(--trim-played) var(--trim-end),
-    var(--sniptale-player-track) var(--trim-end) 100%
-  );
+  background: var(--review-seek-track-bg);
 }
 
 .review-source-screen .sniptale-range.sniptale-video-seek::-moz-range-progress {

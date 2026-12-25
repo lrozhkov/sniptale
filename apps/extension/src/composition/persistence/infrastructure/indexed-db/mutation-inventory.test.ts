@@ -48,6 +48,8 @@ const delegatedMutationHelpers = new Set([
   'apps/extension/src/composition/persistence/review-workspaces/storage.ts',
   // Projects only in the caller's native transaction; has no admission or commit authority.
   'apps/extension/src/composition/persistence/review-workspaces/index-projection.ts',
+  // All mutations delegate to runReviewWorkspaceWriteTransaction (runWithIndexedDbMutation).
+  'apps/extension/src/composition/persistence/review-workspaces/store.ts',
   // Reads and writes only the existing caller transaction; caller owns its active permit/commit/abort.
   'apps/extension/src/composition/persistence/scenario/storage.ts',
   // Appends only through the admitted domain transaction; the caller owns permit and commit/abort.

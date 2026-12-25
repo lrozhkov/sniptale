@@ -15,10 +15,7 @@
   color: var(--sniptale-color-text-primary);
   font-family: var(--sniptale-font-interface);
   text-align: left;
-  transition:
-    background-color var(--sniptale-control-hover-duration, 120ms) ease,
-    border-color var(--sniptale-control-hover-duration, 120ms) ease,
-    color var(--sniptale-control-hover-duration, 120ms) ease;
+  transition: var(--sniptale-control-surface-transition);
 }
 
 .sniptale-popover-item:hover {

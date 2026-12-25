@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { fork, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -35,14 +36,46 @@ function waitForExit(child, timeoutMs) {
   });
 }
 
+function readLinuxProcessStat(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const closeParen = stat.lastIndexOf(')');
+    if (closeParen < 0) return null;
+    const fields = stat
+      .slice(closeParen + 2)
+      .trim()
+      .split(/\s+/u);
+    return { state: fields[0] ?? '', pgid: Number(fields[2]) };
+  } catch {
+    return null;
+  }
+}
+
+function hasLiveLinuxProcessGroup(pgid) {
+  let entries;
+  try {
+    entries = fs.readdirSync('/proc');
+  } catch {
+    return true;
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/u.test(entry)) continue;
+    const info = readLinuxProcessStat(entry);
+    if (info && info.pgid === pgid && info.state !== 'Z' && info.state !== 'X') {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasPosixProcessGroup(pid) {
   try {
     process.kill(-pid, 0);
-    return true;
   } catch (error) {
     if (error?.code === 'ESRCH') return false;
     throw error;
   }
+  return process.platform === 'linux' ? hasLiveLinuxProcessGroup(pid) : true;
 }
 
 function waitForPosixProcessGroupExit(pid, timeoutMs) {

@@ -236,7 +236,7 @@ export function snapRangeProposal(value: number, min: number, max: number, step:
   return clampNumber(Number(snapped.toPrecision(15)), min, max);
 }
 
-export function rangeKeyboardValue(
+function rangeKeyboardValue(
   event: KeyboardEvent<HTMLInputElement>,
   min: number,
   max: number,
@@ -268,6 +268,71 @@ export function rangeKeyboardValue(
   const position = (currentValue - min) / step;
   const tick = delta > 0 ? Math.floor(position + 1e-10) : Math.ceil(position - 1e-10);
   return snapRangeProposal(min + (tick + delta) * step, min, max, step);
+}
+
+function handleRangeInteractionKeyDown<T extends { proposal?: number; kind: 'pointer' | 'key' }>(
+  event: KeyboardEvent<HTMLInputElement>,
+  options: {
+    interaction: { current: T | null };
+    ignoreInput: { current: boolean };
+    min: number;
+    max: number;
+    step: number;
+    currentValue: number;
+    enabled?: boolean;
+    createInteraction: () => T;
+    propose: (value: number) => void;
+    cancel: () => void;
+  }
+): void {
+  if (event.key === 'Escape' && options.interaction.current) {
+    event.preventDefault();
+    event.stopPropagation();
+    options.cancel();
+  } else if (/^(Arrow|Page|Home$|End$)/u.test(event.key)) {
+    if (!event.repeat) options.ignoreInput.current = false;
+    if (options.ignoreInput.current) {
+      event.preventDefault();
+      return;
+    }
+    if (options.enabled === false) return;
+    const current = options.interaction.current?.proposal ?? options.currentValue;
+    const next = rangeKeyboardValue(event, options.min, options.max, options.step, current);
+    if (next === null) return;
+    event.preventDefault();
+    options.interaction.current ??= options.createInteraction();
+    options.propose(next);
+  }
+}
+
+export function createRangeKeyboardHandlers<
+  T extends { proposal?: number; kind: 'pointer' | 'key' },
+>(options: {
+  interaction: { current: T | null };
+  ignoreInput: { current: boolean };
+  min: number;
+  max: number;
+  step: number;
+  currentValue: number;
+  enabled?: boolean;
+  createInteraction: () => T;
+  propose: (value: number) => void;
+  finish: () => void;
+  cancel: () => void;
+  cancelOnBlur?: boolean;
+}) {
+  return {
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) =>
+      handleRangeInteractionKeyDown(event, options),
+    onKeyUp: () => {
+      if (options.interaction.current?.kind === 'key') options.finish();
+    },
+    onBlur: () => {
+      if (options.interaction.current?.kind === 'key') options.finish();
+      else if (options.cancelOnBlur ?? Boolean(options.interaction.current)) options.cancel();
+      else options.interaction.current = null;
+    },
+  };
 }
 
 function handlePointerActiveChange(

@@ -32,7 +32,6 @@ import {
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import {
-  bindReviewGraphic,
   switchReviewShape,
   rectangleBeat,
   changeRectangleKey,
@@ -81,7 +80,7 @@ import {
   InspectorKeyframePanel,
   type InspectorKeyframeContentItem,
 } from './inspector-keyframe-panel';
-import { InspectorTimingBindingField } from './inspector-timing-binding-field';
+import { ReviewGraphicBindingField } from './inspector-timing-binding-field';
 import {
   ReviewInspectorColumn,
   ReviewInspectorColumns,
@@ -824,14 +823,12 @@ export function ReviewShapeInspector({
   const fitted = sample && constrainSample(sample, layout);
   const ratio = sample ? (layout.aspect * sample.width) / sample.height : 1;
   const bindingField = (
-    <InspectorTimingBindingField
+    <ReviewGraphicBindingField
       kind="shape"
-      itemId={visible.id}
-      disabled={disabled || !segments?.length || visible.graphicTrack === null}
-      value={visible.graphicTrack === null ? 'timeline' : visible.binding}
-      onChange={(binding) =>
-        change((current) => bindReviewGraphic(current, binding, segments ?? []))
-      }
+      clip={visible}
+      disabled={disabled}
+      segments={segments}
+      change={change}
     />
   );
   const visibleToggle = (

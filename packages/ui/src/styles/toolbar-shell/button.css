@@ -130,9 +130,7 @@
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color var(--sniptale-control-hover-duration, 120ms) ease,
-    border-color var(--sniptale-control-hover-duration, 120ms) ease,
-    color var(--sniptale-control-hover-duration, 120ms) ease,
+    var(--sniptale-control-surface-transition),
     box-shadow var(--sniptale-control-hover-duration, 120ms) ease,
     transform var(--sniptale-control-hover-duration, 120ms) ease;
   box-shadow: none;
@@ -218,7 +216,9 @@
 }
 
 .sniptale-content-toolbar-adopted[data-menu-side='down'],
-.sniptale-content-toolbar-adopted [data-menu-side='down'] {
+.sniptale-content-toolbar-adopted [data-menu-side='down'],
+.sniptale-content-toolbar-adopted[data-menu-side='right'],
+.sniptale-content-toolbar-adopted [data-menu-side='right'] {
   --sniptale-toolbar-indicator-top: auto;
   --sniptale-toolbar-indicator-bottom: 2px;
   --sniptale-toolbar-indicator-left: auto;
@@ -579,15 +579,10 @@
       :has(> .sniptale-split-action-end:enabled:is(:hover, :focus-visible, [aria-expanded='true']))
     ) {
     background: var(--sniptale-color-surface-hover);
-  }
 
-  .sniptale-content-toolbar-adopted
-    :is(.sniptale-recording-media-control, .sniptale-toolbar-split-control):is(
-      :has(> .sniptale-split-action-start:not([data-active='true']):enabled):hover,
-      :has(> .sniptale-split-action-end:enabled:is(:hover, :focus-visible, [aria-expanded='true']))
-    )
-    > .sniptale-btn[data-command-press] {
-    background: transparent !important;
+    & > .sniptale-btn[data-command-press] {
+      background: transparent !important;
+    }
   }
 
   .sniptale-content-toolbar-adopted

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { CODE_FILE_PATTERN, IGNORED_ROOT_SEGMENTS } from '../../policy/quality/quality.config.mjs';
+import { isIgnoredRelativePath } from '../../analysis/repository/shared-paths.mjs';
 
 function getTrackedFiles(rootDir) {
   try {
@@ -27,6 +28,9 @@ function getTrackedFiles(rootDir) {
 
         const absolutePath = path.join(directory, entry.name);
         const relativePath = path.relative(rootDir, absolutePath);
+        if (isIgnoredRelativePath(relativePath)) {
+          continue;
+        }
         if (entry.isDirectory()) {
           walk(absolutePath);
           continue;

@@ -2,15 +2,19 @@
  * Frame Settings Popovers Foundation
  * ======================================== */
 
-.sniptale-glass-popover {
-  width: 280px;
+.sniptale-glass-popover,
+.sniptale-glass-toolbar {
   background: var(--sniptale-color-surface-panel);
   border: 1px solid var(--sniptale-control-edge);
   border-radius: var(--sniptale-radius-md);
   box-shadow: 0 8px 20px color-mix(in srgb, var(--sniptale-color-shadow-strong) 22%, transparent);
+  font-family: var(--sniptale-font-interface);
+}
+
+.sniptale-glass-popover {
+  width: 280px;
   padding: 12px;
   color: var(--sniptale-color-text-primary);
-  font-family: var(--sniptale-font-interface);
   animation: popoverFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

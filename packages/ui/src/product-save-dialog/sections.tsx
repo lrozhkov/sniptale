@@ -98,7 +98,7 @@ export function ProductSaveDialogFilenameSection({
             disabled={disabled}
             value={filename}
             onChange={(event) => onFilenameChange(event.target.value)}
-            className="sniptale-save-dialog-input"
+            className="sniptale-save-dialog-input sniptale-field-surface"
             placeholder={filenamePlaceholder}
           />
           {filenameClearLabel && filename && !disabled ? (

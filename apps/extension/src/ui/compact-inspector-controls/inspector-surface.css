@@ -1437,6 +1437,14 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
 }
 
 :root,
+:host {
+  --sniptale-inspector-value-font: var(
+    --sniptale-control-value-font,
+    var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)
+  );
+}
+
+:root,
 :host,
 [data-sniptale-input-modality],
 [data-focus-modality] {

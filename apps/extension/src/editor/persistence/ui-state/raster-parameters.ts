@@ -8,7 +8,7 @@ import {
   mergeRasterPreferences,
   rasterParameters,
   type RasterPreferences,
-} from '../../raster-editing/parameters';
+} from '../../../features/editor/raster-parameters';
 
 const key = 'sniptale_editor_raster_parameters';
 

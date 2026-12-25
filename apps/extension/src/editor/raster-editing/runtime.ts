@@ -1,4 +1,8 @@
-import { mergeRasterPreferences, type RasterParameter, type RasterPreferences } from './parameters';
+import {
+  mergeRasterPreferences,
+  type RasterParameter,
+  type RasterPreferences,
+} from '../../features/editor/raster-parameters';
 import type { Canvas } from 'fabric';
 import type { RasterTarget, RasterTargetAdapter } from './adapters';
 import { RasterComputeError, type RasterComputeClient } from './compute';

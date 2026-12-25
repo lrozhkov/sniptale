@@ -127,5 +127,7 @@ it('adds native hints and larger icon sizing for icon selector options', () => {
 
   const button = container?.querySelector('button[title="Sharp"]');
   expect(button?.getAttribute('aria-label')).toBe('Sharp');
-  expect(button?.querySelector('span')?.className).toContain('!h-[17px]');
+  const iconSpanClass = button?.querySelector('span')?.className;
+  expect(iconSpanClass).toContain('[&_svg]:!h-4');
+  expect(iconSpanClass).toContain('[&_svg]:!w-4');
 });

@@ -93,6 +93,7 @@ export function GuideVideoActionNavigation({
           const timeText = action.time.toFixed(2);
           const seekButton = (
             <ContentToolbarButton
+              key={action.id}
               title={actionTitle(action)}
               aria-pressed={current?.id === action.id}
               disabled={!playback.ready}
@@ -106,24 +107,7 @@ export function GuideVideoActionNavigation({
               <span>{action.label || timeText}</span>
             </ContentToolbarButton>
           );
-          if (!onToggleTime) {
-            return (
-              <ContentToolbarButton
-                key={action.id}
-                title={actionTitle(action)}
-                aria-pressed={current?.id === action.id}
-                disabled={!playback.ready}
-                onMouseEnter={() => onHover(action)}
-                onMouseLeave={() => onHover(null)}
-                onFocus={() => onHover(action)}
-                onBlur={() => onHover(null)}
-                onClick={() => seek(action.time)}
-              >
-                {action.kind === 'KEY' ? <Keyboard size={14} /> : <MousePointer2 size={14} />}
-                <span>{action.label || timeText}</span>
-              </ContentToolbarButton>
-            );
-          }
+          if (!onToggleTime) return seekButton;
           const toggleLabel = t(
             selected
               ? 'scenario.editor.guideVideoRemoveSelectedFrame'

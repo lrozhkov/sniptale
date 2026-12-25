@@ -1,8 +1,10 @@
 import { Ban, Check } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ColorField, NumericRow, type NumericRowProps } from '../compact-inspector-controls';
-import { InspectorParameterRow } from '../compact-inspector-controls/layout';
-import { CompactSegmentedSelector } from '../compact-inspector-controls/control-renderers';
+import {
+  CompactSegmentedChoiceRow,
+  handleRadioChoiceKeyDown,
+} from '../compact-inspector-controls/control-renderers';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewKeyStyle,
@@ -167,21 +169,15 @@ function KeyDisplayExamples({
             onClick={() => {
               if (!selected) select(option.value);
             }}
-            onKeyDown={(event) => {
-              if (disabled) return;
-              const next = {
-                Home: 0,
-                End: options.length - 1,
-                ArrowDown: (index + 1) % options.length,
-                ArrowUp: (index + options.length - 1) % options.length,
-              }[event.key];
-              if (next === undefined) return;
-              event.preventDefault();
-              const target = event.currentTarget.parentElement?.children[next];
-              if (target instanceof HTMLElement) target.focus();
-              const nextOption = options[next];
-              if (nextOption && nextOption.value !== current) select(nextOption.value);
-            }}
+            onKeyDown={(event) =>
+              handleRadioChoiceKeyDown(event, {
+                disabled,
+                index,
+                items: options,
+                current,
+                onSelect: select,
+              })
+            }
           >
             <span className="sniptale-example-choice-demo" aria-hidden="true">
               {option.value === 'off' ? (
@@ -294,18 +290,14 @@ function KeyChoice<T extends string>(props: {
 }) {
   return (
     <>
-      <InspectorParameterRow label={props.label} stacked={!!props.stacked}>
-        <CompactSegmentedSelector
-          ariaLabel={props.label}
-          value={props.value}
-          columns={props.options.length > 2 ? 3 : 2}
-          options={props.options}
-          onChange={(value) => {
-            const selected = props.options.find((option) => option.value === value);
-            if (selected) props.onChange(selected.value);
-          }}
-        />
-      </InspectorParameterRow>
+      <CompactSegmentedChoiceRow
+        label={props.label}
+        stacked={props.stacked}
+        columns={props.options.length > 2 ? 3 : 2}
+        value={props.value}
+        options={props.options}
+        onChange={props.onChange}
+      />
       {props.value === '' ? <KeyMixed /> : null}
     </>
   );

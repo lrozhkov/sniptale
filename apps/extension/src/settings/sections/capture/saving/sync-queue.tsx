@@ -503,6 +503,16 @@ export function SyncQueueSection(
     'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_8%,transparent)]',
   ].join(' ');
   const isUnconfigured = data?.kind === 'unconfigured' && phase === 'ready';
+  const firstPageButton = hasPreviousPage ? (
+    <ProductActionButton
+      compact
+      tone="secondary"
+      disabled={busy}
+      onClick={() => void refresh(null)}
+    >
+      {translate('settings.syncQueue.firstPage')}
+    </ProductActionButton>
+  ) : null;
   return (
     <section
       ref={section}
@@ -666,16 +676,7 @@ export function SyncQueueSection(
                         : 'settings.syncQueue.next'
                     )}
                   </ProductActionButton>
-                  {hasPreviousPage ? (
-                    <ProductActionButton
-                      compact
-                      tone="secondary"
-                      disabled={busy}
-                      onClick={() => void refresh(null)}
-                    >
-                      {translate('settings.syncQueue.firstPage')}
-                    </ProductActionButton>
-                  ) : null}
+                  {firstPageButton}
                 </div>
               </div>
             ) : filter !== 'all' ? (
@@ -695,16 +696,7 @@ export function SyncQueueSection(
                   >
                     {translate('settings.syncQueue.showAll')}
                   </ProductActionButton>
-                  {hasPreviousPage ? (
-                    <ProductActionButton
-                      compact
-                      tone="secondary"
-                      disabled={busy}
-                      onClick={() => void refresh(null)}
-                    >
-                      {translate('settings.syncQueue.firstPage')}
-                    </ProductActionButton>
-                  ) : null}
+                  {firstPageButton}
                 </div>
               </div>
             ) : !pending?.count ? (
@@ -712,17 +704,8 @@ export function SyncQueueSection(
                 <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
                   {translate('settings.syncQueue.empty')}
                 </p>
-                {hasPreviousPage ? (
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <ProductActionButton
-                      compact
-                      tone="secondary"
-                      disabled={busy}
-                      onClick={() => void refresh(null)}
-                    >
-                      {translate('settings.syncQueue.firstPage')}
-                    </ProductActionButton>
-                  </div>
+                {firstPageButton ? (
+                  <div className="flex flex-wrap justify-center gap-2">{firstPageButton}</div>
                 ) : null}
               </div>
             ) : null
@@ -741,16 +724,7 @@ export function SyncQueueSection(
                   {translate('settings.syncQueue.next')}
                 </ProductActionButton>
               ) : null}
-              {hasPreviousPage ? (
-                <ProductActionButton
-                  compact
-                  tone="secondary"
-                  disabled={busy}
-                  onClick={() => void refresh(null)}
-                >
-                  {translate('settings.syncQueue.firstPage')}
-                </ProductActionButton>
-              ) : null}
+              {firstPageButton}
             </div>
           ) : null}
         </>

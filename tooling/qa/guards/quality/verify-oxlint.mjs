@@ -74,6 +74,7 @@ function collectOxlintDirectoryFiles(relativePath) {
   return collectRecursiveFiles(fromRelativePath(relativePath), {
     baseDir: process.cwd(),
     ignoredSegments: OXLINT_IGNORED_ROOT_SEGMENTS,
+    skipDirectory: (dir) => isIgnoredRelativePath(`${dir}/`),
     predicate: isOxlintFile,
   });
 }

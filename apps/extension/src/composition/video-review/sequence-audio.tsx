@@ -2,6 +2,7 @@ import {
   advanceReviewRangeDrag,
   cancelReviewRangeDrag,
   finishReviewRangeDrag,
+  flushReviewRangeDrag,
   releaseCapturedPointerDrag,
   releaseCapturedPointerDragOnPointerUp,
   reviewRangeDragHandle,
@@ -815,12 +816,7 @@ export function SequenceSoundBlock({
         applyDragMove(current, event.clientX, event.altKey);
       }}
       onPointerUp={(event) => {
-        const pending = drag.current;
-        if (pending && pending.pointerId === event.pointerId && pending.moved) {
-          if (event.clientX !== pending.latestX || event.altKey !== pending.bypass) {
-            applyDragMove(pending, event.clientX, event.altKey, false);
-          }
-        }
+        flushReviewRangeDrag(drag, event, applyDragMove);
         const current = finishReviewRangeDrag(drag, event, resetDragUi);
         if (!current) return;
         if (!current.moved) {

@@ -158,21 +158,17 @@ textarea.review-note-editor {
   overflow-wrap: break-word;
   word-break: normal;
   text-align: start;
-}
-[data-ui='gallery.videoReview.inspector']
-  .review-composer
-  textarea.sniptale-textarea.review-note-editor,
-[data-ui='gallery.videoReview.inspector'] textarea.review-note-editor,
-.review-composer textarea.sniptale-textarea.review-note-editor,
-textarea.review-note-editor {
-  margin: 4px 0 0;
-  height: auto;
-  min-height: 18px;
-  max-height: min(40vh, 240px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  resize: none;
-  field-sizing: fixed;
+
+  &.review-note-editor {
+    margin: 4px 0 0;
+    height: auto;
+    min-height: 18px;
+    max-height: min(40vh, 240px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    resize: none;
+    field-sizing: fixed;
+  }
 }
 [data-ui='gallery.videoReview.inspector']
   .review-note-card[data-new-note='true']

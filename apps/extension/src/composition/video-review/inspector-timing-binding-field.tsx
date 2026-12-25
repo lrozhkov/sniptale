@@ -2,10 +2,44 @@ import { ClipOwnerField } from './clip-owner-field';
 import type { ComponentProps } from 'react';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { Link2, Unlink2, type LucideIcon } from 'lucide-react';
+import { bindReviewGraphic } from '../../features/video/review/annotation-effects/shape';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { translate } from '../../platform/i18n';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 
 type ReviewTimingBinding = 'timeline' | 'recording';
+
+/** Shared graphic-track timing binding field for shape and text annotation inspectors. */
+export function ReviewGraphicBindingField<
+  T extends Parameters<typeof bindReviewGraphic>[0] & {
+    id: string;
+    graphicTrack?: string | null | undefined;
+  },
+>({
+  kind,
+  clip,
+  disabled,
+  segments,
+  change,
+}: {
+  kind: 'shape' | 'label';
+  clip: T;
+  disabled?: boolean | undefined;
+  segments?: readonly ReviewTimeSegment[] | undefined;
+  change(edit: (current: T) => T): void;
+}) {
+  return (
+    <InspectorTimingBindingField
+      kind={kind}
+      itemId={clip.id}
+      disabled={disabled || !segments?.length || clip.graphicTrack === null}
+      value={clip.graphicTrack === null ? 'timeline' : clip.binding}
+      onChange={(binding) =>
+        change((current) => bindReviewGraphic(current, binding, segments ?? []))
+      }
+    />
+  );
+}
 
 /** Adaptive timeline/recording ownership switch shared by Gallery inspectors. */
 export function InspectorTimingBindingField(

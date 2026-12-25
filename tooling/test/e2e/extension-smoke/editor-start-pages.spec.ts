@@ -73,6 +73,13 @@ for (const [name, path] of [
       }
       if (name === 'scenario') await expect(page.locator('.guide-page-header')).toHaveCount(0);
       await page.locator('[data-ui="editor.start"] button').first().click();
+      if (name === 'scenario') {
+        const guideChoice = page.getByRole('button', {
+          name: translate('scenario.editor.referenceMode', appearance.locale),
+        });
+        await expect(guideChoice).toBeVisible();
+        await guideChoice.click();
+      }
       await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
     });
   }
@@ -84,6 +91,9 @@ test('scenario recent project reopens from the start page', async ({ page, exten
   await page.goto(`chrome-extension://${extensionId}${path}`);
   await expect(page.locator('[data-ui="editor.start"]')).toBeVisible();
   await page.locator('[data-ui="editor.start"] button').first().click();
+  const guideChoice = page.locator('button[aria-describedby="scenario-create-guide"]');
+  await expect(guideChoice).toBeVisible();
+  await guideChoice.click();
   await expect(page.locator('[data-ui="editor.start"]')).toHaveCount(0);
   await page.goto(`chrome-extension://${extensionId}${path}`);
   await expect(page.locator('[data-ui="editor.start"] section button').first()).toBeVisible();

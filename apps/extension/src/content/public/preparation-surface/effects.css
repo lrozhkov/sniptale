@@ -590,12 +590,6 @@ body.sniptale-navigation-locked {
   transition: border-color 120ms ease;
 }
 
-.sniptale-ai-drawer.sniptale-ai-modal-adopted
-  .sniptale-ai-drawer-composer-box[data-keyboard-focus='true'] {
-  outline: var(--sniptale-focus-ring-outline, 1px solid var(--sniptale-color-focus-ring));
-  outline-offset: 1px;
-}
-
 .sniptale-ai-drawer.sniptale-ai-modal-adopted .sniptale-ai-drawer-review-item {
   border-radius: 6px;
 }

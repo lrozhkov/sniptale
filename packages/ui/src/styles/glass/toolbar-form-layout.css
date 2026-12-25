@@ -16,11 +16,6 @@
   gap: 6px;
   padding: 6px;
   pointer-events: auto;
-  background: var(--sniptale-color-surface-panel);
-  border: 1px solid var(--sniptale-control-edge);
-  border-radius: var(--sniptale-radius-md);
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--sniptale-color-shadow-strong) 22%, transparent);
-  font-family: var(--sniptale-font-interface);
 }
 
 .sniptale-glass-toolbar,
@@ -43,10 +38,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition:
-    background-color var(--sniptale-control-hover-duration, 120ms) ease,
-    border-color var(--sniptale-control-hover-duration, 120ms) ease,
-    color var(--sniptale-control-hover-duration, 120ms) ease;
+  transition: var(--sniptale-control-surface-transition);
 }
 
 .sniptale-glass-toolbar-button[data-menu-indicator='true']::before {

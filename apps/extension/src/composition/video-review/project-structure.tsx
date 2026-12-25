@@ -743,6 +743,16 @@ function useModel(props: Active) {
 }
 export type StoryModel = ReturnType<typeof useModel>;
 
+export function sceneItemDataAttributes(model: StoryModel, scene: ProjectScene) {
+  const selected = model.selected.includes(scene.id);
+  return {
+    'data-selected': selected,
+    'data-before': model.destination !== undefined && model.drag?.at === scene.start,
+    'data-after': model.destination !== undefined && model.drag?.at === scene.end,
+    'data-moving': !!model.drag && selected,
+  };
+}
+
 /** One command for the scene list and the timeline menu. */
 export function sceneCreation(model: StoryModel) {
   const fromRange = model.free(model.range);

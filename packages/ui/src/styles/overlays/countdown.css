@@ -106,10 +106,7 @@
   align-items: center;
   justify-content: center;
   pointer-events: auto;
-  transition:
-    background-color var(--sniptale-control-hover-duration, 120ms) ease,
-    border-color var(--sniptale-control-hover-duration, 120ms) ease,
-    color var(--sniptale-control-hover-duration, 120ms) ease;
+  transition: var(--sniptale-control-surface-transition);
 }
 
 .sniptale-countdown-cancel:hover {

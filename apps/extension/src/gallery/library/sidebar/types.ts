@@ -21,7 +21,16 @@ export interface GalleryTrashRetentionProps {
   onRetry(): void;
 }
 
-export interface GallerySidebarProps {
+export interface GallerySavedViewActionHandlers {
+  onCreateSavedView?: (name: string) => Promise<GallerySavedView>;
+  onDeleteSavedView?: (view: GallerySavedView) => void;
+  onMoveSavedView?: (id: string, direction: 'down' | 'up') => void;
+  onResetFilters: () => void;
+  onSavedViewSelect?: (id: string) => void;
+  onUpdateSavedView?: () => Promise<void>;
+}
+
+export interface GallerySidebarProps extends GallerySavedViewActionHandlers {
   trashSummary?: GalleryTrashSummary;
   trashMode?: boolean;
   busy?: boolean;
@@ -50,12 +59,6 @@ export interface GallerySidebarProps {
   onActiveTagsChange: Dispatch<SetStateAction<string[]>>;
   onFolderFilterChange: Dispatch<SetStateAction<FolderFilter>>;
   onFacetFilterChange: (id: GalleryFacetFilterId, values: string[]) => void;
-  onCreateSavedView?: (name: string) => Promise<GallerySavedView>;
-  onDeleteSavedView?: (view: GallerySavedView) => void;
-  onMoveSavedView?: (id: string, direction: 'down' | 'up') => void;
-  onResetFilters: () => void;
-  onSavedViewSelect?: (id: string) => void;
   onSelectAll: () => void;
   onScopeChange: Dispatch<SetStateAction<GalleryScope>>;
-  onUpdateSavedView?: () => Promise<void>;
 }

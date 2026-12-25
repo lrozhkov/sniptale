@@ -22,7 +22,11 @@ import {
   type CompactInspectorNumericScrub,
   type CompactInspectorUnit,
 } from './shared';
-import { NumericRangeScrub, rangeKeyboardValue, snapRangeProposal } from './numeric-range-scrub';
+import {
+  NumericRangeScrub,
+  createRangeKeyboardHandlers,
+  snapRangeProposal,
+} from './numeric-range-scrub';
 import './inspector-numeric-fields.css';
 import { NumericStepper, type NumericStepperLabels } from './stepper';
 import { useValueDrag } from './value-drag';
@@ -583,7 +587,7 @@ function NumericDialField({
       data-ui="shared.ui.compact-inspector.numeric-dial"
       data-disabled={props.disabled ? 'true' : undefined}
       data-invalid={props.invalid ? 'true' : undefined}
-      className="sniptale-inspector-numeric sniptale-numeric-dial"
+      className="sniptale-field-surface sniptale-inspector-numeric sniptale-numeric-dial"
       style={{ '--dial-pct': pct } as CSSProperties}
     >
       <input
@@ -650,32 +654,18 @@ function NumericDialField({
           if (active?.kind !== 'pointer') return;
           if (active.pointerId === undefined || active.pointerId === event.pointerId) cancel();
         }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && interaction.current) {
-            event.preventDefault();
-            event.stopPropagation();
-            cancel();
-          } else if (/^(Arrow|Page|Home$|End$)/u.test(event.key)) {
-            if (!event.repeat) ignoreInput.current = false;
-            if (ignoreInput.current) {
-              event.preventDefault();
-              return;
-            }
-            const current = interaction.current?.proposal ?? props.value ?? min;
-            const next = rangeKeyboardValue(event, min, max, scrubStep, current);
-            if (next === null) return;
-            event.preventDefault();
-            interaction.current ??= { start: props.value, kind: 'key' };
-            propose(next);
-          }
-        }}
-        onKeyUp={() => {
-          if (interaction.current?.kind === 'key') finish();
-        }}
-        onBlur={() => {
-          if (interaction.current?.kind === 'key') finish();
-          else if (interaction.current) cancel();
-        }}
+        {...createRangeKeyboardHandlers({
+          interaction,
+          ignoreInput,
+          min,
+          max,
+          step: scrubStep,
+          currentValue: props.value ?? min,
+          createInteraction: () => ({ start: props.value, kind: 'key' }),
+          propose,
+          finish,
+          cancel,
+        })}
       />
       <NumericValueField
         {...props}

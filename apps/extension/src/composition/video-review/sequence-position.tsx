@@ -85,19 +85,23 @@ export function compositionKeyTime(
   // Choose only within free intervals. Round their edges inward to whole milliseconds.
   let start = 0;
   let best: number | undefined;
-  for (let i = 0; i <= others.length; i++) {
-    const neighbor = others[i];
+  const considerInterval = (intervalEnd: number) => {
     const left = Math.ceil(start * 1000 - 1e-7);
-    const right = Math.floor((neighbor ? Math.min(end, neighbor.time - gap) : end) * 1000 + 1e-7);
+    const right = Math.floor(intervalEnd * 1000 + 1e-7);
     if (left <= right) {
       const candidate = Math.max(left, Math.min(right, Math.round(target * 1000))) / 1000;
       if (duplicate && candidate > key.time) return candidate;
       if (best === undefined || Math.abs(candidate - target) < Math.abs(best - target))
         best = candidate;
     }
-    if (neighbor) start = neighbor.time + gap;
+    return undefined;
+  };
+  for (const neighbor of others) {
+    const chosen = considerInterval(Math.min(end, neighbor.time - gap));
+    if (chosen !== undefined) return chosen;
+    start = neighbor.time + gap;
   }
-  return best;
+  return considerInterval(end) ?? best;
 }
 
 export function duplicatePositionAction(

@@ -1,7 +1,12 @@
-import { projectPresetCollectionFlags, dispatchPresetCollectionAction } from '../preset-collection';
+import {
+  dispatchPresetCollectionAction,
+  editorPresetDialogProps,
+  PresetCollectionDeleteDialog,
+  projectPresetCollectionFlags,
+  type DeletingPresetTarget,
+} from '../preset-collection';
 import { movePresetOrder } from '../preset-order';
 import { useState } from 'react';
-import { SettingsCollectionDeleteDialog } from '../../../../section-surface/collection';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { DEFAULT_DRAWING_COLORS } from '../../../../../features/drawing/public';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
@@ -20,8 +25,7 @@ import { GradientPresetEditor } from './editor';
 export function GradientPresetsSettings() {
   const resources = useGradientPresetCatalog('highlighter-frame-fill');
   const [editor, setEditor] = useState<StoredGradientPreset | 'new' | null>(null);
-  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
-  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deleting, setDeleting] = useState<DeletingPresetTarget | null>(null);
   const items: readonly SettingsCollectionItem[] = resources.presets.map((preset) => ({
     id: preset.id,
     title: preset.name,
@@ -38,12 +42,13 @@ export function GradientPresetsSettings() {
     ...projectPresetCollectionFlags(preset),
   }));
   const onAction = (action: SettingsCollectionAction) => {
-    if (action.type === 'delete') {
-      const target = resources.presets.find((preset) => preset.id === action.itemId);
-      if (target) setDeleting({ id: target.id, name: target.name });
-      return;
-    }
-    dispatchPresetCollectionAction(resources.presets, action, setEditor, resources.actions);
+    dispatchPresetCollectionAction(
+      resources.presets,
+      action,
+      setEditor,
+      resources.actions,
+      (preset) => setDeleting({ id: preset.id, name: preset.name })
+    );
   };
   return (
     <section className={settingsSectionClassName} data-ui="settings.editor-resources.gradients">
@@ -81,29 +86,17 @@ export function GradientPresetsSettings() {
       <GradientPresetEditor
         resources={resources}
         palette={DEFAULT_DRAWING_COLORS}
-        onClose={() => setEditor(null)}
-        onSave={(name, gradient) =>
-          editor === 'new'
-            ? resources.actions.onSave(name, gradient)
-            : resources.actions.onEdit(editor!.id, name, gradient)
-        }
-        open={editor !== null}
-        preset={editor === 'new' ? null : editor}
+        {...editorPresetDialogProps(
+          editor,
+          setEditor,
+          resources.actions.onSave,
+          resources.actions.onEdit
+        )}
       />
-      <SettingsCollectionDeleteDialog
-        name={deleting?.name}
-        isLoading={deletingBusy}
-        onCancel={() => setDeleting(null)}
-        onConfirm={async () => {
-          if (!deleting || deletingBusy) return;
-          setDeletingBusy(true);
-          try {
-            const deleted = await resources.actions.onDelete(deleting.id);
-            if (deleted !== false) setDeleting(null);
-          } finally {
-            setDeletingBusy(false);
-          }
-        }}
+      <PresetCollectionDeleteDialog
+        target={deleting}
+        onClear={() => setDeleting(null)}
+        onDelete={resources.actions.onDelete}
       />
     </section>
   );

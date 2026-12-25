@@ -48,21 +48,39 @@ interface ColorChannels {
 const designTokensStylesheet = readFileSync('packages/ui/src/styles/design-tokens.css', 'utf8');
 
 function readTokenValues(token: string): string[] {
-  const prefix = `${token}:`;
-  return designTokensStylesheet.split('\n').flatMap((line) => {
-    const declaration = line.trim();
-    return declaration.startsWith(prefix)
-      ? [declaration.slice(prefix.length).trim().replace(/;$/, '')]
-      : [];
+  const [sharedSection = '', themedRest = ''] = designTokensStylesheet.split(
+    "\n:root,\n.sniptale-theme-dark,\n[data-theme='dark'],"
+  );
+  const [darkSection = '', lightSection = ''] = themedRest.split(
+    "\n.sniptale-theme-light,\n[data-theme='light'],"
+  );
+  const collect = (section: string, target: Map<string, string>) => {
+    for (const line of section.split('\n')) {
+      const match = line.trim().match(/^(--[\w-]+):\s*([^;]+);?$/);
+      if (match) target.set(match[1]!, match[2]!.trim());
+    }
+  };
+  const shared = new Map<string, string>();
+  collect(sharedSection, shared);
+  return [darkSection, lightSection].flatMap((section) => {
+    const declarations = new Map(shared);
+    collect(section, declarations);
+    let value = declarations.get(token);
+    let hops = 0;
+    while (value && value.startsWith('var(') && hops < 5) {
+      hops += 1;
+      const refMatch = value.match(/^var\((--[\w-]+)\)$/);
+      value = refMatch ? declarations.get(refMatch[1]!) : undefined;
+    }
+    return value ? [value] : [];
   });
 }
 
 function parseColor(value: string): ColorChannels {
   if (value.startsWith('#')) {
-    const channels = value
-      .slice(1)
-      .match(/.{2}/g)!
-      .map((channel) => Number.parseInt(channel, 16));
+    const raw = value.slice(1);
+    const hex = raw.length === 3 ? raw.replace(/./g, (digit) => digit + digit) : raw;
+    const channels = hex.match(/.{2}/g)!.map((channel) => Number.parseInt(channel, 16));
     return { alpha: 1, blue: channels[2]!, green: channels[1]!, red: channels[0]! };
   }
   const [red, green, blue, alpha] = value

@@ -1083,33 +1083,36 @@ export function ReviewZoomInspector(props: {
         {animationContent}
       </ReviewInspectorColumns>
     ) : null;
+  const sharedFocusParameterProps = {
+    region: target.editableRegion,
+    previewRegion: previewTarget.editableRegion,
+    tool,
+    onTool,
+    followCursor: following,
+    cursorAvailable,
+    cursorComposition: cursorCompositionControls,
+    cursorModeSummary,
+    cameraControlModeRow,
+    cameraMotionControls,
+    cameraMotionSummary,
+    depthModeSummary,
+    cameraRevealRequest,
+    onCameraRevealHandled: handleCameraRevealHandled,
+    depthPreciseReveal,
+    onDepthPreciseRevealHandled: handleDepthPreciseRevealHandled,
+    onChange: changeTarget,
+    onPreview: previewTargetPatch,
+    onGlobalChange: onChange,
+  };
   // Key editing and the base pose share the same fields and section order.
   const cameraFields = (section: 'camera' | 'position') => (
     <ReviewFocusFraming>
       <ReviewFocusParameters
-        region={target.editableRegion}
-        previewRegion={previewTarget.editableRegion}
-        tool={tool}
-        onTool={onTool}
-        followCursor={following}
-        cursorAvailable={cursorAvailable}
-        cursorComposition={cursorCompositionControls}
-        cursorModeSummary={cursorModeSummary}
-        cameraControlModeRow={cameraControlModeRow}
-        cameraMotionControls={cameraMotionControls}
-        cameraMotionSummary={cameraMotionSummary}
-        depthModeSummary={depthModeSummary}
+        {...sharedFocusParameterProps}
         bindingControl={bindingField}
         focusPreview={props.preview}
         cameraSection={section}
-        cameraRevealRequest={cameraRevealRequest}
-        onCameraRevealHandled={handleCameraRevealHandled}
-        depthPreciseReveal={depthPreciseReveal}
-        onDepthPreciseRevealHandled={handleDepthPreciseRevealHandled}
         onRevealCameraField={handleRevealCameraField}
-        onChange={changeTarget}
-        onPreview={previewTargetPatch}
-        onGlobalChange={onChange}
         hasKeys={hasKeys}
       />
     </ReviewFocusFraming>
@@ -1405,28 +1408,7 @@ export function ReviewZoomInspector(props: {
                   </ReviewFocusFraming>
                 ) : (
                   <ReviewFocusFraming preview={props.preview}>
-                    <ReviewFocusParameters
-                      region={target.editableRegion}
-                      previewRegion={previewTarget.editableRegion}
-                      tool={tool}
-                      onTool={onTool}
-                      followCursor={following}
-                      cursorAvailable={cursorAvailable}
-                      cursorComposition={cursorCompositionControls}
-                      cursorModeSummary={cursorModeSummary}
-                      cameraControlModeRow={cameraControlModeRow}
-                      cameraMotionControls={cameraMotionControls}
-                      cameraMotionSummary={cameraMotionSummary}
-                      depthModeSummary={depthModeSummary}
-                      cameraRevealRequest={cameraRevealRequest}
-                      onCameraRevealHandled={handleCameraRevealHandled}
-                      depthPreciseReveal={depthPreciseReveal}
-                      onDepthPreciseRevealHandled={handleDepthPreciseRevealHandled}
-                      onChange={changeTarget}
-                      onPreview={previewTargetPatch}
-                      onGlobalChange={onChange}
-                      hasKeys={false}
-                    />
+                    <ReviewFocusParameters {...sharedFocusParameterProps} hasKeys={false} />
                     {bindingField}
                   </ReviewFocusFraming>
                 ),

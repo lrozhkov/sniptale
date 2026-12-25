@@ -128,11 +128,11 @@ it('uses shared video-inspector numeric and swatch variants', () => {
       ?.querySelector('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')
       ?.getAttribute('data-focus-appearance')
   ).toBe('accent-box');
-  expect(
-    container
-      ?.querySelector('[data-ui="shared.ui.compact-inspector.numeric-range-scrub"]')
-      ?.getAttribute('aria-hidden')
-  ).toBe('true');
+  const dial = container?.querySelector('[data-ui="shared.ui.compact-inspector.numeric-dial"]');
+  const dialRange = dial?.querySelector<HTMLInputElement>('input[type="range"]');
+  expect(dial).not.toBeNull();
+  expect(dialRange?.min).toBe('0');
+  expect(dialRange?.max).toBe('100');
   expect(
     container
       ?.querySelector('[data-ui="shared.ui.color-selector.trigger"]')

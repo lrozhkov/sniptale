@@ -78,7 +78,7 @@ function SelectSearchPopup({
       })}
       data-searchable=""
       className={cx(
-        'sniptale-inspector-select-menu sniptale-select-wrap',
+        'sniptale-select-menu-surface sniptale-inspector-select-menu sniptale-select-wrap',
         'fixed z-[2147483647] flex flex-col gap-1 overflow-hidden'
       )}
       onPointerDown={(event) => event.stopPropagation()}

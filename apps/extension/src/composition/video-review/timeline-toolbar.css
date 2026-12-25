@@ -215,13 +215,6 @@
     border-color: transparent !important;
     color: var(--sniptale-color-text-primary) !important;
   }
-  .review-timeline-toolbar
-    [data-toolbar-viewport]
-    button.review-command[aria-pressed='true']:enabled:hover {
-    background: var(--sniptale-color-surface-hover) !important;
-    border-color: transparent !important;
-    color: var(--sniptale-color-text-primary) !important;
-  }
   /* Destination toggles and folded viewport toggles: calm neutral selected fill. */
   .review-timeline-toolbar [data-toolbar-utilities] button.review-command[aria-pressed='true'],
   .review-viewport-popover-actions button.review-command[aria-pressed='true'] {
@@ -231,7 +224,7 @@
     font-weight: var(--sniptale-control-font-weight-active) !important;
   }
   .review-timeline-toolbar
-    [data-toolbar-utilities]
+    :is([data-toolbar-viewport], [data-toolbar-utilities])
     button.review-command[aria-pressed='true']:enabled:hover {
     background: var(--sniptale-color-surface-hover) !important;
     border-color: transparent !important;
@@ -677,6 +670,8 @@
 .sniptale-range.review-zoom-slider {
   --review-zoom-track-color: var(--sniptale-timeline-edge);
   --review-zoom-thumb-color: var(--sniptale-timeline-head);
+  --review-zoom-thumb-transition: background-color var(--sniptale-control-hover-duration, 120ms)
+    var(--sniptale-ease-standard);
   --review-zoom-thumb-active-color: var(
     --review-zoom-accent,
     var(--sniptale-color-border-accent-strong)
@@ -720,26 +715,17 @@
 }
 
 .sniptale-range.review-zoom-slider::-webkit-slider-thumb {
-  width: var(--sniptale-range-thumb-size);
-  height: var(--sniptale-range-thumb-size);
-  margin-top: calc((var(--sniptale-range-track-height) - var(--sniptale-range-thumb-size)) / 2);
   border: 0;
-  border-radius: 50%;
   background: var(--review-zoom-thumb-color);
   box-shadow: none;
-  transition: background-color var(--sniptale-control-hover-duration, 120ms)
-    var(--sniptale-ease-standard);
+  transition: var(--review-zoom-thumb-transition);
 }
 
 .sniptale-range.review-zoom-slider::-moz-range-thumb {
-  width: var(--sniptale-range-thumb-size);
-  height: var(--sniptale-range-thumb-size);
   border: 0;
-  border-radius: 50%;
   background: var(--review-zoom-thumb-color);
   box-shadow: none;
-  transition: background-color var(--sniptale-control-hover-duration, 120ms)
-    var(--sniptale-ease-standard);
+  transition: var(--review-zoom-thumb-transition);
 }
 
 .sniptale-range.review-zoom-slider:enabled:is(:hover, :active)::-webkit-slider-thumb,

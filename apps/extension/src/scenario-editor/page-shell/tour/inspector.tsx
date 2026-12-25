@@ -235,33 +235,31 @@ function TourInspectorContent(props: InspectorProps) {
   if (!slide)
     return <p className="guide-inspector-hint">{t('scenario.editor.guideSelectForSettings')}</p>;
   const objectId = selection?.kind === 'slide' ? selection.objectId : null;
+  const sharedSlideProps = {
+    tour,
+    objectId,
+    disabled,
+    onChange: props.onChangeSlide,
+    onSelect: onSelectObject,
+    t,
+  };
   const settings = (section: string) =>
     slide.kind === 'navigation' ? (
       <TourNavigationSettings
         key={JSON.stringify([slide.id, objectId])}
         section={section}
         slide={slide}
-        tour={tour}
-        objectId={objectId}
-        disabled={disabled}
-        onChange={props.onChangeSlide}
-        onSelect={onSelectObject}
-        t={t}
+        {...sharedSlideProps}
       />
     ) : (
       <TourImageSettings
+        key={JSON.stringify([slide.id, objectId])}
         images={props.images ?? {}}
         narration={props.narration}
         presentation={props.presentation ?? 'all'}
-        key={JSON.stringify([slide.id, objectId])}
         section={section}
         slide={slide}
-        tour={tour}
-        objectId={objectId}
-        disabled={disabled}
-        onChange={props.onChangeSlide}
-        onSelect={onSelectObject}
-        t={t}
+        {...sharedSlideProps}
       />
     );
   if (objectId)
@@ -511,31 +509,28 @@ function TourImageObjectSettings({
     )
       onSelect(null);
   };
+  const sharedObjectProps = {
+    timing,
+    camera,
+    narration,
+    presentation,
+    tour,
+    disabled,
+    t,
+  };
   return (
     <>
       {entry?.type === 'hotspot' && (
         <TourHotspotSettings
-          timing={timing}
-          camera={camera}
-          narration={narration}
-          presentation={presentation}
+          {...sharedObjectProps}
           value={entry.object}
-          tour={tour}
-          disabled={disabled}
-          t={t}
           onChange={(value) => updateAction(value.id, () => ({ type: 'hotspot', object: value }))}
         />
       )}
       {entry?.type === 'annotation' && (
         <TourAnnotationSettings
-          timing={timing}
-          camera={camera}
-          narration={narration}
-          presentation={presentation}
+          {...sharedObjectProps}
           value={entry.object}
-          tour={tour}
-          disabled={disabled}
-          t={t}
           onChange={(value) =>
             updateAction(value.id, () => ({ type: 'annotation', object: value }))
           }

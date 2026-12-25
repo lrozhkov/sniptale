@@ -188,6 +188,34 @@ it('renders managed markers and routes table actions through the catalog owner',
   act(() => root.unmount());
 });
 
+it('renders loading state, css-enabled metadata, and ignores out-of-bounds reorder', () => {
+  const originalCatalog = resources.value.catalog;
+  const originalCss = resources.value.presets[0].style.surfaceCss;
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  try {
+    resources.value.catalog = null;
+    resources.value.presets[0].style.surfaceCss = 'opacity: 0.9;';
+    act(() => root.render(<SurfaceStylePresetsSettings />));
+    expect(node.querySelector('[data-testid="settings-card-loading"]')).not.toBeNull();
+    resources.value.catalog = originalCatalog;
+    act(() => root.render(<SurfaceStylePresetsSettings />));
+    const topHandle = node.querySelector<HTMLButtonElement>(
+      '[data-settings-collection-item="system-surface-plain"] [aria-label="Изменить позицию"]'
+    );
+    act(() => topHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    act(() =>
+      topHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    );
+    act(() => topHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    expect(resources.value.actions.onReorderAll).not.toHaveBeenCalled();
+  } finally {
+    resources.value.catalog = originalCatalog;
+    resources.value.presets[0].style.surfaceCss = originalCss;
+    act(() => root.unmount());
+  }
+});
+
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: (locale: Parameters<typeof loadSettingsCatalogFixture>[0]) =>
     loadSettingsCatalogFixture(locale),

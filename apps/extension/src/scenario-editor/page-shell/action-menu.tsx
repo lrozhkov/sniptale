@@ -23,6 +23,12 @@ import {
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
 import { useGuideMenuHover } from './menu-hover';
+import {
+  focusGuideMenuEdge,
+  handleGuideMenuBlur,
+  handleGuideMenuKeyDown,
+  handleGuideMenuMouseDown,
+} from './menu-events';
 
 type GuideMenuItem = {
   label: string;
@@ -119,12 +125,6 @@ function GuideMenuCommand({
   );
 }
 
-function focusMenuEdge(menu: HTMLDivElement | null, edge: 'first' | 'last') {
-  const buttons = [...(menu?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
-  const target = edge === 'last' ? buttons.at(-1) : buttons[0];
-  target?.focus({ preventScroll: true });
-}
-
 /** Owns a compact command disclosure with shared placement, dismissal and theme surfaces. */
 export function GuideActionMenu({
   label,
@@ -187,7 +187,7 @@ export function GuideActionMenu({
     onEscapeDismiss: () => close(true),
   });
   useEffect(() => {
-    if (open && focusEdge.current) focusMenuEdge(menuRef.current, focusEdge.current);
+    if (open && focusEdge.current) focusGuideMenuEdge(menuRef.current, focusEdge.current);
     focusEdge.current = null;
   }, [open]);
   useEffect(() => {
@@ -198,16 +198,9 @@ export function GuideActionMenu({
       ref={containerRef}
       className="guide-action-menu-anchor"
       onMouseLeave={leave}
-      onBlurCapture={(event) => {
-        if (!open) return;
-        const next = event.relatedTarget;
-        if (
-          next instanceof Node &&
-          (containerRef.current?.contains(next) || menuRef.current?.contains(next))
-        )
-          return;
-        close(false);
-      }}
+      onBlurCapture={(event) =>
+        handleGuideMenuBlur(event, containerRef.current, menuRef.current, () => close(false), open)
+      }
     >
       <ContentToolbarButton
         ref={setTrigger}
@@ -224,7 +217,7 @@ export function GuideActionMenu({
           cancel();
           focusEdge.current = 'first';
           if (open && openOnHover) {
-            focusMenuEdge(menuRef.current, 'first');
+            focusGuideMenuEdge(menuRef.current, 'first');
             return;
           }
           setOpen((value) => (openOnHover ? true : !value));
@@ -236,7 +229,7 @@ export function GuideActionMenu({
           cancel();
           const edge = event.key === 'ArrowUp' ? 'last' : 'first';
           if (open) {
-            focusMenuEdge(menuRef.current, edge);
+            focusGuideMenuEdge(menuRef.current, edge);
             return;
           }
           focusEdge.current = edge;
@@ -259,49 +252,15 @@ export function GuideActionMenu({
             style={portalStyle}
             onMouseEnter={cancel}
             onMouseLeave={leave}
-            onMouseDown={(event) => {
-              if (event.target instanceof Element && !event.target.closest('button:not(:disabled)'))
-                event.preventDefault();
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                close();
-                return;
-              }
-              if (event.key === 'Tab') {
-                if (menuRef.current) menuRef.current.hidden = true;
-                close(true);
-                return;
-              }
-              const buttons = [
-                ...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ??
-                  []),
-              ];
-              if (!buttons.length) return;
-              const current = buttons.findIndex((button) => button === document.activeElement);
-              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault();
-                event.stopPropagation();
-                const next =
-                  current === -1
-                    ? event.key === 'ArrowUp'
-                      ? buttons.length - 1
-                      : 0
-                    : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) %
-                      buttons.length;
-                buttons[next]?.focus();
-              } else if (event.key === 'Home') {
-                event.preventDefault();
-                event.stopPropagation();
-                buttons[0]?.focus();
-              } else if (event.key === 'End') {
-                event.preventDefault();
-                event.stopPropagation();
-                buttons.at(-1)?.focus();
-              }
-            }}
+            onMouseDown={handleGuideMenuMouseDown}
+            onKeyDown={(event) =>
+              handleGuideMenuKeyDown(event, {
+                menu: menuRef.current,
+                orientation: 'vertical',
+                onEscape: () => close(),
+                onTab: () => close(true),
+              })
+            }
           >
             <GuideMenuItems primary={primary} label={label} items={items} close={close} />
           </div>,

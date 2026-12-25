@@ -465,6 +465,30 @@ export function ReviewAnnotationOverlay({
     else binding.onSelect(id);
     return true;
   };
+  const startOverlayDrag = (
+    current: Drag,
+    id: string,
+    kind: Drag['kind'],
+    event: PointerEvent<SVGElement>
+  ) => {
+    drag.current = current;
+    setDraggingId(id);
+    setActiveGrip(kind);
+    setDragCursor(
+      kind === 'move' || kind === 'rotate' ? 'grabbing' : event.currentTarget.style.cursor
+    );
+    current.node.setPointerCapture(event.pointerId);
+    current.admission = deferReviewGesture(binding.beforeAction, () => {
+      if (drag.current !== current) return;
+      latest.current.onSelect(id);
+      if (!latest.current.editor.beginGesture(id)) {
+        cancel();
+        return;
+      }
+      current.ready = true;
+      preview(current);
+    });
+  };
   const begin = (
     event: PointerEvent<SVGElement>,
     instance: ReviewAnnotationEffect,
@@ -500,23 +524,7 @@ export function ReviewAnnotationOverlay({
       locks: {},
       targets: reviewAnnotationMagnetTargets(instance, readActiveInstances(), geometry),
     };
-    drag.current = current;
-    setDraggingId(instance.id);
-    setActiveGrip(kind);
-    setDragCursor(
-      kind === 'move' || kind === 'rotate' ? 'grabbing' : event.currentTarget.style.cursor
-    );
-    node.setPointerCapture(event.pointerId);
-    current.admission = deferReviewGesture(binding.beforeAction, () => {
-      if (drag.current !== current) return;
-      latest.current.onSelect(instance.id);
-      if (!latest.current.editor.beginGesture(instance.id)) {
-        cancel();
-        return;
-      }
-      current.ready = true;
-      preview(current);
-    });
+    startOverlayDrag(current, instance.id, kind, event);
   };
   const beginShape = (
     event: PointerEvent<SVGElement>,
@@ -568,23 +576,7 @@ export function ReviewAnnotationOverlay({
       locks: {},
       targets: reviewShapeMagnetTargets(clip.id, activeShapes, activeInstances, geometry),
     };
-    drag.current = current;
-    setDraggingId(clip.id);
-    setActiveGrip(kind);
-    setDragCursor(
-      kind === 'move' || kind === 'rotate' ? 'grabbing' : event.currentTarget.style.cursor
-    );
-    node.setPointerCapture(event.pointerId);
-    current.admission = deferReviewGesture(binding.beforeAction, () => {
-      if (drag.current !== current) return;
-      latest.current.onSelect(clip.id);
-      if (!latest.current.editor.beginGesture(clip.id)) {
-        cancel();
-        return;
-      }
-      current.ready = true;
-      preview(current);
-    });
+    startOverlayDrag(current, clip.id, kind, event);
   };
   const keyboard = (
     event: ReactKeyboardEvent<SVGElement>,

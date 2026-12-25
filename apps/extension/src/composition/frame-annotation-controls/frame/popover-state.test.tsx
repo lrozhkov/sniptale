@@ -181,7 +181,13 @@ it('wires the focus blur control into creation settings', async () => {
       />
     )
   );
-  const blurLabel = translate('content.overlayControls.focusBlurLabel');
+  const sliderTemplate = translate('shared.ui.numericSliderLabel');
+  const formatSliderLabel = (field: string) =>
+    (sliderTemplate.includes('{field}') ? sliderTemplate : '{field} range').replace(
+      '{field}',
+      field
+    );
+  const blurLabel = formatSliderLabel(translate('content.overlayControls.focusBlurLabel'));
   const blur = document.querySelector<HTMLInputElement>(
     `input[type="range"][aria-label="${blurLabel}"]`
   );
@@ -196,7 +202,9 @@ it('wires the focus blur control into creation settings', async () => {
     })
   );
 
-  const dimmingLabel = translate('content.overlayControls.focusDimmingLabelPrefix');
+  const dimmingLabel = formatSliderLabel(
+    translate('content.overlayControls.focusDimmingLabelPrefix')
+  );
   const dimming = document.querySelector<HTMLInputElement>(
     `input[type="range"][aria-label="${dimmingLabel}"]`
   );

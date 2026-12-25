@@ -285,6 +285,16 @@
   gap: 5px;
 }
 
+.review-preset-card,
+.review-audio-library-alert {
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-input);
+  color: var(--sniptale-color-text-primary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
 .review-preset-card {
   position: relative;
   display: grid;
@@ -292,13 +302,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 3px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-sm);
-  background: var(--sniptale-color-surface-input);
-  color: var(--sniptale-color-text-primary);
   text-align: start;
-  font-size: 12px;
-  line-height: 16px;
 }
 
 .review-preset-card:enabled:hover {
@@ -897,12 +901,6 @@
   gap: 8px;
   margin: 0 8px 8px;
   padding: 6px 8px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-sm);
-  background: var(--sniptale-color-surface-input);
-  color: var(--sniptale-color-text-primary);
-  font-size: 12px;
-  line-height: 16px;
 }
 
 .review-audio-library-alert > p {

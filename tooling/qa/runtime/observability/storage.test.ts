@@ -36,6 +36,17 @@ describe('observability log sanitization', () => {
     expect(sanitized).not.toContain('\u0000');
   });
 
+  it('replaces short repository roots only on path boundaries', () => {
+    const sanitized = sanitizeLogText(
+      '/work/apps/extension/src/workflows/session.test.ts and apps/extension/src/workflows/session.test.ts',
+      { repositoryRoot: '/work' }
+    );
+
+    expect(sanitized).toBe(
+      '<repo>/apps/extension/src/workflows/session.test.ts and apps/extension/src/workflows/session.test.ts'
+    );
+  });
+
   it('keeps the sanitized end of bounded failure output', () => {
     const tail = sanitizeBoundedConsoleTail(
       `private-prefix\n${'x'.repeat(200)}\nAssertionError: expected true`,

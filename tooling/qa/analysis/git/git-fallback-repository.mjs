@@ -1,5 +1,6 @@
 import { DEFAULT_SCAN_ROOTS, IGNORED_ROOT_SEGMENTS } from '../../policy/quality/quality.config.mjs';
 import { collectRecursiveFiles } from '../repository/recursive-files.mjs';
+import { isIgnoredRelativePath } from '../repository/shared-paths.mjs';
 
 export function collectRepositoryFiles(repoRoot) {
   const result = [];
@@ -9,6 +10,8 @@ export function collectRepositoryFiles(repoRoot) {
       ...collectRecursiveFiles(`${repoRoot}/${root}`, {
         baseDir: repoRoot,
         ignoredSegments: IGNORED_ROOT_SEGMENTS,
+        skipDirectory: (dir) => isIgnoredRelativePath(`${dir}/`),
+        predicate: (file) => !isIgnoredRelativePath(file),
       })
     );
   }

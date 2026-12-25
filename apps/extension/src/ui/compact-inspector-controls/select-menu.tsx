@@ -79,6 +79,7 @@ export function CompactSelectMenu<T extends string>({
       onMouseDown={stopCompactSelectMenuEventPropagation}
       onClick={stopCompactSelectMenuEventPropagation}
       className={cx(
+        'sniptale-select-menu-surface',
         'fixed z-[2147483647] max-h-52 overflow-y-auto overscroll-contain',
         menuClassName
       )}

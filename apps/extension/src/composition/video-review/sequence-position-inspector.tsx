@@ -486,6 +486,54 @@ function period(track: SequenceTrack, index: number, duration: number) {
   return stamp(start) + ' – ' + stamp(end);
 }
 
+function PositionPointTimeRow({
+  value,
+  duration,
+  onChange,
+}: {
+  value: number;
+  duration: number;
+  onChange(time: number): void;
+}) {
+  return (
+    <NumberRow
+      enterBehavior="blur"
+      stepperPlacement="sides"
+      label={translate('gallery.videoReview.webcamPositionTime')}
+      value={value}
+      min={0}
+      max={Math.max(0, duration - 0.001)}
+      step={0.01}
+      precision={3}
+      unit="s"
+      onChange={onChange}
+    />
+  );
+}
+
+function PositionTransitionDurationRow({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange(duration: number): void;
+}) {
+  return (
+    <NumberRow
+      enterBehavior="blur"
+      stepperPlacement="sides"
+      label={translate('gallery.videoReview.webcamTransitionDuration')}
+      value={value}
+      min={0}
+      max={60}
+      step={0.05}
+      precision={2}
+      unit="s"
+      onChange={onChange}
+    />
+  );
+}
+
 function CompositionSpacing({
   disabled,
   initial,
@@ -906,16 +954,9 @@ function PositionInspector(
           initiallyOpen
         >
           <div className="sniptale-parameter-stack">
-            <NumberRow
-              enterBehavior="blur"
-              stepperPlacement="sides"
-              label={translate('gallery.videoReview.webcamPositionTime')}
+            <PositionPointTimeRow
               value={point.time}
-              min={0}
-              max={Math.max(0, controls.duration - 0.001)}
-              step={0.01}
-              precision={3}
-              unit="s"
+              duration={controls.duration}
               onChange={(time) => move(point.id, time)}
             />
             <WebcamTransitionField
@@ -924,16 +965,8 @@ function PositionInspector(
               onChange={(type) => change({ ...point, transition: { ...point.transition, type } })}
             />
             {point.transition.type !== 'none' && (
-              <NumberRow
-                enterBehavior="blur"
-                stepperPlacement="sides"
-                label={translate('gallery.videoReview.webcamTransitionDuration')}
+              <PositionTransitionDurationRow
                 value={point.transition.duration}
-                min={0}
-                max={60}
-                step={0.05}
-                precision={2}
-                unit="s"
                 onChange={(duration) =>
                   change({ ...point, transition: { ...point.transition, duration } })
                 }
@@ -1636,16 +1669,9 @@ function WebcamPositionInspector({ controls, track }: Target) {
                     {point && (
                       <div className="sniptale-inspector-columns">
                         <div className="sniptale-parameter-stack">
-                          <NumberRow
-                            enterBehavior="blur"
-                            stepperPlacement="sides"
-                            label={translate('gallery.videoReview.webcamPositionTime')}
+                          <PositionPointTimeRow
                             value={point.time}
-                            min={0}
-                            max={Math.max(0, controls.duration - 0.001)}
-                            step={0.01}
-                            precision={3}
-                            unit="s"
+                            duration={controls.duration}
                             onChange={(time) => move(point.id, time)}
                           />
                         </div>
@@ -1658,16 +1684,8 @@ function WebcamPositionInspector({ controls, track }: Target) {
                             }
                           />
                           {point.transition.type !== 'none' && (
-                            <NumberRow
-                              enterBehavior="blur"
-                              stepperPlacement="sides"
-                              label={translate('gallery.videoReview.webcamTransitionDuration')}
+                            <PositionTransitionDurationRow
                               value={point.transition.duration}
-                              min={0}
-                              max={60}
-                              step={0.05}
-                              precision={2}
-                              unit="s"
                               onChange={(duration) =>
                                 change({ ...point, transition: { ...point.transition, duration } })
                               }

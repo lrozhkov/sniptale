@@ -139,15 +139,8 @@
   -webkit-line-clamp: 2;
 }
 
+.sniptale-select-menu-surface,
 .sniptale-select-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  z-index: 50;
-  width: 100%;
-  max-height: 16rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding: 4px;
   scroll-padding: 4px;
   border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
@@ -159,6 +152,17 @@
     --sniptale-control-value-font,
     var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface)
   );
+}
+
+.sniptale-select-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 50;
+  width: 100%;
+  max-height: 16rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .sniptale-select-menu-portal {

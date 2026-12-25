@@ -173,10 +173,7 @@
   outline: 0;
   background: transparent;
   color: var(--sniptale-color-text-primary);
-  font: var(
-    --sniptale-control-value-font,
-    var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface)
-  );
+  font: var(--sniptale-inspector-value-font);
   font-variant-numeric: tabular-nums;
   letter-spacing: normal;
 }
