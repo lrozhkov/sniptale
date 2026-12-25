@@ -20,23 +20,34 @@ const JSON_QUOTED_SECRET_PATTERNS = [
 const KNOWN_TOKEN_PATTERN = /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/gu;
 const URL_CREDENTIAL_PATTERN = /(https?:\/\/)[^/@\s:]+:[^/@\s]+@/giu;
 
-function redactRecognizedSecretShapes(value) {
-  let redacted = value;
+function collectRecognizedSecretShapes(text, collect, matches) {
+  const offset = matches.length;
   for (const pattern of JSON_QUOTED_SECRET_PATTERNS) {
-    redacted = redacted.replace(pattern, '$1$2<redacted>$2');
+    collect(pattern, '<redacted>', { prefixGroups: 2, suffixLength: 1 });
   }
-  redacted = redacted
-    .replace(AUTH_PATTERN, '$1<redacted>')
-    .replace(COOKIE_PATTERN, '$1<redacted>')
-    .replace(KNOWN_TOKEN_PATTERN, '<redacted>')
-    .replace(URL_CREDENTIAL_PATTERN, '$1<redacted>@');
+  // An embedded header must not consume the rest of a JSON record.
+  const quotedValues = matches.slice(offset).sort((a, b) => a.start - b.start);
+  let afterQuotes = '';
+  let cursor = 0;
+  for (const { start, end } of quotedValues) {
+    if (end <= cursor) continue;
+    const from = Math.max(cursor, start);
+    afterQuotes += text.slice(cursor, from) + '*'.repeat(end - from);
+    cursor = end;
+  }
+  afterQuotes += text.slice(cursor);
+  const collectOutsideQuotes = (pattern, replacement, options) =>
+    collect(pattern, replacement, { ...options, source: afterQuotes });
+  collectOutsideQuotes(AUTH_PATTERN, '<redacted>', { prefixGroups: 1 });
+  collectOutsideQuotes(COOKIE_PATTERN, '<redacted>', { prefixGroups: 1 });
+  collectOutsideQuotes(KNOWN_TOKEN_PATTERN, '<redacted>');
+  collectOutsideQuotes(URL_CREDENTIAL_PATTERN, '<redacted>', { prefixGroups: 1, suffixLength: 1 });
   for (const pattern of SECRET_ASSIGNMENT_PATTERNS) {
-    redacted = redacted.replace(pattern, '$1=<redacted>');
+    collectOutsideQuotes(pattern, '=<redacted>', { prefixGroups: 1 });
   }
   for (const pattern of SECRET_QUERY_PATTERNS) {
-    redacted = redacted.replace(pattern, '$1<redacted>');
+    collectOutsideQuotes(pattern, '<redacted>', { prefixGroups: 1 });
   }
-  return redacted;
 }
 
 const SECRET_ENVIRONMENT_KEY_PARTS = [
@@ -132,46 +143,93 @@ function homePrefixLength(value, index) {
   return isDriveLetter && value.slice(index + 1, index + 9) === ':\\Users\\' ? 9 : 0;
 }
 
-function replaceHomePaths(value) {
-  let result = '';
-  for (let index = 0; index < value.length; index += 1) {
-    const prefixLength = homePrefixLength(value, index);
-    if (prefixLength === 0) {
-      result += value[index];
+function collectHomePaths(text, matches) {
+  const checkoutRoots = [...matches];
+  for (let index = 0; index < text.length; index += 1) {
+    const prefixLength = homePrefixLength(text, index);
+    if (!prefixLength || checkoutRoots.some(({ start, end }) => start <= index && index < end)) {
       continue;
     }
-    let cursor = index + prefixLength;
-    while (cursor < value.length && value[cursor].trim() !== '') cursor += 1;
-    result += '<home>';
-    index = cursor - 1;
+    let end = index + prefixLength;
+    while (end < text.length && text[end].trim() !== '') end += 1;
+    matches.push({ start: index, end, replacement: '<home>' });
+    index = end - 1;
   }
-  return result;
 }
 
-function replaceRepositoryRoot(text, root) {
-  const escaped = root.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  return text.replace(
-    new RegExp(`(?<![A-Za-z0-9._-])${escaped}(?![A-Za-z0-9._-])`, 'gu'),
-    '<repo>'
-  );
+function escapePattern(value) {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function repositoryRootPattern(root) {
+  const boundary = '(?<![\\p{L}\\p{M}\\p{N}._-])';
+  const flag =
+    '(?<=^|[\\s"\'(])(?:[A-Za-z_][A-Za-z0-9_]*=)?-(?:[BILo]|MF|isystem|iquote|idirafter)';
+  const start = '(?:' + boundary + '|(?<=' + flag + '))';
+  const end = '(?![\\p{L}\\p{M}\\p{N}_-]|\\.(?!$|\\s|["\'](?=$|\\s)))';
+  return new RegExp(start + escapePattern(root) + end, 'gu');
+}
+
+function redactSensitiveSpans(text, repositoryRoots, sensitiveValues) {
+  const matches = [];
+  const collect = (
+    pattern,
+    replacement,
+    { prefixGroups = 0, suffixLength = 0, source = text } = {}
+  ) => {
+    for (const match of source.matchAll(pattern)) {
+      const prefixLength = match.slice(1, 1 + prefixGroups).join('').length;
+      matches.push({
+        start: match.index + prefixLength,
+        end: match.index + match[0].length - suffixLength,
+        replacement,
+      });
+    }
+  };
+  for (const root of repositoryRoots.filter(Boolean)) {
+    const normalized = path.resolve(root);
+    for (const spelling of new Set([normalized, normalized.replaceAll('/', '\\')])) {
+      collect(repositoryRootPattern(spelling), '<repo>');
+    }
+  }
+  collectHomePaths(text, matches);
+  for (const value of normalizeSensitiveValues(sensitiveValues)) {
+    collect(new RegExp(escapePattern(value), 'gu'), '<redacted>');
+  }
+  collectRecognizedSecretShapes(text, collect, matches);
+  // Prefer the outer match so a username inside a checkout root keeps its <repo> label.
+  matches.sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged = [];
+  for (const match of matches) {
+    const previous = merged.at(-1);
+    if (!previous || match.start >= previous.end) {
+      merged.push(match);
+    } else if (match.end > previous.end) {
+      previous.end = match.end;
+      if (
+        match.replacement.includes('<redacted>') &&
+        !previous.replacement.includes('<redacted>')
+      ) {
+        previous.replacement = '<redacted>';
+      }
+    }
+  }
+  let result = '';
+  let offset = 0;
+  for (const match of merged) {
+    result += text.slice(offset, match.start) + match.replacement;
+    offset = match.end;
+  }
+  return result + text.slice(offset);
 }
 
 export function sanitizeLogText(
   value,
   { repositoryRoot = process.cwd(), repositoryRoots = [repositoryRoot], sensitiveValues = [] } = {}
 ) {
-  let text = typeof value === 'string' ? value : String(value);
-  text = stripUnsafeControls(stripAnsiSequences(text));
-  for (const root of repositoryRoots.filter(Boolean)) {
-    const normalizedRoot = path.resolve(root);
-    text = replaceRepositoryRoot(text, normalizedRoot);
-    text = replaceRepositoryRoot(text, normalizedRoot.replaceAll('/', '\\'));
-  }
-  text = redactRecognizedSecretShapes(replaceHomePaths(text));
-  for (const sensitiveValue of normalizeSensitiveValues(sensitiveValues)) {
-    text = text.replaceAll(sensitiveValue, '<redacted>');
-  }
-  return text;
+  const source = typeof value === 'string' ? value : String(value);
+  const text = stripUnsafeControls(stripAnsiSequences(source));
+  return redactSensitiveSpans(text, repositoryRoots, sensitiveValues);
 }
 
 function sanitizeBoundedText(value, options, maximum) {

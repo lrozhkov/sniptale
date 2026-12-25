@@ -86,6 +86,48 @@ it('cleans up resistant descendants after a lane parent exits without a result',
   fs.rmSync(root, { recursive: true, force: true });
 }, 10_000);
 
+it.skipIf(process.platform !== 'linux')(
+  'still terminates a resistant descendant when proc stat is temporarily unreadable',
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-lane-proc-denied-'));
+    const pidFile = path.join(root, 'child.pid');
+    const readFileSync = fs.readFileSync;
+    let denied = false;
+    const procRead = vi.spyOn(fs, 'readFileSync').mockImplementation((file, options) => {
+      if (!denied && typeof file === 'string' && fs.existsSync(pidFile)) {
+        const pid = readFileSync(pidFile, 'utf8');
+        if (file === `/proc/${pid}/stat`) {
+          denied = true;
+          throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+        }
+      }
+      return readFileSync(file, options);
+    });
+    try {
+      await expect(
+        runQaLaneWorker({
+          label: 'worker with unreadable descendant stat',
+          memoryMiB: 256,
+          resultParser: (value) => value,
+          workerArguments: ['spawn-child-then-exit'],
+          workerData: { pidFile },
+          workerUrl: new URL('./lane-worker-process.fixture.mjs', import.meta.url),
+        })
+      ).rejects.toThrow('exited without a result');
+      expect(denied).toBe(true);
+      expect(isProcessAlive(Number(readFileSync(pidFile, 'utf8')))).toBe(false);
+    } finally {
+      procRead.mockRestore();
+      if (fs.existsSync(pidFile)) {
+        const pid = Number(readFileSync(pidFile, 'utf8'));
+        if (isProcessAlive(pid)) process.kill(pid, 'SIGKILL');
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+  10_000
+);
+
 it('kills the detached lane process group when the orchestrator exits', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-lane-orchestrator-exit-'));
   const pidFile = path.join(root, 'child.pid');

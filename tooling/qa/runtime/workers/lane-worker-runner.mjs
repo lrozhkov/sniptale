@@ -40,14 +40,17 @@ function readLinuxProcessStat(pid) {
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
     const closeParen = stat.lastIndexOf(')');
-    if (closeParen < 0) return null;
+    if (closeParen < 0) return { state: 'unknown' };
     const fields = stat
       .slice(closeParen + 2)
       .trim()
       .split(/\s+/u);
-    return { state: fields[0] ?? '', pgid: Number(fields[2]) };
-  } catch {
-    return null;
+    const pgid = Number(fields[2]);
+    if (!fields[0] || !Number.isSafeInteger(pgid)) return { state: 'unknown' };
+    return { state: fields[0], pgid };
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return null;
+    return { state: 'unknown' };
   }
 }
 
@@ -61,6 +64,8 @@ function hasLiveLinuxProcessGroup(pgid) {
   for (const entry of entries) {
     if (!/^\d+$/u.test(entry)) continue;
     const info = readLinuxProcessStat(entry);
+    // Signal zero found the group. An unreadable stat cannot rule out a live member.
+    if (info?.state === 'unknown') return true;
     if (info && info.pgid === pgid && info.state !== 'Z' && info.state !== 'X') {
       return true;
     }

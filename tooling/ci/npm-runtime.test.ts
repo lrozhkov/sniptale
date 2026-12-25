@@ -75,7 +75,7 @@ function runtimeFixture() {
     'http-cache-semantics': '4.3.0',
     'ip-address': '10.7.4',
     minimatch: '11.0.13',
-    'postcss-selector-parser': '7.1.6',
+    'postcss-selector-parser': '7.1.8',
     semver: '7.8.6',
   };
   const packages: Record<string, unknown> = { '': { dependencies } };
