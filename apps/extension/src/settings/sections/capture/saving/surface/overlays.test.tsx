@@ -120,7 +120,7 @@ it('renders the editor and delete confirmation overlays when both flows are acti
   expect(confirmDialogPropsSpy).toHaveBeenCalledWith(
     expect.objectContaining({
       message:
-        'savePresets.section.deleteMessagePrefixDownloadssavePresets.section.deleteMessageSuffix',
+        'savePresets.section.deleteMessagePrefix Downloads savePresets.section.deleteMessageSuffix',
       onCancel: onCloseDeleteDialog,
       title: 'savePresets.section.deleteTitle',
     })

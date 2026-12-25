@@ -1,21 +1,11 @@
-import {
-  RotateCcw,
-  ArrowUpLeft,
-  ArrowUp,
-  ArrowUpRight,
-  ArrowLeft,
-  Dot,
-  ArrowRight,
-  ArrowDownLeft,
-  ArrowDown,
-  ArrowDownRight,
-} from 'lucide-react';
+import type { BackgroundImageSource } from '../../composition/background-resources/picker';
+import { RotateCcw } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { InspectorDisclosureProps } from '../compact-inspector-controls/shared';
 import './inspector.css';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedRow } from '../compact-inspector-controls';
-import { InspectorParameterRow } from '../compact-inspector-controls/layout';
+import { AnchorGridField, ANCHOR_GRID_OPTIONS } from '../compact-inspector-controls/controls';
 import { BackgroundImagePicker } from '../../composition/background-resources/picker';
 import { prepareStaticLogo, StaticLogoError } from '../../workflows/background-images/static-logo';
 import {
@@ -36,7 +26,7 @@ export interface WatermarkInspectorProps {
   output: { width: number; height: number };
   onChange(settings: QuickEditWatermarkSettings): Promise<boolean>;
   onPreview(settings: QuickEditWatermarkSettings | null): void;
-  onImage(file: File, originMediaId?: string, signal?: AbortSignal): Promise<void>;
+  onImage(file: BackgroundImageSource, originMediaId?: string, signal?: AbortSignal): Promise<void>;
   pending: boolean;
   error: string | null;
   onError(message: string | null): void;
@@ -163,6 +153,10 @@ function WatermarkImageFields(props: WatermarkInspectorProps & Binding) {
         showPresets={false}
         prepareImage={prepareStaticLogo}
         pending={props.pending}
+        onRemoteSelect={(libraryId, signal) => {
+          props.onError(null);
+          return props.onImage({ libraryId }, undefined, signal);
+        }}
         onSelect={({ file, originMediaId }, signal) => {
           props.onError(null);
           return props.onImage(file, originMediaId, signal);
@@ -200,17 +194,6 @@ function WatermarkImageFields(props: WatermarkInspectorProps & Binding) {
   );
 }
 
-const anchorOptions = [
-  ['top-left', ArrowUpLeft],
-  ['top', ArrowUp],
-  ['top-right', ArrowUpRight],
-  ['left', ArrowLeft],
-  ['center', Dot],
-  ['right', ArrowRight],
-  ['bottom-left', ArrowDownLeft],
-  ['bottom', ArrowDown],
-  ['bottom-right', ArrowDownRight],
-] as const;
 function WatermarkPlacementFields(props: Binding) {
   const { settings, onChange } = props;
   return (
@@ -260,34 +243,19 @@ function WatermarkPlacementFields(props: Binding) {
 
 function WatermarkSinglePlacement(props: Binding) {
   const { settings, onChange } = props;
-  const index = anchorOptions.findIndex(([anchor]) => anchor === settings.placement.anchor);
+  const index = ANCHOR_GRID_OPTIONS.findIndex(([anchor]) => anchor === settings.placement.anchor);
   const position = settings.placement.position ?? {
     x: (index % 3) / 2,
     y: Math.floor(index / 3) / 2,
   };
   return (
     <>
-      <InspectorParameterRow label={translate('gallery.videoReview.watermarkAnchor')}>
-        <div
-          role="group"
-          aria-label={translate('gallery.videoReview.watermarkAnchor')}
-          data-ui="watermark.anchors"
-          data-inspector-choices=""
-          className="ml-auto grid w-max grid-cols-3 gap-1"
-        >
-          {anchorOptions.map(([anchor, Icon]) => (
-            <ContentToolbarButton
-              key={anchor}
-              tone="property"
-              aria-label={translate(`gallery.videoReview.watermarkAnchor_${anchor}`)}
-              aria-pressed={!settings.placement.position && anchor === settings.placement.anchor}
-              onClick={() => onChange(setQuickEditWatermarkAnchor(settings, anchor))}
-            >
-              <Icon size={14} aria-hidden="true" />
-            </ContentToolbarButton>
-          ))}
-        </div>
-      </InspectorParameterRow>
+      <AnchorGridField
+        label={translate('gallery.videoReview.watermarkAnchor')}
+        dataUi="watermark.anchors"
+        value={settings.placement.position ? null : settings.placement.anchor}
+        onChange={(anchor) => onChange(setQuickEditWatermarkAnchor(settings, anchor))}
+      />
       <props.Disclosure
         label={translate('gallery.videoReview.watermarkPositionExact')}
         preferenceId="watermark.position"

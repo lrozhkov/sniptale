@@ -1,6 +1,10 @@
+import {
+  minimumClipRate,
+  type SpeedSpacing,
+} from '../../features/video/review/montage/speed-layout';
+import { translate } from '../../platform/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { sameReviewValue } from '../../features/video/review/history-value';
-import { restoreMaterial } from '../../features/video/review/montage/clips';
+import { discardRanges, restoreMaterial } from '../../features/video/review/montage/clips';
 import {
   clipEnd,
   prepareTrackClock,
@@ -19,7 +23,7 @@ import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame
 import { reviewCommandInsertion, type ReviewCommandContext } from './command-context';
 import { sequenceBasicRange, sequenceEditRange, sequenceSimpleConflict } from './sequence-ranges';
 import type { ReviewEditingInput } from './review-editing-input';
-import { useSequenceExecution } from './use-sequence';
+import { useSequenceExecution, sameSequenceLayout } from './use-sequence';
 
 type Speed = Extract<SequenceCommand, { kind: 'speed' }>;
 type HoldPatch = Extract<SequenceCommand, { kind: 'update-hold' }>['patch'];
@@ -67,6 +71,8 @@ export function useSequenceEditing(
 ) {
   const { sequence: authored, sequenceSelection: selection, session, commands } = args;
   const mode = args.advancedState.advanced.ui.mode;
+  const spacing: SpeedSpacing = selection?.speedSpacing ?? 'free';
+  const speedOptions = mode === 'advanced' ? { spacing } : {};
   const media = useSequenceExecution()?.media;
   const request = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
@@ -97,7 +103,7 @@ export function useSequenceEditing(
     needsSelection = false
   ): Promise<boolean> {
     const context = supplied ?? commands.capture();
-    if (!context || blocked || !sameReviewValue(context.document.sequence, authored))
+    if (!context || blocked || !sameSequenceLayout(context.document.sequence, authored))
       return Promise.resolve(false);
     if (needsSelection && !commandSelection(context)) {
       args.onInvalid('selection-required');
@@ -163,8 +169,27 @@ export function useSequenceEditing(
               });
             }
           }
-        } catch {
-          if (available()) args.onInvalid();
+        } catch (error) {
+          if (!available()) return;
+          if (
+            selection &&
+            error instanceof Error &&
+            ['occupied-clip', 'occupied-effect', 'track-locked', 'sync-blocked'].includes(
+              error.message
+            )
+          ) {
+            selection.setMoveNotice({
+              message: translate(
+                error.message === 'sync-blocked'
+                  ? 'gallery.videoReview.syncBlocked'
+                  : error.message === 'occupied-effect'
+                    ? 'gallery.videoReview.sequenceStretchConflict'
+                    : error.message === 'track-locked'
+                      ? 'gallery.videoReview.trackEditBlocked'
+                      : 'gallery.videoReview.sequenceClipConflict'
+              ),
+            });
+          } else args.onInvalid();
         }
       });
       return accepted;
@@ -185,8 +210,9 @@ export function useSequenceEditing(
     displayed = track,
     original = raw
   ) {
-    if (!displayed || !original || !media) throw new RangeError('missing-track');
+    if (!displayed || !original) throw new RangeError('missing-track');
     if (mode === 'advanced') return requested;
+    if (!media) throw new RangeError('missing-track');
     return sequenceBasicRange(displayed, original, requested, async (id) => {
       const material = await media.read(id, signal);
       return (await material.index(signal)).boundaries;
@@ -202,10 +228,13 @@ export function useSequenceEditing(
     return commit(context, async (signal) => {
       const range = await snap(requested, signal);
       return kind === 'speed'
-        ? { kind, trackIds: [track.id], range, rate, audio }
+        ? { kind, trackIds: [track.id], range, rate, audio, ...speedOptions }
         : {
             kind: 'cut',
             discard: true,
+            ...(mode === 'advanced' &&
+              kind === 'cut' &&
+              selection?.sync.length && { sync: selection.sync }),
             trackId: track.id,
             range,
             requested,
@@ -216,7 +245,7 @@ export function useSequenceEditing(
 
   function freezeTarget(time: number) {
     const sample = clock?.sample(time);
-    if (!sample) return;
+    if (!sample || sample.clip.still) return;
     const offset = sample.clip.syncOffset ?? 0;
     const physical = sample.address.sourceTime - offset;
     const source = sequence?.sources.find((item) => item.id === sample.clip.sourceId);
@@ -265,6 +294,8 @@ export function useSequenceEditing(
   return {
     sequence,
     mode,
+    spacing,
+    setSpacing: selection?.setSpeedSpacing,
     duration,
     track,
     pending,
@@ -300,11 +331,15 @@ export function useSequenceEditing(
           const display = effectiveSequence(project, mode);
           const owner = display.tracks.find((item) => item.id === raw.id)!;
           const original = project.tracks.find((item) => item.id === raw.id)!;
+          // Editing one restorable cut still requires one continuous span.
+          const spans = discardRanges(owner, requested);
           if (
-            !sequenceEditRange('cut', owner, sequenceDuration(display), {
-              kind: 'range',
-              ...requested,
-            })
+            owner.locked ||
+            spans.length !== 1 ||
+            spans[0]!.start !== requested.start ||
+            spans[0]!.end !== requested.end ||
+            requested.end > sequenceDuration(display) ||
+            requested.end - requested.start + 1e-9 < 0.05
           )
             throw new RangeError('invalid-range');
           const range = await snap(requested, signal, owner, original);
@@ -327,7 +362,11 @@ export function useSequenceEditing(
             kind: 'speed',
             trackIds: [raw.id],
             range: { start: selected.start, end: clipEnd(selected) },
-            rate: value,
+            rate:
+              mode === 'advanced'
+                ? Math.max(value, minimumClipRate(raw, selected, 'end', spacing))
+                : value,
+            ...speedOptions,
             ...(sound ? { audio: sound } : {}),
           };
         })
@@ -351,7 +390,7 @@ export function useSequenceEditing(
             return false;
           return commit(context, async (signal) => {
             const range = await snap(requested, signal);
-            return { kind: 'speed', trackIds, range, rate: value, audio: sound };
+            return { kind: 'speed', trackIds, range, rate: value, audio: sound, ...speedOptions };
           });
         },
         undefined,

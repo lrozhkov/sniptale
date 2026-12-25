@@ -67,7 +67,7 @@ it('keeps admitted alpha speech metadata without an additional playback lane', a
   }
 });
 
-it('shows crossed-out captions icon when off and regular icon when on while preserving action and hint', async () => {
+it('shows eye-off icon when captions are off and eye icon when on while preserving action and hint', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const { ReviewTextTrack } = await import('./original-speech-track');
   const { createReviewCaptionSettings } = await import('../../features/video/review/text-document');
@@ -108,16 +108,16 @@ it('shows crossed-out captions icon when off and regular icon when on while pres
     expect(button).not.toBeNull();
     expect(button.getAttribute('aria-pressed')).toBe('false');
     expect(button.getAttribute('data-review-hint')).toBeTruthy();
-    expect(button.querySelector('svg.lucide-captions-off')).not.toBeNull();
-    expect(button.querySelector('svg.lucide-captions')).toBeNull();
+    expect(button.querySelector('svg.lucide-eye-off')).not.toBeNull();
+    expect(button.querySelector('svg.lucide-eye')).toBeNull();
     act(() => button.click());
     expect(onToggleCaptions).toHaveBeenCalledTimes(1);
 
     render(true);
     expect(button.getAttribute('aria-pressed')).toBe('true');
     expect(button.getAttribute('data-review-hint')).toBeTruthy();
-    expect(button.querySelector('svg.lucide-captions')).not.toBeNull();
-    expect(button.querySelector('svg.lucide-captions-off')).toBeNull();
+    expect(button.querySelector('svg.lucide-eye')).not.toBeNull();
+    expect(button.querySelector('svg.lucide-eye-off')).toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

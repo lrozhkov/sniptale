@@ -32,7 +32,6 @@ function createCollectionItems(
     meta: (
       <span className="tabular-nums">
         {formatViewportPresetDimensions(preset.width, preset.height, locale)}
-        {preset.enabled ? null : ` · ${translate('viewportPresets.messages.presetDisabled')}`}
       </span>
     ),
     enabled: preset.enabled,

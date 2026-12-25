@@ -1,3 +1,4 @@
+import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { connectedVoice, type VoiceTransport } from './connected-voice';
 import { projectReviewWorkspace } from '../../workflows/video-review/session-durable-access';
 import { connectedReviewControls, type ReviewPresence } from './project-review';
@@ -129,7 +130,7 @@ export function connectedReview(
     veto = blocked;
     mark(generation, editing, veto);
   }
-  const { pointer, interaction, acquireAnnotation, upload, ...edits } = connectedEdits(
+  const { pointer, interaction, acquireAnnotation, upload, importVideo, ...edits } = connectedEdits(
     observer,
     () => ({ sequence, version }),
     async (base, change) => {
@@ -159,6 +160,13 @@ export function connectedReview(
         }
       : {}),
     ...edits,
+    async readProjectCover() {
+      if (!video || conflict || lifetime.signal.aborted) return undefined;
+      const url = await video(generation, version, { kind: 'project-cover' });
+      return typeof url === 'string' && /^data:image\/(webp|jpeg|png);base64,/.test(url)
+        ? dataUrlToBlob(url, lifetime.signal)
+        : undefined;
+    },
     async dispose() {
       lifetime.abort();
       await Promise.all([edits.dispose(), resource.sequenceMedia?.dispose()]);
@@ -236,6 +244,7 @@ export function connectedReview(
   const resource = opening();
   return {
     resource,
+    importVideo,
     navigation,
     pointer,
     receive,

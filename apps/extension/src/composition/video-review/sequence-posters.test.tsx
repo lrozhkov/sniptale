@@ -3,7 +3,10 @@ import { sequenceFixture } from '../../features/video/review/montage/test-suppor
 import { editSequence } from '../../features/video/review/montage/commands';
 import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
 import type { ReviewSequenceMaterial } from '../../workflows/video-review/sequence-media';
-import { paintSequencePoster } from './sequence-posters';
+import * as frames from '../../workflows/video-review/sequence-frames';
+import * as sources from '../../workflows/video/preview-source';
+import * as drawing from '../../workflows/video-review/sequence-draw';
+import { paintSequencePoster, paintScenePoster } from './sequence-posters';
 
 const decode = vi.hoisted(() => vi.fn());
 vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: decode }));
@@ -36,7 +39,7 @@ function fixture() {
   } as unknown as HTMLCanvasElement;
   const render = (index: number, signal = new AbortController().signal) =>
     paintSequencePoster(execution, sequence.tracks[0]!.clips[index]!, canvas, signal);
-  return { render, canvas, media };
+  return { render, canvas, media, execution };
 }
 
 it('decodes the file address of each visible piece including the resumed A and preserves aspect', async () => {
@@ -78,4 +81,51 @@ it('limits decoding, skips a dismissed poster and can continue after a read fail
   await last;
   expect(media.read.mock.calls.map(([id]) => id)).toEqual(['A', 'A']);
   expect(canvas.hidden).toBe(true);
+});
+
+it('draws the composition at the scene boundary and releases a cancelled frame', async () => {
+  const { execution, canvas } = fixture();
+  const draw = vi.fn(),
+    release = vi.fn(),
+    dispose = vi.fn();
+  const stop = new AbortController();
+  const acquire = vi.spyOn(frames, 'acquireSequenceFrame').mockImplementation(async () => ({
+    bindings: new Map([
+      [
+        'source',
+        {
+          source: { sourceWidth: 1920, sourceHeight: 1080, draw },
+          target: 3,
+          timestamp: 3,
+          nextTimestamp: 4,
+          url: '',
+        },
+      ],
+    ]),
+    release,
+  }));
+  vi.spyOn(sources, 'createPreviewSourceProvider').mockReturnValue({
+    dispose,
+  } as unknown as ReturnType<typeof sources.createPreviewSourceProvider>);
+  vi.spyOn(drawing, 'createSequenceDrawing').mockReturnValue({ dispose } as unknown as ReturnType<
+    typeof drawing.createSequenceDrawing
+  >);
+  try {
+    await paintScenePoster(execution, 3, canvas, stop.signal, 30);
+    expect(acquire.mock.calls[0]?.[3]).toBe(3);
+    expect(draw).toHaveBeenCalledOnce();
+    expect(canvas.hidden).toBe(false);
+    acquire.mockImplementationOnce(async () => {
+      stop.abort();
+      return { bindings: new Map(), release };
+    });
+    await expect(paintScenePoster(execution, 4, canvas, stop.signal, 30)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(draw).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(dispose).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

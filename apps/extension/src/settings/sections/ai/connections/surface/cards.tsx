@@ -5,11 +5,12 @@ import { getAIProviderDefinition } from '../../../../../contracts/settings/ai-pr
 import { ProviderCatalogDetails } from './provider-catalog-details';
 import { providerStatus } from './provider-status';
 import { translate } from '../../../../../platform/i18n';
+import { settingsCollectionButtonClassName } from '../../../../section-surface/classes';
 import { SettingsCollection, type SettingsCollectionItem } from '../../../../section-surface';
 import type { AiProvidersSectionState } from '../controller/types';
 
 const providerFooterClassName = [
-  'space-y-1 border-t border-[var(--sniptale-color-border-subtle)] pt-1.5',
+  'space-y-1 pt-0.5',
   'text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]',
 ].join(' ');
 
@@ -23,6 +24,8 @@ export function AIProvidersProvidersCard(props: { state: AiProvidersSectionState
     actions: (
       <div className="flex shrink-0 items-center gap-1">
         <ContentToolbarButton
+          type="button"
+          className={settingsCollectionButtonClassName}
           tone="utility"
           aria-label={translate(
             refreshing.has(provider.id)
@@ -44,6 +47,8 @@ export function AIProvidersProvidersCard(props: { state: AiProvidersSectionState
           />
         </ContentToolbarButton>
         <ContentToolbarButton
+          type="button"
+          className={settingsCollectionButtonClassName}
           tone="utility"
           aria-label={translate('settings.aiProviders.providerConfigureModel')}
           title={translate('settings.aiProviders.providerConfigureModel')}
@@ -55,13 +60,11 @@ export function AIProvidersProvidersCard(props: { state: AiProvidersSectionState
     ),
     footer: (
       <div className={providerFooterClassName}>
-        <p
-          className="m-0 font-normal text-[var(--sniptale-color-text-secondary)]"
-          data-provider-status
-        >
-          {providerStatus(provider)}
-        </p>
-        <ProviderCatalogDetails provider={provider} models={props.state.catalogModels} />
+        <ProviderCatalogDetails
+          provider={provider}
+          models={props.state.catalogModels}
+          status={providerStatus(provider)}
+        />
         {errors[provider.id] ? (
           <p role="alert" className="m-0 text-[var(--sniptale-color-danger)]">
             {errors[provider.id]}

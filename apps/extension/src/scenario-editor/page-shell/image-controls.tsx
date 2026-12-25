@@ -1,9 +1,10 @@
 import { useGuideImageFraming } from './image-framing-session';
 import { GuideImageOverview } from './image-overview';
 import { GuideBlockPlacement } from './block-inspector';
-import { Fragment, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { WorkspaceInspectorTabs } from '../../ui/workspace-inspector-categories';
 import { ScenarioInspectorActionButton } from './inspector-actions';
+import { handleInspectorBackKey } from './panel-header';
 import { useGuideResourceRequest } from './resource-drawer';
 import { GuideHtmlImageFields } from './html-image-fields';
 import { DEFAULT_HTML_IMAGES } from './html-image-settings';
@@ -37,6 +38,7 @@ import {
 } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
 import {
+  GuideInspectorColumns,
   GuideInspectorGroup,
   GuideInspectorNumber,
   InspectorCategorizedContent,
@@ -95,27 +97,34 @@ function GuideImageControlsView({
     change: Parameters<typeof changeGuideImageGeometry>[1],
     group: string | null = null
   ) => onChange(constrain(changeGuideImageGeometry(block, change)), group);
-  const geometryControls = (
+  const resetButton = (
+    <ContentToolbarButton
+      type="button"
+      title={t('scenario.editor.guideImageReset')}
+      aria-label={t('scenario.editor.guideImageReset')}
+      disabled={geometryDisabled || !dimensions}
+      onClick={() => {
+        if (dimensions) geometry({ kind: 'reset', ...dimensions });
+      }}
+    >
+      <RotateCcw size={15} aria-hidden="true" />
+    </ContentToolbarButton>
+  );
+  const geometryControls = framing ? (
     <div className="guide-image-reset-actions">
-      {framing && (
-        <ContentToolbarButton
-          title={t('scenario.editor.guideImageCenter')}
-          disabled={geometryDisabled}
-          onClick={() => geometry({ kind: 'pan', x: 0, y: 0 })}
-        >
-          <Focus size={16} aria-hidden="true" />
-        </ContentToolbarButton>
-      )}
       <ContentToolbarButton
-        title={t('scenario.editor.guideImageReset')}
-        disabled={geometryDisabled || !dimensions}
-        onClick={() => {
-          if (dimensions) geometry({ kind: 'reset', ...dimensions });
-        }}
+        type="button"
+        title={t('scenario.editor.guideImageCenter')}
+        aria-label={t('scenario.editor.guideImageCenter')}
+        disabled={geometryDisabled}
+        onClick={() => geometry({ kind: 'pan', x: 0, y: 0 })}
       >
-        <RotateCcw size={16} aria-hidden="true" />
+        <Focus size={15} aria-hidden="true" />
       </ContentToolbarButton>
+      {resetButton}
     </div>
+  ) : (
+    resetButton
   );
   const [activeSection, setActiveSection] = useState('placement');
   const sections = guideImageSections(
@@ -146,17 +155,22 @@ function GuideImageControlsView({
   return (
     <div
       className="guide-image-inspector"
-      onKeyDown={(event) => handleInspectorEscape(event, onEscape)}
+      onKeyDown={(event) => handleInspectorBackKey(event, onEscape)}
     >
       <fieldset className="guide-image-controls" disabled={disabled}>
         <legend className="sr-only">{t('scenario.editor.guideEditImageFrame')}</legend>
-        {presentation === 'all' || framing ? (
+        {framing ? (
           sections.map(({ id, content }) => <Fragment key={id}>{content}</Fragment>)
+        ) : presentation === 'all' ? (
+          <GuideInspectorColumns
+            items={sections.map(({ id, content }) => ({ id, content }))}
+            secondColumnFrom="description"
+          />
         ) : (
           <WorkspaceInspectorTabs
             sectionFamily="guide:image"
             dataUi="scenario-editor.inspector-categories"
-            ariaLabel={t('scenario.editor.guideEditImageFrame')}
+            ariaLabel={t('scenario.editor.inspectorShowSections')}
             initialSection={activeSection}
             onSectionChange={setActiveSection}
             sections={sections}
@@ -300,6 +314,7 @@ function GuideImageGeometryFields({
     >
       {!framing && (
         <ScenarioInspectorActionButton
+          type="button"
           disabled={startDisabled || !onStartFraming}
           onClick={onStartFraming}
         >
@@ -415,27 +430,25 @@ function GuideImageCaptionAlignment({
   t,
 }: Pick<Parameters<typeof GuideImageControls>[0], 'block' | 'disabled' | 'onChange' | 't'>) {
   return (
-    <>
-      <SegmentedRow
-        label={t('scenario.editor.guideCaptionAlignment')}
-        columns={3}
-        ariaLabel={t('scenario.editor.guideCaptionAlignment')}
-        value={block.captionAlignment ?? 'center'}
-        options={(
-          [
-            ['start', AlignLeft, 'scenario.editor.guideTextStart'],
-            ['center', AlignCenter, 'scenario.editor.guideTextCenter'],
-            ['end', AlignRight, 'scenario.editor.guideTextEnd'],
-          ] as const
-        ).map(([value, Icon, label]) => ({
-          value,
-          disabled,
-          icon: <Icon size={15} aria-hidden="true" />,
-          label: t(label),
-        }))}
-        onChange={(captionAlignment) => onChange({ ...block, captionAlignment }, null)}
-      />
-    </>
+    <SegmentedRow
+      label={t('scenario.editor.guideCaptionAlignment')}
+      columns={3}
+      ariaLabel={t('scenario.editor.guideCaptionAlignment')}
+      value={block.captionAlignment ?? 'center'}
+      options={(
+        [
+          ['start', AlignLeft, 'scenario.editor.guideTextStart'],
+          ['center', AlignCenter, 'scenario.editor.guideTextCenter'],
+          ['end', AlignRight, 'scenario.editor.guideTextEnd'],
+        ] as const
+      ).map(([value, Icon, label]) => ({
+        value,
+        disabled,
+        icon: <Icon size={15} aria-hidden="true" />,
+        label: t(label),
+      }))}
+      onChange={(captionAlignment) => onChange({ ...block, captionAlignment }, null)}
+    />
   );
 }
 
@@ -570,13 +583,6 @@ function ImageActionContext({ source, t }: { source: GuideImageBlock['source']; 
   );
 }
 
-function handleInspectorEscape(event: KeyboardEvent<HTMLDivElement>, close: () => void) {
-  if (event.defaultPrevented || event.key !== 'Escape') return;
-  event.preventDefault();
-  event.stopPropagation();
-  close();
-}
-
 /** Image acquisition actions keep drawer navigation separate from geometry editing. */
 function GuideImageActions({
   block,
@@ -594,28 +600,31 @@ function GuideImageActions({
   t: Translate;
 }) {
   const requestResource = useGuideResourceRequest();
+  if (!onEdit && !stepId) return null;
   return (
-    <>
+    <div className="guide-inspector-bulk mt-2">
       {onEdit && (
         <ScenarioInspectorActionButton
+          type="button"
           data-inspector-edit-image={block.id}
           disabled={disabled || !url}
           onClick={onEdit}
         >
-          <Pencil size={16} aria-hidden="true" />
+          <Pencil size={15} aria-hidden="true" />
           {t('scenario.editor.guideEditImage')}
         </ScenarioInspectorActionButton>
       )}
       {stepId && (
         <ScenarioInspectorActionButton
+          type="button"
           disabled={disabled || !requestResource}
           aria-controls="guide-resource-drawer"
           onClick={() => requestResource?.({ kind: 'replace-image', stepId, blockId: block.id })}
         >
-          <ImageUp size={16} aria-hidden="true" />
+          <ImageUp size={15} aria-hidden="true" />
           {t('scenario.editor.guideReplaceImage')}
         </ScenarioInspectorActionButton>
       )}
-    </>
+    </div>
   );
 }

@@ -154,6 +154,7 @@ function ShadowSubControls(props: {
     <div
       data-ui="content.design-review.shadow-sub-controls"
       className="sniptale-design-review-pair"
+      data-stepper-density="paired"
     >
       <ShadowLengthInput
         disabled={props.disabled}

@@ -25,8 +25,7 @@ describe('design-system page-control registry', () => {
     expect(DESIGN_SYSTEM_PAGE_NAVIGATION.map((item) => item.id)).toEqual([
       'overview',
       'tokens',
-      'shared-catalog',
-      'product-catalog',
+      'components',
     ]);
     expect(DESIGN_SYSTEM_SCOPE_FILTERS.map((item) => item.value)).toEqual([
       'all',

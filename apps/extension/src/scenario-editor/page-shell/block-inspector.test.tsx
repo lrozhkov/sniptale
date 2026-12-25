@@ -179,6 +179,12 @@ it('preserves text settings across presentations and commits one scrubbed minimu
   const range = () => host.querySelector<HTMLInputElement>('input[type="range"]')!;
   try {
     await act(async () => draw());
+    expect(host.querySelector('nav')?.getAttribute('aria-label')).toBe('Show settings sections');
+    expect(
+      host
+        .querySelector('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')
+        ?.getAttribute('data-focus-appearance')
+    ).toBe('accent-box');
     const categoryButtons = () => [...host.querySelectorAll<HTMLButtonElement>('nav button')];
     expect(categoryButtons()).toHaveLength(2);
     await act(async () => categoryButtons()[1]!.click());

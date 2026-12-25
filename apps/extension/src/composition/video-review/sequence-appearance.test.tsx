@@ -10,6 +10,12 @@ import { SequenceAppearance } from './sequence-appearance';
 import { SequenceStyleActions } from './sequence-style-actions';
 import { translate } from '../../platform/i18n';
 
+vi.mock('../../platform/i18n', async (original) => ({
+  ...(await original<typeof import('../../platform/i18n')>()),
+  translate: (await import('../../platform/i18n/catalog-fixture.test-support'))
+    .translateCatalogFixture,
+}));
+
 type Editor = ComponentProps<typeof ReviewSourceStyleInspector>;
 let editor: Editor;
 vi.mock('./source-style-inspector', () => ({
@@ -161,4 +167,102 @@ it('splits only inside the style and keeps replacement separate from video editi
   capture.mockReturnValue({ ...context, timelineSelection: { kind: 'range', start: 0, end: 12 } });
   act(() => replace().click());
   expect(document.querySelector('[role=dialog]')).toBeNull();
+});
+
+it('handles blocked, missing, range fallback and focus restoration on style dialog close', async () => {
+  const context = {
+    document: { sequence },
+    timelineSelection: { kind: 'point' },
+    position: { resultTime: 6 },
+  };
+  const capture = vi.fn().mockReturnValue(context);
+  const commands = { capture } as unknown as Controls['commands'];
+  const render = (args: Partial<Controls> = {}, disabled = false, id = 'one') => {
+    const controls = { sequence, track, focus: {}, time: 4, apply, commands, ...args } as Controls;
+    act(() =>
+      root.render(
+        <SequenceControlsContext.Provider value={controls}>
+          <ReviewSequencePaint.Provider value={paint}>
+            <div data-ui="gallery.videoReview.timePlane" tabIndex={-1} />
+            <SequenceStyleActions id={id} disabled={disabled} select={select} />
+          </ReviewSequencePaint.Provider>
+        </SequenceControlsContext.Provider>
+      )
+    );
+  };
+  const button = (name: Parameters<typeof translate>[0]) =>
+    [...document.querySelectorAll('button')].find((el) => el.textContent === translate(name))!;
+  const split = () => button('gallery.videoReview.sequenceSplitStyle');
+  const replace = () => button('gallery.videoReview.sequenceReplaceStyle');
+  const back = () => button('gallery.videoReview.startBack');
+  const confirm = () => button('gallery.videoReview.sequenceSeparateStyle');
+  const flushFrame = () =>
+    act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+
+  render({}, false, 'missing');
+  expect(host.querySelector('button')).toBeNull();
+
+  render({ blocked: true });
+  expect(split().disabled).toBe(true);
+  expect(replace().disabled).toBe(true);
+  render({ track: { ...track, locked: true } });
+  expect(split().disabled).toBe(true);
+  expect(replace().disabled).toBe(true);
+  render({}, true);
+  expect(split().disabled).toBe(true);
+  expect(replace().disabled).toBe(true);
+
+  render({ time: 10 });
+  expect(split().disabled).toBe(true);
+  expect(replace().disabled).toBe(true);
+
+  render();
+  capture.mockReturnValueOnce(null);
+  act(() => split().click());
+  capture.mockReturnValueOnce({ ...context, position: { resultTime: 10 } });
+  act(() => split().click());
+  expect(apply).not.toHaveBeenCalled();
+
+  capture.mockReturnValueOnce({ ...context, position: {} });
+  act(() => replace().click());
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+  capture.mockReturnValueOnce({ ...context, playbackRange: { start: 12, end: 15 } });
+  act(() => replace().click());
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+
+  capture.mockReturnValueOnce({ ...context, playbackRange: { start: 3, end: 8 } });
+  act(() => replace().click());
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('0:03.000–0:08.000');
+  render({ blocked: true });
+  expect(confirm().disabled).toBe(true);
+  render();
+  act(() => back().click());
+  (document.activeElement as HTMLElement)?.blur();
+  await flushFrame();
+  expect(document.activeElement).toBe(replace());
+
+  capture.mockReturnValueOnce({
+    ...context,
+    timelineSelection: { kind: 'range', start: 4, end: 9 },
+  });
+  act(() => replace().click());
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('0:04.000–0:09.000');
+  render({ blocked: true });
+  act(() => back().click());
+  host.tabIndex = -1;
+  host.focus();
+  await flushFrame();
+  expect(document.activeElement).toBe(
+    host.querySelector('[data-ui="gallery.videoReview.timePlane"]')
+  );
+
+  render();
+  capture.mockReturnValueOnce({ ...context, playbackRange: { start: 3, end: 8 } });
+  act(() => replace().click());
+  act(() => back().click());
+  split().focus();
+  await flushFrame();
+  expect(document.activeElement).toBe(split());
 });

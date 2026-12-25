@@ -297,3 +297,15 @@ it('waits for an older successful write before committing the latest candidate',
     })
   );
 });
+
+it('keeps one in-flight preferences read across unrelated popup renders', async () => {
+  const request = Promise.withResolvers<typeof DEFAULT_POPUP_PAGE_PACKAGE_PREFERENCES>();
+  mocks.loadPopupPagePackagePreferences.mockReturnValue(request.promise);
+  await renderHarness();
+  await renderHarness();
+  expect(mocks.loadPopupPagePackagePreferences).toHaveBeenCalledOnce();
+  request.resolve(DEFAULT_POPUP_PAGE_PACKAGE_PREFERENCES);
+  await flushEffects();
+  expect(latestState?.hasLoadedPreferences).toBe(true);
+  expect(mocks.savePopupPagePackagePreferences).not.toHaveBeenCalled();
+});

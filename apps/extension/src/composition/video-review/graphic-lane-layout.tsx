@@ -7,6 +7,7 @@ import {
 } from '../../features/video/review/advanced/focus-layout';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import {
+  anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
   reviewVisualAnchorDuration,
 } from '../../features/video/review/visual-anchor';
@@ -45,6 +46,20 @@ export type GraphicLaneLayoutContextValue = {
 
 /** Shared row geometry for Graphics annotations and graphic Focus regions in one lane. */
 export const GraphicLaneLayoutContext = createContext<GraphicLaneLayoutContextValue | null>(null);
+
+/** Hidden source spans must survive a trim whether it came from the lane or the inspector. */
+export function focusPlacementFromDisplay(
+  region: QuickEditZoomRegion | undefined,
+  range: Pick<QuickEditZoomRegion, 'start' | 'end'>,
+  display: ReviewTrackProjection['display']
+) {
+  const crossesCut = display.parts.some(
+    ({ segment, start, end }) => segment.kind === 'cut' && range.start < end && range.end > start
+  );
+  return region?.visualAnchor || crossesCut
+    ? anchorReviewVisualDisplay(range, display)
+    : { start: display.displayToResult(range.start), end: display.displayToResult(range.end) };
+}
 
 /** Project a Focus region onto the shared display clock, matching ReviewZoomTrackPresentation. */
 export function projectGraphicFocusRegion(

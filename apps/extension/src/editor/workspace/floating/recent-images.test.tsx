@@ -57,7 +57,9 @@ it('opens a transient bounded list, marks current, and closes with Escape restor
   await open();
   const button = query('editor.floating.document-bar.menu-button');
   expect(button.dataset['commandChrome']).toBe('true');
-  expect(button.dataset['menuIndicator']).toBe('true');
+  expect(button.hasAttribute('data-menu-indicator')).toBe(false);
+  expect(button.hasAttribute('data-primary-menu')).toBe(true);
+  expect(button.querySelector('.lucide-menu')).not.toBeNull();
   expect(button.getAttribute('aria-expanded')).toBe('true');
   expect(button.classList.contains('sniptale-glass-toolbar-button--active')).toBe(false);
   expect(host.querySelectorAll('[data-ui="editor.recent-images.item"]')).toHaveLength(12);
@@ -121,6 +123,9 @@ it('shows empty and retryable loading error states', async () => {
   expect(retry?.textContent).toBe(translate('shared.editorStart.retry'));
   expect(retry?.getAttribute('role')).toBe('menuitem');
   await act(async () => retry?.click());
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    translate('editor.recentImages.empty')
+  );
   expect(host.querySelectorAll('[data-ui="editor.recent-images.item"]')).toHaveLength(0);
 });
 

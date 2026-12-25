@@ -14,7 +14,6 @@ import { mergeFloatingInteractionLayerStyle } from '@sniptale/ui/floating-intera
 import { FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE } from '@sniptale/ui/floating-interactions/ownership';
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
 import { cx } from './shared';
-import { useInspectorLayout } from './layout';
 import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import type { CompactSelectOption } from '@sniptale/ui/compact-inspector-controls/select-types';
 
@@ -54,7 +53,6 @@ export function CompactSelectMenu<T extends string>({
   theme,
   value,
 }: CompactSelectMenuProps<T>): ReactNode {
-  const inspector = useInspectorLayout();
   const containedMenuRef = useFloatingSurfaceWheelContainment(menuRef);
   const selectedIndex = options.findIndex((option) => option.value === value);
   useLayoutEffect(() => {
@@ -81,12 +79,9 @@ export function CompactSelectMenu<T extends string>({
       onMouseDown={stopCompactSelectMenuEventPropagation}
       onClick={stopCompactSelectMenuEventPropagation}
       className={cx(
-        'fixed z-[2147483647] max-h-52 overflow-y-auto overscroll-contain rounded-[9px] border p-1',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_86%,transparent)]',
-        'bg-[color:var(--sniptale-color-surface-canvas)]',
-        'shadow-[var(--sniptale-shadow-floating-strong)]',
-        menuClassName,
-        inspector && 'sniptale-parameter-menu'
+        'sniptale-select-menu-surface',
+        'fixed z-[2147483647] max-h-52 overflow-y-auto overscroll-contain',
+        menuClassName
       )}
     >
       {options.map((option, index) => (
@@ -105,14 +100,16 @@ export function CompactSelectMenu<T extends string>({
   );
 }
 
-function CompactSelectMenuOption<T extends string>({
+export function CompactSelectMenuOption<T extends string>({
   index,
   onOptionKeyDown,
   onSelect,
   option,
   optionRefs,
   selected,
+  title,
 }: {
+  title?: string;
   index: number;
   onOptionKeyDown: (event: KeyboardEvent<HTMLButtonElement>, index: number) => void;
   onSelect: (option: CompactSelectOption<T>) => void;
@@ -127,7 +124,7 @@ function CompactSelectMenuOption<T extends string>({
         optionRefs.current[index] = node;
       }}
       data-selected={selected || undefined}
-      title={useOverflow ? undefined : option.label}
+      title={title ?? (useOverflow ? undefined : option.label)}
       type="button"
       role="option"
       aria-selected={selected}

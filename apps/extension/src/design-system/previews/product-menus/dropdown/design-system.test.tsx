@@ -33,7 +33,7 @@ describe('buildProductDropdownMenuPreviews', () => {
       root?.render(previews[0]!.preview);
     });
 
-    expect(previews).toHaveLength(3);
+    expect(previews).toHaveLength(2);
     expect(previews[0]).toEqual(
       expect.objectContaining({
         componentId: 'product.ui.dropdown-menu',
@@ -41,6 +41,30 @@ describe('buildProductDropdownMenuPreviews', () => {
         previewId: 'product.ui.dropdown-menu.default',
       })
     );
-    expect(container?.textContent).toContain('Generate');
+    const click = (selector: string) =>
+      act(() => container!.querySelector<HTMLButtonElement>(selector)!.click());
+    expect(container?.textContent).toContain('Duplicate');
+    click('.sniptale-dropdown-item');
+    expect(container?.textContent).toContain('Clip 2');
+    expect(container?.querySelector('.sniptale-dropdown-menu')).toBeNull();
+    click('[aria-expanded]');
+    click('.danger');
+    click('[aria-expanded]');
+    click('.danger');
+    expect(container?.textContent).toContain('Restore');
+    click('button');
+    expect(container?.textContent).toContain('Clip 1');
+    act(() => root?.render(previews[1]!.preview));
+    expect(
+      container?.querySelectorAll('.sniptale-command-menu .sniptale-dropdown-section')
+    ).toHaveLength(2);
+    click('[role="menuitemcheckbox"]');
+    expect(
+      container?.querySelector('[role="menuitemcheckbox"]')?.getAttribute('aria-checked')
+    ).toBe('false');
+    click('.sniptale-dropdown-emphasis');
+    expect(container?.textContent).toContain('Back to menu');
+    click('button');
+    expect(container?.textContent).toContain('Export');
   });
 });

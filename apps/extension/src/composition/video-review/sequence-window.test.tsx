@@ -42,6 +42,7 @@ it('places handles on the rendered point, preserves other previews and excludes 
   const paint = vi.fn(),
     apply = vi.fn();
   const frame = {
+    projection: { frameAt: () => ({ layers: [] }) },
     sequence: { ...base, tracks: [{ ...track, positions: [{ ...point, placement: area }] }] },
   } as unknown as ReviewSequenceExecution;
   function show(
@@ -160,6 +161,7 @@ it('outlines the published circular cell including its offset within the video',
     layers: [
       {
         trackId: track.id,
+        opacity: 1,
         source: base.sources[0],
         placement: { x: 0.25, y: 0, width: 0.5, height: 0.5 },
         crop: { zoom: 1, panX: 0, panY: 0 },

@@ -6,15 +6,15 @@ import { ScenarioPreviewStepCard } from './scenario-step-card';
 import { useScenarioPreviewSteps } from './use-scenario-preview-steps';
 
 function ScenarioPreviewSurface(props: { children: ReactNode }) {
-  return <div className="grid w-full max-w-6xl gap-4">{props.children}</div>;
+  return <div className="@container grid w-full max-w-6xl gap-4">{props.children}</div>;
 }
 
 function ScenarioPreviewEmptyState(props: { exportMode: boolean }) {
   return (
     <div
-      className="flex h-[240px] w-full max-w-xl flex-col items-center justify-center rounded-[4px]
+      className="mx-auto flex h-[240px] w-full max-w-xl flex-col items-center justify-center rounded-[6px]
         border border-dashed border-[var(--sniptale-color-border-soft)]
-        bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_82%,transparent)]
+        bg-[var(--sniptale-color-surface-panel)]
         px-6 text-center text-[var(--sniptale-color-text-secondary)]"
     >
       <div className="text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">
@@ -22,7 +22,7 @@ function ScenarioPreviewEmptyState(props: { exportMode: boolean }) {
           ? translate('gallery.preview.kindScenarioExport')
           : translate('gallery.app.scenarioProjectsTitle')}
       </div>
-      <div className="mt-2 max-w-sm text-sm leading-6">
+      <div className="mt-1.5 max-w-sm text-[13px] leading-[18px]">
         {translate('gallery.app.scenarioPreviewEmpty')}
       </div>
     </div>
@@ -34,27 +34,34 @@ function ScenarioPreviewStepsGrid(props: {
   recentSteps: ScenarioPreviewStep[];
   title: string;
 }) {
+  const gridClassName =
+    props.recentSteps.length === 1
+      ? 'grid w-full max-w-2xl grid-cols-1 items-start gap-4'
+      : props.recentSteps.length === 2
+        ? 'grid grid-cols-1 items-start gap-4 @xl:grid-cols-2'
+        : 'grid grid-cols-1 items-start gap-4 @xl:grid-cols-2 @5xl:grid-cols-3';
+
   return (
     <ScenarioPreviewSurface>
-      <div className="mb-2">
-        <div className="text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-muted-strong)]">
+      <header className="space-y-1">
+        <div className="text-xs font-medium text-[var(--sniptale-color-text-secondary)]">
           {props.exportMode
             ? translate('gallery.preview.kindScenarioExport')
             : translate('gallery.preview.folderScenario')}
         </div>
-        <div className="mt-2 break-words text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">
+        <div className="break-words text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">
           {props.title}
         </div>
-      </div>
-      {props.exportMode ? (
-        <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
-          {translate('gallery.preview.exportCurrentProjectSteps')}
-        </p>
-      ) : null}
+        {props.exportMode ? (
+          <p className="pt-0.5 text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.preview.exportCurrentProjectSteps')}
+          </p>
+        ) : null}
+      </header>
       {props.recentSteps.length === 0 ? (
         <ScenarioPreviewEmptyState exportMode={props.exportMode} />
       ) : (
-        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className={gridClassName}>
           {props.recentSteps.map((step) => (
             <ScenarioPreviewStepCard key={step.id} step={step} />
           ))}
@@ -72,7 +79,10 @@ export function PreviewScenarioStage(props: { item: GalleryItem; trashMode?: boo
 
   if (status !== 'ready')
     return (
-      <p role="status">
+      <p
+        role="status"
+        className="py-12 text-center text-sm text-[var(--sniptale-color-text-secondary)]"
+      >
         {translate(
           status === 'loading' ? 'gallery.app.loading' : 'gallery.preview.unavailableGuide'
         )}

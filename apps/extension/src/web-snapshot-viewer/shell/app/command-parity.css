@@ -38,3 +38,21 @@
     height: 16px;
   }
 }
+
+.snapshot-file-row {
+  transition: background-color var(--sniptale-control-hover-duration, 120ms);
+}
+.snapshot-file-row:is(:hover, :focus-within) {
+  background-color: var(--sniptale-color-surface-input);
+}
+
+/* These tab strips share a row with other controls. The row owns its spacing. */
+:is([data-ui='web-snapshot-viewer.mode-tabs'], [data-ui='web-snapshot-viewer.catalog-tabs']) {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+[data-ui='web-snapshot-viewer.mode-tabs'] [role='tablist'] {
+  justify-content: flex-end;
+}

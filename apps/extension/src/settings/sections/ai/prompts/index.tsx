@@ -1,6 +1,7 @@
+import { settingsErrorClassName } from '../../../section-surface/classes';
 import { DelayedSettingsCenteredLoadingState } from '../../../section-surface/loading-state';
 import { translate } from '../../../../platform/i18n';
-import { SettingsSubpageTabs } from '../../../section-surface';
+import { SettingsSubpageTabs, settingsSectionClassName } from '../../../section-surface';
 import { useAiPromptsController } from './controller';
 import { AiPromptsContent } from './surface/content';
 import { TemplatesSection } from './templates';
@@ -9,10 +10,10 @@ function PromptsSubpage() {
   const state = useAiPromptsController();
   if (state.isLoading) return <DelayedSettingsCenteredLoadingState />;
   return state.error ? (
-    <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
+    <div role="alert" className={settingsErrorClassName}>
       {translate('common.states.error')}
       {translate('settings.aiProviders.loadErrorSuffix')}
-    </p>
+    </div>
   ) : (
     <AiPromptsContent prompts={state.prompts} />
   );
@@ -22,7 +23,7 @@ export function AIPromptsSection(props: { onViewChange?: (view: string) => void;
   const view =
     props.view === 'prompts' || props.view === 'scenario-templates' ? props.view : 'templates';
   return (
-    <div className="space-y-5">
+    <div className={settingsSectionClassName}>
       <SettingsSubpageTabs
         activeId={view}
         ariaLabel={translate('settings.navigation.aiPrompts')}

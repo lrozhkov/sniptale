@@ -9,6 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { GuideImageSurfaceTools } from './image-surface-tools';
 import { GuideLayoutAssistance } from './layout-assistance';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -410,3 +411,35 @@ it.each([undefined, 'start', 'center', 'end'] as const)(
     expect(change).not.toHaveBeenCalled();
   }
 );
+
+it('locks framing commands while busy and restores bounds and cancel on release', async () => {
+  const close = vi.fn();
+  const toggleBounds = vi.fn();
+  const show = (disabled: boolean) =>
+    act(async () =>
+      root.render(
+        <GuideImageSurfaceTools
+          editing
+          disabled={disabled}
+          url="blob:image"
+          t={createTranslator('en')}
+          trigger={{ current: null }}
+          onEditingChange={vi.fn()}
+          bounds
+          boundsDisabled={false}
+          close={close}
+          toggleBounds={toggleBounds}
+        />
+      )
+    );
+  await show(true);
+  await click('Keep image inside frame');
+  await click('Cancel');
+  expect(toggleBounds).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  await show(false);
+  await click('Keep image inside frame');
+  await click('Cancel');
+  expect(toggleBounds).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledWith(false);
+});

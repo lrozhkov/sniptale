@@ -11,9 +11,31 @@ vi.mock('../../../platform/i18n', async (importOriginal) => ({
 }));
 
 vi.mock('@sniptale/ui/product-modal', () => ({
-  ProductModal: (props: { children: React.ReactNode }) => <div>{props.children}</div>,
+  ProductModal: (props: {
+    children: React.ReactNode;
+    dialogClassName?: string;
+    labelledBy?: string;
+    maxWidth?: string;
+    scrollable?: boolean;
+    onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+  }) => (
+    <div
+      role="dialog"
+      className={props.dialogClassName}
+      aria-labelledby={props.labelledBy}
+      data-max-width={props.maxWidth}
+      data-scrollable={props.scrollable ? 'true' : 'false'}
+      onKeyDown={props.onKeyDown}
+    >
+      {props.children}
+    </div>
+  ),
   ProductModalBody: (props: { children: React.ReactNode }) => <div>{props.children}</div>,
-  ProductModalHeader: (props: { title: string; closeTitle?: string; onClose?: () => void }) => (
+  ProductModalHeader: (props: {
+    title: React.ReactNode;
+    closeTitle?: string;
+    onClose?: () => void;
+  }) => (
     <div>
       {props.title}
       <button aria-label={props.closeTitle} title={props.closeTitle} onClick={props.onClose} />
@@ -187,11 +209,33 @@ function runScenarioCaptureMetadataDialogSuite() {
 
 describe('ScenarioCaptureMetadataDialog', runScenarioCaptureMetadataDialogSuite);
 
-it('names the metadata close command and preserves its close callback', () => {
+it('names the metadata close command, wires dialog accessibility, and closes on click or Escape', () => {
   const onClose = vi.fn();
   renderMetadataDialog({ onClose, view: fullManualView });
+  const dialog = container?.querySelector<HTMLDivElement>('[role="dialog"]');
+  const labelledBy = dialog?.getAttribute('aria-labelledby');
+  expect(dialog?.className).toContain('sniptale-compact-workspace');
+  expect(dialog?.getAttribute('data-max-width')).toBe('720px');
+  expect(dialog?.getAttribute('data-scrollable')).toBe('true');
+  expect(labelledBy).toBeTruthy();
+  expect(document.getElementById(labelledBy ?? '')?.textContent).toBe(
+    'scenario.common.metadata.title'
+  );
+
   const close = container?.querySelector('button');
   expect(close?.getAttribute('aria-label')).toBe('common.actions.close');
   act(() => close?.click());
   expect(onClose).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    dialog?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+  expect(onClose).toHaveBeenCalledTimes(2);
 });

@@ -29,8 +29,26 @@
   --sniptale-duration-normal: 250ms;
   --sniptale-glass-transition: 300ms;
   --sniptale-motion-emphasis: all var(--sniptale-duration-fast) cubic-bezier(0.16, 1, 0.3, 1);
+  --sniptale-control-hover-duration: 120ms;
+  --sniptale-control-surface-transition:
+    background-color var(--sniptale-control-hover-duration, 120ms) ease,
+    border-color var(--sniptale-control-hover-duration, 120ms) ease,
+    color var(--sniptale-control-hover-duration, 120ms) ease;
+  --sniptale-dialog-title-font: var(--sniptale-font-weight-interface-heading) 14px / 20px
+    var(--sniptale-font-interface);
 
-  --sniptale-radius-sm: 6px;
+  @media (prefers-reduced-motion: reduce) {
+    --sniptale-duration-fast: 0ms;
+    --sniptale-duration-normal: 0ms;
+    --sniptale-glass-transition: 0ms;
+    --sniptale-motion-spring: ease;
+    --sniptale-motion-smooth: ease;
+    --sniptale-ease-standard: ease;
+    --sniptale-motion-emphasis: all 0ms ease;
+    --sniptale-control-hover-duration: 0ms;
+  }
+
+  --sniptale-radius-sm: var(--sniptale-control-radius);
   --sniptale-radius-md: 8px;
   --sniptale-radius-lg: 12px;
   --sniptale-radius-xl: 16px;
@@ -49,51 +67,127 @@
   --sniptale-glass-blur: 12px;
   --sniptale-glass-blur-hover: 16px;
   --sniptale-glass-opacity: 0.85;
+  --sniptale-timeline-tone-video: #6485b0;
+  --sniptale-timeline-tone-audio: #50897f;
+  --sniptale-timeline-tone-graphic: #a77f68;
+  --sniptale-timeline-tone-focus: #8779ad;
+  --sniptale-timeline-tone-event: #7e899e;
+  --sniptale-timeline-tone-text: #718798;
+  --sniptale-control-radius: 6px;
+  --sniptale-alpha-hover: transparent;
+  --sniptale-color-alpha-width: 51px;
+  --sniptale-placeholder-style: normal;
+  --sniptale-control-tab-inset: 2px;
+  --sniptale-control-gap: 6px;
+  --sniptale-control-height: 32px;
+  --sniptale-control-font-family: Arial, sans-serif;
+  --sniptale-control-value-font: 400 13px / 18px var(--sniptale-control-font-family);
+  --sniptale-control-unit-size: 11px;
+  --sniptale-control-selection: var(--sniptale-color-accent);
+  --sniptale-control-selection-text: var(--sniptale-color-surface-panel);
+  --sniptale-control-edge: color-mix(
+    in srgb,
+    var(--sniptale-color-field-border) 80%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-control-focus-edge: color-mix(
+    in srgb,
+    var(--sniptale-color-accent) 52%,
+    var(--sniptale-color-field-border)
+  );
+  --sniptale-inspector-range-track-height: 3px;
+  --sniptale-inspector-range-thumb-size: 14px;
+  --sniptale-inspector-range-bottom: 4px;
+  --sniptale-parameter-row-height: var(--sniptale-control-height);
+  --sniptale-parameter-control-height: var(--sniptale-control-height, 32px);
+  --sniptale-parameter-label-width: 144px;
+  --sniptale-parameter-value-width: 160px;
+  --sniptale-parameter-context-space: 0px;
+  --sniptale-parameter-range-hit-height: 8px;
+  --sniptale-parameter-range-hit-top: -4px;
+  --sniptale-editor-radius: var(--sniptale-control-radius);
+  --sniptale-editor-height: var(--sniptale-control-height);
+  --sniptale-editor-gap: var(--sniptale-control-gap);
+  --sniptale-editor-selection: var(--sniptale-control-selection);
+  --sniptale-editor-tab-inset: var(--sniptale-control-tab-inset);
+  --sniptale-color-surface-input: var(--sniptale-color-field);
+  --sniptale-color-surface-panel-glass: color-mix(
+    in srgb,
+    var(--sniptale-color-surface-panel) 92%,
+    transparent
+  );
+  --sniptale-color-surface-muted: color-mix(
+    in srgb,
+    var(--sniptale-color-surface-panel) 60%,
+    var(--sniptale-color-field)
+  );
+  --sniptale-color-focus-ring: var(--sniptale-color-field-focus);
+  --sniptale-color-text-primary: var(--sniptale-color-text-interface);
+  --sniptale-color-text-muted-strong: var(--sniptale-color-text-secondary);
+  --sniptale-color-border-subtle: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 6%,
+    transparent
+  );
+  --sniptale-color-border-soft: var(--sniptale-color-field-border);
+  --sniptale-color-border-strong: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 24%,
+    transparent
+  );
+  --sniptale-color-accent-soft: color-mix(in srgb, var(--sniptale-color-accent) 12%, transparent);
+  --sniptale-color-accent-soft-strong: color-mix(
+    in srgb,
+    var(--sniptale-color-accent) 20%,
+    transparent
+  );
+  --sniptale-color-accent-glow: color-mix(in srgb, var(--sniptale-color-accent) 36%, transparent);
+  --sniptale-color-border-accent-soft: color-mix(
+    in srgb,
+    var(--sniptale-color-accent) 28%,
+    transparent
+  );
+  --sniptale-color-border-accent-strong: var(--sniptale-color-accent);
+  --sniptale-timeline-bed: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 4%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-timeline-clip-mix: 10%;
+  --sniptale-timeline-clip-hover: 14%;
+  --sniptale-timeline-clip-active: 19%;
+  --sniptale-timeline-head: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 88%,
+    var(--sniptale-color-text-secondary)
+  );
+  --sniptale-timeline-focus: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 9%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-disclosure-fill: color-mix(
+    in srgb,
+    var(--sniptale-color-field) 82%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-disclosure-hover: color-mix(
+    in srgb,
+    var(--sniptale-color-accent) 8%,
+    var(--sniptale-disclosure-fill)
+  );
+  --sniptale-disclosure-gap: 8px;
+  --sniptale-control-inner-radius: calc(var(--sniptale-control-radius) - 2px);
 }
 
 :root,
 .sniptale-theme-dark,
 [data-theme='dark'],
 :host([data-theme='dark']) {
-  --sniptale-color-surface-canvas: #09090b;
-  --sniptale-color-surface-panel: rgba(24, 24, 27, 0.95);
-  --sniptale-color-surface-panel-glass: rgba(24, 24, 27, 0.85);
   --sniptale-color-surface-overlay: rgba(9, 9, 11, 0.8);
-  --sniptale-color-surface-input: rgba(255, 255, 255, 0.05);
-  --sniptale-color-field: #242427;
-  --sniptale-color-field-hover: #2c2c2c;
-  --sniptale-color-field-border: #3b3b3b;
-  --sniptale-color-field-focus: #767676;
-  --sniptale-color-focus-ring: var(--sniptale-color-field-focus);
-  --sniptale-color-field-selected: #444444;
-  --sniptale-color-surface-hover: rgba(255, 255, 255, 0.08);
-  --sniptale-color-surface-muted: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-panel) 86%,
-    transparent
-  );
-
-  --sniptale-color-border-subtle: rgba(255, 255, 255, 0.05);
-  --sniptale-color-border-soft: rgba(255, 255, 255, 0.1);
-  --sniptale-color-border-strong: rgba(255, 255, 255, 0.15);
-  --sniptale-color-border-accent-soft: rgba(249, 115, 22, 0.3);
-  --sniptale-color-border-accent-strong: rgba(249, 115, 22, 0.8);
-
-  --sniptale-color-text-primary: #f4f4f5;
-  --sniptale-color-text-interface: #dedee3;
-  --sniptale-color-text-primary-strong: #fafafa;
   --sniptale-color-text-inverse: #ffffff;
-  --sniptale-color-text-secondary: #bcbcc4;
-  --sniptale-color-text-muted: #8d8d96;
-  --sniptale-color-text-muted-strong: #bcbcc4;
   --sniptale-color-text-dim: #6c6c75;
   --sniptale-color-surface-base: var(--sniptale-color-text-inverse);
-
-  --sniptale-color-accent: #f97316;
-  --sniptale-color-accent-emphasis: #fb923c;
-  --sniptale-color-accent-glow: rgba(249, 115, 22, 0.4);
-  --sniptale-color-accent-soft: rgba(249, 115, 22, 0.15);
-  --sniptale-color-accent-soft-strong: rgba(249, 115, 22, 0.2);
 
   --sniptale-color-success: #10b981;
   --sniptale-color-success-soft: rgba(16, 185, 129, 0.15);
@@ -120,6 +214,40 @@
 
   --sniptale-color-toggle-thumb: #fafafa;
   --sniptale-color-overlay: var(--sniptale-color-surface-overlay);
+  --sniptale-color-surface-panel: #20222c;
+  --sniptale-color-surface-canvas: #151720;
+  --sniptale-color-surface-hover: #313546;
+  --sniptale-color-field: #2b2e3c;
+  --sniptale-color-field-hover: #363a4c;
+  --sniptale-color-field-border: #424557;
+  --sniptale-color-field-focus: #989fb8;
+  --sniptale-color-field-selected: #414559;
+  --sniptale-color-text-interface: #ebeef7;
+  --sniptale-color-text-primary-strong: #fff;
+  --sniptale-color-text-secondary: #b5bed1;
+  --sniptale-color-text-muted: #a4adc4;
+  --sniptale-color-accent: #b4b2ff;
+  --sniptale-control-tint: color-mix(
+    in srgb,
+    var(--sniptale-color-accent) 17%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-color-accent-emphasis: #cfcdff;
+  --sniptale-timeline-edge: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 18%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-timeline-plate: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 8%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-timeline-item-label: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 74%,
+    var(--sniptale-color-surface-panel)
+  );
 }
 
 :host([data-theme='dark']) {
@@ -129,45 +257,10 @@
 .sniptale-theme-light,
 [data-theme='light'],
 :host([data-theme='light']) {
-  --sniptale-color-surface-canvas: #f6f2ed;
-  --sniptale-color-surface-panel: rgba(255, 252, 248, 0.98);
-  --sniptale-color-surface-panel-glass: rgba(255, 255, 255, 0.85);
   --sniptale-color-surface-overlay: rgba(240, 233, 226, 0.7);
-  --sniptale-color-surface-input: rgba(39, 39, 42, 0.055);
-  --sniptale-color-field: #f3f0ec;
-  --sniptale-color-field-hover: #ebebeb;
-  --sniptale-color-field-border: #dfdfdf;
-  --sniptale-color-field-focus: #969696;
-  --sniptale-color-focus-ring: #767676;
-  --sniptale-color-field-selected: #d1d1d1;
-  --sniptale-color-surface-hover: rgba(39, 39, 42, 0.075);
-  --sniptale-color-surface-muted: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-panel) 86%,
-    transparent
-  );
-
-  --sniptale-color-border-subtle: rgba(67, 40, 24, 0.055);
-  --sniptale-color-border-soft: rgba(67, 40, 24, 0.11);
-  --sniptale-color-border-strong: rgba(39, 39, 42, 0.18);
-  --sniptale-color-border-accent-soft: rgba(249, 115, 22, 0.24);
-  --sniptale-color-border-accent-strong: rgba(249, 115, 22, 0.64);
-
-  --sniptale-color-text-primary: #27272a;
-  --sniptale-color-text-interface: #3f3f46;
-  --sniptale-color-text-primary-strong: #09090b;
   --sniptale-color-text-inverse: #ffffff;
-  --sniptale-color-text-secondary: #4b5563;
-  --sniptale-color-text-muted: #6b7280;
-  --sniptale-color-text-muted-strong: #52525b;
   --sniptale-color-text-dim: #8f8f99;
   --sniptale-color-surface-base: var(--sniptale-color-text-inverse);
-
-  --sniptale-color-accent: #ea580c;
-  --sniptale-color-accent-emphasis: #f97316;
-  --sniptale-color-accent-glow: rgba(234, 88, 12, 0.2);
-  --sniptale-color-accent-soft: rgba(234, 88, 12, 0.12);
-  --sniptale-color-accent-soft-strong: rgba(234, 88, 12, 0.18);
 
   --sniptale-color-success: #059669;
   --sniptale-color-success-soft: rgba(5, 150, 105, 0.1);
@@ -195,6 +288,40 @@
 
   --sniptale-color-toggle-thumb: #ffffff;
   --sniptale-color-overlay: var(--sniptale-color-surface-overlay);
+  --sniptale-color-surface-panel: #fff;
+  --sniptale-color-surface-canvas: #edf0f5;
+  --sniptale-color-surface-hover: #f3f5fa;
+  --sniptale-color-field: #f2f4f8;
+  --sniptale-color-field-hover: #e9edf6;
+  --sniptale-color-field-border: #dce1eb;
+  --sniptale-color-field-focus: #737d98;
+  --sniptale-color-field-selected: #e1e5f4;
+  --sniptale-color-text-interface: #1d2336;
+  --sniptale-color-text-primary-strong: #111625;
+  --sniptale-color-text-secondary: #525d75;
+  --sniptale-color-text-muted: #616c84;
+  --sniptale-color-accent: #4d49c5;
+  --sniptale-control-tint: color-mix(
+    in srgb,
+    var(--sniptale-color-accent) 10%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-color-accent-emphasis: #3935ab;
+  --sniptale-timeline-edge: color-mix(
+    in srgb,
+    var(--sniptale-color-text-secondary) 24%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-timeline-plate: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 5%,
+    var(--sniptale-color-surface-panel)
+  );
+  --sniptale-timeline-item-label: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 72%,
+    var(--sniptale-color-surface-panel)
+  );
 }
 
 :host([data-theme='light']) {
@@ -206,22 +333,4 @@
 :host([data-ui-platform='windows'][data-theme='dark']),
 :host([data-ui-platform='windows']) [data-theme='dark'] {
   --sniptale-interface-label-ink-strength: 82%;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root,
-  .sniptale-theme-dark,
-  .sniptale-theme-light,
-  [data-theme='dark'],
-  [data-theme='light'],
-  :host([data-theme='dark']),
-  :host([data-theme='light']) {
-    --sniptale-duration-fast: 0ms;
-    --sniptale-duration-normal: 0ms;
-    --sniptale-glass-transition: 0ms;
-    --sniptale-motion-spring: ease;
-    --sniptale-motion-smooth: ease;
-    --sniptale-ease-standard: ease;
-    --sniptale-motion-emphasis: all 0ms ease;
-  }
 }

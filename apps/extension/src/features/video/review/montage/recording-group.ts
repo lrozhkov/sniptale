@@ -1,3 +1,4 @@
+import { webcamLayoutFor } from './webcam';
 import { createQuickEditWebcam } from '../advanced/webcam';
 import { isSequenceVideo } from '../source-identity';
 import { createSequence } from './clips';
@@ -105,22 +106,12 @@ export function insertRecordingGroup(
     cameras.push({
       ...track,
       clips: [clip],
-      position: { layout: { kind: 'window' }, placement: camera.placement },
-      decoration: { appearance: camera.appearance, mirrored: camera.mirrored },
+      webcam: webcamLayoutFor(camera),
     });
   }
-  const first: SequenceTrack = screens.length
-    ? {
-        ...initial,
-        position: {
-          ...initial.position,
-          layout: { kind: 'column', partnerIds: screens.map(({ id }) => id) },
-        },
-      }
-    : initial;
   return {
     ...sequence,
-    tracks: [first, ...screens, ...cameras],
+    tracks: [initial, ...screens, ...cameras],
     sounds,
     sources: [base, ...choices.map(({ source }) => source)],
   };

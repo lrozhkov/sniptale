@@ -3,13 +3,20 @@ import { GuidePrint, useGuidePrintMode } from './print';
 import { GuideExportWorkspace } from './export-workspace';
 import { GuideInspectorGroup } from './inspector';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { GuideReadingControls, GuideReadingNavigation } from './reader-navigation';
 import { DEFAULT_GUIDE_READING, guideReadingPages } from './reader-pages';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
 import { GuideReadDocument } from './reader-document';
+
+const READER_ARROW_BLOCKED_SELECTOR = [
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""]',
+  ' [role="combobox"], [role="listbox"], [role="menu"], [role="radiogroup"]',
+  ' [role="slider"], [role="spinbutton"], [role="tablist"], [role="group"]',
+].join(',');
 
 /** Reading navigation is disposable and never publishes an edit or acquires media. */
 export function GuideReader({
@@ -38,6 +45,8 @@ export function GuideReader({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      if (target instanceof Element && target.closest(READER_ARROW_BLOCKED_SELECTOR)) return;
       event.preventDefault();
       move(event.key === 'ArrowLeft' ? -1 : 1);
     };
@@ -127,15 +136,21 @@ export function GuideReader({
         <fieldset className="guide-export-formats">
           <legend>{t('scenario.editor.guideExportFormat')}</legend>
           <GuideHtmlExport project={project} t={t} reading={options} />
-          <ContentToolbarButton
-            className="guide-labeled-action"
+          <ProductActionButton
             ref={print.trigger}
-            title={t('scenario.editor.guidePrintAction')}
             onClick={print.open}
+            tone="secondary"
+            className="guide-export-action guide-export-navigate"
+            data-command-layout="multiline"
+            data-export-navigate="print"
+            title={t('scenario.editor.guidePrintAction')}
           >
-            <Printer size={16} aria-hidden="true" />
-            <span>{t('scenario.editor.guidePrintAction')}</span>
-          </ContentToolbarButton>
+            <Printer size={16} aria-hidden="true" className="guide-export-action-icon" />
+            <span className="guide-export-action-label">
+              {t('scenario.editor.guidePrintAction')}
+            </span>
+            <ArrowRight size={15} aria-hidden="true" className="guide-export-action-cue" />
+          </ProductActionButton>
         </fieldset>
       }
     />
@@ -150,7 +165,7 @@ export function useGuideReaderMode(beforeOpen: () => void) {
   useEffect(() => {
     if (!active && restore.current) {
       restore.current = false;
-      trigger.current?.focus();
+      trigger.current?.focus({ preventScroll: true });
     }
   }, [active]);
   return {

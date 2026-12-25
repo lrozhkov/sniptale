@@ -1,4 +1,10 @@
-import { projectPresetCollectionFlags, dispatchPresetCollectionAction } from '../preset-collection';
+import {
+  dispatchPresetCollectionAction,
+  editorPresetDialogProps,
+  PresetCollectionDeleteDialog,
+  projectPresetCollectionFlags,
+  type DeletingPresetTarget,
+} from '../preset-collection';
 import { movePresetOrder } from '../preset-order';
 import { useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -19,6 +25,7 @@ import { GradientPresetEditor } from './editor';
 export function GradientPresetsSettings() {
   const resources = useGradientPresetCatalog('highlighter-frame-fill');
   const [editor, setEditor] = useState<StoredGradientPreset | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<DeletingPresetTarget | null>(null);
   const items: readonly SettingsCollectionItem[] = resources.presets.map((preset) => ({
     id: preset.id,
     title: preset.name,
@@ -34,8 +41,15 @@ export function GradientPresetsSettings() {
     ),
     ...projectPresetCollectionFlags(preset),
   }));
-  const onAction = (action: SettingsCollectionAction) =>
-    dispatchPresetCollectionAction(resources.presets, action, setEditor, resources.actions);
+  const onAction = (action: SettingsCollectionAction) => {
+    dispatchPresetCollectionAction(
+      resources.presets,
+      action,
+      setEditor,
+      resources.actions,
+      (preset) => setDeleting({ id: preset.id, name: preset.name })
+    );
+  };
   return (
     <section className={settingsSectionClassName} data-ui="settings.editor-resources.gradients">
       <SettingsCollection
@@ -72,14 +86,17 @@ export function GradientPresetsSettings() {
       <GradientPresetEditor
         resources={resources}
         palette={DEFAULT_DRAWING_COLORS}
-        onClose={() => setEditor(null)}
-        onSave={(name, gradient) =>
-          editor === 'new'
-            ? resources.actions.onSave(name, gradient)
-            : resources.actions.onEdit(editor!.id, name, gradient)
-        }
-        open={editor !== null}
-        preset={editor === 'new' ? null : editor}
+        {...editorPresetDialogProps(
+          editor,
+          setEditor,
+          resources.actions.onSave,
+          resources.actions.onEdit
+        )}
+      />
+      <PresetCollectionDeleteDialog
+        target={deleting}
+        onClear={() => setDeleting(null)}
+        onDelete={resources.actions.onDelete}
       />
     </section>
   );

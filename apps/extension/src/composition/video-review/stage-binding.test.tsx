@@ -15,6 +15,7 @@ import { createGraphicSelection } from './annotation-effects-editor';
 import { shapeParent } from '../../features/video/project/motion/shape-parent';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import { PreviewMonitorContext, originalView } from './preview-monitor';
 import { ReviewStageBinding } from './stage-binding';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
@@ -54,6 +55,8 @@ vi.mock('./use-review-background', () => ({
 }));
 
 let graphics: Parameters<typeof ReviewStage>[0]['annotationEffects'];
+let cursorPath: Parameters<typeof ReviewStage>[0]['cursorPath'];
+let reportGeometry: Parameters<typeof ReviewStage>[0]['onAnnotationGeometry'];
 let stageEditing: Parameters<typeof ReviewStage>[0]['annotationEditing'];
 let outerFadePlan: Parameters<typeof ReviewStage>[0]['outerFadePlan'];
 let watermark: Parameters<typeof ReviewStage>[0]['watermark'];
@@ -65,6 +68,8 @@ vi.mock('./stage', () => ({
     capturedExecution = useSequenceExecution();
     graphics = props.annotationEffects;
     stageEditing = props.annotationEditing;
+    cursorPath = props.cursorPath;
+    reportGeometry = props.onAnnotationGeometry;
     outerFadePlan = props.outerFadePlan;
     scene = props.scene;
     watermark = props.watermark;
@@ -72,6 +77,88 @@ vi.mock('./stage', () => ({
     return props.previewOverlay ?? null;
   },
 }));
+
+it('restores only enabled editing tools on an isolated source', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const original = originalView('screen');
+  const onGeometry = vi.fn();
+  const path = {
+    authoredMotion: true,
+    path: {
+      version: 1 as const,
+      mode: 'follow' as const,
+      smoothing: 0.5,
+      sensitivity: 0.5,
+      gapPolicy: 'hold' as const,
+      segments: [],
+    },
+    time: 1,
+    onChange: vi.fn(),
+    onSeek: vi.fn(),
+  };
+  const editor = { liveTool: createLiveTool() };
+  const binding = {
+    editor,
+    selectedId: null,
+    time: 1,
+  } as unknown as Parameters<typeof ReviewStage>[0]['annotationEditing'];
+  const render = (view: typeof original) =>
+    act(() =>
+      root.render(
+        <PreviewMonitorContext.Provider
+          value={{
+            sequence: sequenceFixture(),
+            view,
+            target: view,
+            webcam: false,
+            watermark: false,
+            select: vi.fn(),
+          }}
+        >
+          <ReviewStageBinding
+            url="blob:source"
+            source={{ duration: 10, width: 640, height: 360, mimeType: 'video/webm', size: 10 }}
+            video={{ current: null }}
+            drawing={false}
+            region={undefined}
+            zoomRegions={[]}
+            zoomOverlay={undefined}
+            background={{ enabled: false }}
+            outputTime={1}
+            time={1}
+            annotations={[]}
+            overlaysVisible
+            busy={false}
+            onRegion={vi.fn()}
+            onReady={vi.fn()}
+            onTime={vi.fn()}
+            onPlaying={vi.fn()}
+            onError={vi.fn()}
+            cursorPath={path}
+            annotationEditing={binding}
+            onAnnotationGeometry={onGeometry}
+          />
+        </PreviewMonitorContext.Provider>
+      )
+    );
+  try {
+    render({ ...original, actions: true });
+    expect(cursorPath).toBe(path);
+    expect(stageEditing).toBeUndefined();
+    render({ ...original, graphics: true });
+    expect(cursorPath).toBeUndefined();
+    expect(stageEditing).toBe(binding);
+    expect(reportGeometry).toBe(onGeometry);
+    render(original);
+    expect(cursorPath).toBeUndefined();
+    expect(stageEditing).toBeUndefined();
+    expect(reportGeometry).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each(['spotlight', 'border', 'zoom'] as const)(
   'preserves camera and selected %s composition across framing and link gaps',
@@ -884,6 +971,14 @@ it('shows the original frame for a live sample and restores the result for place
     render({ annotationEditing: { ...editing!, time: 4 } });
     expect(scene?.camera.scale).toBeGreaterThan(1);
     const card = createReviewRectangle(1, 4, 1);
+    const shapes = { lane: { ...lane, shapeClips: [card, clip] }, segments: [], snapshots: [] };
+    render({
+      annotationEffects: shapes,
+      annotationEditing: { ...editing!, editor: { ...editing!.editor, previewLane: shapes.lane } },
+    });
+    expect(stageEditing?.liveView).toMatchObject({ source: true });
+    expect(graphics).toBeUndefined();
+    expect(scene?.camera.scale).toBe(1);
     const title = createReviewAnnotationTextClip('title', 'Label', 1, 4, 2);
     title.parent = shapeParent(card.id, card);
     const all = {
@@ -918,7 +1013,8 @@ it('shows the original frame for a live sample and restores the result for place
     act(() => {
       solo.show({ id: clip.id });
     });
-    expect(graphics).toBe(all);
+    expect(graphics?.lane.shapeClips).toEqual([clip]);
+    expect(graphics?.lane.textClips).toEqual([]);
     act(() => {
       solo.show({ id: 'deleted' });
     });
@@ -931,9 +1027,14 @@ it('shows the original frame for a live sample and restores the result for place
     render({ ...isolate(), annotationEditing: undefined });
     expect(graphics).toBe(all);
     const mask = { ...zoom, id: 'mask', spotlight: createQuickEditSpotlight() };
-    render({ zoomRegions: [zoom, mask] });
-    expect(scene?.camera.scale).toBeGreaterThan(1);
-    expect(stageEditing?.liveView?.blocked).toBe(true);
+    render({
+      zoomRegions: [zoom, mask],
+      annotationEffects: all,
+      annotationEditing: { ...editing!, editor: { ...editing!.editor, previewLane: all.lane } },
+    });
+    expect(scene?.camera.scale).toBe(1);
+    expect(stageEditing?.liveView?.source).toBe(true);
+    expect(graphics).toBeUndefined();
     render();
     expect(scene?.camera.scale).toBe(1);
   } finally {

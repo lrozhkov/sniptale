@@ -1,10 +1,13 @@
 import { SpeechSynthesisProfileFields } from '../../../ui/video-text/speech/profile';
 import { InformationDisclosure } from '../../../ui/compact-inspector-controls/disclosure';
 import { getAIProviderFailureKey } from '../../../features/ai/provider-failure-copy';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AISpeechModelParameters } from '../../../contracts/settings/model-operation';
 import type { ScenarioNarrationText } from '../../../features/scenario/project/public';
-import { useAIScenarioModelSelection } from '../../../workflows/ai-settings/use-scenario-model-selection';
+import {
+  useAIScenarioModelSelection,
+  useSyncedAISpeechProfile,
+} from '../../../workflows/ai-settings/use-scenario-model-selection';
 import type { ScenarioNarrationPreview } from '../../../workflows/scenario-narration/generation';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { Translate, TranslationKey } from '../../../platform/i18n';
@@ -61,30 +64,13 @@ export function TourNarrationAI({
     }
   );
   const { resetUnacceptedPreviews } = operation;
-  useEffect(() => {
-    if (selection.selectionPending) return;
-    const replace = profileReset.current === selection.modelId && !selection.selectionFailed;
-    profileReset.current = null;
-    const model = catalog?.models.find((entry) => entry.id === selection.modelId);
-    if (!model) return;
-    if (profile?.modelId === model.id && !replace) return;
-    const provider = catalog?.providers.find((entry) => entry.id === model.providerId);
-    const next: Profile = model.audio?.speech
-      ? { modelId: model.id, ...model.audio.speech }
-      : {
-          modelId: model.id,
-          voiceId: '',
-          responseFormat: provider?.connectionType === 'google' ? 'wav' : 'mp3',
-        };
-    if (resetUnacceptedPreviews()) setProfile(next);
-  }, [
-    catalog,
-    selection.modelId,
-    selection.selectionPending,
-    selection.selectionFailed,
-    profile,
-    resetUnacceptedPreviews,
-  ]);
+  const applySpeechProfile = useCallback(
+    (next: Profile) => {
+      if (resetUnacceptedPreviews()) setProfile(next);
+    },
+    [resetUnacceptedPreviews]
+  );
+  useSyncedAISpeechProfile(selection, profile, profileReset, applySpeechProfile);
   const model = catalog?.models.find((entry) => entry.id === profile?.modelId);
   const provider = catalog?.providers.find((entry) => entry.id === model?.providerId);
   const approvedSelection =
@@ -108,7 +94,9 @@ export function TourNarrationAI({
       data-tour-narration-ai
       className="tour-narration-ai"
       aria-label={t('scenario.editor.tourNarrationAI')}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') event.stopPropagation();
+      }}
     >
       <div className="tour-narration-ai-body sniptale-parameter-stack">
         <p className="guide-inspector-hint">{t('scenario.editor.tourNarrationAISave')}</p>

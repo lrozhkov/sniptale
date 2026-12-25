@@ -1,3 +1,4 @@
+import { PreviewRenderResourceError } from './preview-render-resources';
 import * as spatial from '../../features/video/composition/canvas/spatial-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
@@ -60,7 +61,7 @@ function projection(...tracks: SequenceTrack[]) {
   return createSequenceProjection({ ...sequence, sources: [a, b], tracks });
 }
 
-function setup() {
+function setup(refuseForeground = false) {
   const surfaces = new WeakMap<HTMLCanvasElement, string>();
   const events: { role: string; op: string; args: unknown[] }[] = [];
   const releases: ReturnType<typeof vi.fn>[] = [];
@@ -73,6 +74,8 @@ function setup() {
   const resources: RenderResources = {
     bytes: allocation,
     canvas(role, dimensions) {
+      if (refuseForeground && role === 'sequence-foreground')
+        throw new PreviewRenderResourceError();
       const canvas = { ...dimensions } as HTMLCanvasElement;
       surfaces.set(canvas, role);
       const log =
@@ -176,6 +179,38 @@ it('borrows a single unmodified source, clips transparent panes and releases a g
   const gap = await drawing.draw(projection(track).frameAt(12), size, bindings, signal);
   expect(events.map((e) => e.op)).toEqual(['clearRect']);
   gap.release();
+  close();
+});
+
+it('skips only windows inside the opaque core of a rounded display during playback', async () => {
+  const { drawing, events, bindings, close } = setup();
+  const frame = projection(track, upper).frameAt(0);
+  const [base, top] = frame.layers;
+  const display = {
+    ...top!,
+    source: { ...top!.source, recording: { role: 'display' as const, id: 'B', groupId: 'g' } },
+    placement: { x: 0, y: 0, width: 1, height: 1 },
+    element: { id: upper.id, fit: 'cover' as const },
+    decoration: { mirrored: false, appearance: { ...DEFAULT_CAMERA_APPEARANCE, roundness: 40 } },
+  };
+  async function draw(x: number, opacity: number) {
+    events.length = 0;
+    const layers = [
+      {
+        ...base!,
+        placement: { x, y: 0, width: 0.5, height: 0.5 },
+        element: { id: track.id, fit: 'cover' as const },
+      },
+      { ...display, opacity },
+    ];
+    (
+      await drawing.draw({ ...frame, layers }, size, bindings, signal, undefined, 60, size)
+    ).release();
+    return events.filter((e) => ['a1', 'b1'].includes(e.op)).map((e) => e.op);
+  }
+  expect(await draw(0.25, 1)).toEqual(['b1']);
+  expect(await draw(0, 1)).toEqual(['a1', 'b1']);
+  expect(await draw(0.25, 0.5)).toEqual(['a1', 'b1']);
   close();
 });
 
@@ -315,6 +350,18 @@ it('magnifies only the selected source and keeps the independent upper camera in
     { role: 'sequence-composite', op: 'b1', args: [0, 0, 160, 90] },
   ]);
   events.length = 0;
+  const frame = input.projection.frameAt(2);
+  const play = async (opacity: number) => {
+    const layers = frame.layers.map((item, index) => (index ? item : { ...item, opacity }));
+    (
+      await drawing.draw({ ...frame, layers }, size, bindings, signal, input.layerContext, 60, size)
+    ).release();
+    const role = events.find((event) => event.op === 'a1')?.role;
+    events.length = 0;
+    return role;
+  };
+  expect(await play(1)).toBe('sequence-composite');
+  expect(await play(0.5)).toBe('sequence-layer');
   await draw(7);
   expect(events.filter((event) => event.op === 'a1')).toEqual([
     { role: 'sequence-composite', op: 'a1', args: [0, 0, 320, 180] },
@@ -371,6 +418,24 @@ it.each([true, false])(
         { role: 'sequence-layer', op: 'a1', args: [-160, -90, 640, 360] },
         { role: 'sequence-incoming', op: 'b1', args: [0, 0, 320, 180] },
       ]);
+      if (!video) {
+        events.length = 0;
+        (
+          await drawing.draw(
+            input.projection.frameAt(time),
+            size,
+            bindings,
+            signal,
+            input.layerContext,
+            60,
+            size
+          )
+        ).release();
+        expect(events.filter((e) => e.op === 'a1')).toEqual([
+          { role: 'sequence-transition', op: 'a1', args: [-160, -90, 640, 360] },
+        ]);
+        expect(events.some((e) => e.role === 'sequence-layer')).toBe(false);
+      }
     }
     close();
   }
@@ -655,71 +720,208 @@ it('reuses each side of a blurred backdrop transition on consecutive frames', as
   }
 });
 
-it('clips and strokes a projected composition window instead of its original rectangle', async () => {
-  const { drawing, bindings, events, resources, close } = setup();
-  const surfaces: ReturnType<typeof resources.canvas>[] = [];
-  const renderer = vi.spyOn(spatial, 'createReviewSpatialRenderer').mockImplementation(() => ({
-    allocations: [],
-    resourceCounters: { managedBytes: 0, peakManagedBytes: 0, canvasCount: 0, peakCanvasCount: 0 },
-    draw: vi.fn(),
-    dispose: vi.fn(),
-    validateSizes: vi.fn(),
-    surface: (_role, width, height) => {
-      const surface = resources.canvas('test', { width, height }, { alpha: true });
-      surfaces.push(surface);
-      return surface;
-    },
-  }));
-  const tilt = spatialFocus(createQuickEditZoomRegion({ id: 'turn', at: 1, duration: 4 }));
-  tilt.perspective = { ...tilt.perspective!, rotateZ: 6, rotateX: 13 };
-  const content = { ...createQuickEditAdvancedContent(), zoom: { enabled: true, regions: [tilt] } };
-  const output = { width: 482, height: 796 };
-  const execution = prepareSequenceExecution(
-    {
-      ...sequence,
-      tracks: [
-        {
-          ...track,
-          bindings: [
-            { kind: 'focus', id: 'focus', itemId: tilt.id, time: 'project', position: 'layer' },
-          ],
-        },
-      ],
-      composition: {
-        initial: {
-          items: [{ id: track.id, fit: 'cover', border: { width: 2, color: '#ffffff' } }],
-        },
-        points: [],
+it.each([
+  [true, false],
+  [false, false],
+  [false, true],
+] as const)(
+  'projects a composition window with stroke=%s and foreground refusal=%s',
+  async (stroke, refused) => {
+    const project = vi.fn();
+    const { drawing, bindings, events, resources, close } = setup(refused);
+    const surfaces: ReturnType<typeof resources.canvas>[] = [];
+    const renderer = vi.spyOn(spatial, 'createReviewSpatialRenderer').mockImplementation(() => ({
+      allocations: [],
+      resourceCounters: {
+        managedBytes: 0,
+        peakManagedBytes: 0,
+        canvasCount: 0,
+        peakCanvasCount: 0,
       },
-    },
-    output,
-    { read: vi.fn() },
-    content
-  );
-  try {
-    (
-      await drawing.draw(
-        execution.projection.frameAt(3),
+      draw: project,
+      dispose: vi.fn(),
+      validateSizes: vi.fn(),
+      surface: (_role, width, height) => {
+        const surface = resources.canvas('test', { width, height }, { alpha: true });
+        surfaces.push(surface);
+        return surface;
+      },
+    }));
+    const tilt = spatialFocus(createQuickEditZoomRegion({ id: 'turn', at: 1, duration: 4 }));
+    tilt.perspective = { ...tilt.perspective!, rotateZ: 6, rotateX: 13 };
+    const content = {
+      ...createQuickEditAdvancedContent(),
+      zoom: { enabled: true, regions: [tilt] },
+    };
+    const output = { width: 482, height: 796 };
+    const execution = prepareSequenceExecution(
+      {
+        ...sequence,
+        tracks: [
+          {
+            ...track,
+            bindings: [
+              { kind: 'focus', id: 'focus', itemId: tilt.id, time: 'project', position: 'layer' },
+            ],
+          },
+        ],
+        composition: {
+          initial: {
+            items: [
+              {
+                id: track.id,
+                fit: 'cover',
+                ...(stroke ? { border: { width: 2, color: '#ffffff' } } : {}),
+              },
+            ],
+          },
+          points: [],
+        },
+      },
+      output,
+      { read: vi.fn() },
+      content
+    );
+    try {
+      (
+        await drawing.draw(
+          execution.projection.frameAt(3),
+          output,
+          bindings,
+          signal,
+          execution.layerContext
+        )
+      ).release();
+      const points = events
+        .filter((e) => e.role === 'sequence-composite' && (e.op === 'moveTo' || e.op === 'lineTo'))
+        .map((e) => e.args);
+      expect(points).toHaveLength(stroke ? 8 : 4);
+      expect(project).toHaveBeenCalledOnce();
+      expect(events.some((e) => e.role === 'sequence-layer')).toBe(true);
+      events.length = 0;
+      const frame = execution.projection.frameAt(3);
+      const above = projection(upper).frameAt(3).layers[0]!;
+      const live = await drawing.draw(
+        stroke ? frame : { ...frame, layers: [...frame.layers, above] },
         output,
         bindings,
         signal,
-        execution.layerContext
-      )
-    ).release();
-    const points = events
-      .filter((e) => e.role === 'sequence-composite' && (e.op === 'moveTo' || e.op === 'lineTo'))
-      .map((e) => e.args);
-    expect(points).toHaveLength(8);
-    expect(points.slice(0, 4)).toEqual(points.slice(4));
-    for (const [x, y] of points) {
-      expect(x).toBeGreaterThanOrEqual(-1e-6);
-      expect(y).toBeGreaterThanOrEqual(-1e-6);
-      expect(x).toBeLessThanOrEqual(output.width + 1e-6);
-      expect(y).toBeLessThanOrEqual(output.height + 1e-6);
+        execution.layerContext,
+        60,
+        output
+      );
+      try {
+        if (refused) {
+          expect(project).toHaveBeenCalledTimes(2);
+          expect(live.playback).toBe('raster');
+          expect(events.some((e) => e.role === 'sequence-composite' && e.op === 'b1')).toBe(true);
+          return;
+        }
+        if (!stroke) {
+          expect(events.some((e) => e.role === 'sequence-foreground' && e.op === 'b1')).toBe(true);
+          expect(project).toHaveBeenCalledOnce();
+          expect(live.playback).toMatchObject({
+            planes: [
+              { opacity: 1 },
+              { inverse: expect.any(Array), clip: { radius: 0 } },
+              { opacity: 1 },
+            ],
+          });
+          const target = resources.canvas('test', output, { alpha: true });
+          surfaces.push(target);
+          for (let i = 0; i < 2; i++)
+            live.source.draw(target.context, 0, 0, output.width, output.height);
+          expect(project).toHaveBeenCalledTimes(2);
+          return;
+        }
+      } finally {
+        live.release();
+      }
+      expect(events.some((e) => e.role === 'sequence-layer')).toBe(false);
+      expect(
+        events
+          .filter(
+            (e) => e.role === 'sequence-composite' && (e.op === 'moveTo' || e.op === 'lineTo')
+          )
+          .map((e) => e.args)
+      ).toEqual(points);
+      expect(points.slice(0, 4)).toEqual(points.slice(4));
+      for (const [x, y] of points) {
+        expect(x).toBeGreaterThanOrEqual(-1e-6);
+        expect(y).toBeGreaterThanOrEqual(-1e-6);
+        expect(x).toBeLessThanOrEqual(output.width + 1e-6);
+        expect(y).toBeLessThanOrEqual(output.height + 1e-6);
+      }
+    } finally {
+      renderer.mockRestore();
+      for (const surface of surfaces) surface.release();
+      close();
     }
-  } finally {
-    renderer.mockRestore();
-    for (const surface of surfaces) surface.release();
-    close();
   }
+);
+
+it('hands both plain dissolve frames to GPU playback and keeps a lazy software path', async () => {
+  const { drawing, bindings, events, close } = setup();
+  for (const { source } of bindings.values()) source.toVideoFrame = vi.fn();
+  const frame = seam({ type: 'dissolve', before: 1, after: 1 }).frameAt(4);
+  const live = await drawing.draw(frame, size, bindings, signal, undefined, 60, size);
+  expect(live.playback).toMatchObject({
+    planes: [
+      { blend: 'over', opacity: 0.5 },
+      { blend: 'add', opacity: 0.5 },
+    ],
+  });
+  expect(events).toHaveLength(0);
+  const ctx = { drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+  live.source.draw(ctx, 0, 0, 320, 180);
+  live.source.draw(ctx, 0, 0, 320, 180);
+  expect(events.filter((event) => ['a1', 'b1'].includes(event.op)).map((e) => e.op)).toEqual([
+    'a1',
+    'b1',
+  ]);
+  live.release();
+  const paused = await drawing.draw(frame, size, bindings, signal);
+  expect(paused.playback).toBeUndefined();
+  paused.release();
+  close();
+});
+
+it('separates a masked upper video over the composed scene and paints software fallback once', async () => {
+  const { drawing, bindings, events, close } = setup();
+  const frame = projection(track, upper).frameAt(0);
+  const top = {
+    ...frame.layers[1]!,
+    element: { id: upper.id, fit: 'cover' as const },
+    decoration: { mirrored: false, appearance: { ...DEFAULT_CAMERA_APPEARANCE, roundness: 20 } },
+  };
+  const native = bindings.get('b1')!.source;
+  native.toVideoFrame = vi.fn();
+  const live = await drawing.draw(
+    { ...frame, layers: [frame.layers[0]!, top] },
+    size,
+    bindings,
+    signal,
+    undefined,
+    60,
+    size
+  );
+  const stack = live.playback;
+  if (!stack || stack === 'raster') throw Error('expected two planes');
+  expect(stack.planes[1]?.source).toBe(native);
+  expect(events.some((e) => e.op === 'b1')).toBe(false);
+  const mask = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    roundRect: vi.fn(),
+    clip: vi.fn(),
+    fillRect: vi.fn(),
+  };
+  stack.mask!.paint(mask as unknown as CanvasRenderingContext2D);
+  expect(mask.roundRect).toHaveBeenCalledWith(160, 0, 160, 90, 9);
+  const ctx = { drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+  for (let i = 0; i < 2; i++) live.source.draw(ctx, 0, 0, 320, 180);
+  expect(events.filter((e) => e.op === 'b1')).toHaveLength(1);
+  live.release();
+  close();
 });

@@ -113,7 +113,11 @@ it('renders one window-size group with size, disabled state, and friendly hints'
   expect(container?.textContent).toContain('Phone');
   expect(container?.textContent).toContain('390 × 844');
   expect(container?.textContent).toContain('Tablet');
-  expect(container?.textContent).toContain('viewportPresets.messages.presetDisabled');
+  expect(
+    container
+      ?.querySelector('[data-settings-collection-item="viewport-2"] [role="switch"]')
+      ?.getAttribute('aria-checked')
+  ).toBe('false');
   expect(container?.textContent).toContain('Custom HD window');
   expect(container?.textContent).not.toContain('viewportPresets.section.savedLabel');
   expect(container?.querySelector('[data-collection-direct-action="set-default"]')).toBeNull();
@@ -143,22 +147,48 @@ it('routes toggle, movement, edit, reset, delete, and add collection intents', (
 
   const labelledButton = (label: string, index = 0) =>
     container?.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`)[index] ?? null;
-  const textButton = (text: string, index = 0) =>
-    [...(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])].filter((button) =>
-      button.textContent?.includes(text)
-    )[index] ?? null;
+  const invokeMenuAction = (
+    itemId: string,
+    actionId: 'move-up' | 'move-down' | 'reset' | 'delete',
+    expectedLabel: string
+  ) => {
+    const row = container?.querySelector<HTMLElement>(
+      `[data-settings-collection-item="${itemId}"]`
+    );
+    expect(row).not.toBeNull();
+    expect(row?.querySelector('[role="menu"]')).toBeNull();
+    const trigger = row?.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"][aria-label="settings.collection.actions.menu"]'
+    );
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    act(() => trigger?.click());
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    const menu = row?.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    const menuItem = menu?.querySelector<HTMLButtonElement>(
+      `[role="menuitem"][data-ui="settings.collection.${actionId}"]`
+    );
+    expect(menuItem).not.toBeNull();
+    expect(menuItem?.textContent).toBe(expectedLabel);
+    expect(menuItem?.disabled).toBe(false);
+    act(() => menuItem?.click());
+    expect(row?.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+  };
+
   act(() => {
     labelledButton('settings.collection.actions.disable')?.click();
-    textButton('settings.collection.actions.moveUp', 1)?.click();
-    textButton('settings.collection.actions.moveDown')?.click();
     labelledButton('settings.collection.actions.edit')?.click();
-    textButton('settings.collection.actions.delete')?.click();
-    textButton('settings.collection.actions.reset')?.click();
     const add = [...(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((item) =>
       item.textContent?.includes('viewportPresets.section.addButton')
     );
     add?.click();
   });
+  invokeMenuAction(viewportTwo.id, 'move-up', 'settings.collection.actions.moveUp');
+  invokeMenuAction(viewportOne.id, 'move-down', 'settings.collection.actions.moveDown');
+  invokeMenuAction(viewportOne.id, 'delete', 'settings.collection.actions.delete');
+  invokeMenuAction(systemWindow.id, 'reset', 'settings.collection.actions.reset');
 
   expect(props.list.onToggle).toHaveBeenCalledWith(viewportOne);
   expect(props.list.onMoveBefore).toHaveBeenCalledWith(viewportTwo.id, viewportOne.id);

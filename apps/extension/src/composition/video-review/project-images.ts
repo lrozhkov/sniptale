@@ -34,10 +34,9 @@ type ImageTarget = {
 };
 export type ImageAction = ImageTarget & {
   kind: 'image';
-  file: File;
   signal: AbortSignal;
   assertCurrent(): void;
-};
+} & ({ file: File } | { libraryId: string });
 
 export type PresentationAction = {
   kind: 'presentation';

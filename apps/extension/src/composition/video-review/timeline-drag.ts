@@ -307,6 +307,21 @@ export function cancelReviewRangeDrag<
   return true;
 }
 
+export function flushReviewRangeDrag<
+  T extends { pointerId: number; moved: boolean; latestX: number; bypass: boolean },
+>(
+  drag: MutableRefObject<T | null>,
+  event: Pick<React.PointerEvent<HTMLDivElement>, 'pointerId' | 'clientX' | 'altKey'>,
+  applyMove: (current: T, clientX: number, bypass: boolean, emitSnap: boolean) => void
+): void {
+  const pending = drag.current;
+  if (pending && pending.pointerId === event.pointerId && pending.moved) {
+    if (event.clientX !== pending.latestX || event.altKey !== pending.bypass) {
+      applyMove(pending, event.clientX, event.altKey, false);
+    }
+  }
+}
+
 export function finishReviewRangeDrag<T extends { pointerId?: number }>(
   drag: MutableRefObject<T | null>,
   event: React.PointerEvent<HTMLDivElement>,
@@ -438,6 +453,7 @@ export type ReviewTimelinePlanePreviewSource = ReturnType<typeof createPlanePrev
 /** Plane interaction state: seek, range dragging, and Escape restore; render stays separate. */
 export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
   const plane = useRef<HTMLDivElement>(null);
+  const gap = useRef<{ pointerId: number; time: number } | null>(null);
   const drag = useRef<PlaneDragState | null>(null);
   const [previewSource] = useState(createPlanePreviewSource);
   const publishPreview = useCallback(
@@ -506,6 +522,7 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
     activeLane: () => drag.current?.lane,
     onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
+      gap.current = null;
       const gutter = props.gutter ?? 0;
       const hit = reviewPlaneLane(
         event.target,
@@ -518,13 +535,28 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
         hit === 'control' ||
         hit === 'item' ||
         hit === 'original' ||
-        hit === 'annotation' ||
-        hit === 'gap'
+        hit === 'annotation'
       )
         return;
       const bounds = event.currentTarget.getBoundingClientRect();
       if (event.clientX < bounds.left + gutter) return;
       const time = planeTimeFromBounds(bounds, event.clientX, props.duration, gutter);
+      if (hit === 'gap') {
+        if (
+          props.busy ||
+          event.defaultPrevented ||
+          event.clientX > bounds.right ||
+          !(event.target instanceof Element) ||
+          !event.currentTarget.contains(event.target) ||
+          event.target.closest(
+            '[data-ui="gallery.videoReview.rulerRow"],' +
+              '[role="slider"]:not([data-ui="gallery.videoReview.timePlane"]),input,select,textarea'
+          )
+        )
+          return;
+        gap.current = { pointerId: event.pointerId, time };
+        return;
+      }
       if (props.busy) {
         (props.beforeAction ?? ((action) => action()))(() => props.onSeek(time, false));
         return;
@@ -585,6 +617,13 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
       }
     },
     onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => {
+      const pending = gap.current;
+      if (pending && pending.pointerId === event.pointerId) {
+        gap.current = null;
+        if (!props.busy && !event.defaultPrevented)
+          (props.beforeAction ?? ((action) => action()))(() => props.onSeek(pending.time, false));
+        return;
+      }
       const current = drag.current;
       if (!current || event.pointerId !== current.pointerId) return;
       drag.current = null;
@@ -595,6 +634,7 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
       if (current.admitted) commitRange(current);
     },
     onPointerCancel: () => {
+      gap.current = null;
       const current = drag.current;
       drag.current = null;
       if (current) {

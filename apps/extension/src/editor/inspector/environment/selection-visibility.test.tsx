@@ -35,11 +35,20 @@ it('persists the visibility choice and restores it if storage rejects the change
   await act(async () => on.click());
   expect(patchDefaults).not.toHaveBeenCalled();
 
-  patchDefaults.mockResolvedValueOnce({
-    backgroundColor: '#ffffff',
-    hideSelectionWhileDragging: false,
-  });
+  let finish!: () => void;
+  patchDefaults.mockImplementationOnce(() =>
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }).then(() => ({ backgroundColor: '#ffffff', hideSelectionWhileDragging: false }))
+  );
   await act(async () => off.click());
+  expect(off.closest('[aria-busy="true"]')).not.toBeNull();
+  expect(on.disabled).toBe(true);
+  await act(async () => on.click());
+  expect(patchDefaults).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  expect(on.disabled).toBe(false);
+  expect(off.closest('[aria-busy="true"]')).toBeNull();
   expect(patchDefaults).toHaveBeenCalledWith({ hideSelectionWhileDragging: false });
   expect(off.getAttribute('aria-checked')).toBe('true');
   expect(on.getAttribute('aria-checked')).toBe('false');

@@ -35,6 +35,7 @@ import { RecordingMediaAccessProvider } from '../../runtime/recording-media-acce
 
 function SettingsPageSurface(props: {
   navigationLocked: boolean;
+  onSearch: () => void;
   onRouteChange: (route: SettingsRoute) => void;
   route: SettingsRoute;
 }) {
@@ -51,6 +52,7 @@ function SettingsPageSurface(props: {
     <div data-ui="settings.page.layout" className={settingsPageLayoutClassName}>
       <SettingsSidebar
         activeTab={props.route.section}
+        onSearch={props.onSearch}
         disabled={props.navigationLocked}
         onTabChange={(section) => props.onRouteChange({ section })}
       />
@@ -157,6 +159,7 @@ function SettingsPageMain() {
         <SettingsPageSurface
           route={route}
           navigationLocked={navigationLocked}
+          onSearch={() => setCommandPaletteOpen(true)}
           onRouteChange={navigate}
         />
         <SettingsCommandPalette

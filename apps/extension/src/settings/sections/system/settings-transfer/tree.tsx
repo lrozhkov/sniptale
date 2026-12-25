@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SettingsTransferTreeNode } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
+import { settingsEmptyStateClassName } from '../../../section-surface';
 import { buildTransferDisplayTree } from './tree-groups';
 import {
   filterDisplayTransferTree,
@@ -12,9 +13,13 @@ import { SettingsTransferTreeNodeItem } from './tree-node';
 import { useSettingsTransferTreeNavigation } from './tree-navigation';
 import { SettingsTransferTreeToolbar } from './tree-toolbar';
 
+const defaultTreeListMaxHeightClassName = 'max-h-[clamp(10rem,calc(100dvh-23rem),26rem)]';
+
 export function SettingsTransferTree(props: {
   nodes: readonly SettingsTransferTreeNode[];
   selected: ReadonlySet<string>;
+  disabled?: boolean;
+  listMaxHeightClassName?: string;
   onToggle: (node: SettingsTransferTreeNode, checked: boolean) => void;
   onBulkToggle: (nodes: readonly SettingsTransferTreeNode[], checked: boolean) => void;
 }) {
@@ -88,7 +93,7 @@ export function SettingsTransferTree(props: {
   };
 
   return (
-    <div className="overflow-hidden rounded-[4px] border border-[var(--sniptale-color-border-soft)]">
+    <div className="min-w-0">
       <SettingsTransferTreeToolbar
         query={query}
         matchCount={filtered.matchedIds.size}
@@ -96,22 +101,29 @@ export function SettingsTransferTree(props: {
         scopeCount={scopeNodes.length}
         scopeSelected={isScopeSelected}
         expanded={isVisibleTreeExpanded}
+        disabled={props.disabled ?? false}
         onQueryChange={setQuery}
         onToggleExpansion={toggleVisibleExpansion}
         onToggleScope={() => props.onBulkToggle(bulkNodes, !isScopeSelected)}
       />
-      <div className="max-h-[min(52vh,32rem)] overflow-y-auto overscroll-contain p-2">
+      <div
+        className={[
+          props.listMaxHeightClassName ?? defaultTreeListMaxHeightClassName,
+          'overflow-y-auto overscroll-contain border-t border-[var(--sniptale-color-border-soft)] py-1.5 pr-1',
+        ].join(' ')}
+      >
         {filtered.nodes.length > 0 ? (
           <ul
             role="tree"
             aria-label={translate('settings.settingsTransfer.treeLabel')}
-            className="space-y-1"
+            className="space-y-0.5"
             onKeyDown={navigation.handleKeyDown}
           >
             {filtered.nodes.map((node) => (
               <SettingsTransferTreeNodeItem
                 key={node.id}
                 selected={props.selected}
+                disabled={props.disabled ?? false}
                 onToggle={props.onToggle}
                 onBulkToggle={props.onBulkToggle}
                 node={node}
@@ -126,7 +138,7 @@ export function SettingsTransferTree(props: {
             ))}
           </ul>
         ) : (
-          <p className="py-8 text-center text-sm text-[var(--sniptale-color-text-muted)]">
+          <p className={settingsEmptyStateClassName}>
             {translate('settings.settingsTransfer.noSearchResults')}
           </p>
         )}

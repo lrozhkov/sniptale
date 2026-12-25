@@ -1,3 +1,4 @@
+import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { reviewTimelineHint } from './timeline-hints';
 import {
   createReviewTimelineDragIntent,
@@ -9,7 +10,6 @@ import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './time
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { reviewTimelineResizeHandleClassName } from './controls';
 import type { CursorFocusTimelineKey } from '../../features/video/project/cursor-focus-path/timeline';
-import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineItemTone } from './controls';
 import { useEffect, useMemo, useState, useId, useRef, useLayoutEffect, useCallback } from 'react';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
@@ -33,12 +33,14 @@ import {
   reviewActionLane,
   REVIEW_ACTION_MIN_POINT_WIDTH_PX,
 } from '../../features/video/review/action-lanes';
+import { ReviewTimelineLabel } from './timeline-label';
 import { reviewEventLabel, reviewMouseButtonLabel, reviewTimeLabel } from './controls';
 
 const ACTION_MARKER_HEIGHT_PX = 24;
 const ACTION_LANE_GAP_PX = 4;
 const ACTION_LANE_PITCH_PX = ACTION_MARKER_HEIGHT_PX + ACTION_LANE_GAP_PX;
 const HISTORY_EVENT_BACKGROUND = 'var(--review-interaction-item-background)';
+const KEYBOARD_ICON_ONLY_MAX_WIDTH_PX = 50;
 
 /** Cursor interactions forwarded unchanged from the review timeline to its telemetry strip. */
 export type ReviewCursorTimelineInteractions = {
@@ -245,7 +247,7 @@ function ReviewEventIcon({ kind }: { kind: string }) {
                 : kind === 'cursor-idle'
                   ? Clock
                   : Activity;
-  return <Icon size={12} className="shrink-0" aria-hidden="true" />;
+  return <Icon size={14} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />;
 }
 
 /** Every grouped event remains selectable through the shared keyboard-accessible menu. */
@@ -293,18 +295,14 @@ function ReviewHistoryCluster(props: {
           minHeight: props.height,
           height: props.height,
           padding: '0 12px 0 3px',
-          borderRadius: 2,
           fontSize: 11,
           background: HISTORY_EVENT_BACKGROUND,
-          borderColor: selected
-            ? 'var(--sniptale-color-field-focus)'
-            : 'var(--sniptale-color-border-soft)',
+          borderColor: 'var(--review-item-border)',
         }}
         className={[
           reviewTimelineItemTone(selected),
           'review-interaction-item',
           '[&_.sniptale-select-placeholder]:!text-current [&_.sniptale-select-placeholder]:font-medium',
-          '!text-[var(--sniptale-color-text-secondary)]',
           '[&_.sniptale-select-chevron]:!h-2 [&_.sniptale-select-chevron]:!w-2 [&_.sniptale-select-chevron]:!right-1',
         ].join(' ')}
         onChange={(id) => {
@@ -476,6 +474,13 @@ function ReviewHistoryItem({
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const range = draft ?? marker;
+  const resizing = draft ? drag.current : null;
+  useReviewResizeBoundary(
+    resizing,
+    resizing && resizing.edge !== 'move' ? range[resizing.edge] : null,
+    marker,
+    range
+  );
 
   const selected =
     props.selectedTelemetryRef !== undefined &&
@@ -508,6 +513,19 @@ function ReviewHistoryItem({
   ]
     .filter(Boolean)
     .join(' · ');
+  const plateWidth =
+    draft && drag.current?.edge !== 'move'
+      ? Math.max(
+          REVIEW_ACTION_MIN_POINT_WIDTH_PX,
+          ((range.end - range.start) / props.duration) * (drag.current?.width ?? 1)
+        )
+      : item.width * ratio;
+  const hasKeyTarget =
+    item.lane === 0 &&
+    marker.eventType !== 'typing' &&
+    marker.ref.kind === 'action' &&
+    Boolean(marker.target);
+  const labelText = hasKeyTarget ? marker.target! : reviewEventLabel(marker.eventType);
   return (
     <button
       key={`${marker.ref.kind}:${marker.ref.id}`}
@@ -547,6 +565,7 @@ function ReviewHistoryItem({
         magnet.highlight(null);
         setDraft(undefined);
       }}
+      data-event-clip={marker.sequenceEvent?.clipId}
       data-review-action-key={`telemetry:${marker.ref.kind}:${marker.ref.id}`}
       data-review-draggable={props.editable && item.members.length === 1 ? 'true' : undefined}
       data-review-dragging={draft ? 'true' : undefined}
@@ -579,27 +598,19 @@ function ReviewHistoryItem({
       }}
       className={[
         'review-timeline-item review-interaction-item absolute flex touch-none select-none',
-        'items-center justify-center gap-1 overflow-hidden',
+        'items-center justify-center overflow-hidden',
         selected ? 'review-timeline-item-selected' : '',
         item.lane === 2 ? 'min-w-0' : 'min-w-1.5',
         marker.eventType === 'typing' ? 'z-0' : 'z-10',
-        marker.eventType === 'typing' ? 'px-1 [&_[data-ui]]:justify-start' : '',
-        'rounded-sm border text-[10px] transition-colors',
+        'rounded-sm border transition-colors',
         tone,
         cursorLine ? '!border-transparent' : '',
-        '!text-[var(--sniptale-color-text-secondary)]',
       ].join(' ')}
       style={{
         left:
           item.left * ratio +
           ((range.start - marker.start) / props.duration) * (drag.current?.width ?? 1),
-        width:
-          draft && drag.current?.edge !== 'move'
-            ? Math.max(
-                REVIEW_ACTION_MIN_POINT_WIDTH_PX,
-                ((range.end - range.start) / props.duration) * (drag.current?.width ?? 1)
-              )
-            : item.width * ratio,
+        width: plateWidth,
         top,
         height: ACTION_MARKER_HEIGHT_PX,
         background: cursorLine
@@ -612,19 +623,28 @@ function ReviewHistoryItem({
     >
       {props.editable ? (
         <>
-          <span data-press-edge="start" className={`${reviewTimelineResizeHandleClassName} left-0`}>
-            <span className="h-2.5 w-px bg-current" />
-          </span>
-          <span data-press-edge="end" className={`${reviewTimelineResizeHandleClassName} right-0`}>
-            <span className="h-2.5 w-px bg-current" />
-          </span>
+          <span
+            data-press-edge="start"
+            className={`${reviewTimelineResizeHandleClassName} left-0`}
+          />
+          <span
+            data-press-edge="end"
+            className={`${reviewTimelineResizeHandleClassName} right-0`}
+          />
         </>
       ) : null}
-      {item.lane !== 2 ? (
+      {item.lane === 0 && plateWidth > KEYBOARD_ICON_ONLY_MAX_WIDTH_PX ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none truncate px-[3px]"
+          style={{ fontWeight: selected ? 600 : 550 }}
+        >
+          {labelText}
+        </span>
+      ) : item.lane !== 2 ? (
         <ReviewTimelineLabel
           icon={<ReviewEventIcon kind={marker.eventType} />}
-          name={reviewEventLabel(marker.eventType)}
-          value={item.lane === 0 && marker.ref.kind === 'action' ? marker.target : undefined}
+          name={item.lane === 0 ? undefined : labelText}
         />
       ) : null}
     </button>

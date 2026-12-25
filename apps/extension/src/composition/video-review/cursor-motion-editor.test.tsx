@@ -108,10 +108,10 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
         latestAdvanced.current = { ...latestAdvanced.current, cursorMotionEnabled };
         change((old) => ({ ...old, cursorMotionEnabled }));
       },
-      select: (value) => {
+      select: (value, _context, intent) => {
         select(value);
         selectionChange(value);
-        const target = reviewSelectionSeekTarget(value, {
+        const navigation = {
           document: {
             edits: [],
             annotations: [],
@@ -123,7 +123,8 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
           markers: [],
           sourceTime: time,
           resultTime: time,
-        });
+        };
+        const target = reviewSelectionSeekTarget(value, navigation, intent);
         if (target) seek(target.time);
       },
       seek,
@@ -176,11 +177,21 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
       ...host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row'),
     ];
     const endpoints = editor.selected!.points;
+    act(() => editor.overlay!.onSelect!(endpoints[1]!.id, 3));
+    expect(editor.time).toBeCloseTo(3 - 1e-6, 8);
+    expect(editor.pointId).toBeUndefined();
+    act(() => editor.overlay!.onSelect!(endpoints[0]!.id, 0));
+    expect(editor.time).toBe(0);
+    act(() => setTime(1));
     click('cursorMotionAddPoint');
     expect(editor.selected?.points).toHaveLength(3);
     const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
     expect(drawer()).not.toBeNull();
     const key = editor.pointId!;
+    act(() => setTime(2));
+    act(() => editor.overlay!.onSelect!(key, 1));
+    expect(editor.time).toBeCloseTo(1);
+    expect(editor.pointId).toBe(key);
     act(() => editor.addPoint());
     expect(editor.selected?.points).toHaveLength(3);
     const path = editor.overlay!.path;
@@ -234,7 +245,7 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
       drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
     ).toBeNull();
     act(() => pointRows()[2]!.click());
-    expect(editor.time).toBeLessThan(3);
+    expect(editor.time).toBeCloseTo(3 - 1e-6, 8);
     expect(
       drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
     ).toBeNull();
@@ -1166,7 +1177,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     const p2 = pill.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="end"]')!;
 
     // First click on interior point of an unselected pill with real capture retargeting (pointerup + click on pill).
-    expect(p1.style.cursor).toBe('pointer');
+    expect(p1.style.cursor).toBe('grab');
     dispatchPointer(p1, 'pointerdown', 300, 1);
     expect(setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
     dispatchPointer(pill, 'pointerup', 300, 1);
@@ -1188,7 +1199,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     expect(selectSpy.mock.calls).toEqual([[{ kind: 'cursor-motion', id: 'm1', pointId: 'p0' }]]);
     expect(currentSelection).toEqual({ kind: 'cursor-motion', id: 'm1', pointId: 'p0' });
     expect(editor.pointId).toBe('p0');
-    expect(p0.style.cursor).toBe('pointer');
+    expect(p0.style.cursor).toBe('grab');
     expect(setPointerCapture).not.toHaveBeenCalled();
     expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).not.toBeNull();
 
@@ -1237,7 +1248,7 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     dispatchPointer(p0Glyph, 'click', 100, 6);
     expect(selectSpy.mock.calls).toEqual([[{ kind: 'cursor-motion', id: 'm1', pointId: 'p0' }]]);
     expect(editor.pointId).toBe('p0');
-    expect(p0.style.cursor).toBe('pointer');
+    expect(p0.style.cursor).toBe('grab');
     expect(setPointerCapture).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
@@ -1702,6 +1713,7 @@ it('publishes a memoized CursorMotion point drag draft and clears it on cancel',
 });
 
 it('snaps both move edges in display px, does not snap across a cut, and respects Alt and global magnet toggle', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -1816,8 +1828,10 @@ it('snaps both move edges in display px, does not snap across a cut, and respect
     let mounted = mount(true);
     dispatchPointer(mounted.pill, 'pointerdown', 100, 1);
     dispatchPointer(mounted.pill, 'pointermove', 246, 1);
+    act(() => vi.advanceTimersByTime(120));
     expect(mounted.nearEnd.dataset['reviewMagnetEdge']).toBe('point');
     dispatchPointer(mounted.pill, 'pointerup', 246, 1);
+    act(() => vi.runOnlyPendingTimers());
     expect(onChange).toHaveBeenLastCalledWith([
       expect.objectContaining({
         id: 'm1',
@@ -1831,8 +1845,10 @@ it('snaps both move edges in display px, does not snap across a cut, and respect
     onChange.mockClear();
     dispatchPointer(mounted.pill, 'pointerdown', 100, 2);
     dispatchPointer(mounted.pill, 'pointermove', 290, 2);
+    act(() => vi.advanceTimersByTime(120));
     expect(mounted.acrossCut.dataset['reviewMagnetEdge']).toBeUndefined();
     dispatchPointer(mounted.pill, 'pointerup', 290, 2);
+    act(() => vi.runOnlyPendingTimers());
     expect(onChange).toHaveBeenLastCalledWith([
       expect.objectContaining({
         id: 'm1',
@@ -1845,8 +1861,10 @@ it('snaps both move edges in display px, does not snap across a cut, and respect
     onChange.mockClear();
     dispatchPointer(mounted.pill, 'pointerdown', 100, 3, true);
     dispatchPointer(mounted.pill, 'pointermove', 246, 3, true);
+    act(() => vi.advanceTimersByTime(120));
     expect(mounted.nearEnd.dataset['reviewMagnetEdge']).toBeUndefined();
     dispatchPointer(mounted.pill, 'pointerup', 246, 3, true);
+    act(() => vi.runOnlyPendingTimers());
     expect(onChange).toHaveBeenLastCalledWith([
       expect.objectContaining({
         id: 'm1',
@@ -1860,8 +1878,10 @@ it('snaps both move edges in display px, does not snap across a cut, and respect
     mounted = mount(false);
     dispatchPointer(mounted.pill, 'pointerdown', 100, 4);
     dispatchPointer(mounted.pill, 'pointermove', 246, 4);
+    act(() => vi.advanceTimersByTime(120));
     expect(mounted.nearEnd.dataset['reviewMagnetEdge']).toBeUndefined();
     dispatchPointer(mounted.pill, 'pointerup', 246, 4);
+    act(() => vi.runOnlyPendingTimers());
     expect(onChange).toHaveBeenLastCalledWith([
       expect.objectContaining({
         id: 'm1',
@@ -1872,6 +1892,7 @@ it('snaps both move edges in display px, does not snap across a cut, and respect
   } finally {
     act(() => root.unmount());
     host.remove();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });
@@ -1880,6 +1901,7 @@ it(
   'snaps draggable interior cursor motion points via useReviewTimelineMagnet' +
     ' while respecting Alt and global toggle',
   () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.append(host);
@@ -1986,8 +2008,10 @@ it(
       let mounted = mount(true);
       dispatchPointer(mounted.p1, 'pointerdown', 400, 1);
       dispatchPointer(mounted.pill, 'pointermove', 496, 1);
+      act(() => vi.advanceTimersByTime(120));
       expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBe('point');
       dispatchPointer(mounted.pill, 'pointerup', 496, 1);
+      act(() => vi.runOnlyPendingTimers());
       expect(onChange.mock.lastCall?.[0][0].points[1].at).toBeCloseTo(0.75, 6);
       expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBeUndefined();
 
@@ -1995,8 +2019,10 @@ it(
       onChange.mockClear();
       dispatchPointer(mounted.p1, 'pointerdown', 400, 2, true);
       dispatchPointer(mounted.pill, 'pointermove', 496, 2, true);
+      act(() => vi.advanceTimersByTime(120));
       expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBeUndefined();
       dispatchPointer(mounted.pill, 'pointerup', 496, 2, true);
+      act(() => vi.runOnlyPendingTimers());
       expect(onChange.mock.lastCall?.[0][0].points[1].at).toBeCloseTo(0.74, 5);
 
       // Global magnet toggle off disables snapping and highlighting.
@@ -2004,12 +2030,15 @@ it(
       mounted = mount(false);
       dispatchPointer(mounted.p1, 'pointerdown', 400, 3);
       dispatchPointer(mounted.pill, 'pointermove', 496, 3);
+      act(() => vi.advanceTimersByTime(120));
       expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBeUndefined();
       dispatchPointer(mounted.pill, 'pointerup', 496, 3);
+      act(() => vi.runOnlyPendingTimers());
       expect(onChange.mock.lastCall?.[0][0].points[1].at).toBeCloseTo(0.74, 5);
     } finally {
       act(() => root.unmount());
       host.remove();
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   }

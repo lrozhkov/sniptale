@@ -139,10 +139,36 @@ it('forwards palette selection, reorder, and picker updates', async () => {
   const ownerButtons = node.querySelectorAll('section > div button');
   await act(async () => {
     (ownerButtons[1] as HTMLElement | undefined)?.click();
-    [...node.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('settings.collection.actions.moveDown'))
-      ?.click();
   });
+  const firstRow = node.querySelector('[data-settings-collection-item]');
+  const actionsButton = firstRow?.querySelector<HTMLButtonElement>(
+    'button[aria-haspopup="menu"][aria-label="settings.collection.actions.menu"]'
+  );
+  expect(actionsButton).not.toBeNull();
+  expect(actionsButton?.getAttribute('aria-expanded')).toBe('false');
+  expect(firstRow?.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => {
+    actionsButton?.click();
+  });
+  const menu = firstRow?.querySelector('[role="menu"]');
+  expect(actionsButton?.getAttribute('aria-expanded')).toBe('true');
+  expect(menu).not.toBeNull();
+  expect(actionsButton?.getAttribute('aria-controls')).toBe(menu?.id);
+  const moveUp = menu?.querySelector<HTMLButtonElement>(
+    '[role="menuitem"][data-ui="settings.collection.move-up"]'
+  );
+  const moveDown = menu?.querySelector<HTMLButtonElement>(
+    '[role="menuitem"][data-ui="settings.collection.move-down"]'
+  );
+  expect(moveUp?.textContent).toContain('settings.collection.actions.moveUp');
+  expect(moveUp?.disabled).toBe(true);
+  expect(moveDown?.textContent).toContain('settings.collection.actions.moveDown');
+  expect(moveDown?.disabled).toBe(false);
+  await act(async () => {
+    moveDown?.click();
+  });
+  expect(firstRow?.querySelector('[role="menu"]')).toBeNull();
+  expect(actionsButton?.getAttribute('aria-expanded')).toBe('false');
   await act(async () =>
     node
       .querySelector<HTMLButtonElement>('[data-ui="shared.ui.color-selector.picker-trigger"]')
@@ -211,6 +237,9 @@ it('keeps a refused name for retry and ignores its result after the color change
     });
     expect(input().value).toBe('My color');
     expect(input().getAttribute('aria-invalid')).toBe('true');
+    const errorId = input().getAttribute('aria-describedby');
+    expect(errorId).toBeTruthy();
+    expect(document.getElementById(errorId!)?.getAttribute('role')).toBe('alert');
     await act(async () => {
       enter();
       enter();

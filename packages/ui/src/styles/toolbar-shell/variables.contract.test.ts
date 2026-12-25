@@ -22,6 +22,11 @@ describe('toolbar-shell variables contract', () => {
       /\.sniptale-toolbar-root\s*\{([^}]+)\}/u
     )?.[1];
     expect(adopted).toContain('font-family: var(--sniptale-font-interface);');
+    expect(adopted).toContain('--sniptale-toolbar-button-size: var(--sniptale-control-height);');
+    expect(adopted).not.toContain('--sniptale-radius: 4px;');
+    expect(unscoped).toContain('--sniptale-toolbar-gap: var(--sniptale-control-gap);');
+    expect(unscoped).toContain('--sniptale-hover-bg: var(--sniptale-color-surface-hover);');
+    expect(unscoped).toContain('--sniptale-active-border: var(--sniptale-control-focus-edge);');
     expect(unscoped).not.toContain('font-family:');
   });
 });

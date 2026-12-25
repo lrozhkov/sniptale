@@ -801,10 +801,13 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
       return translate('gallery.videoReview.sequenceReplaceSource', locale);
     if (operation.action === 'split') return translate('gallery.videoReview.sequenceSplit', locale);
     if (operation.action === 'trim') return translate('gallery.videoReview.sequenceTrim', locale);
+    if (operation.action === 'structure')
+      return translate('gallery.videoReview.structurePanel.title', locale);
     if (operation.action === 'composition')
       return translate('gallery.videoReview.sequenceArrangement', locale);
     if (operation.action === 'position' || operation.action === 'remove-position')
       return translate('gallery.videoReview.webcamPosition', locale);
+    if (operation.action === 'clip-fade') return translate('gallery.videoReview.clipFades', locale);
     if (operation.action === 'sync') return translate('gallery.videoReview.sequenceSync', locale);
     if (operation.action === 'shift')
       return translate('gallery.videoReview.sequenceShiftTrack', locale);
@@ -814,6 +817,8 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
       return translate('gallery.videoReview.webcamAppearance', locale);
     if (operation.action === 'add-track')
       return translate('gallery.videoReview.sequenceAddTrack', locale);
+    if (operation.action === 'webcam-layout')
+      return translate('gallery.videoReview.webcamPosition', locale);
     if (operation.action === 'rename-track')
       return translate('gallery.videoReview.sequenceRenameTrack', locale);
     if (operation.action === 'delete-track')

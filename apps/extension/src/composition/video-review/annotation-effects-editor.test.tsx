@@ -1768,16 +1768,18 @@ it('handles phase tempo preview, cancel, history commit, undo/redo, and retry', 
         | undefined
     )?.phaseTempo;
 
-  // 1. Live stepper gesture preview + Escape cancel keeps history clean and restores baseline.
+  // 1. Live dial slider gesture preview + Escape cancel keeps history clean and restores baseline.
   const enterField = phaseInput('enter');
-  const enterLabel = enterField.getAttribute('aria-label');
-  const enterIncrease = host.querySelector<HTMLButtonElement>(
-    `[data-annotation-phase-tempo="enter"] button[aria-label="${enterLabel} increase"]`
+  const enterRange = host.querySelector<HTMLInputElement>(
+    '[data-annotation-phase-tempo="enter"] input[type="range"]'
   );
-  expect(enterIncrease).not.toBeNull();
+  expect(enterRange).not.toBeNull();
+  const pointerDown = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
+  Object.defineProperty(pointerDown, 'pointerId', { value: 1 });
   act(() => {
-    enterIncrease!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    enterRange!.dispatchEvent(pointerDown);
   });
+  setFieldValue(enterRange!, '1.05');
   expect(readPreviewPhaseTempo()).toEqual({ enter: 1.05 });
   expect(readCommittedPhaseTempo()).toBeUndefined();
   expect(editor.gestureId).toBe('first');
@@ -1957,7 +1959,8 @@ it('skips a duplicate previewGesture when committing a stepper click with the sa
     )
   );
 
-  const increase = host.querySelector<HTMLButtonElement>('button[aria-label="Radius increase"]');
+  const increaseLabel = translate('shared.ui.numericIncrease').replace('{field}', 'Radius');
+  const increase = host.querySelector<HTMLButtonElement>(`button[aria-label="${increaseLabel}"]`);
   expect(increase).not.toBeNull();
   const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
   Object.defineProperty(down, 'pointerId', { value: 1 });

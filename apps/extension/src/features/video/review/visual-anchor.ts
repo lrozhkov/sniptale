@@ -106,6 +106,14 @@ export function reviewVisualAnchorDuration(
   return last.offset + (last.end - last.start) / last.rate;
 }
 
+/** A projected tail may end before the last authored camera key. */
+export function focusAnchorDuration(region: ReviewVisualPlacement) {
+  const authored = region.end - region.start;
+  return region.visualAnchor
+    ? Math.max(authored, reviewVisualAnchorDuration(region.visualAnchor))
+    : authored;
+}
+
 /** True when spans are non-overlapping and physically monotonic within source time and each freeze. */
 export function isCanonicalReviewVisualAnchor(anchor: readonly VisualSpan[]): boolean {
   let lastSourceEnd = -Infinity;

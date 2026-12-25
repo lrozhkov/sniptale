@@ -1,27 +1,21 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 
 import { translate } from '../../../../../platform/i18n';
 import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
-import { settingsSectionClassName } from '../../../../section-surface';
+import {
+  SettingsGroup,
+  settingsCompactWorkbenchClassName,
+  settingsSectionClassName,
+} from '../../../../section-surface';
 import { getPermissionContent, type PermissionInfo, type PermissionState } from './permissions-lib';
 import { RequiredManifestPermissionDisclosureList } from './required-disclosure-list';
 import { DISABLED_PERMISSION_BORDER_CLASS_NAME } from './content.constants.ts';
 
-const requestButtonClassName = [
-  getControlSecondaryButtonClassName({ density: 'compact' }),
-  DISABLED_PERMISSION_BORDER_CLASS_NAME,
-].join(' ');
-
 const permissionCardClassName = [
-  'flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2 transition-colors last:border-b-0',
-  'border-[var(--sniptale-color-border-soft)] hover:bg-[var(--sniptale-color-surface-hover)]',
+  'flex flex-wrap items-center justify-between gap-3 rounded-[var(--sniptale-control-radius)] px-1 py-2',
+  'transition-colors',
+  'hover:bg-[var(--sniptale-color-surface-hover)]',
 ].join(' ');
-
-const revokeButtonClassName = getControlSecondaryButtonClassName({
-  density: 'compact',
-  tone: 'danger',
-});
 
 const permissionIconClassName = [
   'flex h-7 w-7 flex-shrink-0 items-center justify-center',
@@ -72,7 +66,7 @@ function RequestButton(props: { children?: string; disabled?: boolean; onClick: 
       tone="secondary"
       onClick={props.onClick}
       disabled={props.disabled}
-      className={requestButtonClassName}
+      className={DISABLED_PERMISSION_BORDER_CLASS_NAME}
     >
       {props.children ?? translate('settings.permissions.allowButton')}
     </ProductActionButton>
@@ -87,7 +81,7 @@ function SiteAccessModeSelector(props: {
   const currentMode = props.permission.state === 'granted' ? 'all' : 'ask';
 
   return (
-    <div className="shrink-0" data-ui="settings.permissions.site-access-mode">
+    <div className="max-w-full shrink-0" data-ui="settings.permissions.site-access-mode">
       <CompactSegmentedSelector
         ariaLabel={translate('settings.permissions.siteAccessModeLabel')}
         columns={2}
@@ -122,13 +116,7 @@ function OptionalPermissionControl(props: {
 }) {
   if (props.state === 'granted') {
     return (
-      <ProductActionButton
-        compact
-        tone="danger"
-        type="button"
-        className={revokeButtonClassName}
-        onClick={props.onRevoke}
-      >
+      <ProductActionButton compact tone="danger" type="button" onClick={props.onRevoke}>
         {translate('settings.permissions.revokeButton')}
       </ProductActionButton>
     );
@@ -154,6 +142,9 @@ function PermissionControl(props: {
     );
   }
   if (permission.type === 'origin') {
+    if (permission.state !== 'granted' && permission.state !== 'prompt') {
+      return null;
+    }
     return (
       <SiteAccessModeSelector
         permission={permission}
@@ -172,7 +163,7 @@ function PermissionControl(props: {
         compact
         tone="secondary"
         type="button"
-        className={requestButtonClassName}
+        className={DISABLED_PERMISSION_BORDER_CLASS_NAME}
         data-ui={`settings.permissions.${mediaPermission}.open-browser-settings`}
         onClick={() => props.onOpenMediaSettings?.(mediaPermission)}
       >
@@ -212,7 +203,7 @@ function PermissionCard(props: {
       data-ui={`settings.permissions.${props.permission.id}`}
       data-state={props.permission.state}
     >
-      <div className="flex min-w-[min(100%,20rem)] flex-1 items-center gap-3">
+      <div className="flex min-w-[min(100%,20rem)] flex-1 items-start gap-1.5">
         <div className={permissionIconClassName}>
           <PermissionIcon size={16} />
         </div>
@@ -257,20 +248,24 @@ function PermissionStatusChecks(props: {
       </p>
       <div className="space-y-3">
         {groups.map((group) => (
-          <div
-            key={group.id}
-            data-ui={`settings.permissions.group.${group.id}`}
-            className="overflow-hidden rounded-[4px] border border-[var(--sniptale-color-border-soft)]"
-          >
-            {group.items.map((permission) => (
-              <PermissionCard
-                key={permission.id}
-                permission={permission}
-                onRequestPermission={props.onRequestPermission}
-                onRevokePermission={props.onRevokePermission}
-                onOpenMediaSettings={props.onOpenMediaSettings}
-              />
-            ))}
+          <div key={group.id} data-ui={`settings.permissions.group.${group.id}`}>
+            <SettingsGroup
+              title={translate(
+                group.id === 'web'
+                  ? 'settings.permissions.recordingGroup'
+                  : 'settings.permissions.extensionGroup'
+              )}
+            >
+              {group.items.map((permission) => (
+                <PermissionCard
+                  key={permission.id}
+                  permission={permission}
+                  onRequestPermission={props.onRequestPermission}
+                  onRevokePermission={props.onRevokePermission}
+                  onOpenMediaSettings={props.onOpenMediaSettings}
+                />
+              ))}
+            </SettingsGroup>
           </div>
         ))}
       </div>
@@ -283,22 +278,16 @@ function PermissionFooterActions(props: {
   onOpenBrowserSettings: () => void;
 }) {
   return (
-    <div className="mt-3 flex flex-wrap justify-end gap-2">
+    <div className="mt-3 flex flex-wrap gap-2">
       <ProductActionButton
         compact
         tone="secondary"
         onClick={props.onOpenBrowserSettings}
-        className={requestButtonClassName}
         data-ui="settings.permissions.open-browser-settings"
       >
         {translate('settings.permissions.openBrowserSettingsButton')}
       </ProductActionButton>
-      <ProductActionButton
-        compact
-        tone="secondary"
-        onClick={props.onRefresh}
-        className={requestButtonClassName}
-      >
+      <ProductActionButton compact tone="secondary" onClick={props.onRefresh}>
         {translate('settings.permissions.refreshButton')}
       </ProductActionButton>
     </div>
@@ -320,7 +309,7 @@ export function PermissionsSectionContent(props: {
 }) {
   const view = props.view ?? 'optional';
   return (
-    <div className={`${settingsSectionClassName} w-full max-w-[680px]`}>
+    <div className={`${settingsSectionClassName} ${settingsCompactWorkbenchClassName}`}>
       {view === 'optional' ? (
         <>
           {props.mediaRecordingReady ? (

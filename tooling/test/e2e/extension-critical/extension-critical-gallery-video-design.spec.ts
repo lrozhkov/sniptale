@@ -722,10 +722,9 @@ async function checkInspectorWidthTransitions(
   const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
   const workspaceScroll = dialog.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
   await expect(workspaceScroll).toHaveCSS('overflow-x', 'auto');
-  expect(await workspaceScroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-  await workspaceScroll.evaluate((node) => {
-    node.scrollLeft = node.scrollWidth;
-  });
+  await expect
+    .poll(() => workspaceScroll.evaluate((node) => node.scrollWidth - node.clientWidth))
+    .toBe(0);
   await expect(
     dialog.getByRole('button', { name: label('common.actions.close'), exact: true })
   ).toBeInViewport();

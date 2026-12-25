@@ -15,7 +15,13 @@ import { ReviewIntervalMap } from './interval-timing';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
-  translate: (key: string) => (key === 'gallery.videoReview.intervalSeconds' ? '{value} s' : key),
+  translate: (key: string) =>
+    ({
+      'gallery.videoReview.intervalSeconds': '{value} s',
+      'shared.ui.numericDecrease': '{field} decrease',
+      'shared.ui.numericIncrease': '{field} increase',
+      'shared.ui.numericSliderLabel': '{field} range',
+    })[key] ?? key,
 }));
 
 let root: Root;
@@ -52,7 +58,7 @@ const renderEditor = (clip: QuickEditAudioClip) => {
     );
   });
   const field = (key: string) =>
-    host.querySelector<HTMLInputElement>(`[aria-label="gallery.videoReview.${key}"]`)!;
+    host.querySelector<HTMLInputElement>(`input[aria-label="gallery.videoReview.${key}"]`)!;
   return { field };
 };
 
@@ -106,7 +112,7 @@ it('patches volume and fades from numeric fields', () => {
   act(() => field('audioClipVolume').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(onPatch).toHaveBeenCalledWith({ volume: 1.5 });
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-fades"]')!.click()
   );
   setValue(field('audioFadeIn'), '0.5');
   act(() => field('audioFadeIn').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
@@ -244,7 +250,7 @@ it('keeps long fades available through the exact time fields', () => {
   });
   renderEditor(clip);
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-fades"]')!.click()
   );
   expect(host.querySelector('input[type="range"]')).toBeNull();
   expect(
@@ -253,7 +259,7 @@ it('keeps long fades available through the exact time fields', () => {
   const fade = host.querySelector<HTMLInputElement>(
     '[aria-label="gallery.videoReview.audioFadeOut"]'
   )!;
-  setValue(fade, '20');
+  act(() => setValue(fade, '20'));
   act(() => fade.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(onPatch).toHaveBeenLastCalledWith({ fadeOut: 20 });
 });
@@ -315,7 +321,7 @@ it('bounds a short audio fade to its duration', () => {
   });
   const { field } = renderEditor(clip);
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-fades"]')!.click()
   );
   setValue(field('audioFadeIn'), '12');
   act(() => field('audioFadeIn').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
@@ -428,11 +434,70 @@ it.each(['voiceover', 'music'] as const)(
         />
       )
     );
-    const slider = host.querySelector<HTMLInputElement>('.opacity-field input[type="range"]');
+    const label =
+      lane === 'voiceover'
+        ? 'gallery.videoReview.audioVoiceover'
+        : 'gallery.videoReview.audioMusic';
+    const dial = host.querySelector('[data-ui="shared.ui.compact-inspector.numeric-dial"]')!;
+    const slider = dial.querySelector<HTMLInputElement>(
+      `input[type="range"][aria-label="${label} range"]`
+    );
+    const exact = dial.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"]`);
     expect(slider?.value).toBe('100');
+    expect(slider?.min).toBe('0');
     expect(slider?.max).toBe('200');
+    expect(exact?.value).toBe('100');
   }
 );
+
+it('isolates voiceover and music lane mixers while keeping all active roles when unscoped', () => {
+  const clip = createQuickEditAudioClip({
+    id: 'a1',
+    assetId: 'asset:1',
+    timelineStart: 0,
+    duration: 4,
+    endMax: 10,
+  });
+  const audio = {
+    original: { muted: false, volume: 1 },
+    voiceover: [{ ...clip, id: 'vo' }],
+    music: [
+      { ...clip, id: 'm', role: 'music' as const },
+      { ...clip, id: 'fx', role: 'sfx' as const },
+      { ...clip, id: 'bg', role: 'ambience' as const },
+    ],
+  };
+  const visibleInputs = (lane: 'original' | 'voiceover' | 'music' | undefined) => {
+    act(() =>
+      root.render(
+        <ReviewSceneAudio
+          lane={lane}
+          audio={audio}
+          hasOriginalAudio
+          onOriginal={vi.fn()}
+          onLaneVolume={vi.fn()}
+        />
+      )
+    );
+    return Array.from(host.querySelectorAll<HTMLInputElement>('input[type="text"]')).map((input) =>
+      input.getAttribute('aria-label')
+    );
+  };
+  expect(visibleInputs(undefined)).toEqual([
+    'gallery.videoReview.audioOriginal',
+    'gallery.videoReview.audioVoiceover',
+    'gallery.videoReview.audioMusic',
+    'gallery.videoReview.audioSfx',
+    'gallery.videoReview.audioAmbience',
+  ]);
+  expect(visibleInputs('original')).toEqual(['gallery.videoReview.audioOriginal']);
+  expect(visibleInputs('voiceover')).toEqual(['gallery.videoReview.audioVoiceover']);
+  expect(visibleInputs('music')).toEqual([
+    'gallery.videoReview.audioMusic',
+    'gallery.videoReview.audioSfx',
+    'gallery.videoReview.audioAmbience',
+  ]);
+});
 
 it.each(['voiceover', 'music'] as const)('separates processing from %s level fields', (lane) => {
   const clip = createQuickEditAudioClip({
@@ -458,7 +523,7 @@ it.each(['voiceover', 'music'] as const)('separates processing from %s level fie
     host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-effects"]')!.click()
   );
   expect(host.querySelector('[data-ui="audio.processing-fields"]')).not.toBeNull();
-  expect(host.querySelector('[aria-label="gallery.videoReview.audioClipVolume"]')).toBeNull();
+  expect(host.querySelector('input[aria-label="gallery.videoReview.audioClipVolume"]')).toBeNull();
   act(() =>
     host.querySelector<HTMLButtonElement>('[aria-label="audioProcessing.denoise"]')!.click()
   );

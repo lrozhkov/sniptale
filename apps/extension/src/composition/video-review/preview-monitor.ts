@@ -46,8 +46,10 @@ export function monitorRegion(view: MonitorView, region: QuickEditZoomRegion) {
 
 function monitorContent(content: QuickEditAdvancedContent, view: MonitorView) {
   const lane = content.annotationEffects;
-  function hide<T extends { enabled: boolean }>(items: T[]) {
-    return items.map((item) => ({ ...item, enabled: false }));
+  function hide<T extends { enabled: boolean; graphicTrack?: string | null }>(items: T[]) {
+    return items.map((item) =>
+      view.graphics && item.graphicTrack !== null ? item : { ...item, enabled: false }
+    );
   }
   // Retain every owner so clip bindings still resolve, including across cuts.
   return {
@@ -58,11 +60,11 @@ function monitorContent(content: QuickEditAdvancedContent, view: MonitorView) {
         monitorRegion(view, region) ? region : { ...region, dormant: true }
       ),
     },
-    ...(!view.graphics && lane
+    ...((!view.graphics || view.trackId !== null) && lane
       ? {
           annotationEffects: {
             ...lane,
-            enabled: false,
+            enabled: view.graphics && lane.enabled,
             instances: hide(lane.instances),
             ...(lane.shapeClips ? { shapeClips: hide(lane.shapeClips) } : {}),
             ...(lane.textClips ? { textClips: hide(lane.textClips) } : {}),

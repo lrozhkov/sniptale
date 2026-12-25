@@ -1,6 +1,7 @@
 import { ChevronRight, Volume2, WandSparkles } from 'lucide-react';
 import type { ReviewTextFragment } from '../../features/video/review/text-document';
 import { formatNumber, translate, useAppLocale } from '../../platform/i18n';
+import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import { ReviewTextPhrase, type ReviewTextSelection } from './speech-phrase';
 import type { useReviewText } from './use-review-text';
@@ -37,7 +38,7 @@ export function ReviewTextFragmentEditorContent(props: TextFragmentEditorProps) 
   const { fragment, editor, voice, onOperationTriggerRef } = props;
   const voiceStatusLabel = translate(voiceStatusKeys[props.voiceStatus ?? 'none']);
   return (
-    <div className="min-w-0">
+    <div className="sniptale-parameter-stack min-w-0">
       <ReviewTextPhrase
         documentView
         fragment={fragment}
@@ -69,9 +70,10 @@ export function ReviewTextFragmentEditorContent(props: TextFragmentEditorProps) 
                 onClick={() => props.onOpenOperation('voice')}
               >
                 <Volume2 size={15} aria-hidden="true" />
-                <span className="review-text-phrase-op-label">
-                  {translate('gallery.videoReview.speechSynthesis')}
-                </span>
+                <TextWithOverflowHint
+                  className="review-text-phrase-op-label"
+                  text={translate('gallery.videoReview.speechSynthesis')}
+                />
                 <span
                   className="review-text-phrase-op-status"
                   data-voice-status={props.voiceStatus ?? 'none'}
@@ -91,9 +93,10 @@ export function ReviewTextFragmentEditorContent(props: TextFragmentEditorProps) 
                 onClick={() => props.onOpenOperation('rewrite')}
               >
                 <WandSparkles size={15} aria-hidden="true" />
-                <span className="review-text-phrase-op-label">
-                  {translate('gallery.videoReview.textRewriteTitle')}
-                </span>
+                <TextWithOverflowHint
+                  className="review-text-phrase-op-label"
+                  text={translate('gallery.videoReview.textRewriteTitle')}
+                />
                 <ChevronRight size={16} aria-hidden="true" />
               </button>
             </div>
@@ -126,7 +129,7 @@ export function ReviewTextFragmentDrawer(
   return (
     <ReviewInspectorDetailDrawer
       dataUi="gallery.videoReview.textPhraseDrawer"
-      parentTitle={translate('gallery.videoReview.trackTab')}
+      parentTitle={translate('gallery.videoReview.subtitlesTitle')}
       backLabel={translate('gallery.videoReview.textPhraseBack')}
       navLabel={translate('gallery.videoReview.textTrack')}
       previousLabel={translate('gallery.videoReview.textFragmentPrevious')}

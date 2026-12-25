@@ -213,10 +213,13 @@ it.each([false, true])(
     if (contextual) {
       expect(toolbar.getAttribute('data-contextual')).toBe('true');
       const contextBar = toolbar.querySelector<HTMLElement>('.review-spatial-context-bar')!;
-      const wrap = contextBar.firstElementChild as HTMLElement;
+      expect(contextBar.children[0]?.className).toBe('review-spatial-tools');
+      const actions = contextBar.children[1] as HTMLElement;
+      expect(actions.className).toBe('review-spatial-context-actions');
+      const wrap = actions.firstElementChild as HTMLElement;
       expect(wrap.className).toBe('review-spatial-axis-wrap');
       expect(wrap.contains(axisGroup)).toBe(true);
-      expect(contextBar.children[1]?.classList.contains('review-spatial-context-reset')).toBe(true);
+      expect(actions.children[1]).toBe(button(view.host, 'spatialResetTilt'));
     } else {
       expect(toolbar.hasAttribute('data-contextual')).toBe(false);
       expect(toolbar.querySelector('.review-spatial-axis-wrap')).toBeNull();

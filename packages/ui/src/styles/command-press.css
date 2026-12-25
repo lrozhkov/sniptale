@@ -60,7 +60,9 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
     font: var(--sniptale-control-font-weight) 13px / 18px var(--sniptale-font-interface) !important;
   }
 
-  button[data-command-press][data-command-tone]:where(:not([data-segment-face])) {
+  button[data-command-press][data-command-tone]:where(
+      :not([data-segment-face], [data-command-surface='field'])
+    ) {
     border-color: transparent !important;
     background: transparent !important;
     color: var(--sniptale-color-text-primary) !important;
@@ -90,12 +92,29 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
     ) !important;
   }
 
+  button[data-command-surface='field']:is(:enabled, :disabled) {
+    border: 1px solid var(--sniptale-control-edge) !important;
+    border-radius: var(--sniptale-control-radius) !important;
+    background: var(--sniptale-color-field) !important;
+  }
+
+  button[data-command-surface='field'][aria-pressed]:enabled:hover {
+    border-color: var(--sniptale-color-border-strong) !important;
+    background: var(--sniptale-color-surface-hover) !important;
+  }
+
   button[data-command-press][data-command-tone='toggle'] {
     box-shadow: none !important;
   }
 
   button[data-command-press][data-command-tone='danger'] {
     color: var(--sniptale-color-danger) !important;
+  }
+
+  button[data-command-press][data-inspector-tone='danger']:not(
+      :enabled:is(:hover, :focus-visible)
+    ) {
+    color: var(--sniptale-color-text-secondary) !important;
   }
 
   button[data-command-press][data-command-chrome='true'],
@@ -172,5 +191,60 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
   }
   button[data-command-press]:enabled[data-pressing='true'] > .sniptale-command-content {
     transform: none;
+  }
+}
+
+/* Menu state outlives the short pointer press. The primary hamburger owns its own morph. */
+@layer utilities {
+  button[data-command-press][aria-haspopup='menu'][aria-expanded]:not(:has(.lucide-menu)) {
+    @media (prefers-reduced-motion: no-preference) {
+      transition:
+        background-color var(--sniptale-control-hover-duration, 120ms) ease,
+        color var(--sniptale-control-hover-duration, 120ms) ease;
+    }
+    &[aria-expanded='true'] {
+      background: var(--sniptale-color-field-selected) !important;
+      color: var(--sniptale-color-accent) !important;
+    }
+  }
+}
+
+@layer utilities {
+  button.sniptale-btn[data-primary-menu][aria-haspopup='menu'][aria-expanded] {
+    border-radius: var(--sniptale-radius-md) !important;
+    background: var(--sniptale-color-accent) !important;
+    border: 1px solid transparent !important;
+    color: var(--sniptale-color-surface-panel) !important;
+
+    &:is(:enabled:hover, [aria-expanded='true']) {
+      background: color-mix(
+        in srgb,
+        var(--sniptale-color-accent) 86%,
+        var(--sniptale-color-text-primary)
+      ) !important;
+    }
+    .lucide-menu > path {
+      transform-box: fill-box;
+      transform-origin: center;
+      @media (prefers-reduced-motion: no-preference) {
+        transition:
+          transform var(--sniptale-control-hover-duration, 120ms) ease-out,
+          opacity var(--sniptale-control-hover-duration, 120ms) ease-out;
+      }
+    }
+
+    /* Lucide Menu places the outer strokes 7 viewBox units from the centre. */
+    &[aria-expanded='true'] .lucide-menu {
+      > path:first-child {
+        transform: translateY(7px) rotate(45deg);
+      }
+      > path:nth-child(2) {
+        transform: scaleX(0);
+        opacity: 0;
+      }
+      > path:last-child {
+        transform: translateY(-7px) rotate(-45deg);
+      }
+    }
   }
 }

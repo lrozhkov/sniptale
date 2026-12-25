@@ -16,12 +16,8 @@ import {
   type SimplifySettings,
 } from '../../features/simplify/settings';
 import { translate } from '../../platform/i18n';
-import {
-  DrawingColorOptions,
-  DrawingFillToggle,
-  DrawingOptionsDivider,
-  QuickOptionButton,
-} from './options';
+import { DrawingColorOptions, DrawingFillToggle, DrawingOptionsDivider } from './options';
+import { QuickOptionButton } from './parameter';
 
 /** Explicit settings and callbacks shared by selected layers and new drawing defaults. */
 export interface DrawingSimplifyOptionsProps {

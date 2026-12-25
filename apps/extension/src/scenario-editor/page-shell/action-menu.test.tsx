@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GuideActionMenu } from './action-menu';
@@ -114,4 +114,36 @@ it('opens on hover without moving editing focus and closes after leaving the por
   expect(document.querySelector('.guide-action-menu')).toBeNull();
   editor.remove();
   vi.useRealTimers();
+});
+
+it('exposes primary menu attributes, forwards triggerRef and supports re-entry', async () => {
+  const ref = createRef<HTMLButtonElement>();
+  const openDialog = vi.fn();
+  await act(async () =>
+    root.render(
+      <GuideActionMenu
+        label="Scenario"
+        icon={<svg className="lucide-menu" aria-hidden="true" />}
+        tone="utility"
+        primary
+        triggerRef={ref}
+        items={[{ label: 'Shortcuts', icon: null, opensDialog: true, onSelect: openDialog }]}
+      />
+    )
+  );
+  const trigger = container.querySelector<HTMLButtonElement>('button')!;
+  expect(ref.current).toBe(trigger);
+  expect(trigger.hasAttribute('data-primary-menu')).toBe(true);
+  expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(trigger.textContent).toBe('');
+  await act(async () => trigger.click());
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  const item = document.querySelector<HTMLButtonElement>('.guide-action-menu button')!;
+  await act(async () => item.click());
+  expect(openDialog).toHaveBeenCalledOnce();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => trigger.click());
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  expect(document.querySelector('.guide-action-menu')).not.toBeNull();
 });

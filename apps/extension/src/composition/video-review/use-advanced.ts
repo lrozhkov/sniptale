@@ -1,3 +1,4 @@
+import { useSequenceLayout } from './use-sequence';
 import {
   pendingVisualSequence,
   projectSequenceVisuals,
@@ -58,7 +59,7 @@ export function useReviewAdvanced(
   onLocked?: () => void,
   videoTrackId?: string
 ) {
-  const snapshot = useReviewEditorSnapshot(session);
+  const snapshot = useReviewEditorSnapshot(session, true);
   const persisted = snapshot.snapshot.workspace.advanced;
   const rawEdits = snapshot.document.edits;
   const previousEdits = useRef<{ session: Session; value: ReviewDocument['edits'] } | null>(null);
@@ -204,17 +205,14 @@ export function useReviewAdvanced(
       setSaveFailed(false);
     }
   }, [contentState, controls, session, setOptimistic]);
+  const layout = useSequenceLayout(snapshot.document.sequence);
   const content = useMemo(
     () =>
       projectSequenceVisuals(
-        pendingVisualSequence(
-          snapshot.document.sequence,
-          snapshot.document.advancedContent,
-          contentState.content
-        ),
+        pendingVisualSequence(layout, snapshot.document.advancedContent, contentState.content),
         contentState.content
       ),
-    [snapshot.document.sequence, snapshot.document.advancedContent, contentState.content]
+    [layout, snapshot.document.advancedContent, contentState.content]
   );
   const ui = optimistic?.value.ui ?? persisted.ui;
   const duration = currentDuration(
@@ -312,6 +310,7 @@ export function useReviewAdvanced(
       contentState.content.annotationEffects !== snapshot.document.advancedContent.annotationEffects
         ? contentState.content.annotationEffects
         : undefined,
+    pendingActions: contentState.pendingActions,
     pendingFocusOwners: contentState.pendingFocusOwners,
     pendingZoom:
       contentState.pending && contentState.content.zoom !== snapshot.document.advancedContent.zoom
@@ -370,6 +369,7 @@ function projectTrackControlRequests(
     if (
       !('outputVisible' in control) ||
       track === 'audio' ||
+      track === 'canvasGraphics' ||
       track === 'composition' ||
       track === 'style'
     )

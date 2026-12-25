@@ -1,6 +1,8 @@
 import type { CSSProperties, RefObject } from 'react';
 import { useCallback, useLayoutEffect, useState } from 'react';
 
+import { resolveParameterMenuLeft } from '../compact-inspector-controls/select-helpers';
+
 export type GlassSelectPlacement = 'auto' | 'top' | 'bottom';
 
 const VIEWPORT_PADDING = 8;
@@ -14,6 +16,7 @@ interface GlassSelectLayoutOptions {
   menuRef: RefObject<HTMLDivElement | null>;
   placement?: GlassSelectPlacement;
   menuWidth?: number;
+  avoidTriggerOverlap?: boolean;
 }
 
 function getNextMenuPosition(
@@ -29,7 +32,9 @@ function getNextMenuPosition(
   }
   const spaceBelow = window.innerHeight - containerRect.bottom;
   const spaceAbove = containerRect.top;
-  return spaceBelow < menuHeight && spaceAbove > spaceBelow ? 'top' : 'bottom';
+  return spaceBelow < menuHeight + MENU_OFFSET + VIEWPORT_PADDING && spaceAbove > spaceBelow
+    ? 'top'
+    : 'bottom';
 }
 
 function measureMenuHeight(menu: HTMLDivElement): number {
@@ -123,6 +128,7 @@ export function useGlassSelectLayout({
   containerRef,
   menuRef,
   placement = 'auto',
+  avoidTriggerOverlap = false,
   menuWidth,
 }: GlassSelectLayoutOptions) {
   const preferredWidth =
@@ -139,21 +145,26 @@ export function useGlassSelectLayout({
       maxViewportWidth: number,
       menuHeight: number,
       measuredMenuWidth: number,
+      parameterLeft: number | undefined,
       nextPosition: 'bottom' | 'top'
     ) => {
       if (!portal) {
         return;
       }
 
-      const shouldClampHorizontal = preferredWidth !== undefined || placement === 'top';
+      const shouldClampHorizontal =
+        parameterLeft !== undefined || preferredWidth !== undefined || placement === 'top';
       const horizontalExtent = Math.min(Math.max(width, measuredMenuWidth), maxViewportWidth);
-      const left = shouldClampHorizontal
+      let left = shouldClampHorizontal
         ? Math.max(
             VIEWPORT_PADDING,
-            Math.min(containerRect.left, window.innerWidth - horizontalExtent - VIEWPORT_PADDING)
+            Math.min(
+              parameterLeft ?? containerRect.left,
+              window.innerWidth - horizontalExtent - VIEWPORT_PADDING
+            )
           )
         : containerRect.left;
-      const top =
+      let top =
         placement === 'bottom'
           ? containerRect.bottom + MENU_OFFSET
           : nextPosition === 'top'
@@ -163,6 +174,22 @@ export function useGlassSelectLayout({
                 containerRect.bottom + MENU_OFFSET
               );
 
+      // If the menu cannot fit above or below, keep its trigger reachable beside it.
+      if (
+        avoidTriggerOverlap &&
+        top < containerRect.bottom &&
+        top + menuHeight > containerRect.top
+      ) {
+        const rightSide = containerRect.right + MENU_OFFSET;
+        const leftSide = containerRect.left - MENU_OFFSET - horizontalExtent;
+        if (rightSide + horizontalExtent <= window.innerWidth - VIEWPORT_PADDING) left = rightSide;
+        else if (leftSide >= VIEWPORT_PADDING) left = leftSide;
+        top = Math.max(
+          VIEWPORT_PADDING,
+          Math.min(containerRect.top, window.innerHeight - menuHeight - VIEWPORT_PADDING)
+        );
+      }
+
       const nextStyle: CSSProperties = {
         position: 'fixed',
         left,
@@ -170,17 +197,26 @@ export function useGlassSelectLayout({
         width,
         zIndex: 80,
       };
+      if (avoidTriggerOverlap) {
+        const x = Math.max(0, Math.min(width, containerRect.left + containerRect.width / 2 - left));
+        const y = Math.max(
+          0,
+          Math.min(menuHeight, containerRect.top + containerRect.height / 2 - top)
+        );
+        nextStyle.transformOrigin = `${x}px ${y}px`;
+      }
       setPortalStyle((current) =>
         current.position === nextStyle.position &&
         current.left === nextStyle.left &&
         current.top === nextStyle.top &&
         current.width === nextStyle.width &&
+        current.transformOrigin === nextStyle.transformOrigin &&
         current.zIndex === nextStyle.zIndex
           ? current
           : nextStyle
       );
     },
-    [placement, portal, preferredWidth]
+    [avoidTriggerOverlap, placement, portal, preferredWidth]
   );
 
   const updateMenuLayout = useCallback(() => {
@@ -190,7 +226,20 @@ export function useGlassSelectLayout({
 
     const containerRect = containerRef.current.getBoundingClientRect();
     const maxViewportWidth = Math.max(0, window.innerWidth - VIEWPORT_PADDING * 2);
-    const width = resolvePortalWidth(containerRect, placement, preferredWidth, maxViewportWidth);
+    const parameterLeft =
+      portal && preferredWidth === undefined
+        ? resolveParameterMenuLeft(
+            containerRef.current.closest('[data-compact-select-menu-bounds]'),
+            containerRect
+          )
+        : undefined;
+    const width = resolvePortalWidth(
+      containerRect,
+      placement,
+      parameterLeft === undefined ? preferredWidth : containerRect.right - parameterLeft,
+      maxViewportWidth
+    );
+
     if (portal) {
       preparePortalMenuForMeasurement(menuRef.current, width);
     }
@@ -206,6 +255,7 @@ export function useGlassSelectLayout({
       maxViewportWidth,
       menuHeight,
       measuredMenuWidth,
+      parameterLeft,
       nextPosition
     );
   }, [containerRef, menuRef, placement, portal, preferredWidth, updatePortalStyle]);

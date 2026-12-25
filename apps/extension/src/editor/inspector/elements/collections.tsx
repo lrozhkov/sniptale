@@ -1,22 +1,20 @@
 import { useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-import { ProductActionButton as ProductButton } from '@sniptale/ui/product-modal/actions';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { EmptyState } from '../../../ui/compact-inspector-controls';
 import { CompactInput, CompactSelect, EditorIconButton } from '../../chrome/ui';
 import {
   useEditorVectorLibrarySession,
   useEditorVectorLibrarySnapshot,
 } from '../../application/vector-elements/context';
-import { translate } from '../../../platform/i18n';
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
+import { editorElementsMessage as message } from './catalog';
+
 export function EditorElementsDownloads() {
   const session = useEditorVectorLibrarySession(),
     state = useEditorVectorLibrarySnapshot();
   const [prefix, setPrefix] = useState('');
   return (
     <>
-      {' '}
       <section className="space-y-2">
         <h3 className="font-medium">{message('download')}</h3>
         <p className="leading-5 text-[var(--sniptale-color-text-secondary)]">
@@ -34,7 +32,7 @@ export function EditorElementsDownloads() {
           ]}
           onChange={setPrefix}
         />
-        <ProductButton
+        <ProductActionButton
           tone="secondary"
           compact
           type="button"
@@ -45,7 +43,7 @@ export function EditorElementsDownloads() {
           data-ui="editor.elements.download"
         >
           {state.download?.status === 'partial' ? message('resume') : message('download')}
-        </ProductButton>
+        </ProductActionButton>
         {state.download ? (
           <div role="status" className="flex items-center gap-2">
             <span className="min-w-0 flex-1 break-words">
@@ -54,8 +52,8 @@ export function EditorElementsDownloads() {
             </span>
             {state.download.status === 'downloading' ? (
               <EditorIconButton
+                variant="utility"
                 title={message('cancelDownload')}
-                aria-label={message('cancelDownload')}
                 onClick={() => void session.cancelDownload()}
               >
                 <X size={14} />
@@ -87,7 +85,7 @@ export function EditorElementsDownloads() {
                   )}
                 </span>
                 {row.status !== 'ready' ? (
-                  <ProductButton
+                  <ProductActionButton
                     tone="secondary"
                     compact
                     disabled={
@@ -101,7 +99,7 @@ export function EditorElementsDownloads() {
                     }}
                   >
                     {message('resume')}
-                  </ProductButton>
+                  </ProductActionButton>
                 ) : null}
               </div>
             );
@@ -128,8 +126,8 @@ export function EditorElementsCollections() {
           maxLength={120}
         />
         <EditorIconButton
+          variant="utility"
           title={message('createCollection')}
-          aria-label={message('createCollection')}
           disabled={!name.trim() || state.busy}
           onClick={() => {
             void session.createCollection(name).then((saved) => {
@@ -141,7 +139,7 @@ export function EditorElementsCollections() {
         </EditorIconButton>
       </div>
       {!state.local.collections.length ? (
-        <p className="text-[var(--sniptale-color-text-secondary)]">{message('noCollections')}</p>
+        <EmptyState>{message('noCollections')}</EmptyState>
       ) : (
         state.local.collections.map((collection) => (
           <div key={collection.id} className="flex min-w-0 items-center gap-1">
@@ -159,6 +157,8 @@ export function EditorElementsCollections() {
               maxLength={120}
             />
             <EditorIconButton
+              variant="utility"
+              danger
               title={message('removeCollection')}
               aria-label={`${message('removeCollection')}: ${collection.name}`}
               disabled={state.busy}

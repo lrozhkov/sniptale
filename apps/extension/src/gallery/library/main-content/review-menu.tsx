@@ -3,10 +3,16 @@ import {
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
 import { GalleryThumbnailProvider } from '../ui/thumbnail-provider';
+import { ReviewTabShortcut } from '../preview/review-actions';
 import { RemoteProjectActions } from '../preview/remote-project-actions';
 
 import { ScreenUnavailable } from './review-menu-targets';
-import { ProductDropdownItem, ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
+import {
+  ProductDropdownDivider,
+  ProductDropdownItem,
+  ProductDropdownMenu,
+  ProductDropdownSectionLabel,
+} from '@sniptale/ui/product-menus/dropdown';
 import { ArrowUpRight, ChevronLeft, Clapperboard, Ellipsis, Plus, RotateCw } from 'lucide-react';
 import {
   createContext,
@@ -43,6 +49,7 @@ interface Opening {
   opener: HTMLElement;
   left: number;
   top: number;
+  above: number | null;
 }
 
 type MenuStep =
@@ -84,19 +91,32 @@ function useMenuSurface(
   const surface = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const outside = (event: Event) => {
-      if (event.target instanceof Node && !surface.current?.contains(event.target)) close(false);
+      if (!(event.target instanceof Node) || surface.current?.contains(event.target)) return;
+      if (opening.opener.matches('[aria-haspopup="menu"]') && opening.opener.contains(event.target))
+        return;
+      close(false);
+    };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && surface.current?.contains(event.target)) return;
+      close(false);
     };
     document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [close]);
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [close, opening.opener]);
   useLayoutEffect(() => {
     const element = surface.current!;
     const place = () => {
       const { width, height } = element.getBoundingClientRect();
       element.style.left =
         Math.max(8, Math.min(opening.left, window.innerWidth - width - 8)) + 'px';
-      element.style.top =
-        Math.max(8, Math.min(opening.top, window.innerHeight - height - 8)) + 'px';
+      const limit = window.innerHeight - height - 8;
+      const top =
+        opening.top > limit && opening.above !== null ? opening.above - height : opening.top;
+      element.style.top = Math.max(8, Math.min(top, limit)) + 'px';
     };
     const reset = () => {
       place();
@@ -130,13 +150,18 @@ function useMenuSurface(
   return { ref: surface, onKeyDown };
 }
 
-function MenuItem(props: { children: ReactNode; onClick: () => void }) {
+function MenuItem(props: {
+  children: ReactNode;
+  emphasized?: boolean;
+  className?: string;
+  onClick: () => void;
+}) {
   return (
     <ProductDropdownItem
       role="menuitem"
       tabIndex={-1}
-      className="flex w-full items-center gap-2 px-2 py-1 text-left text-sm
-        focus-visible:outline-2 focus-visible:outline-[var(--sniptale-color-focus-ring)]"
+      emphasized={props.emphasized ?? false}
+      className={['text-[13px] leading-[18px]', props.className].filter(Boolean).join(' ')}
       onClick={props.onClick}
     >
       {props.children}
@@ -258,42 +283,58 @@ function ReviewMenu({
     if (step.kind === 'destination')
       return (
         <>
-          <MenuItem onClick={() => choose(false)}>
-            <Clapperboard size={16} />
-            {translate(
-              canOpenReview(item) ? 'gallery.preview.openReview' : 'gallery.videoReview.enter'
-            )}
+          <MenuItem emphasized onClick={() => choose(false)}>
+            <Clapperboard size={16} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              {translate(
+                canOpenReview(item) ? 'gallery.preview.openReview' : 'gallery.videoReview.enter'
+              )}
+            </span>
           </MenuItem>
           {canOpenReviewTab() ? (
             <MenuItem onClick={() => choose(true)}>
-              <ArrowUpRight size={16} />
-              {translate('gallery.preview.reviewNewTab')}
+              <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{translate('gallery.preview.reviewNewTab')}</span>
             </MenuItem>
           ) : null}
         </>
       );
     const back = (
-      <MenuItem
-        onClick={() => {
-          setFailed(false);
-          setStep({ kind: 'destination' });
-        }}
-      >
-        <ChevronLeft size={16} />
-        {translate('gallery.videoReview.startBack')}
-      </MenuItem>
+      <>
+        <MenuItem
+          onClick={() => {
+            setFailed(false);
+            setStep({ kind: 'destination' });
+          }}
+        >
+          <ChevronLeft size={16} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">{translate('gallery.videoReview.startBack')}</span>
+        </MenuItem>
+        <ProductDropdownDivider />
+      </>
     );
     if (step.kind === 'screens')
       return (
         <GalleryThumbnailProvider snapshot={screenItems}>
           {back}
-          <p className="px-2 py-1 text-sm font-medium">
+          {step.tab ? (
+            <ProductDropdownSectionLabel className="flex items-center gap-1.5">
+              <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
+              <span>{translate('gallery.preview.reviewNewTab')}</span>
+            </ProductDropdownSectionLabel>
+          ) : null}
+          <p className="px-2 pt-1 text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-primary)]">
             {translate('gallery.videoReview.startMainScreen')}
           </p>
-          <p className="px-2 py-1 text-xs">{translate('gallery.videoReview.startMainHint')}</p>
+          <p className="px-2 pb-1.5 pt-0.5 text-xs text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.videoReview.startMainHint')}
+          </p>
           {step.screens.length === 0 ||
           step.screens.some((screen) => screen.video.incompleteGroup) ? (
-            <p role="status" className="px-2 text-xs">
+            <p
+              role="status"
+              className="px-2 pb-1.5 text-xs text-[var(--sniptale-color-text-secondary)]"
+            >
               {translate(
                 step.screens.length
                   ? 'gallery.videoReview.startIncomplete'
@@ -308,16 +349,21 @@ function ReviewMenu({
                 void run((signal) => selectVideo(screen.item, step.tab, signal, screen))
               }
             >
-              <span className="relative block h-10 w-16 shrink-0 overflow-hidden rounded">
+              <span
+                className="relative block h-10 w-16 shrink-0 overflow-hidden rounded-[4px] border
+                  border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-canvas)]"
+              >
                 <MediaThumb item={screen.item} fit="contain" />
               </span>
-              <span className="min-w-0 break-words">{screenName(screen)}</span>
+              <span className="min-w-0 flex-1 break-words">{screenName(screen)}</span>
             </MenuItem>
           ))}
           {!step.screens.length ? (
             <MenuItem onClick={() => choose(step.tab)}>
-              <RotateCw size={16} />
-              {translate('gallery.videoReview.startRetryOpen')}
+              <RotateCw size={16} className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                {translate('gallery.videoReview.startRetryOpen')}
+              </span>
             </MenuItem>
           ) : null}
         </GalleryThumbnailProvider>
@@ -327,19 +373,43 @@ function ReviewMenu({
     return (
       <>
         {back}
-        {step.projects.map((project) => (
-          <MenuItem key={project.id} onClick={() => destination(project.id)}>
-            {step.tab ? <ArrowUpRight size={16} /> : <Clapperboard size={16} />}
-            <span className="min-w-0 flex-1" title={project.name}>
-              <span className="block truncate">{project.name}</span>
-              <span className="block text-xs">{reviewPlacementLabel(project)}</span>
-            </span>
-            <span className="shrink-0 text-xs">{formatDate(project.updatedAt)}</span>
-          </MenuItem>
-        ))}
+        <ProductDropdownSectionLabel className="flex items-center gap-1.5">
+          {step.tab ? (
+            <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
+          ) : (
+            <Clapperboard size={12} className="shrink-0" aria-hidden="true" />
+          )}
+          <span>
+            {translate(step.tab ? 'gallery.preview.reviewNewTab' : 'gallery.videoReview.enter')}
+          </span>
+        </ProductDropdownSectionLabel>
+        {step.projects.map((project) => {
+          const placement = reviewPlacementLabel(project);
+          return (
+            <MenuItem key={project.id} onClick={() => destination(project.id)}>
+              {step.tab ? (
+                <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
+              ) : (
+                <Clapperboard size={16} className="shrink-0" aria-hidden="true" />
+              )}
+              <span className="min-w-0 flex-1" title={project.name}>
+                <span className="block truncate">{project.name}</span>
+                {placement ? (
+                  <span className="block text-xs font-normal text-[var(--sniptale-color-text-secondary)]">
+                    {placement}
+                  </span>
+                ) : null}
+              </span>
+              <span className="shrink-0 text-xs font-normal tabular-nums text-[var(--sniptale-color-text-secondary)]">
+                {formatDate(project.updatedAt)}
+              </span>
+            </MenuItem>
+          );
+        })}
+        <ProductDropdownDivider />
         <MenuItem onClick={() => destination()}>
-          <Plus size={16} />
-          {translate('videoEditor.app.newProjectAction')}
+          <Plus size={16} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">{translate('videoEditor.app.newProjectAction')}</span>
         </MenuItem>
       </>
     );
@@ -354,6 +424,7 @@ function ReviewMenu({
       onContextMenu={(event) => event.stopPropagation()}
     >
       <ProductDropdownMenu
+        variant="commands"
         role="menu"
         aria-label={translate('gallery.preview.reviewMenu')}
         aria-busy={pending}
@@ -366,14 +437,17 @@ function ReviewMenu({
         }}
       >
         {pending ? (
-          <p role="status" className="p-2 text-sm">
+          <p
+            role="status"
+            className="px-2.5 py-2 text-xs text-[var(--sniptale-color-text-secondary)]"
+          >
             {translate('gallery.preview.projectsLoading')}
           </p>
         ) : (
           controls()
         )}
         {failed ? (
-          <p role="alert" className="px-2 text-xs">
+          <p role="alert" className="px-2.5 py-1.5 text-xs text-[var(--sniptale-color-danger)]">
             {translate('gallery.videoReview.startFailed')}
           </p>
         ) : null}
@@ -385,7 +459,7 @@ function ReviewMenu({
 
 const RemoteMenuContext = createContext<{
   id: string | undefined;
-  show: (opening: Opening) => void;
+  show: (opening: Opening | null) => void;
 } | null>(null);
 
 /** Committing a replica replaces its remote card, possibly before the completion arrives. */
@@ -405,7 +479,8 @@ export function RemoteReviewMenuHost({
   const host = useMemo(
     () => ({
       id: opening?.item.id,
-      show: (target: Opening) => setPinned({ opening: target, context: navigationContext }),
+      show: (target: Opening | null) =>
+        setPinned(target ? { opening: target, context: navigationContext } : null),
     }),
     [opening, navigationContext]
   );
@@ -465,7 +540,8 @@ export function useReviewMenu(
       item: target,
       groupId: id ? undefined : groupId,
       left: point?.clientX ?? bounds.left,
-      top: point?.clientY ?? bounds.bottom,
+      top: point?.clientY ?? bounds.bottom + 6,
+      above: point ? null : bounds.top - 6,
     });
   }
   function close(focus: boolean) {
@@ -478,22 +554,36 @@ export function useReviewMenu(
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) show(event);
     },
   };
-  const trigger = (
-    <button
-      type="button"
-      aria-label={translate('gallery.preview.reviewMenu')}
-      title={translate('gallery.preview.reviewMenu')}
-      data-ui="gallery.videoReview.menu"
-      aria-haspopup="menu"
-      aria-expanded={!!opening || remote?.id === item.id}
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md
-        bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]
-        shadow-sm hover:bg-[var(--sniptale-color-surface-hover)] focus-visible:outline-2"
-      onClick={show}
-    >
-      <Ellipsis size={16} aria-hidden="true" />
-    </button>
-  );
+  const trigger =
+    item.type === 'quick-edit-project' && canOpenReview(item) ? (
+      <ReviewTabShortcut key={item.entityId} id={item.entityId} />
+    ) : (
+      <button
+        type="button"
+        aria-label={translate('gallery.preview.reviewMenu')}
+        title={translate('gallery.preview.reviewMenu')}
+        data-ui="gallery.videoReview.menu"
+        aria-haspopup="menu"
+        aria-expanded={!!opening || remote?.id === item.id}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] border
+        border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]
+        text-[var(--sniptale-color-text-secondary)] shadow-sm transition-colors
+        hover:bg-[var(--sniptale-color-surface-hover)] hover:text-[var(--sniptale-color-text-primary)]
+        aria-expanded:bg-[var(--sniptale-color-surface-hover)]
+        aria-expanded:text-[var(--sniptale-color-text-primary)] focus-visible:outline-none
+        focus-visible:shadow-[inset_0_0_0_1px_var(--sniptale-color-focus-ring)]"
+        onClick={(event) => {
+          if (!opening && remote?.id !== item.id) return show(event);
+          event.preventDefault();
+          event.stopPropagation();
+          if (opening) close(false);
+          else remote?.show(null);
+          event.currentTarget.focus({ preventScroll: true });
+        }}
+      >
+        <Ellipsis size={16} aria-hidden="true" />
+      </button>
+    );
   const current =
     opening &&
     (opening.groupId

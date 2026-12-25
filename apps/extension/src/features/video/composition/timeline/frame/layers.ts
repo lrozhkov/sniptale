@@ -1,7 +1,3 @@
-import { projectMotionSourcePhases } from '../../../project/motion/source-binding';
-import { resolveMotionSourcePlayback } from '../../../project/motion/source-playback';
-import { clearOfLabel } from '../../../project/motion/live-region';
-import { getFittedMediaContentFrame } from '../../draw/fitted-media';
 import { animationElapsed } from '../../../project/effect-instance/timing';
 import { rectangleTransform, nativeRectangleValues } from '../../../project/motion/rectangle';
 import type { VideoProjectShapeClip } from '../../../project/types/model';
@@ -247,22 +243,8 @@ export function resolveVideoCompositionVisualLayers(
 
   if (hasBoundedTitles) resolveTitleParents(visualLayers, project);
   if (!hasLive) return visualLayers;
-  const protectedScene =
-    visualLayers.some((layer) => {
-      if (layer.kind === 'shape') return !layer.clip.rectangle?.live;
-      if (
-        layer.kind === 'text' &&
-        (layer.clip.titleSample?.document.parent || layer.clip.titleSample?.document.clipToBox)
-      )
-        return false;
-      return layer.kind !== 'video';
-    }) ||
-    resolveVideoCompositionSpotlights(project, currentTime).scene.some(
-      (s) => s.spotlight.effect !== 'magnify'
-    );
   return visualLayers.filter((layer) => {
     if (layer.kind !== 'shape' || !layer.clip.rectangle?.live) return true;
-    if (protectedScene) return false;
     const live = layer.clip.rectangle.live;
     const owners = visualLayers.filter(
       (c) =>
@@ -271,70 +253,9 @@ export function resolveVideoCompositionVisualLayers(
         (c.clip.sourceInstanceId ?? c.clip.id) === live.sourceInstanceId
     );
     const owner = owners[0];
-    if (
-      owners.length !== 1 ||
-      owner?.kind !== 'video' ||
-      owner.spotlights?.some((s) => s.spotlight.effect !== 'magnify')
-    )
-      return false;
-    if (hasBoundedTitles && !clearOfLinkedTitles(project, visualLayers, layer, owner, currentTime))
-      return false;
-    if (hasBoundedTitles) layer.isolateSample = true;
+    if (owners.length !== 1 || owner?.kind !== 'video') return false;
     layer.sampleOwner = owner;
     return true;
-  });
-}
-
-/** A camera or its connecting span changes the mapping used to prove label separation. */
-function hasSampleMotion(project: VideoProjectRenderScope, time: number) {
-  if (!project.motionRegions?.length) return false;
-  const playback = resolveMotionSourcePlayback(project, time);
-  const at = playback?.time ?? time;
-  const regions =
-    projectMotionSourcePhases(playback?.geometryProject ?? project).motionRegions ?? [];
-  return regions.some((region) => {
-    if (at >= region.startTime) return at < region.startTime + region.duration;
-    const link = region.incomingConnection;
-    if (!link) return false;
-    const source = regions.find((candidate) => candidate.id === link.fromRegionId);
-    return !source || at >= source.startTime;
-  });
-}
-
-function clearOfLinkedTitles(
-  project: VideoProjectRenderScope,
-  layers: VideoCompositionVisualLayer[],
-  lift: Extract<VideoCompositionVisualLayer, { kind: 'shape' }>,
-  owner: Extract<VideoCompositionVisualLayer, { kind: 'video' }>,
-  time: number
-) {
-  const live = lift.clip.rectangle?.live;
-  if (
-    !live ||
-    owner.rotation ||
-    owner.trackRole === 'CAMERA' ||
-    owner.clip.sourceStyles?.length ||
-    owner.clip.sourceFilters ||
-    owner.clip.cameraSplit ||
-    project.sceneBackground?.motion ||
-    project.transitions?.length ||
-    project.compositionJoins?.length ||
-    project.effectInstances?.length ||
-    hasSampleMotion(project, time) ||
-    layers.filter((layer) => layer.kind === 'shape').length !== 1
-  )
-    return false;
-  const mapping = resolveCursorSourcePointMapping(project, owner.clipId, time);
-  if (!mapping) return false;
-  const video = getFittedMediaContentFrame(mapping);
-  const source = { width: mapping.sourceWidth, height: mapping.sourceHeight };
-  return layers.every((layer) => {
-    if (layer.kind !== 'text') return true;
-    const label = layer.clip.titleSample?.document;
-    return (
-      (label?.clipToBox || label?.parent?.id === lift.clipId) &&
-      clearOfLabel(live, label.transform, { plane: project, source, video })
-    );
   });
 }
 

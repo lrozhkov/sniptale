@@ -10,23 +10,27 @@ import {
   getDisplayNodeName,
 } from './tree-model';
 
-const requiredBadgeClassName = 'text-[11px] text-[var(--sniptale-color-text-secondary)]';
+const requiredBadgeClassName =
+  'shrink-0 text-[11px] leading-4 text-[var(--sniptale-color-text-muted)]';
 const treeRowClassName = [
-  'flex min-h-8 items-center gap-1 rounded-[4px] px-1',
+  'flex min-h-7 items-center gap-1 rounded-[4px] px-1 transition-colors',
   'hover:bg-[var(--sniptale-color-surface-hover)]',
+  'group-focus-visible/treeitem:bg-[var(--sniptale-color-surface-hover)]',
+  'group-focus-visible/treeitem:ring-1 group-focus-visible/treeitem:ring-inset',
+  'group-focus-visible/treeitem:ring-[var(--sniptale-color-border-strong)]',
 ].join(' ');
-const treeLabelBaseClassName = [
-  'min-w-0 flex-1 truncate text-[13px] leading-[18px]',
-  'text-[var(--sniptale-color-text-primary)]',
-].join(' ');
-const treeItemClassName = [
-  'rounded-[4px] outline-none focus-visible:ring-1',
-  'focus-visible:ring-[var(--sniptale-color-border-strong)]',
+const treeLabelBaseClassName = 'min-w-0 flex-1 truncate text-[13px] leading-[18px]';
+const treeItemClassName = 'group/treeitem outline-none';
+const treeToggleButtonClassName = [
+  'grid size-6 shrink-0 place-items-center rounded-[4px]',
+  'text-[var(--sniptale-color-text-muted)] transition-colors',
+  'hover:bg-[var(--sniptale-color-surface-hover)] hover:text-[var(--sniptale-color-text-primary)]',
 ].join(' ');
 
 type SettingsTransferTreeNodeProps = {
   node: TransferDisplayTreeNode;
   required?: boolean;
+  disabled?: boolean;
   level: number;
   selected: ReadonlySet<string>;
   onToggle: (node: SettingsTransferTreeNode, checked: boolean) => void;
@@ -94,18 +98,24 @@ function resolveNodeSelectionState(
 export function SettingsTransferTreeNodeItem(props: SettingsTransferTreeNodeProps) {
   const checkboxRef = useRef<HTMLInputElement>(null);
   const state = resolveNodeSelectionState(props.node, props.selected, props.required);
+  const disabled = Boolean(props.disabled) || state.disabled;
   const name = getDisplayNodeName(props.node);
   const title = props.node.kind === 'group' ? name : `${name} (${props.node.id})`;
   const expandable = props.node.children.length > 0;
   const expanded = expandable && props.expandedIds.has(props.node.id);
-  const labelWeightClassName =
-    props.node.kind === 'group' && props.level === 1 ? 'font-medium' : 'font-normal';
+  const labelToneClassName =
+    props.node.kind === 'group'
+      ? 'font-medium text-[var(--sniptale-color-text-primary)]'
+      : expandable
+        ? 'font-normal text-[var(--sniptale-color-text-primary)]'
+        : 'font-normal text-[var(--sniptale-color-text-secondary)]';
 
   useEffect(() => {
     if (checkboxRef.current) checkboxRef.current.indeterminate = state.indeterminate;
   }, [state.indeterminate]);
 
   const handleToggle = (nextChecked: boolean) => {
+    if (props.disabled) return;
     if (props.node.kind === 'group') {
       if (state.transferRoots) props.onBulkToggle(state.transferRoots, nextChecked);
       return;
@@ -137,26 +147,26 @@ export function SettingsTransferTreeNodeItem(props: SettingsTransferTreeNodeProp
                 : 'settings.settingsTransfer.expandNode'
             )}
             onClick={() => props.onToggleExpanded(props.node.id)}
-            className="grid size-7 shrink-0 place-items-center rounded-md"
+            className={treeToggleButtonClassName}
           >
             <ChevronRight
               aria-hidden="true"
-              size={15}
+              size={14}
               className={expanded ? 'rotate-90 transition-transform' : 'transition-transform'}
             />
           </button>
         ) : (
-          <span className="size-7 shrink-0" />
+          <span aria-hidden="true" className="size-6 shrink-0" />
         )}
         <label
           className={[
-            'flex min-w-0 flex-1 items-center gap-2 py-1',
-            state.disabled ? 'cursor-default opacity-50' : 'cursor-pointer',
+            'flex min-w-0 flex-1 items-center gap-1.5 py-0.5',
+            disabled ? 'cursor-default opacity-50' : 'cursor-pointer',
           ].join(' ')}
         >
           <input
             className="sniptale-parameter-check m-0! shrink-0 disabled:opacity-100!"
-            disabled={state.disabled}
+            disabled={disabled}
             ref={(element) => {
               checkboxRef.current = element;
               props.registerCheckbox(props.node.id, element);
@@ -166,7 +176,7 @@ export function SettingsTransferTreeNodeItem(props: SettingsTransferTreeNodeProp
             tabIndex={-1}
             onChange={(event) => handleToggle(event.currentTarget.checked)}
           />
-          <span className={`${treeLabelBaseClassName} ${labelWeightClassName}`} title={title}>
+          <span className={`${treeLabelBaseClassName} ${labelToneClassName}`} title={title}>
             {name}
           </span>
           {state.required ? (
@@ -177,7 +187,10 @@ export function SettingsTransferTreeNodeItem(props: SettingsTransferTreeNodeProp
         </label>
       </div>
       {expanded ? (
-        <ul role="group" className="ml-5 border-l border-[var(--sniptale-color-border-soft)] pl-2">
+        <ul
+          role="group"
+          className="ml-4 space-y-0.5 border-l border-[var(--sniptale-color-border-soft)] pl-2"
+        >
           {props.node.children.map((child) => (
             <SettingsTransferTreeNodeItem
               key={child.id}

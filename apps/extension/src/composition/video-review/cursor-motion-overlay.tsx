@@ -1,5 +1,6 @@
 import { translate } from '../../platform/i18n';
-import { useEffect, useRef, useState } from 'react';
+import { visibleCursorPoint, type CursorVisibility } from './cursor-visibility';
+import { useId, useEffect, useRef, useState } from 'react';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import { sampleCursorFocusSegment } from '../../features/video/project/cursor-focus-path/evaluator';
 import {
@@ -17,8 +18,11 @@ export function ReviewCursorMotionOverlay(props: {
   onChange(path: CursorFocusPath): void;
   output: { width: number; height: number };
   video: { x: number; y: number; width: number; height: number };
+  visibility?: CursorVisibility | undefined;
   projection?: QuickEditHomography | undefined;
 }) {
+  const maskId = useId();
+  const { visibility } = props;
   const [draft, setDraft] = useState<CursorFocusPath | null>(null);
   const gesture = useRef<{
     pointer: number;
@@ -49,8 +53,16 @@ export function ReviewCursorMotionOverlay(props: {
       x: props.video.x + p.x * props.video.width,
       y: props.video.y + p.y * props.video.height,
     };
-    return props.projection ? (projectQuickEditPoint(props.projection, v) ?? v) : v;
+    return props.projection ? projectQuickEditPoint(props.projection, v) : v;
   };
+  const visible = (p: { x: number; y: number }) => !visibility || visibleCursorPoint(visibility, p);
+  const editable = (id: string) => {
+    const key = segment.keys.find((key) => key.id === id);
+    const p = key && point(key);
+    return p && visible(p);
+  };
+  const points = (list: readonly { x: number; y: number }[]) =>
+    list.map(({ x, y }) => `${x},${y}`).join(' ');
   const samples = sampleCursorFocusSegment(segment, path.smoothing).map(point);
   return (
     <svg
@@ -63,14 +75,19 @@ export function ReviewCursorMotionOverlay(props: {
         if (!d || d.pointer !== e.pointerId) return;
         e.stopPropagation();
         const bounds = e.currentTarget.getBoundingClientRect();
-        let p = {
+        if (!bounds.width || !bounds.height || !editable(d.id)) return;
+        const screen = {
           x: ((e.clientX - bounds.left) * props.output.width) / bounds.width,
           y: ((e.clientY - bounds.top) * props.output.height) / bounds.height,
         };
         const inverse = props.projection && invertQuickEditProjection(props.projection);
-        if (inverse) p = projectQuickEditPoint(inverse, p) ?? p;
+        if (!visible(screen) || (props.projection && !inverse)) return;
+        const p = inverse ? projectQuickEditPoint(inverse, screen) : screen;
+        if (!p) return;
         const x = Math.max(0, Math.min(1, (p.x - props.video.x) / props.video.width));
         const y = Math.max(0, Math.min(1, (p.y - props.video.y) / props.video.height));
+        const projected = point({ x, y });
+        if (!projected || !visible(projected)) return;
         d.after = {
           ...d.before,
           segments: d.before.segments.map((s) => ({
@@ -87,31 +104,48 @@ export function ReviewCursorMotionOverlay(props: {
         cancel();
         if (e.currentTarget.hasPointerCapture(e.pointerId))
           e.currentTarget.releasePointerCapture(e.pointerId);
-        if (d.after !== d.before) props.onChange(d.after);
+        if (d.after !== d.before && editable(d.id)) props.onChange(d.after);
       }}
       onPointerCancel={cancel}
     >
+      {visibility && (
+        <defs>
+          <mask
+            id={maskId}
+            maskUnits="userSpaceOnUse"
+            x={0}
+            y={0}
+            width={props.output.width}
+            height={props.output.height}
+          >
+            <polygon points={points(visibility.window)} fill="white" />
+            {visibility.covers.map((cover, index) => (
+              <polygon key={index} points={points(cover)} fill="black" />
+            ))}
+          </mask>
+        </defs>
+      )}
       <polyline
-        points={samples.map((p) => `${p.x},${p.y}`).join(' ')}
+        mask={visibility ? `url(#${maskId})` : undefined}
+        points={samples.every((p) => p !== null) ? points(samples) : ''}
         fill="none"
-        stroke="var(--sniptale-color-accent)"
+        stroke="var(--sniptale-color-canvas-selection)"
         strokeWidth={2}
         strokeDasharray="5 4"
       />
       {segment.keys.map((key, index) => {
         const p = point(key);
+        if (!p || !visible(p)) return null;
         const { boundary, label } = resolveCursorMotionPointName(index, segment.keys.length);
         return (
           <g key={key.id}>
             <circle
               data-cursor-motion-point={key.id}
-              className="pointer-events-auto cursor-move"
+              className="pointer-events-auto cursor-grab active:cursor-grabbing"
               cx={p.x}
               cy={p.y}
-              r={key.id === props.selectedKeyId ? 10 : 8}
-              fill="var(--sniptale-color-surface-panel)"
-              stroke="var(--sniptale-color-accent)"
-              strokeWidth={2}
+              r={11}
+              fill="transparent"
               role="button"
               tabIndex={0}
               aria-label={label}
@@ -137,10 +171,23 @@ export function ReviewCursorMotionOverlay(props: {
             >
               <title>{label}</title>
             </circle>
+            <circle
+              className="pointer-events-none"
+              cx={p.x}
+              cy={p.y}
+              r={key.id === props.selectedKeyId ? 9 : 8}
+              fill={
+                key.id === props.selectedKeyId ? 'var(--sniptale-color-canvas-selection)' : '#fff'
+              }
+              stroke="var(--sniptale-color-canvas-selection)"
+              strokeWidth={1.25}
+            />
             {boundary === 'start' ? (
               <polygon
                 points={`${p.x - 2.5},${p.y - 3.5} ${p.x - 2.5},${p.y + 3.5} ${p.x + 3.5},${p.y}`}
-                fill="var(--sniptale-color-text-primary)"
+                fill={
+                  key.id === props.selectedKeyId ? '#fff' : 'var(--sniptale-color-canvas-selection)'
+                }
                 aria-hidden="true"
                 className="pointer-events-none"
               />
@@ -151,7 +198,9 @@ export function ReviewCursorMotionOverlay(props: {
                 width={6}
                 height={6}
                 rx={1}
-                fill="var(--sniptale-color-text-primary)"
+                fill={
+                  key.id === props.selectedKeyId ? '#fff' : 'var(--sniptale-color-canvas-selection)'
+                }
                 aria-hidden="true"
                 className="pointer-events-none"
               />
@@ -161,7 +210,9 @@ export function ReviewCursorMotionOverlay(props: {
                 y={p.y + 3.5}
                 fontSize={10}
                 textAnchor="middle"
-                fill="var(--sniptale-color-text-primary)"
+                fill={
+                  key.id === props.selectedKeyId ? '#fff' : 'var(--sniptale-color-canvas-selection)'
+                }
                 aria-hidden="true"
                 className="pointer-events-none select-none"
               >

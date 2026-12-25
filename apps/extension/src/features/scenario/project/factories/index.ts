@@ -89,9 +89,9 @@ export function createTourDocument(
     id,
     stage: { aspect: '16:9', background: '#111827' },
     style: {
-      accent: '#f97316',
+      accent: '#b4b2ff',
       text: '#ffffff',
-      surface: '#1f2937',
+      surface: '#20222c',
       textAppearance: { presentation: 'caption-bottom', alignment: 'start', placement: 'auto' },
       hotspotAppearance: { presentation: 'callout', alignment: 'start', placement: 'auto' },
     },

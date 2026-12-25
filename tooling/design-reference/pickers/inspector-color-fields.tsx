@@ -89,6 +89,9 @@ export function InspectorColorField({
               errorTarget={errorTarget}
               disabled={open}
               value={Math.round((getColorAlpha(visible) ?? 1) * 100)}
+              onPreview={(value) =>
+                showPreview(value === null ? null : setColorAlpha(color, value / 100))
+              }
               onChange={(value) => {
                 const next = setColorAlpha(color, value / 100);
                 if (next) commit(next);

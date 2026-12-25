@@ -1,6 +1,7 @@
+import { useFrameStep } from './use-frame-step';
 import type { ReviewBeforeAction } from './note-transitions';
 import { useEffect, useRef } from 'react';
-import type { ReviewAnnotation } from '../../features/video/review/types';
+import type { ReviewAnchor, ReviewAnnotation } from '../../features/video/review/types';
 import { reviewCommandSourceTime, type ReviewCommandPort } from './command-context';
 
 import {
@@ -33,7 +34,20 @@ function handleBoundaryShortcut(
   return true;
 }
 
+export const markerWrites = new WeakMap<ReviewCommandPort, () => Promise<boolean> | undefined>();
+
+export const taskExits = new WeakMap<
+  ReviewCommandPort,
+  (publish: () => Promise<boolean>) => Promise<boolean>
+>();
+export const taskKeys = new WeakMap<ReviewCommandPort, (anchor: ReviewAnchor) => void>();
+export const structureKeys = new WeakMap<
+  ReviewCommandPort,
+  (event: KeyboardEvent, target: HTMLElement) => void
+>();
 function useReviewKeys({
+  commands,
+  structureBlocked,
   step,
   seek,
   play,
@@ -49,7 +63,9 @@ function useReviewKeys({
   sequenceSelected,
   selectionCommand,
 }: {
-  step(direction: -1 | 1, large: boolean): void;
+  commands: ReviewCommandPort;
+  structureBlocked: boolean;
+  step(event: KeyboardEvent): void;
   navigation: { start: number; end: number };
   seek(value: number, snap?: boolean): void;
   play(): void;
@@ -83,7 +99,12 @@ function useReviewKeys({
       )
         return;
       const target = reviewKeyboardTarget(event);
-      if (!target || reviewOwnsPlaybackKeys(target)) return;
+      if (
+        !target ||
+        target.closest('.structure-panel,.story-popover,.story-rail,.story-board') ||
+        reviewOwnsPlaybackKeys(target)
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       playbackSpace.current = true;
@@ -101,18 +122,50 @@ function useReviewKeys({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.key === 'Process') return;
       const command = reviewDocumentCommand(event);
-      const target = reviewKeyboardTarget(event, !!command);
-      if (!target || reviewOwnsKeys(target, !!command)) return;
+      const key = event.code.startsWith('Key')
+        ? event.code.slice(3).toLowerCase()
+        : event.key.toLowerCase();
+      const structure = structureKeys.get(commands);
+      const noteKey =
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (key === 'm' || (!!structure && key === 'n' && !event.shiftKey));
+      const target = reviewKeyboardTarget(event, !!command || noteKey);
+      if (!target) return;
+      if (
+        noteKey &&
+        (target.closest('select,[role="combobox"]') ||
+          hasOpenReviewDrawer(target.closest('[data-ui="gallery.videoReview.dialog"]')))
+      )
+        return;
+      if (reviewOwnsKeys(target, !!command || noteKey)) return;
       if (command) {
         event.preventDefault();
         if (!event.repeat) ({ save, undo, redo })[command]();
         return;
       }
-      const key = event.code.startsWith('Key')
-        ? event.code.slice(3).toLowerCase()
-        : event.key.toLowerCase();
       const primaryModifier =
         !event.altKey && !(event.ctrlKey && event.metaKey) && (event.ctrlKey || event.metaKey);
+      if (
+        structure &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        ((!event.altKey && key === 'm') ||
+          (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) ||
+          (isReviewDeleteShortcut(event) && !!target.closest('[data-structure-marker]')))
+      ) {
+        event.preventDefault();
+        if (!structureBlocked && !event.repeat) structure(event, target);
+        return;
+      }
+      if (
+        isReviewDeleteShortcut(event) &&
+        target.closest('.story-rail,.story-board,.structure-panel,.story-popover')
+      ) {
+        event.preventDefault();
+        return;
+      }
       if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
         if (!event.repeat) cancelDrawing();
@@ -139,7 +192,7 @@ function useReviewKeys({
         return;
       }
       if (handleBoundaryShortcut(event, navigation, seek)) return;
-      if (!event.shiftKey && key === 'm') {
+      if (!event.shiftKey && key === (structure ? 'n' : 'm')) {
         event.preventDefault();
         if (!event.repeat) add();
         return;
@@ -152,8 +205,7 @@ function useReviewKeys({
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         if (reviewOwnsNavigation(target)) return;
         event.preventDefault();
-        const direction = event.key === 'ArrowLeft' ? -1 : 1;
-        step(direction, event.shiftKey);
+        step(event);
       }
     };
     window.addEventListener('keydown', onPlaybackKeyDown, true);
@@ -191,29 +243,42 @@ export function useReviewEditorShortcuts(args: {
   cancelDrawing(): void;
   pointTool(): void;
   remove(): void;
-  addComment(): void;
+  addComment(open?: (anchor: ReviewAnchor) => void): void;
   toggleCut(): void;
 }) {
   const editingBlocked = !!args.composerAnnotation;
   const exportBlocked = args.exporterPhase !== 'idle';
   const pendingDraftBlocked = !!args.pendingKeyPress;
   const admit = args.beforeAction ?? ((action: () => void) => action());
-  useReviewKeys({
-    sequenceSelected: !!args.sequenceSelected,
-    step: (direction, large) => {
-      if (args.busy || exportBlocked) return;
-      const context = args.commands.capture();
-      if (!context) return;
-      args.commands.admit(context, (accepted) => {
-        const time = reviewCommandSourceTime(accepted);
-        if (time === null) return;
-        const next = args.boundaries
-          ? direction > 0
+  const move = (direction: -1 | 1, seconds: number) => {
+    if (args.busy || exportBlocked) return;
+    const context = args.commands.capture();
+    if (!context) return;
+    args.commands.admit(context, (accepted) => {
+      const time = reviewCommandSourceTime(accepted);
+      if (time === null) return;
+      if (args.boundaries) {
+        const next =
+          direction > 0
             ? args.boundaries.find((value) => value > time)
-            : [...args.boundaries].reverse().find((value) => value < time)
-          : time + direction * (large ? 1 : 0.1);
+            : [...args.boundaries].reverse().find((value) => value < time);
         args.seek(next ?? time);
-      });
+      } else {
+        args.seek(time + direction * seconds, false);
+      }
+    });
+  };
+  const start = useFrameStep(
+    (direction, _elapsed, delta) => move(direction, delta),
+    args.busy || exportBlocked || !!args.boundaries
+  );
+  useReviewKeys({
+    commands: args.commands,
+    structureBlocked: editingBlocked || pendingDraftBlocked || args.busy || exportBlocked,
+    sequenceSelected: !!args.sequenceSelected,
+    step: (event) => {
+      if (event.shiftKey || args.boundaries) move(event.key === 'ArrowLeft' ? -1 : 1, 1);
+      else start(event);
     },
     navigation: args.navigation,
     seek: (...values) => {
@@ -236,7 +301,10 @@ export function useReviewEditorShortcuts(args: {
       if (!editingBlocked && !args.busy && !exportBlocked) admit(args.remove);
     },
     add: () => {
-      if (!editingBlocked && !args.busy && !exportBlocked) args.addComment();
+      if (editingBlocked || args.busy || exportBlocked || pendingDraftBlocked) return;
+      const open = taskKeys.get(args.commands);
+      if (open) args.addComment(open);
+      else args.addComment();
     },
     tool: (key) => {
       if (!editingBlocked && !args.busy && !exportBlocked) {

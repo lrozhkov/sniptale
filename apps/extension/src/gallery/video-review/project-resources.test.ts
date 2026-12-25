@@ -1,9 +1,10 @@
 import { expect, it, vi } from 'vitest';
+import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { projectResources, connectedResources } from './project-resources';
 
-function open() {
+function open(advanced = createQuickEditAdvancedState()) {
   return createVideoReviewSession({
     workspace: {
       aggregateId: 'recording:r',
@@ -13,7 +14,7 @@ function open() {
       revision: 1,
       cursor: 0,
       history: [],
-      advanced: createQuickEditAdvancedState(),
+      advanced,
       createdAt: 1,
       updatedAt: 1,
     },
@@ -107,6 +108,7 @@ const library = vi.hoisted(() => ({
   metadata: vi.fn(),
   thumbnail: vi.fn(),
   items: vi.fn(),
+  boundNames: vi.fn(async (): Promise<(readonly [string, { filename: string }])[]> => []),
   catalog: vi.fn(),
   get: vi.fn(),
 }));
@@ -120,6 +122,9 @@ vi.mock('../../composition/persistence/gallery-saved-views', () => ({
 }));
 vi.mock('../../composition/persistence/projects/library-asset-binding', () => ({
   readLibraryAudioBindingSource: async () => ({ file: new File(['test'], 'a.mp3') }),
+}));
+vi.mock('../../composition/persistence/projects/library-audio-source', () => ({
+  boundAudioNames: library.boundNames,
 }));
 vi.mock('../../composition/persistence/effect-bundles', () => ({
   listEffectBundles: library.catalog,
@@ -215,7 +220,10 @@ it('offers only live presentation entries and refuses hidden or changed thumbnai
     { kind: 'audio' },
   ]);
   expect(await resources.read({ kind: 'presentation-library' })).toMatchObject({
-    value: [[expect.objectContaining({ id: 'v', sourceUrl: 'https://demo.test' })], []],
+    value: [
+      [expect.objectContaining({ id: 'v', sourceUrl: 'https://demo.test' })],
+      [{ folderFilter: 'audio' }],
+    ],
   });
   const read = () => resources.read({ kind: 'presentation-thumbnail', id: 'v' });
   library.metadata.mockResolvedValueOnce(hidden);
@@ -251,9 +259,14 @@ it('lists live sequence originals and identifies grouped microphone recordings w
       recordingGroup: { role: 'microphone', groupId: 'private' },
     },
   ]);
-  expect(await resources.read({ kind: 'presentation-library' })).toEqual({ value: [[], []] });
+  expect(await resources.read({ kind: 'presentation-library' })).toEqual({
+    value: [[], [{ folderFilter: 'audio' }]],
+  });
   expect(await resources.read({ kind: 'presentation-library', sequence: true })).toMatchObject({
-    value: [[{ id: 'r' }, { id: 'x' }, { id: 'microphone', microphone: true }], []],
+    value: [
+      [{ id: 'r' }, { id: 'x' }, { id: 'microphone', microphone: true }],
+      [{ folderFilter: 'audio' }],
+    ],
   });
   library.metadata
     .mockResolvedValueOnce(live)
@@ -262,6 +275,264 @@ it('lists live sequence originals and identifies grouped microphone recordings w
   expect(await resources.read({ kind: 'presentation-thumbnail', id: 'r', sequence: true })).toEqual(
     { value: null }
   );
+  resources.dispose();
+  await session.dispose();
+});
+
+it('resolves owned library and bound audio names and excludes foreign references', async () => {
+  library.items.mockReset();
+  library.boundNames.mockReset();
+  const direct = 'project-asset:direct-vo';
+  const bound = 'project-asset:bound-music';
+  const foreign = 'project-asset:foreign-music';
+  const advanced = createQuickEditAdvancedState();
+  const session = open({
+    ...advanced,
+    audio: {
+      ...advanced.audio,
+      voiceover: [
+        createQuickEditAudioClip({
+          id: 'vo-1',
+          assetId: direct,
+          timelineStart: 0,
+          duration: 1,
+          endMax: 2,
+        }),
+      ],
+      music: [
+        createQuickEditAudioClip({
+          id: 'music-1',
+          assetId: bound,
+          timelineStart: 0,
+          duration: 1,
+          endMax: 2,
+        }),
+      ],
+    },
+  });
+  const base = session.getSnapshot();
+  const beforeWorkspace = structuredClone(base.snapshot.workspace);
+  const foreignClip = createQuickEditAudioClip({
+    id: 'foreign-1',
+    assetId: foreign,
+    timelineStart: 0,
+    duration: 1,
+    endMax: 2,
+  });
+  vi.spyOn(session, 'getSnapshot').mockReturnValue({
+    ...base,
+    document: {
+      ...base.document,
+      advancedContent: {
+        ...base.document.advancedContent,
+        audio: {
+          ...base.document.advancedContent.audio,
+          music: [...base.document.advancedContent.audio.music, foreignClip],
+        },
+      },
+    },
+  });
+  library.items.mockResolvedValue([
+    {
+      source: { kind: 'project-asset', projectAssetId: 'direct-vo' },
+      filename: 'Direct.webm',
+      duration: 3.5,
+    },
+    {
+      source: { kind: 'project-asset', projectAssetId: 'foreign-music' },
+      filename: 'Foreign.webm',
+      duration: 9,
+    },
+    {
+      source: { kind: 'project-asset', projectAssetId: 'other-project' },
+      filename: 'Other.webm',
+      duration: 4,
+    },
+  ]);
+  library.boundNames.mockResolvedValue([[bound, { filename: 'Bound.webm' }]]);
+
+  const resources = projectResources(session);
+  expect(await resources.read({ kind: 'audio-assets' })).toEqual({
+    value: [
+      [direct, { filename: 'Direct.webm', duration: 3.5 }],
+      [bound, { filename: 'Bound.webm' }],
+    ],
+  });
+  expect(library.items).toHaveBeenCalledWith({ includeProjectRetained: true });
+  expect(library.boundNames).toHaveBeenCalledTimes(1);
+  expect(library.boundNames).toHaveBeenCalledWith([bound]);
+  expect(session.getSnapshot().snapshot.workspace).toEqual(beforeWorkspace);
+  resources.dispose();
+  await session.dispose();
+});
+
+it('rechecks audio asset ownership before and after asynchronous bound name reads', async () => {
+  library.items.mockReset();
+  library.boundNames.mockReset();
+  const kept = 'project-asset:kept-vo';
+  const revokedBefore = 'project-asset:revoked-before';
+  const revokedDuring = 'project-asset:revoked-during';
+  const emptyAdvanced = createQuickEditAdvancedState();
+
+  const beforeSession = open({
+    ...emptyAdvanced,
+    audio: {
+      ...emptyAdvanced.audio,
+      music: [
+        createQuickEditAudioClip({
+          id: 'm-before',
+          assetId: revokedBefore,
+          timelineStart: 0,
+          duration: 1,
+          endMax: 2,
+        }),
+      ],
+    },
+  });
+  const beforeOriginal = beforeSession.getSnapshot();
+  let currentBefore = beforeOriginal;
+  vi.spyOn(beforeSession, 'getSnapshot').mockImplementation(() => currentBefore);
+  let resolveItems!: (items: unknown[]) => void;
+  const itemsPromise = new Promise<unknown[]>((resolve) => {
+    resolveItems = resolve;
+  });
+  library.items.mockReturnValueOnce(itemsPromise);
+  const beforeResources = projectResources(beforeSession);
+  const pendingBefore = beforeResources.read({ kind: 'audio-assets' });
+  await vi.waitFor(() => {
+    expect(library.items).toHaveBeenCalledTimes(1);
+  });
+  currentBefore = {
+    ...beforeOriginal,
+    snapshot: {
+      ...beforeOriginal.snapshot,
+      workspace: {
+        ...beforeOriginal.snapshot.workspace,
+        advanced: emptyAdvanced,
+      },
+    },
+  };
+  resolveItems([]);
+  expect(await pendingBefore).toEqual({ value: [] });
+  expect(library.boundNames).not.toHaveBeenCalled();
+  beforeResources.dispose();
+  await beforeSession.dispose();
+
+  const keptClip = createQuickEditAudioClip({
+    id: 'vo-kept',
+    assetId: kept,
+    timelineStart: 0,
+    duration: 1,
+    endMax: 2,
+  });
+  const revokedClip = createQuickEditAudioClip({
+    id: 'm-revoked',
+    assetId: revokedDuring,
+    timelineStart: 0,
+    duration: 1,
+    endMax: 2,
+  });
+  const duringSession = open({
+    ...emptyAdvanced,
+    audio: {
+      ...emptyAdvanced.audio,
+      voiceover: [keptClip],
+      music: [revokedClip],
+    },
+  });
+  const duringOriginal = duringSession.getSnapshot();
+  let currentDuring = duringOriginal;
+  vi.spyOn(duringSession, 'getSnapshot').mockImplementation(() => currentDuring);
+  library.items.mockResolvedValueOnce([
+    {
+      source: { kind: 'project-asset', projectAssetId: 'kept-vo' },
+      filename: 'Kept.webm',
+      duration: 2,
+    },
+  ]);
+  let resolveBound!: (pairs: (readonly [string, { filename: string }])[]) => void;
+  library.boundNames.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveBound = resolve;
+    })
+  );
+  const duringResources = projectResources(duringSession);
+  const pendingDuring = duringResources.read({ kind: 'audio-assets' });
+  await vi.waitFor(() => {
+    expect(library.boundNames).toHaveBeenCalledWith([revokedDuring]);
+  });
+  currentDuring = {
+    ...duringOriginal,
+    snapshot: {
+      ...duringOriginal.snapshot,
+      workspace: {
+        ...duringOriginal.snapshot.workspace,
+        advanced: {
+          ...duringOriginal.snapshot.workspace.advanced,
+          audio: {
+            ...duringOriginal.snapshot.workspace.advanced.audio,
+            voiceover: [keptClip],
+            music: [],
+          },
+        },
+      },
+    },
+  };
+  resolveBound([[revokedDuring, { filename: 'Revoked.webm' }]]);
+  expect(await pendingDuring).toEqual({
+    value: [[kept, { filename: 'Kept.webm', duration: 2 }]],
+  });
+  duringResources.dispose();
+  await duringSession.dispose();
+});
+
+it('preserves available library audio metadata when boundAudioNames fails', async () => {
+  library.items.mockReset();
+  library.boundNames.mockReset();
+  const direct = 'project-asset:direct-vo';
+  const bound = 'project-asset:bound-music';
+  const advanced = createQuickEditAdvancedState();
+  const session = open({
+    ...advanced,
+    audio: {
+      ...advanced.audio,
+      voiceover: [
+        createQuickEditAudioClip({
+          id: 'vo-1',
+          assetId: direct,
+          timelineStart: 0,
+          duration: 1,
+          endMax: 2,
+        }),
+      ],
+      music: [
+        createQuickEditAudioClip({
+          id: 'music-1',
+          assetId: bound,
+          timelineStart: 0,
+          duration: 1,
+          endMax: 2,
+        }),
+      ],
+    },
+  });
+  const beforeWorkspace = structuredClone(session.getSnapshot().snapshot.workspace);
+  library.items.mockResolvedValueOnce([
+    {
+      source: { kind: 'project-asset', projectAssetId: 'direct-vo' },
+      filename: 'Direct.webm',
+      duration: null,
+    },
+  ]);
+  library.boundNames.mockRejectedValueOnce(new Error('IndexedDB read failed'));
+
+  const resources = projectResources(session);
+  expect(await resources.read({ kind: 'audio-assets' })).toEqual({
+    value: [[direct, { filename: 'Direct.webm' }]],
+  });
+  expect(library.boundNames).toHaveBeenCalledTimes(1);
+  expect(library.boundNames).toHaveBeenCalledWith([bound]);
+  expect(session.getSnapshot().snapshot.workspace).toEqual(beforeWorkspace);
   resources.dispose();
   await session.dispose();
 });

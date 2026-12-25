@@ -1,36 +1,39 @@
-import { clipEnd } from './clock';
-import { duplicateClip, reserveClipSpace } from './clips';
+import { spanDuration } from './clock';
+import {
+  duplicateClip,
+  planClipPlacement,
+  removeSelectedClips,
+  placeClip,
+  type ClipPlacement,
+} from './clips';
 import type { ReviewSequence, SequenceClip, SequenceIds, SequenceTrack } from './model';
 
 export type RemoveClip = {
   kind: 'remove';
+  sync?: readonly string[];
   clipId: string;
   ripple: boolean;
   group?: readonly string[];
 };
 export type MoveClip = {
   kind: 'move' | 'duplicate';
+  sync?: readonly string[];
+  solo?: true;
   clipId: string;
   group?: readonly string[];
   toTrackId: string;
   time: number;
   ripple: boolean;
   closeGap?: boolean;
+  overwrite?: true;
 };
 type Command = (RemoveClip | MoveClip) & { trackId: string };
 
-/** The anchor is authoritative. The client cannot supply placements or occurrence IDs. */
-export function editClipGroup(
-  sequence: ReviewSequence,
-  command: Command,
-  group: readonly string[],
-  ids: SequenceIds
-): ReviewSequence {
+function selection(sequence: ReviewSequence, command: Command, group: readonly string[]) {
   const selected = new Set(group);
   if (selected.size !== group.length || group.length < 2 || !selected.has(command.clipId))
     throw new RangeError('invalid-clip-group');
   let first = Infinity;
-  let end = 0;
   let anchor: SequenceClip | undefined;
   const targets = new Map<SequenceTrack, SequenceClip[]>();
   let count = 0;
@@ -42,51 +45,163 @@ export function editClipGroup(
       if (clip.cut) throw new RangeError('missing-clip');
       if (clip.id === command.clipId && track.id === command.trackId) anchor = clip;
       first = Math.min(first, clip.start);
-      end = Math.max(end, clipEnd(clip));
       count++;
     }
     targets.set(track, members);
   }
   if (!anchor || count !== selected.size) throw new RangeError('missing-clip');
+  return { selected, targets, first, anchor };
+}
+
+type GroupMove = MoveClip & { trackId: string };
+type Step = ReturnType<typeof planClipPlacement>;
+type PlacementRow = {
+  source: SequenceTrack;
+  destination: SequenceTrack;
+  items: { clip: SequenceClip; start: number; step: Step }[];
+  shift: number;
+};
+
+/** All step boundaries refer to the original destination clock. Only the occupied
+ * spans of the group reserve space. Each insertion consumes the gap before it. */
+export function planClipGroup(
+  sequence: ReviewSequence,
+  command: GroupMove,
+  group: readonly string[]
+) {
+  const { selected, targets, first, anchor } = selection(sequence, command, group);
+  const copy = command.kind === 'duplicate';
+  const mode: ClipPlacement = command.overwrite ? 'overwrite' : command.ripple ? 'shift' : 'free';
+  const distance =
+    sequence.tracks.findIndex((t) => t.id === command.toTrackId) -
+    sequence.tracks.findIndex((t) => t.id === command.trackId);
+  const origin = copy ? command.time : command.time - (anchor.start - first);
+  const rows: PlacementRow[] = [];
+  let conflict: 'bounds' | 'locked' | 'protected' | 'occupied' | undefined;
+  let blockedStep: ReturnType<typeof planClipPlacement> | undefined;
+  let blocker: SequenceClip | undefined;
+  let blockedTrack: string | undefined;
   if (
-    command.ripple !== (command.kind === 'duplicate') ||
-    (command.kind !== 'remove' && (command.closeGap || command.toTrackId !== command.trackId)) ||
-    (command.kind === 'duplicate' && command.time !== end)
+    !Number.isFinite(origin) ||
+    origin < 0 ||
+    !sequence.tracks.some((t) => t.id === command.toTrackId)
   )
+    conflict = 'bounds';
+  for (const [source, members] of targets) {
+    if (conflict) break;
+    const destination = sequence.tracks[sequence.tracks.indexOf(source) + distance];
+    if (!destination) {
+      conflict = 'bounds';
+      break;
+    }
+    if (destination.locked) {
+      conflict = 'locked';
+      blockedTrack = destination.id;
+      break;
+    }
+    const lifted = copy
+      ? destination
+      : { ...destination, clips: destination.clips.filter((item) => !selected.has(item.id)) };
+    const row: PlacementRow = { source, destination, items: [], shift: 0 };
+    rows.push(row);
+    for (const clip of members) {
+      const start = !copy && clip.id === anchor.id ? command.time : origin + (clip.start - first);
+      const step = planClipPlacement(lifted, start - row.shift, spanDuration(clip), mode);
+      if (step.conflict) {
+        conflict = step.protectedCut ? 'protected' : 'occupied';
+        blockedTrack = destination.id;
+        blockedStep = step;
+        blocker = step.occupied[0];
+        break;
+      }
+      row.items.push({ clip, start, step });
+      row.shift += step.shift;
+    }
+  }
+  const replaced = new Set(
+    mode === 'overwrite'
+      ? rows.flatMap((row) => row.items.flatMap(({ step }) => step.occupied.map((item) => item.id)))
+      : []
+  );
+  return {
+    rows,
+    origin,
+    mode,
+    copy,
+    conflict,
+    blockedTrack,
+    blocker,
+    blockedStep,
+    replaced: replaced.size,
+  };
+}
+export type GroupPlacement = ReturnType<typeof planClipGroup>;
+
+export function editClipGroup(
+  sequence: ReviewSequence,
+  command: Command,
+  group: readonly string[],
+  ids: SequenceIds
+): ReviewSequence {
+  if (command.kind === 'remove') {
+    const { targets } = selection(sequence, command, group);
+    return {
+      ...sequence,
+      tracks: sequence.tracks.map((track) => {
+        const members = targets.get(track);
+        return members ? removeSelectedClips(track, members, command.ripple, ids) : track;
+      }),
+    };
+  }
+  if (command.closeGap || (command.overwrite && (command.ripple || command.kind === 'duplicate')))
     throw new RangeError('invalid-clip-group');
-  const duration = end - first;
-  const shift = command.kind === 'move' ? command.time - anchor.start : duration;
-  if (command.kind === 'move' && (shift < -first || !Number.isFinite(shift)))
-    throw new RangeError('invalid-span');
+  const plan = planClipGroup(sequence, command, group);
+  if (plan.conflict)
+    throw new RangeError(
+      plan.conflict === 'locked'
+        ? 'track-locked'
+        : plan.conflict === 'bounds'
+          ? 'invalid-span'
+          : 'occupied-clip'
+    );
+  const selected = new Set(group);
   const occurrences = new Map<string, string>();
   const tracks = sequence.tracks.map((track) => {
-    const members = targets.get(track);
-    if (!members) return track;
-    if (command.kind === 'remove')
-      return { ...track, clips: track.clips.filter((item) => !selected.has(item.id)) };
-    const copy = command.kind === 'duplicate';
-    const prepared = copy ? reserveClipSpace(track, end, duration, true, ids) : track;
-    const copies = new Map<string, string>();
-    const clips = copy ? [...prepared.clips] : track.clips.filter((item) => !selected.has(item.id));
-    for (const item of members) {
-      const start = copy ? end + (item.start - first) : item.start + shift;
-      if (!copy) {
-        clips.push({ ...item, start });
-        continue;
-      }
-      const next = duplicateClip(item, start, ids, occurrences.get(item.occurrenceId));
-      occurrences.set(item.occurrenceId, next.occurrenceId);
-      copies.set(item.id, next.id);
-      clips.push(next);
+    const row = plan.rows.find((entry) => entry.destination === track);
+    let next = track;
+    if (!plan.copy && track.clips.some((item) => selected.has(item.id))) {
+      next = {
+        ...track,
+        clips: track.clips.filter((item) => !selected.has(item.id)),
+        joins: track.joins.filter(
+          (join) => !selected.has(join.leftId) && !selected.has(join.rightId)
+        ),
+      };
     }
-    clips.sort((a, b) => a.start - b.start || clipEnd(a) - clipEnd(b));
-    if (!copy) return { ...track, clips };
-    const joins = prepared.joins.flatMap((join) => {
-      const leftId = copies.get(join.leftId);
-      const rightId = copies.get(join.rightId);
+    if (!row) return next;
+    const mapped = new Map<string, string>();
+    for (const { clip, start, step } of row.items) {
+      const item = plan.copy
+        ? duplicateClip(clip, start, ids, occurrences.get(clip.occurrenceId))
+        : clip;
+      occurrences.set(clip.occurrenceId, item.occurrenceId);
+      mapped.set(clip.id, item.id);
+      next = placeClip(
+        next,
+        item,
+        start,
+        false,
+        step.shift > 0,
+        ids,
+        plan.mode === 'overwrite' && step.occupied.length > 0
+      );
+    }
+    const joins = row.source.joins.flatMap((join) => {
+      const leftId = mapped.get(join.leftId);
+      const rightId = mapped.get(join.rightId);
       return leftId && rightId ? [{ ...join, leftId, rightId }] : [];
     });
-    return { ...prepared, clips, joins: [...prepared.joins, ...joins] };
+    return { ...next, joins: [...next.joins, ...joins] };
   });
   return { ...sequence, tracks };
 }

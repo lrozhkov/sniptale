@@ -37,7 +37,7 @@ import { materializeVideoWorkspaceProject, parseWorkspaceProject } from './proje
 import { createVideoWorkspaceStore, readWorkspaceStorage, writeWorkspaceStorage } from './storage';
 import type { WorkspaceStorageReadTransaction } from './storage';
 import type { VideoWorkspaceProject } from './contracts';
-import { VideoWorkspaceError } from './store';
+import { VideoWorkspaceError } from './contracts';
 import { fenceVideoReviewIdentity } from './identity';
 import { deleteVideoPreviewCacheProjectRecords } from '../video-preview-cache';
 
@@ -117,6 +117,24 @@ export async function renameVideoWorkspaceProject(
   expectedRevision: number,
   name: string
 ): Promise<void> {
+  return updateProjectMetadata(id, expectedRevision, { name: name.trim() });
+}
+
+export function projectCoverEntry(assetId: string, blob: Blob, now: number) {
+  if (!blob.size || blob.size > 1024 * 1024 || !/^image\/(webp|jpeg|png)$/.test(blob.type))
+    throw new VideoWorkspaceError('invalid');
+  return { assetId, blob, createdAt: now, updatedAt: now, width: 320, height: 180 };
+}
+
+export function setVideoWorkspaceCover(id: string, expectedRevision: number, cover: Blob) {
+  return updateProjectMetadata(id, expectedRevision, { cover });
+}
+
+async function updateProjectMetadata(
+  id: string,
+  expectedRevision: number,
+  change: { name: string } | { cover: Blob }
+) {
   await runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(PROJECT_STORES, 'readwrite', { durability: 'strict' });
     try {
@@ -124,13 +142,21 @@ export async function renameVideoWorkspaceProject(
       if (workspace.project.lifecycle.trashedAt !== undefined)
         throw new VideoWorkspaceError('conflict');
       const now = Math.max(Date.now(), workspace.project.lifecycle.updatedAt + 1);
+      if ('cover' in change) {
+        if (
+          workspace.aggregateId === workspace.sourceMediaId ||
+          (await tx.objectStore(MEDIA_LIBRARY_STORE).get(id)) !== undefined
+        )
+          throw new VideoWorkspaceError('conflict');
+        await tx.objectStore(THUMBNAILS_STORE).put(projectCoverEntry(id, change.cover, now));
+      }
       await writeVideoWorkspaceProject(
         tx,
         id,
         expectedRevision,
         {
           ...workspace.project,
-          name: name.trim(),
+          name: 'name' in change ? change.name : workspace.project.name,
           lifecycle: { ...workspace.project.lifecycle, updatedAt: now },
         },
         now
@@ -188,6 +214,8 @@ export async function deleteVideoWorkspaceProject(
           );
           await fenceVideoReviewIdentity(tx, 'retired-project', id, workspace.revision);
           await createVideoWorkspaceStore(tx).delete(id);
+          if ((await tx.objectStore(MEDIA_LIBRARY_STORE).get(id)) === undefined)
+            await tx.objectStore(THUMBNAILS_STORE).delete(id);
           await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).delete(id);
           if (operation.privateSources?.length)
             await tx.objectStore(ASSET_OPERATIONS_STORE).put(operation);

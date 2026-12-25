@@ -174,7 +174,7 @@ it.each(['image', 'canvas'] as const)('uses distinct dimension parameters in %s 
   const aspect = dimensions.querySelector('[data-ui="editor.size-controls.aspect-toggle"]');
   expect(aspect).not.toBeNull();
   expect(aspect?.closest('.sniptale-parameter-row')).toBeNull();
-  expect(aspect?.parentElement?.className).toContain('editor-aspect-control');
+  expect(aspect?.parentElement?.className).toContain('sniptale-dimension-link');
 });
 
 it('keeps image resize free of mouse selection preview and applies a flattened image resize action', () => {

@@ -98,7 +98,16 @@ describe('drawing selection settings', () => {
     const prepareObject = vi.fn();
     mocks.readEditorDrawingObject.mockReturnValueOnce(drawing);
 
-    applySelectionToolSettingsToObjects(surface, [object], type, settings, prepareObject);
+    const modes = {
+      ...settings,
+      pencil: { ...settings.pencil, manual: true },
+      marker: { ...settings.marker, manual: false, manualOpacity: true },
+      text: { ...settings.text, manual: true },
+    };
+    applySelectionToolSettingsToObjects(surface, [object], type, modes, prepareObject);
+    const updated = mocks.replaceEditorDrawingFabricGeometry.mock.lastCall?.[1];
+    expect(updated).not.toHaveProperty('manual');
+    expect(updated).not.toHaveProperty('manualOpacity');
 
     expect(mocks.replaceEditorDrawingFabricGeometry).toHaveBeenCalledWith(
       object,

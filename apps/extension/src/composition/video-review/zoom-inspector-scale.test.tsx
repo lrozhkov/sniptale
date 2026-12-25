@@ -7,7 +7,10 @@ import { createQuickEditZoomRegion } from '../../features/video/review/advanced/
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
-  translate: (key: string) => key,
+  translate: (key: string) =>
+    ({
+      'shared.ui.numericSliderLabel': '{field} range',
+    })[key] ?? key,
 }));
 
 it.each([true, false])(
@@ -43,7 +46,7 @@ it.each([true, false])(
         )
       );
       const slider = host.querySelector<HTMLInputElement>(
-        'input[type="range"][aria-label="gallery.videoReview.zoomScale"]'
+        'input[type="range"][aria-label="gallery.videoReview.zoomScale range"]'
       )!;
       expect(slider).not.toBeNull();
       act(() => slider.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));

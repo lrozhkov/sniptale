@@ -349,10 +349,18 @@ it(
         checks: (magnet, targetEl) => {
           const beforeFreeze = magnet.point({ time: 3.95, edge: 'end' });
           expect(beforeFreeze.time).toBe(4);
-          expect(beforeFreeze.target).toEqual({ element: targetEl, edge: 'start' });
+          expect(beforeFreeze.target).toEqual({
+            element: targetEl,
+            edge: 'start',
+            displayTime: 4,
+          });
           const afterFreeze = magnet.point({ time: 4.05, edge: 'start' });
           expect(afterFreeze.time).toBe(4);
-          expect(afterFreeze.target).toEqual({ element: targetEl, edge: 'end' });
+          expect(afterFreeze.target).toEqual({
+            element: targetEl,
+            edge: 'end',
+            displayTime: 6,
+          });
         },
       });
     } finally {
@@ -420,7 +428,7 @@ it('activates freeze-edge display snapping with Alt when the shared magnet toggl
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
     const match = magnet.point({ time: 3.95, bypass: true });
     expect(match.time).toBe(4);
-    expect(match.target).toEqual({ element: freezeEl, edge: 'start' });
+    expect(match.target).toEqual({ element: freezeEl, edge: 'start', displayTime: 4 });
     magnet.highlight(match.target);
     expect(freezeEl.dataset['reviewMagnetEdge']).toBe('start');
 

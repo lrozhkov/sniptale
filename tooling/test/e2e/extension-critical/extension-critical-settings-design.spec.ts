@@ -87,6 +87,11 @@ for (const width of [1280, 1920]) {
       await radius.fill('40');
       await radius.press('Enter');
       await panel.getByRole('button', { name: t('common.actions.cancel'), exact: true }).click();
+      await page
+        .getByRole('alertdialog')
+        .getByRole('button', { name: t('settings.editorDialog.discardAction'), exact: true })
+        .click();
+      await expect(panel).toHaveCount(0);
       await edit.click();
       await expect(name).toHaveValue(presetName);
       await expect(radius).toHaveValue('67');
@@ -95,7 +100,11 @@ for (const width of [1280, 1920]) {
         .getByRole('button', { name: t('settings.collection.actions.menu'), exact: true })
         .click();
       await row
-        .getByRole('button', { name: t('settings.collection.actions.delete'), exact: true })
+        .getByRole('menuitem', { name: t('settings.collection.actions.delete'), exact: true })
+        .click();
+      await page
+        .getByRole('alertdialog')
+        .getByRole('button', { name: t('common.actions.delete'), exact: true })
         .click();
       await expect(row).toHaveCount(0);
     });
@@ -487,31 +496,36 @@ for (const [width, height, theme] of [
     await trigger.scrollIntoViewIfNeeded();
     await page.mouse.move(10, 10);
     const box = (await trigger.boundingBox())!;
-    expect(box.width).toBeLessThanOrEqual(160);
+    expect(box.width).toBe(360);
     expect(box.height).toBe(32);
     const tokens = await trigger.evaluate((node) => {
       const probe = document.createElement('span');
       node.append(probe);
+      probe.style.backgroundColor = 'var(--sniptale-color-field)';
+      probe.style.borderColor = 'var(--sniptale-control-focus-edge)';
+      probe.style.color = 'var(--sniptale-color-accent)';
       const style = getComputedStyle(probe);
-      probe.style.backgroundColor = 'var(--sniptale-color-surface-input)';
-      const resting = style.backgroundColor;
-      probe.style.backgroundColor = 'var(--sniptale-color-surface-hover)';
-      const active = style.backgroundColor;
-      probe.style.color = 'var(--sniptale-color-border-strong)';
-      const border = style.color;
+      const result = {
+        resting: style.backgroundColor,
+        border: style.borderTopColor,
+        accent: style.color,
+      };
       probe.remove();
-      return { resting, active, border };
+      return result;
     });
     await expect(trigger).toHaveCSS('background-color', tokens.resting);
     await trigger.hover();
-    await expect(trigger).toHaveCSS('background-color', tokens.active);
+    await expect(trigger).toHaveCSS('border-top-color', tokens.border);
     await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(trigger).toHaveCSS('border-top-color', tokens.border);
+    await expect(trigger.locator('.sniptale-select-value')).toHaveCSS('color', tokens.accent);
     const menu = page.getByRole('listbox');
     await expect(menu).toBeInViewport({ ratio: 1 });
     const openTriggerBox = (await trigger.boundingBox())!;
     const menuBox = (await menu.boundingBox())!;
+    expect(menuBox.x).toBeLessThan(openTriggerBox.x);
+    expect(menuBox.x + menuBox.width).toBeCloseTo(openTriggerBox.x + openTriggerBox.width, 0);
     expect(
       menuBox.y >= openTriggerBox.y + openTriggerBox.height ||
         menuBox.y + menuBox.height <= openTriggerBox.y
@@ -543,12 +557,14 @@ for (const [width, height, theme] of [
         .getByRole('button', { name: t('viewportPresets.section.addButton'), exact: true })
         .click();
       await dialog.getByRole('textbox', { name: t('viewportPresets.editor.nameLabel') }).fill(name);
-      await dialog
-        .getByRole('spinbutton', { name: t('viewportPresets.editor.widthLabel') })
-        .fill('1920');
-      await dialog
-        .getByRole('spinbutton', { name: t('viewportPresets.editor.heightLabel') })
-        .fill(presetHeight);
+      for (const [label, value] of [
+        [t('viewportPresets.editor.widthLabel'), '1920'],
+        [t('viewportPresets.editor.heightLabel'), presetHeight],
+      ] as const) {
+        const input = dialog.getByRole('textbox', { name: label, exact: true });
+        await input.fill(value);
+        await input.press('Tab');
+      }
       await dialog
         .getByRole('button', { name: t('viewportPresets.editor.create'), exact: true })
         .click();
@@ -564,9 +580,14 @@ for (const [width, height, theme] of [
     const trigger = dialog
       .locator('[data-ui="settings.control-row"]')
       .filter({ hasText: t('settings.quickActions.screenEmulationLabel') })
-      .getByRole('button', { name: t('viewportPresets.section.nativeOption'), exact: true });
+      .getByRole('button', { name: t('settings.quickActions.screenEmulationLabel'), exact: true });
     await trigger.click();
-    expect((await trigger.boundingBox())!.width).toBeLessThanOrEqual(160);
+    const triggerBounds = (await trigger.boundingBox())!;
+    const valueBounds = (await trigger
+      .locator('xpath=ancestor::*[@data-ui="settings.control-row.value"]')
+      .boundingBox())!;
+    expect(triggerBounds.width).toBeCloseTo(valueBounds.width, 0);
+    expect(triggerBounds.width).toBeLessThanOrEqual(360);
     const menu = page.getByRole('listbox');
     const options = menu.getByRole('option').filter({ hasText: name });
     await expect(options).toHaveCount(2);
@@ -579,8 +600,12 @@ for (const [width, height, theme] of [
     }
     await screenshot(page, info, 'quick-actions-preset-dimensions');
     await options.nth(1).click();
-    await expect(dialog.getByRole('button', { name: /1,920 × 1,200/ })).toBeVisible();
+    await expect(trigger).toContainText('1,920 × 1,200');
     await dialog.getByRole('button', { name: t('common.actions.cancel'), exact: true }).click();
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: t('settings.editorDialog.discardAction'), exact: true })
+      .click();
     await expect(dialog).toHaveCount(0);
   });
 }
@@ -1095,33 +1120,29 @@ test('native AI unlock utility remains usable at its supported popup size', asyn
 async function transferChoices(page: Page, extensionId: string, info: TestInfo) {
   const t = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
   await route(page, extensionId, 'settings-transfer');
-  const choices = page.getByRole('button', {
+  const choices = page.getByRole('group', {
     name: t('settings.settingsTransfer.exportKindLabel'),
     exact: true,
   });
-  const complete = page.getByRole('option', {
+  const complete = choices.getByRole('button', {
     name: t('settings.settingsTransfer.completeBackup'),
     exact: true,
   });
-  const selective = page.getByRole('option', {
+  const selective = choices.getByRole('button', {
     name: t('settings.settingsTransfer.selectivePackage'),
     exact: true,
   });
-  await expect(choices).toContainText(t('settings.settingsTransfer.completeBackup'));
-  await choices.click();
-  await expect(complete).toHaveAttribute('aria-selected', 'true');
+  await expect(complete).toHaveAttribute('aria-pressed', 'true');
   await selective.click();
-  await expect(choices).toContainText(t('settings.settingsTransfer.selectivePackage'));
   const tree = page.getByRole('tree', {
     name: t('settings.settingsTransfer.treeLabel'),
     exact: true,
   });
   await expect(tree).toBeVisible();
   await screenshot(page, info, 'transfer-selective-choice');
-  await choices.click();
-  await expect(selective).toHaveAttribute('aria-selected', 'true');
+  await expect(selective).toHaveAttribute('aria-pressed', 'true');
   await complete.click();
-  await expect(choices).toContainText(t('settings.settingsTransfer.completeBackup'));
+  await expect(complete).toHaveAttribute('aria-pressed', 'true');
   await expect(tree).toHaveCount(0);
 }
 
@@ -1138,10 +1159,8 @@ for (const [width, height, theme] of [
     await configure(page, extensionId, 'en', theme);
     await route(page, extensionId, 'settings-transfer');
     await page
-      .getByRole('button', { name: t('settings.settingsTransfer.exportKindLabel'), exact: true })
-      .click();
-    await page
-      .getByRole('option', { name: t('settings.settingsTransfer.selectivePackage'), exact: true })
+      .getByRole('group', { name: t('settings.settingsTransfer.exportKindLabel'), exact: true })
+      .getByRole('button', { name: t('settings.settingsTransfer.selectivePackage'), exact: true })
       .click();
     const tree = page.getByRole('tree', {
       name: t('settings.settingsTransfer.treeLabel'),

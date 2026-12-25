@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, type TestInfo } from '@playwright/test
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import { test } from '../support/extension-fixture';
 import {
+  openScenarioOutput,
   stateOption,
   openVisualHarness,
   createPageIssueCollector,
@@ -22,7 +23,7 @@ for (const theme of ['light', 'dark'] as const) {
       'en',
       theme === 'light' ? { width: 1280, height: 560 } : { width: 1920, height: 900 }
     );
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.getByRole('button', { name: 'Step by step', exact: true }).click();
     const reader = page.locator('.guide-reader');
     await expect(reader.locator('.guide-read-document > section')).toHaveCount(1);
@@ -252,7 +253,7 @@ for (const theme of ['light', 'dark'] as const) {
     ).toContainText('95%');
     await stateOption(imageInspector, 'HTML settings', 'Custom').click();
     await chooseHtmlOption(page, individual, 'Saved content', 'Full image');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.evaluate(() => {
       const chunks: Uint8Array[] = [];
       Object.defineProperty(window, 'showSaveFilePicker', {

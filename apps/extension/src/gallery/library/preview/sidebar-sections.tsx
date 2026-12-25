@@ -1,4 +1,6 @@
+import { GalleryDeletionActions } from '../deletion/actions';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import '../../../ui/compact-inspector-controls/disclosure.css';
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import { canOpenGalleryProject, usesGalleryImagePresentation } from '../items/types';
@@ -17,19 +19,18 @@ import {
   Check,
   Download,
   FileDown,
-  Images,
+  FileImage,
+  FolderMinus,
   Plus,
   RotateCcw,
   Tag,
-  Trash2,
   TriangleAlert,
-  Undo2,
   X,
   ChevronDown,
   FolderOpen,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { Children, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatBytes } from '../../../platform/i18n/format-bytes';
 import { isGalleryMediaItem, isGalleryScenarioExportItem, isGalleryScenarioItem } from '../items';
 import { GalleryTagInput } from '../tags/input';
@@ -61,7 +62,6 @@ const previewMetadataCardClassName = 'gallery-preview-property';
 const previewMetadataGroupClassName = 'gallery-preview-properties';
 const PREVIEW_TAG_CLASS_NAME = 'gallery-preview-tag';
 const previewActionButtonClassName = 'gallery-preview-action';
-const previewDangerActionButtonClassName = 'gallery-preview-action gallery-preview-action-danger';
 const previewSectionLabelClassName = 'gallery-preview-section-label';
 const previewActionGroupLabelClassName = 'gallery-preview-section-label';
 
@@ -125,7 +125,7 @@ function PreviewActionButton(props: {
         <span role="status">{status === 'success' ? props.success : props.children}</span>
       </ProductActionButton>
       {status === 'error' ? (
-        <p role="alert" className="px-3 text-xs">
+        <p role="alert" className="mt-1 px-2 text-xs text-[var(--sniptale-color-danger)]">
           {translate('gallery.preview.actionRetry')}
         </p>
       ) : null}
@@ -139,7 +139,7 @@ function PreviewActionGroup(props: { children: ReactNode; label: string }) {
       {Children.toArray(props.children).length > 1 ? (
         <div className={previewActionGroupLabelClassName}>{props.label}</div>
       ) : null}
-      <div className="space-y-1">{props.children}</div>
+      <div className="gallery-preview-commands">{props.children}</div>
     </div>
   );
 }
@@ -154,6 +154,7 @@ function PreviewTagList(props: { onRemoveTag?: (tag: string) => void; tagDrafts:
           <ProductActionButton
             compact
             tone="secondary"
+            data-command-surface="field"
             key={tag}
             type="button"
             onClick={() => props.onRemoveTag?.(tag)}
@@ -182,6 +183,12 @@ function isMetadataEditable(item: PreviewPanelProps['item'] | undefined) {
 }
 
 export function PreviewMetadataCards({ item }: Pick<PreviewPanelProps, 'item'>) {
+  const created = formatDate(item.createdAt);
+  const updated = formatDate(item.updatedAt);
+  const updateRow =
+    updated !== created ? (
+      <PreviewMetadataCard label={translate('gallery.app.updatedLabel')} value={updated} />
+    ) : null;
   if (isGalleryMediaItem(item)) {
     const recordingSource = item.recordingGroupView?.sourceLabel ?? item.sourceTitle;
     return (
@@ -230,37 +237,41 @@ export function PreviewMetadataCards({ item }: Pick<PreviewPanelProps, 'item'>) 
             value={String(item.recordingGroupView.memberCount)}
           />
         ) : null}
+        {updateRow}
       </dl>
     );
   }
+
+  const projectSummary = getGalleryProjectSummary(item);
+  const omitRedundantProjectSummary =
+    item.lifecycle?.trashedAt === undefined &&
+    ((isGalleryScenarioItem(item) &&
+      (item.project.availability === 'available' || isGalleryScenarioPending(item))) ||
+      (item.type === 'quick-edit-project' && canOpenGalleryProject(item)));
 
   return (
     <dl className={previewMetadataGroupClassName}>
       <PreviewMetadataCard
         label={translate('gallery.preview.type')}
-        value={getGalleryItemKindLabel(item.kind)}
+        value={
+          item.type === 'image-project'
+            ? translate('gallery.preview.imageProject')
+            : getGalleryItemKindLabel(item.kind)
+        }
       />
-      {isGalleryScenarioItem(item) &&
-      (item.project.availability === 'available' || isGalleryScenarioPending(item)) &&
-      item.lifecycle?.trashedAt === undefined ? null : getGalleryProjectSummary(item) ? (
+      {omitRedundantProjectSummary ? null : projectSummary ? (
         <div className={previewMetadataCardClassName}>
           <dt>{translate('gallery.preview.projectMedia')}</dt>
-          <dd>{getGalleryProjectSummary(item)}</dd>
+          <dd>{projectSummary}</dd>
         </div>
-      ) : (
+      ) : item.size > 0 ? (
         <PreviewMetadataCard
           label={translate('gallery.preview.size')}
-          value={item.size > 0 ? formatBytes(item.size, 2) : '—'}
+          value={formatBytes(item.size, 2)}
         />
-      )}
-      <PreviewMetadataCard
-        label={translate('gallery.app.createdLabel')}
-        value={formatDate(item.createdAt)}
-      />
-      <PreviewMetadataCard
-        label={translate('gallery.app.updatedLabel')}
-        value={formatDate(item.updatedAt)}
-      />
+      ) : null}
+      <PreviewMetadataCard label={translate('gallery.app.createdLabel')} value={created} />
+      {updateRow}
     </dl>
   );
 }
@@ -385,21 +396,31 @@ function PreviewProjectUsageDetails({
 
   return (
     <details
-      className="gallery-preview-disclosure"
+      className="sniptale-disclosure"
       data-ui="gallery.preview.projectUsage"
+      data-variant="structural"
+      data-level="section"
       aria-label={translate('gallery.preview.usedInProjects')}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary>
-        <FolderOpen size={14} aria-hidden="true" />
-        <span>{translate('gallery.preview.usedInProjects')}</span>
-        <ChevronDown size={14} aria-hidden="true" />
+        <FolderOpen size={16} aria-hidden="true" />
+        <h3>{translate('gallery.preview.usedInProjects')}</h3>
+        <ChevronDown size={16} aria-hidden="true" />
       </summary>
       <div className="gallery-preview-disclosure-body">
-        {status === 'loading' ? <div>{translate('gallery.preview.projectsLoading')}</div> : null}
-        {status === 'error' ? <div>{translate('gallery.preview.projectsUnavailable')}</div> : null}
+        {status === 'loading' ? (
+          <div className="text-xs text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.preview.projectsLoading')}
+          </div>
+        ) : null}
+        {status === 'error' ? (
+          <div className="text-xs text-[var(--sniptale-color-danger)]">
+            {translate('gallery.preview.projectsUnavailable')}
+          </div>
+        ) : null}
         {status === 'ready' && usage.length === 0 ? (
-          <div className="text-xs text-[var(--sniptale-color-text-muted)]">
+          <div className="text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate('gallery.preview.projectsEmpty')}
           </div>
         ) : null}
@@ -409,16 +430,23 @@ function PreviewProjectUsageDetails({
               trashMode ||
               project.kind === 'video' ||
               (project.kind === 'review' && (!onReview || project.unavailable)) ? (
-                <p key={`${project.kind}:${project.id}`} className="break-words px-3 py-2 text-sm">
+                <p
+                  key={`${project.kind}:${project.id}`}
+                  className="break-words px-2.5 py-1.5 text-[13px] leading-[18px]"
+                >
                   {project.name}
                   {project.historyOnly && (
-                    <span className="block text-xs">
+                    <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
                       {translate('gallery.preview.reviewRetained')}
                     </span>
                   )}
-                  {project.detail && <span className="block text-xs">{project.detail}</span>}
+                  {project.detail && (
+                    <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
+                      {project.detail}
+                    </span>
+                  )}
                   {project.kind === 'video' && !trashMode ? (
-                    <span className="block text-xs">
+                    <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
                       {translate('gallery.preview.legacyMontage')}
                     </span>
                   ) : null}
@@ -451,7 +479,7 @@ function PreviewProjectUsageDetails({
               )
             )}
             {usage.some((project) => !project.historyOnly) && onRemoveFromOriginals ? (
-              <PreviewActionButton icon={Archive} onClick={onRemoveFromOriginals}>
+              <PreviewActionButton icon={FolderMinus} onClick={onRemoveFromOriginals}>
                 {translate('gallery.preview.removeFromOriginals')}
               </PreviewActionButton>
             ) : null}
@@ -475,61 +503,88 @@ export function PreviewTagEditor(props: {
   const editable = !props.trashMode && isMetadataEditable(props.item);
   const [expanded, setExpanded] = useState(false);
   const hasTags = props.tagDrafts.length > 0;
+  const triggerRef = useRef<HTMLSpanElement>(null);
+  const restoreFocusRef = useRef(false);
+  const closeEditor = () => {
+    restoreFocusRef.current = true;
+    setExpanded(false);
+  };
+  useLayoutEffect(() => {
+    if (!expanded && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      triggerRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    }
+  }, [expanded, hasTags]);
 
   const addButton = (
-    <ProductActionButton
-      compact
-      tone="secondary"
-      type="button"
-      aria-label={translate('gallery.app.addTags')}
-      title={hasTags ? translate('gallery.app.addTags') : undefined}
-      onClick={() => setExpanded(true)}
-      className={hasTags ? 'gallery-preview-tag-add' : 'gallery-preview-action'}
-    >
-      {hasTags ? (
-        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-      ) : (
-        <>
-          <Tag className="h-3.5 w-3.5" aria-hidden="true" />
-          {translate('gallery.app.addTags')}
-        </>
-      )}
-    </ProductActionButton>
+    <span className="contents" ref={triggerRef}>
+      <ProductActionButton
+        compact
+        tone="secondary"
+        type="button"
+        aria-label={translate('gallery.app.addTags')}
+        title={hasTags ? translate('gallery.app.addTags') : undefined}
+        onClick={() => setExpanded(true)}
+        className={hasTags ? 'gallery-preview-tag-add' : 'gallery-preview-action'}
+      >
+        {hasTags ? (
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+        ) : (
+          <>
+            <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+            {translate('gallery.app.addTags')}
+          </>
+        )}
+      </ProductActionButton>
+    </span>
   );
 
+  if (!editable && !hasTags) return null;
+
   return (
-    <div>
-      <div className="mb-2 flex min-h-7 items-center justify-between gap-2">
-        <div className={previewSectionLabelClassName}>{translate('gallery.preview.tags')}</div>
-        {editable && hasTags && !expanded ? addButton : null}
-        {editable && expanded ? (
-          <ProductActionButton
-            compact
-            tone="secondary"
-            type="button"
-            aria-label={translate('gallery.app.closeTagEditor')}
-            title={translate('gallery.app.closeTagEditor')}
-            onClick={() => setExpanded(false)}
-            data-command-chrome="true"
-            className="sniptale-dismiss-button inline-flex h-7 w-7 items-center justify-center rounded-[4px]
+    <div
+      className="border-t border-[var(--sniptale-color-border-subtle)] pt-2"
+      onKeyDown={(event) => {
+        if (
+          expanded &&
+          event.key === 'Escape' &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeEditor();
+        }
+      }}
+    >
+      {hasTags || expanded ? (
+        <div className="gallery-preview-tags-header mb-1.5 flex min-h-7 items-center justify-between gap-2">
+          <div className={previewSectionLabelClassName}>{translate('gallery.preview.tags')}</div>
+          {editable && hasTags && !expanded ? addButton : null}
+          {editable && expanded ? (
+            <ProductActionButton
+              compact
+              tone="secondary"
+              type="button"
+              aria-label={translate('gallery.app.closeTagEditor')}
+              title={translate('gallery.app.closeTagEditor')}
+              onClick={closeEditor}
+              data-command-chrome="true"
+              className="sniptale-dismiss-button inline-flex h-7 w-7 items-center justify-center rounded-[4px]
                transition-colors
                focus-visible:outline-none
               focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-accent-strong)]"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </ProductActionButton>
-        ) : null}
-      </div>
-      <div className="space-y-2">
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </ProductActionButton>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="space-y-1.5">
         <PreviewTagList
           {...(editable ? { onRemoveTag: props.onRemoveTag } : {})}
           tagDrafts={props.tagDrafts}
         />
-        {!editable && !hasTags ? (
-          <div className="text-sm text-[var(--sniptale-color-text-muted)]">
-            {translate('gallery.preview.tagsEmpty')}
-          </div>
-        ) : null}
         {editable && !hasTags && !expanded ? addButton : null}
         {editable && expanded ? (
           <GalleryTagInput
@@ -539,7 +594,7 @@ export function PreviewTagEditor(props: {
             onChange={props.onTagDraftChange}
             onSubmit={(tag) => {
               props.onAddTag(tag);
-              setExpanded(false);
+              closeEditor();
             }}
             placeholder={translate('gallery.preview.tagInputPlaceholder')}
             value={props.tagDraft}
@@ -575,7 +630,7 @@ function PreviewRestoreAction(
       <div className="space-y-2">
         <ProductActionButton
           compact
-          tone="secondary"
+          tone="primary"
           type="button"
           data-ui="gallery.preview.restore"
           disabled={pending.current || props.restoreBusy || !props.onRestoreTrash}
@@ -642,9 +697,13 @@ function PreviewPrimaryActions(
       : item.type === 'quick-edit-project' && !item.unavailableReason && !placements
         ? (item.project.sourceMediaId ?? item.entityId)
         : null;
+  const canOpenSnapshotScreenshot =
+    isGalleryMediaItem(item) &&
+    item.kind === 'web-archive' &&
+    Boolean(props.onOpenSnapshotScreenshot);
   return (
     <>
-      {onReview || primaryLabel || originalId || placements?.length ? (
+      {onReview || primaryLabel || canOpenSnapshotScreenshot || originalId || placements?.length ? (
         <div className="space-y-1">
           {onReview && canEditVideo(item) && props.previewUrl ? (
             <VideoReviewActions
@@ -666,7 +725,7 @@ function PreviewPrimaryActions(
           ) : primaryLabel ? (
             <ProductActionButton
               compact
-              tone="secondary"
+              tone="primary"
               type="button"
               onClick={onEdit}
               disabled={isGalleryScenarioPending(item) && !available}
@@ -676,6 +735,14 @@ function PreviewPrimaryActions(
               {translate(primaryLabel)}
             </ProductActionButton>
           ) : null}
+          {canOpenSnapshotScreenshot ? (
+            <PreviewActionButton
+              icon={ArrowUpRight}
+              onClick={() => void props.onOpenSnapshotScreenshot?.()}
+            >
+              {translate('gallery.preview.openSnapshotScreenshotInEditor')}
+            </PreviewActionButton>
+          ) : null}
           {import.meta.env.MODE !== 'standalone' && originalId ? (
             <ProductActionButton
               compact
@@ -684,7 +751,7 @@ function PreviewPrimaryActions(
               onClick={() => void openGalleryPage({ mediaId: originalId })}
               className={previewActionButtonClassName}
             >
-              <Images className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <FileImage className="h-4 w-4 shrink-0" aria-hidden="true" />
               {translate('gallery.preview.openImageOriginal')}
             </ProductActionButton>
           ) : null}
@@ -706,10 +773,12 @@ function PreviewPrimaryActions(
                 onClick={() => void openGalleryPage({ mediaId: placement.mediaId })}
                 className="gallery-preview-related"
               >
-                <Images className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <FileImage className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block truncate">{title}</span>
-                  <span className="block text-xs">{detail}</span>
+                  <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
+                    {detail}
+                  </span>
                 </span>
               </ProductActionButton>
             );
@@ -734,22 +803,7 @@ function PreviewPrimaryActions(
 }
 
 function PreviewDeleteAction(props: Pick<PreviewPanelProps, 'onDelete' | 'trashMode'>) {
-  return (
-    <ProductActionButton
-      compact
-      tone="danger"
-      type="button"
-      className={
-        props.trashMode ? previewActionButtonClassName : previewDangerActionButtonClassName
-      }
-      onClick={(event) =>
-        void props.onDelete({ anchor: event.currentTarget, keyboard: event.detail === 0 })
-      }
-    >
-      <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-      {translate(props.trashMode ? 'gallery.app.permanentDelete' : 'common.actions.delete')}
-    </ProductActionButton>
-  );
+  return <GalleryDeletionActions trashMode={Boolean(props.trashMode)} onDelete={props.onDelete} />;
 }
 
 export function PreviewReadFailure(
@@ -760,13 +814,21 @@ export function PreviewReadFailure(
     <section
       data-ui="gallery.preview.readFailure"
       aria-label={translate('gallery.preview.readFailure')}
-      className="space-y-2 border-b border-[var(--sniptale-color-border-soft)] pb-3"
+      className="space-y-2 rounded-[6px] border border-[var(--sniptale-color-danger)]
+        bg-[var(--sniptale-color-danger-soft)] p-3"
     >
-      <h3 className="flex items-center gap-2 text-sm font-medium">
-        <TriangleAlert size={14} className="shrink-0" aria-hidden="true" />
+      <h3
+        className="flex items-center gap-2 text-[13px] leading-[18px] font-medium
+        text-[var(--sniptale-color-text-primary)]"
+      >
+        <TriangleAlert
+          size={14}
+          className="shrink-0 text-[var(--sniptale-color-danger)]"
+          aria-hidden="true"
+        />
         {translate('gallery.preview.readFailure')}
       </h3>
-      <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
+      <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
         {translate(
           props.previewLoadStatus === 'missing'
             ? 'gallery.preview.mediaMissing'
@@ -799,7 +861,7 @@ export function PreviewReadFailure(
 }
 
 export function PreviewActions(
-  props: PreviewPanelProps & { onReview?: (projectId?: string) => void }
+  props: PreviewPanelProps & { onReview?: (projectId?: string) => void; children?: ReactNode }
 ) {
   const hasReadFailure =
     props.previewLoadStatus === 'missing' || props.previewLoadStatus === 'error';
@@ -807,31 +869,24 @@ export function PreviewActions(
     return (
       <>
         <PreviewRestoreAction {...props} />
+        {props.children}
         {hasReadFailure ? null : <PreviewDeleteAction {...props} />}
       </>
     );
-  const { item, onCopy, onDownload, onResetChanges } = props;
-  const canEditMetadata =
-    isMetadataEditable(item) ||
-    item.type === 'quick-edit-project' ||
-    (isGalleryScenarioExportItem(item) && item.format === 'html');
+  const { item, onCopy, onDownload } = props;
   const canDownload =
     isGalleryMediaItem(item) || (isGalleryScenarioExportItem(item) && item.format === 'html');
   const canCopy = isGalleryMediaItem(item) && isImageKind(item.kind);
   const canUseImageAggregateActions =
     isGalleryMediaItem(item) && usesGalleryImagePresentation(item);
   const hasEditedImageContent = canUseImageAggregateActions && item.imageContentState === 'edited';
-  const canOpenWebSnapshot = isGalleryMediaItem(item) && item.kind === 'web-archive';
   const hasFileActions =
     Boolean(props.onBackup) ||
     canDownload ||
     canCopy ||
-    canOpenWebSnapshot ||
     (canUseImageAggregateActions && Boolean(props.onSaveCopy)) ||
     (hasEditedImageContent && Boolean(props.onDownloadOriginal));
-  const hasChangeActions =
-    (canEditMetadata && props.hasChanges && Boolean(onResetChanges)) ||
-    (hasEditedImageContent && Boolean(props.onRestoreOriginal));
+  const hasChangeActions = hasEditedImageContent && Boolean(props.onRestoreOriginal);
 
   const showActionsHeading = Boolean(
     getPreviewPrimaryActionLabel(item) ||
@@ -842,92 +897,84 @@ export function PreviewActions(
   );
 
   return (
-    <section key={item.id} aria-label={translate('gallery.preview.actions')}>
-      {showActionsHeading ? (
-        <div id="preview-actions-heading" className={previewSectionLabelClassName}>
-          {translate('gallery.preview.actions')}
-        </div>
-      ) : null}
-      <div className="space-y-3">
-        <PreviewPrimaryActions {...props} />
-        {hasFileActions ? (
-          <PreviewActionGroup label={translate('gallery.preview.fileActions')}>
-            {props.onBackup ? (
-              <PreviewActionButton icon={Archive} onClick={props.onBackup}>
-                {translate('gallery.app.selectionBackup')}
-              </PreviewActionButton>
-            ) : null}
-            {canOpenWebSnapshot && props.onOpenSnapshotScreenshot ? (
-              <PreviewActionButton
-                icon={Images}
-                onClick={() => void props.onOpenSnapshotScreenshot?.()}
-              >
-                {translate('gallery.preview.openSnapshotScreenshotInEditor')}
-              </PreviewActionButton>
-            ) : null}
-            {canDownload ? (
-              <PreviewActionButton
-                icon={Download}
-                onClick={onDownload}
-                success={translate('gallery.preview.downloadStarted')}
-                disabled={isGalleryScenarioExportItem(item) && !item.exportEntry.html}
-              >
-                {translate('gallery.preview.download')}
-              </PreviewActionButton>
-            ) : null}
-            {hasEditedImageContent && props.onDownloadOriginal ? (
-              <PreviewActionButton
-                icon={FileDown}
-                onClick={() => props.onDownloadOriginal?.()}
-                success={translate('gallery.preview.downloadStarted')}
-              >
-                {translate('gallery.preview.downloadOriginal')}
-              </PreviewActionButton>
-            ) : null}
-            {canCopy ? (
-              <PreviewActionButton
-                icon={Copy}
-                onClick={onCopy}
-                success={translate('gallery.preview.copied')}
-              >
-                {translate('gallery.preview.copy')}
-              </PreviewActionButton>
-            ) : null}
-            {canUseImageAggregateActions && props.onSaveCopy ? (
-              <PreviewActionButton
-                icon={CopyPlus}
-                onClick={() => props.onSaveCopy?.()}
-                success={translate('gallery.preview.copySaved')}
-              >
-                {translate('gallery.preview.saveCopy')}
-              </PreviewActionButton>
-            ) : null}
-          </PreviewActionGroup>
-        ) : null}
-        {hasChangeActions ? (
-          <PreviewActionGroup label={translate('gallery.preview.changeActions')}>
-            {canEditMetadata && props.hasChanges && onResetChanges ? (
-              <PreviewActionButton icon={Undo2} onClick={onResetChanges}>
-                {translate('gallery.preview.resetChanges')}
-              </PreviewActionButton>
-            ) : null}
-            {hasEditedImageContent && props.onRestoreOriginal ? (
-              <PreviewActionButton icon={RotateCcw} onClick={() => props.onRestoreOriginal?.()}>
-                {translate('gallery.preview.restoreOriginal')}
-              </PreviewActionButton>
-            ) : null}
-          </PreviewActionGroup>
-        ) : null}
-        {hasReadFailure ? null : (
-          <div
-            data-ui="gallery.preview.lifecycle-actions"
-            className="border-t border-[var(--sniptale-color-border-soft)] pt-2"
-          >
-            <PreviewDeleteAction {...props} />
+    <>
+      <section key={item.id} aria-label={translate('gallery.preview.actions')}>
+        {showActionsHeading ? (
+          <div id="preview-actions-heading" className={previewSectionLabelClassName + ' sr-only'}>
+            {translate('gallery.preview.actions')}
           </div>
-        )}
-      </div>
-    </section>
+        ) : null}
+        <div className="space-y-2.5">
+          <div className="gallery-preview-primary empty:hidden">
+            <PreviewPrimaryActions {...props} />
+          </div>
+          {hasFileActions ? (
+            <PreviewActionGroup label={translate('gallery.preview.fileActions')}>
+              {canDownload ? (
+                <PreviewActionButton
+                  icon={Download}
+                  onClick={onDownload}
+                  success={translate('gallery.preview.downloadStarted')}
+                  disabled={isGalleryScenarioExportItem(item) && !item.exportEntry.html}
+                >
+                  {translate('gallery.preview.download')}
+                </PreviewActionButton>
+              ) : null}
+              {hasEditedImageContent && props.onDownloadOriginal ? (
+                <PreviewActionButton
+                  icon={FileDown}
+                  onClick={() => props.onDownloadOriginal?.()}
+                  success={translate('gallery.preview.downloadStarted')}
+                >
+                  {translate('gallery.preview.downloadOriginal')}
+                </PreviewActionButton>
+              ) : null}
+              {canCopy ? (
+                <PreviewActionButton
+                  icon={Copy}
+                  onClick={onCopy}
+                  success={translate('gallery.preview.copied')}
+                >
+                  {translate('gallery.preview.copy')}
+                </PreviewActionButton>
+              ) : null}
+              {canUseImageAggregateActions && props.onSaveCopy ? (
+                <PreviewActionButton
+                  icon={CopyPlus}
+                  onClick={() => props.onSaveCopy?.()}
+                  success={translate('gallery.preview.copySaved')}
+                >
+                  {translate('gallery.preview.saveCopy')}
+                </PreviewActionButton>
+              ) : null}
+              {props.onBackup ? (
+                <PreviewActionButton icon={Archive} onClick={props.onBackup}>
+                  {translate('gallery.app.selectionBackup')}
+                </PreviewActionButton>
+              ) : null}
+            </PreviewActionGroup>
+          ) : null}
+          {hasChangeActions ? (
+            <PreviewActionGroup label={translate('gallery.preview.changeActions')}>
+              {hasEditedImageContent && props.onRestoreOriginal ? (
+                <PreviewActionButton icon={RotateCcw} onClick={() => props.onRestoreOriginal?.()}>
+                  {translate('gallery.preview.restoreOriginal')}
+                </PreviewActionButton>
+              ) : null}
+            </PreviewActionGroup>
+          ) : null}
+        </div>
+      </section>
+      {props.children}
+      {hasReadFailure ? null : (
+        <div
+          data-ui="gallery.preview.lifecycle-actions"
+          className="border-t border-[var(--sniptale-color-border-subtle)] pt-2"
+        >
+          <PreviewDeleteAction {...props} />
+        </div>
+      )}
+    </>
   );
 }
 

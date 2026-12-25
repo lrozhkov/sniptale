@@ -75,7 +75,7 @@ export function GuideAiScopePicker({
   ];
   const scopeLabel = t('scenario.editor.guideAiScope');
   return (
-    <GuideInspectorGroup id="ai-scope" icon={Focus} title={scopeLabel} collapsible={false}>
+    <GuideInspectorGroup id="ai-scope" icon={Focus} title={scopeLabel}>
       <CompactSelect
         ref={scopeTrigger}
         aria-label={scopeLabel}

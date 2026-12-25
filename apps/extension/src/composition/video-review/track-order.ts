@@ -10,6 +10,7 @@ export const REVIEW_TRACK_ORDER: readonly QuickEditTrack[] = reviewLockableTrack
 export const REVIEW_SEQUENCE_ORDER: readonly ReviewTimelineTrack[] = [
   'source',
   'style',
+  'canvasGraphics',
   'composition',
   ...reviewLockableTracks.slice(1),
 ];
@@ -86,7 +87,12 @@ export function useReviewTrackOrder(active: boolean, sequence = false) {
   const [compactWidth, setCompactWidth] = useState(false);
   const [splitMusic, setSplitMusic] = useState(false);
   const order = useMemo(
-    () => (sequence ? layout : layout.filter((row) => row !== 'style' && row !== 'composition')),
+    () =>
+      sequence
+        ? layout
+        : layout.filter(
+            (row) => row !== 'style' && row !== 'composition' && row !== 'canvasGraphics'
+          ),
     [layout, sequence]
   );
   const visible = useMemo(

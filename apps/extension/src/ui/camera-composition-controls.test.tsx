@@ -97,7 +97,7 @@ it('previews rotation amount, cancels Escape and commits one following gesture',
     )
   );
   const slider = host.querySelector<HTMLInputElement>(
-    'input[type="range"][aria-label="editor.scene.cameraCompositionAmount"]'
+    'input[type="range"][aria-label="editor.scene.cameraCompositionAmount range"]'
   )!;
   const key = (type: string, key: string) =>
     act(() => slider.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true })));
@@ -167,7 +167,7 @@ it('adapts composition choices without changing retained camera settings', async
   expect(
     host
       .querySelector<HTMLInputElement>(
-        'input[aria-label="editor.scene.cameraCompositionSmoothness"]'
+        'input[type="range"][aria-label="editor.scene.cameraCompositionSmoothness range"]'
       )
       ?.getAttribute('aria-valuetext')
   ).toBe('29%');

@@ -1,3 +1,4 @@
+import { switchScenarioMode } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { createTranslator } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
@@ -16,7 +17,7 @@ test('preview pointer interaction does not focus the surrounding editor canvas',
     'compare',
     { tourFixture: '1' }
   );
-  await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   const panel = page.locator('#guide-inspector-panel');
   await panel.getByRole('navigation').getByRole('tab', { name: 'Actions', exact: true }).click();
   await panel.getByRole('button', { name: 'Text action', exact: true }).click();
@@ -65,7 +66,7 @@ for (const viewport of [
           .evaluate((node) => node.scrollWidth > node.clientWidth)
       ).toBe(true);
     }
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     await panel
       .getByRole('navigation')
@@ -91,8 +92,27 @@ for (const viewport of [
     await expect(dialog.locator('.tour-toolbar')).toBeVisible();
     const geometry = await dialog.locator('[data-tour-hint]').boundingBox();
     const stageGeometry = await dialog.locator('[data-tour-stage]').boundingBox();
-    expect(geometry!.y + geometry!.height).toBeCloseTo(
-      stageGeometry!.y + stageGeometry!.height - 1,
+    const toolbar = (await dialog.locator('.tour-toolbar').boundingBox())!;
+    const hint = dialog.locator('[data-tour-hint]');
+    const contentBottom = await hint.evaluate(
+      (node) =>
+        node.getBoundingClientRect().bottom - parseFloat(getComputedStyle(node).paddingBottom)
+    );
+    expect(contentBottom).toBeLessThanOrEqual(toolbar.y + 1);
+    if ((await hint.getAttribute('data-presentation')) === 'caption-bottom') {
+      expect(geometry!.y + geometry!.height).toBeCloseTo(
+        stageGeometry!.y + stageGeometry!.height,
+        0
+      );
+    }
+    if (toolbar.width > 720) {
+      const rail = (await dialog.locator('[data-tour-seek]').boundingBox())!;
+      const play = (await dialog.locator('[data-tour-play]').boundingBox())!;
+      expect(rail.y + rail.height / 2).toBeCloseTo(play.y + play.height / 2, 0);
+    }
+    expect(geometry!.y).toBeGreaterThanOrEqual(stageGeometry!.y - 1);
+    expect(toolbar.width).toBeCloseTo(
+      (await dialog.locator('#tour-player').boundingBox())!.width,
       0
     );
     const toolbarAlpha = await dialog.locator('.tour-toolbar').evaluate((node) => {

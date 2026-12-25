@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { admitSavedScenarioHtml } from './preview-document';
 import { SCENARIO_PREVIEW_MAX_BYTES } from './preview-contract';
+import previousControls from './preview-document.retained-controls-tour.fixture.txt?raw';
 import retainedTourRuntime from './preview-document.retained-tour.fixture.txt?raw';
 import retainedMarkerTourRuntime from './preview-document.retained-marker-tour.fixture.txt?raw';
 import retainedStageTourRuntime from './preview-document.retained-stage-tour.fixture.txt?raw';
@@ -417,3 +418,22 @@ it.each([
     expect(await admitSavedScenarioHtml(wrongMode.blob, 'guide', current.hash)).toBe(false);
   }
 );
+
+it('admits only the original font policy for the pre-library controls Tour player', async () => {
+  const previous = await fixture('tour', previousControls);
+  const current = await fixture('tour');
+  expect(new TextEncoder().encode(previousControls)).toHaveLength(176599);
+  expect(previous.hash).toBe('eHF4m5wLo4mOGB7ec5XN2p3yv85lM2YXiVLALPqibtA=');
+  const html = previous.html.replace('media-src data:;', 'media-src data:; font-src data:;');
+  expect(await admitSavedScenarioHtml(new Blob([html]), 'tour', current.hash)).toBe(true);
+  for (const invalid of [
+    previous.html,
+    html.replace('font-src data:', 'font-src *'),
+    html.replace('<script>', '<script>/* modified */'),
+    html.replace('</body>', '<script>alert(1)</script></body>'),
+  ]) {
+    expect(await admitSavedScenarioHtml(new Blob([invalid]), 'tour', current.hash)).toBe(false);
+  }
+  const guide = await fixture('guide', previousControls);
+  expect(await admitSavedScenarioHtml(guide.blob, 'guide', current.hash)).toBe(false);
+});

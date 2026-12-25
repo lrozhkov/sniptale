@@ -99,9 +99,14 @@ it('collapses branches and keeps the tree in its own scroll container', () => {
     )
   );
 
-  const scrollContainer = container.querySelector('.overflow-y-auto');
-  expect(scrollContainer?.classList.contains('max-h-[min(52vh,32rem)]')).toBe(true);
+  const scrollContainers = container.querySelectorAll('.overflow-y-auto');
+  expect(scrollContainers).toHaveLength(1);
+  const scrollContainer = scrollContainers[0];
+  expect(scrollContainer?.classList.contains('max-h-[clamp(10rem,calc(100dvh-23rem),26rem)]')).toBe(
+    true
+  );
   expect(scrollContainer?.classList.contains('overscroll-contain')).toBe(true);
+  expect(container.firstElementChild?.classList.contains('border')).toBe(false);
   expect(container.querySelectorAll('[role="treeitem"]')).toHaveLength(2);
   act(() =>
     container
@@ -410,6 +415,43 @@ it('groups styles.audio-effects with styles.video-effects under videoEffects', (
   expect(onBulkToggle).toHaveBeenLastCalledWith([palettes], true);
   expect(videoEffects.id).toBe('styles.video-effects');
   expect(audioEffects.id).toBe('styles.audio-effects');
+});
+
+it('disables search, bulk controls, and tree checkboxes when disabled', () => {
+  const child = node('domain.items.a', 'domain.items', []);
+  const domain = node('domain', null, [child]);
+  const onToggle = vi.fn();
+  const onBulkToggle = vi.fn();
+  act(() =>
+    root.render(
+      <SettingsTransferTree
+        nodes={[domain]}
+        selected={new Set([domain.id, child.id])}
+        disabled
+        onToggle={onToggle}
+        onBulkToggle={onBulkToggle}
+      />
+    )
+  );
+
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]');
+  expect(search?.disabled).toBe(true);
+  const toolbarButtons = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (candidate) =>
+      candidate.textContent === 'settings.settingsTransfer.collapseAll' ||
+      candidate.textContent === 'settings.settingsTransfer.clearAll'
+  );
+  expect(toolbarButtons).toHaveLength(2);
+  expect(toolbarButtons.every((candidate) => candidate.disabled)).toBe(true);
+  const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  expect(checkboxes).toHaveLength(2);
+  expect(checkboxes.every((checkbox) => checkbox.disabled)).toBe(true);
+  act(() => {
+    toolbarButtons.forEach((candidate) => candidate.click());
+    checkboxes.forEach((checkbox) => checkbox.click());
+  });
+  expect(onToggle).not.toHaveBeenCalled();
+  expect(onBulkToggle).not.toHaveBeenCalled();
 });
 
 function pressKey(key: string) {

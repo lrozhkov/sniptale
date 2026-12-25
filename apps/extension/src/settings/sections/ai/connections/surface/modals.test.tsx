@@ -88,6 +88,7 @@ vi.mock('@sniptale/ui/product-feedback/confirm-dialog', async (importOriginal) =
   },
 }));
 
+import { settingsModalClassName } from '../../../../section-surface';
 import { ConfirmDialog, ModelFormModal, ProviderFormModal } from './modals';
 
 const PROVIDER: AIProvider = {
@@ -163,6 +164,7 @@ function expectConfirmDialogProps() {
     expect.objectContaining({
       cancelText: translate('common.actions.cancel'),
       confirmText: translate('common.actions.delete'),
+      dialogClassName: settingsModalClassName,
       title: 'Delete provider',
       message: 'Delete this provider?',
     })

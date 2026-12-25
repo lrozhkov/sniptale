@@ -1,4 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { readPlacement, savePlacement, type PlacementKey } from './placement-preferences';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ClipPlacement } from '../../features/video/review/montage/clips';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
@@ -45,10 +47,38 @@ type Focus = {
   group?: ClipGroup | undefined;
 };
 
+function usePlacement(key: PlacementKey) {
+  const [placement, changePlacement] = useState<ClipPlacement>(() => readPlacement(key));
+  const setPlacement = useCallback(
+    (mode: ClipPlacement) => {
+      changePlacement(mode);
+      void savePlacement(key, mode);
+    },
+    [key]
+  );
+  return [placement, setPlacement] as const;
+}
+
 /** A removed target remains dormant for Undo until the user explicitly picks something else. */
-export function useSequenceSelection(sequence: ReviewSequence | undefined) {
+export function useSequenceSelection(sequence: ReviewSequence | undefined, fps?: number | null) {
+  const [sync, setSync] = useState<string[]>([]);
+  const toggleSync = useCallback(
+    (key: string) =>
+      setSync((list) => (list.includes(key) ? list.filter((x) => x !== key) : [...list, key])),
+    []
+  );
   const positionLane = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Focus>();
+  const [moveNotice, setMoveNotice] = useState<{ message: string; info?: boolean } | null>(null);
+  useEffect(() => {
+    if (!moveNotice) return;
+    const timeout = window.setTimeout(() => setMoveNotice(null), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [moveNotice]);
+  const placementRows = useRef(new Map<string, HTMLDivElement>());
+  const [placement, setPlacement] = usePlacement('clipPlacement');
+  const [speedSpacing, setSpeedSpacing] = usePlacement('speedSpacing');
+  const frameRate = fps && Number.isFinite(fps) && fps > 0 ? fps : 30;
   const select = useCallback(
     (
       trackId: string,
@@ -111,6 +141,10 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined) {
   const positionId = picked?.trackId === trackId ? picked?.positionId : undefined;
   return useMemo(
     () => ({
+      moveNotice,
+      sync,
+      toggleSync,
+      setMoveNotice,
       trackId,
       clipId,
       leftId,
@@ -120,10 +154,19 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined) {
       clear,
       group,
       positionLane,
+      placementRows,
+      placement,
+      setPlacement,
+      speedSpacing,
+      setSpeedSpacing,
+      frameRate,
       styleLane,
       selectStyleLane,
     }),
     [
+      moveNotice,
+      sync,
+      toggleSync,
       trackId,
       clipId,
       leftId,
@@ -132,6 +175,11 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined) {
       select,
       clear,
       group,
+      placement,
+      setPlacement,
+      speedSpacing,
+      setSpeedSpacing,
+      frameRate,
       styleLane,
       selectStyleLane,
     ]

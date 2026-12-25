@@ -50,6 +50,23 @@ function syncSlotProperty(slot: HTMLElement, name: string, value: string | null)
   return true;
 }
 
+function readNumericCssProperty(
+  style: CSSStyleDeclaration,
+  name: string,
+  fallback: number
+): number {
+  const raw = style.getPropertyValue(name).trim();
+  if (raw === '') return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function sameBooleanList(prev: readonly boolean[], next: readonly boolean[]): boolean {
+  return prev.length === next.length && prev.every((value, index) => value === next[index]);
+}
+
+const EMPTY_CLIPPED: readonly boolean[] = [];
+
 /** Reports whether the selected track tab hides its caption or clips it in the rendered DOM. */
 function measureTrackActiveLabelClipped(
   element: HTMLElement,
@@ -85,7 +102,7 @@ export function InspectorSectionTabs({
   label,
   variant,
   onActiveLabelClippedChange,
-  requireFullTrackLabels = false,
+  requireFullTrackLabels = true,
 }: {
   Button: ComponentType<ButtonHTMLAttributes<HTMLButtonElement> & { label: string }>;
   dataUi?: string;
@@ -108,14 +125,22 @@ export function InspectorSectionTabs({
   const navigation = useRef<HTMLDivElement>(null);
   const [expandedLabels, setExpandedLabels] = useState(false);
   const [trackLayout, setTrackLayout] = useState<TrackTabLayout>(() =>
-    items.length <= 3 ? 'labels-equal' : 'icons'
+    items.length === 2 ? 'labels-equal' : items.length <= 4 ? 'labels' : 'icons'
   );
+  const [trackClipped, setTrackClipped] = useState<readonly boolean[]>(EMPTY_CLIPPED);
   const [focusRevision, setFocusRevision] = useState(0);
   const pendingFocus = useRef<string | null>(null);
   const motion = useRef<TabMotion>({ base: new Map(), before: null, animations: new Map() });
   const committedValue = useRef(value);
   const trackLayoutRef = useRef<TrackTabLayout>(trackLayout);
   const trackFitClipped = useRef<boolean[] | null>(null);
+  const measureContextRef = useRef<CanvasRenderingContext2D | null | undefined>(undefined);
+  const textMetricsCache = useRef<{
+    font: string;
+    itemsKey: string;
+    labelsKey: string;
+    widths: readonly number[];
+  } | null>(null);
   const activeTrackState = useRef({
     id,
     value,
@@ -136,23 +161,39 @@ export function InspectorSectionTabs({
   useLayoutEffect(() => {
     const element = navigation.current;
     if (!element || isSegmented || (isTrack && !trackWorkspaceVisible)) return;
+    const labels = activeTrackState.current.items.map((item) => item.label);
+    const getMeasureContext = (): CanvasRenderingContext2D | null => {
+      if (measureContextRef.current === undefined) {
+        measureContextRef.current = document.createElement('canvas').getContext('2d');
+      }
+      return measureContextRef.current;
+    };
+    const measureLabelWidths = (font: string): readonly number[] => {
+      const cached = textMetricsCache.current;
+      if (
+        cached &&
+        cached.font === font &&
+        cached.itemsKey === itemsKey &&
+        cached.labelsKey === labelsKey
+      ) {
+        return cached.widths;
+      }
+      const canvas = getMeasureContext();
+      if (canvas) canvas.font = font;
+      const widths = labels.map((text) =>
+        Math.ceil(canvas ? canvas.measureText(text).width : text.length * 7)
+      );
+      textMetricsCache.current = { font, itemsKey, labelsKey, widths };
+      return widths;
+    };
     const fitDefault = () => {
-      const canvas = document.createElement('canvas').getContext('2d');
-      if (!canvas) return;
+      if (!getMeasureContext()) return;
       const availableWidth = element.clientWidth;
       if (!availableWidth) return;
       const sampleLabel = element.querySelector('.review-inspector-tab-label');
       if (!sampleLabel) return;
-      canvas.font = getComputedStyle(sampleLabel).font;
-      const labels: unknown = JSON.parse(labelsKey);
-      if (
-        !Array.isArray(labels) ||
-        !labels.every((entry): entry is string => typeof entry === 'string')
-      )
-        return;
-      const widths = labels.map((text) =>
-        Math.max(88, Math.ceil(canvas.measureText(text).width) + 36)
-      );
+      const textWidths = measureLabelWidths(getComputedStyle(sampleLabel).font);
+      const widths = textWidths.map((textWidth) => Math.max(88, textWidth + 36));
       const slots = element.querySelectorAll<HTMLElement>('[data-inspector-tab-motion]');
       slots.forEach((slot, index) =>
         syncSlotProperty(slot, '--review-tab-caption-width', `${widths[index]}px`)
@@ -162,12 +203,6 @@ export function InspectorSectionTabs({
       );
     };
     const fitTrack = () => {
-      const labels: unknown = JSON.parse(labelsKey);
-      if (
-        !Array.isArray(labels) ||
-        !labels.every((entry): entry is string => typeof entry === 'string')
-      )
-        return;
       const count = labels.length;
       if (count === 0) return;
       const slots = element.querySelectorAll<HTMLElement>('[data-inspector-tab-motion]');
@@ -191,6 +226,8 @@ export function InspectorSectionTabs({
         trackLayoutRef.current = nextLayout;
         trackFitClipped.current = fallbackClipped;
         setTrackLayout(nextLayout);
+        const nextClipped = fallbackClipped?.some(Boolean) ? fallbackClipped : EMPTY_CLIPPED;
+        setTrackClipped((prev) => (sameBooleanList(prev, nextClipped) ? prev : nextClipped));
         const {
           id: currentId,
           value: currentValue,
@@ -211,44 +248,47 @@ export function InspectorSectionTabs({
           );
         }
       };
-      // Recessed band chrome: 2px padding + 1px border on each side = 6px, plus 2px gaps between items.
-      const innerWidth = availableWidth - 6 - Math.max(0, count - 1) * 2;
-      const canvas = document.createElement('canvas').getContext('2d');
+      // Frameless track band: 0px band chrome and 4px gaps between items.
+      // Surfaces with custom track chrome can override via CSS custom properties.
+      const tabStyle = getComputedStyle(element);
+      const bandChrome = readNumericCssProperty(tabStyle, '--sniptale-tab-band-chrome', 0);
+      const tabGap = readNumericCssProperty(tabStyle, '--sniptale-tab-gap', 4);
+      const innerWidth = availableWidth - bandChrome - Math.max(0, count - 1) * tabGap;
       const sampleLabel = element.querySelector('.review-inspector-tab-label');
       const labelStyle = sampleLabel ? getComputedStyle(sampleLabel) : null;
-      if (canvas) {
-        canvas.font = labelStyle
-          ? `500 ${labelStyle.fontSize} ${labelStyle.fontFamily}`
-          : '500 12px sans-serif';
-      }
-      // 14px icon + 4px gap + 14px horizontal padding + 2px subpixel buffer = 34px chrome.
-      const tabChrome = 34;
-      const naturalWidths = labels.map((text) => {
-        const textWidth = canvas ? canvas.measureText(text).width : text.length * 7;
-        return Math.ceil(textWidth) + tabChrome;
-      });
+      const font = labelStyle
+        ? `500 ${labelStyle.fontSize} ${labelStyle.fontFamily}`
+        : '500 12px sans-serif';
+      // 14px glyph + 4px gap + 14px horizontal padding + 2px subpixel buffer = 34px chrome.
+      // Surfaces with custom tab padding can override via --sniptale-tab-item-chrome.
+      const tabChrome = readNumericCssProperty(tabStyle, '--sniptale-tab-item-chrome', 34);
+      const textWidths = measureLabelWidths(font);
+      const naturalWidths = textWidths.map((textWidth) => textWidth + tabChrome);
       const totalNatural = naturalWidths.reduce((sum, width) => sum + width, 0);
+      // Consumers that opt into truncation still need a usable minimum hit area.
+      const minTabWidth = count <= 4 ? 52 : 68;
       const minRequired = requireFullTrackLabels
         ? totalNatural
-        : naturalWidths.reduce((sum, width) => sum + Math.min(width, 68), 0);
-      if (innerWidth < minRequired) {
-        if (requireFullTrackLabels) {
-          // 12px horizontal padding + 2px subpixel buffer = 14px chrome (icons hidden).
-          const compactLabelChrome = 14;
-          const compactLabelWidths = labels.map((text) => {
-            const textWidth = canvas ? canvas.measureText(text).width : text.length * 7;
-            return Math.ceil(textWidth) + compactLabelChrome;
-          });
-          const totalCompactLabels = compactLabelWidths.reduce((sum, width) => sum + width, 0);
-          if (totalCompactLabels <= innerWidth) {
-            commitTrackFit(
-              'labels-compact',
-              labels.map(() => false),
-              compactLabelWidths
-            );
-            return;
-          }
+        : naturalWidths.reduce((sum, width) => sum + Math.min(width, minTabWidth), 0);
+      if (innerWidth < totalNatural) {
+        // 14px glyph + 4px gap + 6px horizontal padding = 24px chrome.
+        const compactLabelChrome = readNumericCssProperty(
+          tabStyle,
+          '--sniptale-tab-compact-chrome',
+          24
+        );
+        const compactLabelWidths = textWidths.map((textWidth) => textWidth + compactLabelChrome);
+        const totalCompactLabels = compactLabelWidths.reduce((sum, width) => sum + width, 0);
+        if (totalCompactLabels <= innerWidth) {
+          commitTrackFit(
+            'labels-compact',
+            labels.map(() => false),
+            compactLabelWidths
+          );
+          return;
         }
+      }
+      if (innerWidth < minRequired) {
         commitTrackFit(
           'icons',
           labels.map(() => true),
@@ -327,7 +367,10 @@ export function InspectorSectionTabs({
     const fonts = document.fonts;
     if (fonts && fonts.status !== 'loaded') {
       void fonts.ready.then(() => {
-        if (!disposed) refresh();
+        if (!disposed) {
+          textMetricsCache.current = null;
+          refresh();
+        }
       });
     }
     return () => {
@@ -425,6 +468,8 @@ export function InspectorSectionTabs({
       motion.current.base.clear();
       motion.current.before = null;
       pendingFocus.current = null;
+      measureContextRef.current = undefined;
+      textMetricsCache.current = null;
     },
     []
   );
@@ -503,34 +548,41 @@ export function InspectorSectionTabs({
           choose(target);
         }}
       >
-        {items.map(({ id: sectionId, label, icon: Glyph }) => (
-          <span
-            key={sectionId}
-            role="presentation"
-            className="review-inspector-tab-motion"
-            data-active={value === sectionId ? 'true' : undefined}
-            data-inspector-tab-motion={sectionId}
-          >
-            <Button
-              id={`${id}-${sectionId}-tab`}
-              role="tab"
-              aria-selected={value === sectionId}
-              aria-controls={`${id}-${sectionId}`}
-              tabIndex={value === sectionId ? 0 : -1}
-              label={label}
-              onClick={() => choose(sectionId)}
-              className="review-inspector-tab"
+        {items.map(({ id: sectionId, label, icon: Glyph }, index) => {
+          const labelHidden =
+            (isTrack && trackLayout === 'icons') ||
+            (isDefault && !expandedLabels && value !== sectionId);
+          const labelClipped = isTrack && Boolean(trackClipped[index]);
+          return (
+            <span
+              key={sectionId}
+              role="presentation"
+              className="review-inspector-tab-motion"
+              data-active={value === sectionId ? 'true' : undefined}
+              data-inspector-tab-motion={sectionId}
             >
-              <Glyph
-                size={isDefault || (isTrack && trackLayout === 'icons') ? 15 : 14}
-                aria-hidden="true"
-              />
-              <span aria-hidden="true" className="review-inspector-tab-label">
-                {label}
-              </span>
-            </Button>
-          </span>
-        ))}
+              <Button
+                id={`${id}-${sectionId}-tab`}
+                role="tab"
+                aria-selected={value === sectionId}
+                aria-controls={`${id}-${sectionId}`}
+                tabIndex={value === sectionId ? 0 : -1}
+                label={label}
+                title={labelHidden || labelClipped ? label : undefined}
+                onClick={() => choose(sectionId)}
+                className="review-inspector-tab"
+              >
+                <Glyph
+                  size={isDefault || (isTrack && trackLayout === 'icons') ? 15 : 14}
+                  aria-hidden="true"
+                />
+                <span aria-hidden="true" className="review-inspector-tab-label">
+                  {label}
+                </span>
+              </Button>
+            </span>
+          );
+        })}
       </div>
     </div>
   );

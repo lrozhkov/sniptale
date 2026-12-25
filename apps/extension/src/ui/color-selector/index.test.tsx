@@ -11,6 +11,7 @@ import {
 } from '@sniptale/ui/floating-interactions/focus-owner';
 import { FloatingFocusOwnerProvider } from '../../composition/frame-annotation-controls/popover/hooks';
 import { CompactColorSelector } from './index';
+import { ColorAlphaValue } from './inspector-alpha-value';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
@@ -507,4 +508,42 @@ it('scopes picker portals to the image editor and respects shared focus modality
   } finally {
     unbind();
   }
+});
+
+it('commits an alpha drag when the parent echoes preview and restores it on Escape', () => {
+  const change = vi.fn();
+  function PreviewField() {
+    const [preview, setPreview] = React.useState<number | null>(null);
+    return (
+      <ColorAlphaValue
+        copy={{ alpha: 'Alpha', editAlpha: 'Edit', invalid: String }}
+        value={preview ?? 100}
+        disabled={false}
+        errorTarget={React.useRef<HTMLDivElement>(null)}
+        onPreview={setPreview}
+        onChange={change}
+      />
+    );
+  }
+  act(() => root!.render(<PreviewField />));
+  const field = container!.querySelector<HTMLButtonElement>('.alpha-value button')!;
+  const pointer = (type: string, clientX: number) => {
+    act(() => {
+      field.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerType: 'mouse', pointerId: 1, clientX })
+      );
+    });
+  };
+  pointer('pointerdown', 125);
+  pointer('pointermove', 0);
+  expect(field.getAttribute('aria-label')).toBe('Alpha, 50%');
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  expect(field.getAttribute('aria-label')).toBe('Alpha, 100%');
+  expect(change).not.toHaveBeenCalled();
+  pointer('pointerdown', 125);
+  pointer('pointermove', 0);
+  pointer('pointerup', 0);
+  expect(change.mock.calls).toEqual([[50]]);
 });

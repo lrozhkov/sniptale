@@ -63,12 +63,16 @@ export function TourGeneration({
             compact
             tone="primary"
             disabled={disabled || stale || !result.proposal.tour.slides.length}
-            onClick={() => accept(false)}
+            onClick={() => accept(Boolean(project.tour && !project.tour.slides.length))}
           >
-            {t(project.tour ? 'scenario.editor.tourReplace' : 'scenario.editor.tourGenerate')}
+            {t(
+              project.tour?.slides.length
+                ? 'scenario.editor.tourReplace'
+                : 'scenario.editor.tourGenerate'
+            )}
           </ProductActionButton>
         )}
-        {result && project.tour && (
+        {result && project.tour && project.tour.slides.length > 0 && (
           <ProductActionButton
             compact
             tone="secondary"

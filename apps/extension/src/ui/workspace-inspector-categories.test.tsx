@@ -139,10 +139,11 @@ describe('WorkspaceInspectorTabs hideSectionHeading', () => {
     expect(scopedTabs[1]!.hasAttribute('title')).toBe(false);
 
     // When tabs collapse to icon-only track layout, keep title and aria-label.
-    const fourSections = [
+    const fiveSections = [
       ...SECTIONS,
       { id: 'layout', label: 'Layout', icon: StubIcon },
       { id: 'advanced', label: 'Advanced', icon: StubIcon },
+      { id: 'export', label: 'Export', icon: StubIcon },
     ] as const;
     act(() =>
       root.render(
@@ -152,7 +153,7 @@ describe('WorkspaceInspectorTabs hideSectionHeading', () => {
             ariaLabel="Inspector sections"
             initialSection="appearance"
             renderSection={(id) => <div data-testid="panel">{id}</div>}
-            sections={fourSections}
+            sections={fiveSections}
           />
         </OverflowHintScope>
       )
@@ -164,12 +165,14 @@ describe('WorkspaceInspectorTabs hideSectionHeading', () => {
       'Behavior',
       'Layout',
       'Advanced',
+      'Export',
     ]);
     expect(iconTabs.map((tab) => tab.getAttribute('title'))).toEqual([
       'Appearance',
       'Behavior',
       'Layout',
       'Advanced',
+      'Export',
     ]);
 
     act(() => root.unmount());

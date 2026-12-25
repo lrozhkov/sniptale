@@ -1,7 +1,6 @@
 import { ToggleField, SelectField } from '../../ui/compact-inspector-controls';
 import type { GuideHtmlImageSettings } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
-import './html-workbench.css';
 
 /** The same bounded controls edit defaults, individual overrides and bulk selections. */
 export function GuideHtmlImageFields({

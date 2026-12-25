@@ -115,13 +115,41 @@ function updateEditorSelections(
   expect(state.updateFormField).toHaveBeenCalledWith('imageQuality', 90);
 }
 
+function invokeCollectionMenuAction(
+  container: HTMLDivElement,
+  itemId: string,
+  actionId: 'move-up' | 'move-down' | 'reset' | 'delete',
+  expectedLabel: string
+) {
+  const row = container.querySelector<HTMLElement>(`[data-settings-collection-item="${itemId}"]`);
+  expect(row).not.toBeNull();
+  expect(row?.querySelector('[role="menu"]')).toBeNull();
+  const trigger = row?.querySelector<HTMLButtonElement>(
+    'button[aria-haspopup="menu"][aria-label="settings.collection.actions.menu"]'
+  );
+  expect(trigger).not.toBeNull();
+  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+
+  act(() => trigger?.click());
+  expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+  const menu = row?.querySelector<HTMLElement>('[role="menu"]');
+  expect(menu).not.toBeNull();
+  const menuItem = menu?.querySelector<HTMLButtonElement>(
+    `[role="menuitem"][data-ui="settings.collection.${actionId}"]`
+  );
+  expect(menuItem).not.toBeNull();
+  expect(menuItem?.textContent).toBe(expectedLabel);
+  expect(menuItem?.disabled).toBe(false);
+
+  act(() => menuItem?.click());
+  expect(row?.querySelector('[role="menu"]')).toBeNull();
+  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+}
+
 function triggerQuickActionsButtons(container: HTMLDivElement) {
   act(() => {
     container
       .querySelector<HTMLButtonElement>('button[aria-label="settings.collection.actions.edit"]')
-      ?.click();
-    [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'settings.collection.actions.delete')
       ?.click();
     container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-switch"]')[0]?.click();
     container
@@ -143,13 +171,21 @@ function triggerQuickActionsButtons(container: HTMLDivElement) {
       }
     });
   });
+  invokeCollectionMenuAction(
+    container,
+    'user-action',
+    'delete',
+    'settings.collection.actions.delete'
+  );
 }
 
 function triggerQuickActionsDragInteractions(container: HTMLDivElement) {
-  const moveDown = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'settings.collection.actions.moveDown'
+  invokeCollectionMenuAction(
+    container,
+    'user-action',
+    'move-down',
+    'settings.collection.actions.moveDown'
   );
-  act(() => moveDown?.click());
 }
 
 async function triggerConfirmDialog(container: HTMLDivElement) {
@@ -231,20 +267,41 @@ describe('QuickActionsSection compose tree', () => {
     await renderQuickActionsSection();
     const container = getQuickActionsContainer()!;
 
+    const row = container.querySelector<HTMLElement>(
+      '[data-settings-collection-item="default-selection-download"]'
+    );
+    expect(row).not.toBeNull();
+    expect(row?.querySelector('[role="menu"]')).toBeNull();
+    const trigger = row?.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"][aria-label="settings.collection.actions.menu"]'
+    );
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+
     act(() => {
-      container
-        .querySelector<HTMLButtonElement>('button[aria-label="settings.collection.actions.menu"]')
-        ?.click();
+      trigger?.click();
     });
-    const reset = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="settings.quickActions.resetAction"]'
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    const menu = row?.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    const reset = menu?.querySelector<HTMLButtonElement>(
+      '[role="menuitem"][data-ui="settings.collection.reset"]'
     );
     expect(reset).not.toBeNull();
+    expect(reset?.textContent).toBe('settings.quickActions.resetAction');
+    expect(reset?.disabled).toBe(false);
     expect(
-      container.querySelector('button[aria-label="settings.collection.actions.delete"]')
+      menu?.querySelector('[role="menuitem"][data-ui="settings.collection.delete"]')
+    ).toBeNull();
+    expect(
+      container.querySelector(
+        '[data-ui="settings.collection.delete"], [data-collection-direct-action="delete"]'
+      )
     ).toBeNull();
 
     act(() => reset?.click());
+    expect(row?.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     expect(state.handleReset).toHaveBeenCalledWith('default-selection-download');
   });
 });

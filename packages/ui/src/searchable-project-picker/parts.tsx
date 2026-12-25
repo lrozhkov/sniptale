@@ -1,11 +1,12 @@
-import { Fragment, useContext } from 'react';
-import { CommandPressScope } from '../control-language/press';
+import { ProductInput } from '../product-form-controls';
+import { Fragment } from 'react';
 import { ProductActionButton } from '../product-modal/actions';
-import { Check, FileSearch, FolderKanban, Plus } from 'lucide-react';
+import { FolderKanban, Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
   buildSearchableProjectPickerDataUi,
   buildSearchableProjectPickerRowRenderArgs,
+  withSearchableProjectPickerDisabled,
   withSearchableProjectPickerOptionalProps,
 } from './helpers';
 import type {
@@ -15,21 +16,26 @@ import type {
   SearchableProjectPickerSearchProps,
 } from './types';
 
+const ACTION_BUTTON_BASE_CLASS = [
+  '!h-[var(--sniptale-control-height,32px)]',
+  '!min-h-[var(--sniptale-control-height,32px)]',
+  '!rounded-[var(--sniptale-control-radius,6px)]',
+  '!px-2.5',
+  'font-[var(--sniptale-font-interface)] text-[13px] leading-[18px]',
+  'disabled:opacity-50',
+].join(' ');
+
 export function PickerSection(props: {
   children: ReactNode;
   hiddenTitle?: boolean;
   title: string;
 }) {
-  const scoped = useContext(CommandPressScope);
   return (
-    <section className="grid gap-2">
+    <section className="grid min-w-0 gap-1.5">
       {props.hiddenTitle ? null : (
         <div
-          className={
-            scoped
-              ? 'text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]'
-              : 'text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--sniptale-color-text-muted)]'
-          }
+          className="font-[var(--sniptale-font-interface)] text-[12px] leading-4 font-medium
+          text-[var(--sniptale-color-text-secondary)]"
         >
           {props.title}
         </div>
@@ -44,33 +50,35 @@ export function ProjectSearchField(props: SearchableProjectPickerSearchProps) {
     props.dataUiPrefix === undefined ? {} : { 'data-ui': `${props.dataUiPrefix}.search-input` };
 
   return (
-    <label
-      htmlFor={props.searchId}
-      className="grid gap-2 rounded-[18px] border border-[var(--sniptale-color-border-soft)]
-        bg-[var(--sniptale-color-surface-panel)] p-3"
-    >
+    <label htmlFor={props.searchId} className="grid min-w-0 gap-1.5">
       {props.presentation === 'compact' ? null : (
-        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--sniptale-color-text-muted)]">
+        <span
+          className="font-[var(--sniptale-font-interface)] text-[12px] leading-4 font-medium
+          text-[var(--sniptale-color-text-secondary)]"
+        >
           {props.searchPlaceholder}
         </span>
       )}
-      <div className="flex items-center gap-2">
-        <FileSearch className="h-4 w-4 text-[var(--sniptale-color-text-muted)]" />
-        <input
+      <span className="relative block min-w-0">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-2 z-10 size-4 -translate-y-1/2 opacity-70"
+          aria-hidden="true"
+        />
+        <ProductInput
           id={props.searchId}
           value={props.value}
           onChange={(event) => props.onChange(event.target.value)}
           placeholder={props.searchPlaceholder}
+          aria-label={props.searchPlaceholder}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
           aria-autocomplete="none"
           {...inputDataUi}
-          className="min-w-0 flex-1 cursor-text bg-transparent text-sm
-            text-[var(--sniptale-color-text-primary)] outline-none"
+          className="w-full min-w-0 !pl-8"
         />
-      </div>
+      </span>
     </label>
   );
 }
@@ -80,17 +88,12 @@ function EmptyProjectState(props: {
   noResultsLabel: string;
   projectsCount: number;
 }) {
-  const scoped = useContext(CommandPressScope);
   return (
     <div
-      className={
-        scoped
-          ? 'rounded-[4px] p-3 text-[14px] leading-5 font-normal text-[var(--sniptale-color-text-secondary)]'
-          : [
-              'rounded-[16px] border border-dashed border-[var(--sniptale-color-border-soft)]',
-              'px-4 py-4 text-sm text-[var(--sniptale-color-text-muted)]',
-            ].join(' ')
-      }
+      className="rounded-[var(--sniptale-control-radius,6px)] border border-dashed
+        border-[var(--sniptale-control-edge,var(--sniptale-color-field-border))]
+        px-3 py-2.5 font-[var(--sniptale-font-interface)] text-[13px] leading-[18px]
+        text-[var(--sniptale-color-text-secondary)]"
     >
       {props.projectsCount === 0 ? props.emptyLabel : props.noResultsLabel}
     </div>
@@ -100,6 +103,7 @@ function EmptyProjectState(props: {
 function ProjectPickerList(props: {
   activeProjectId: string | null;
   dataUiPrefix?: string;
+  disabled?: boolean;
   onSelectProject: (projectId: string) => void;
   presentation: 'compact' | 'default';
   projects: SearchableProjectPickerProject[];
@@ -108,7 +112,7 @@ function ProjectPickerList(props: {
   const listDataUi = buildSearchableProjectPickerDataUi(props.dataUiPrefix, 'project-list');
   return (
     <div
-      className="grid max-h-[320px] gap-2 overflow-y-auto overflow-x-hidden"
+      className="grid max-h-[320px] gap-1 overflow-y-auto overflow-x-hidden"
       {...(listDataUi === undefined ? {} : { 'data-ui': listDataUi })}
     >
       {props.projects.map((project) => {
@@ -132,6 +136,7 @@ function ProjectPickerList(props: {
             onSelect={() => props.onSelectProject(project.id)}
             presentation={props.presentation}
             project={project}
+            {...withSearchableProjectPickerDisabled(props.disabled)}
             {...(rowDataUi === undefined ? {} : { dataUi: rowDataUi })}
           />
         );
@@ -141,7 +146,6 @@ function ProjectPickerList(props: {
 }
 
 export function CreateProjectSection(props: SearchableProjectPickerCreateProjectProps) {
-  const scoped = useContext(CommandPressScope);
   const createButtonDataUi = buildSearchableProjectPickerDataUi(
     props.dataUiPrefix,
     'create-button'
@@ -151,36 +155,24 @@ export function CreateProjectSection(props: SearchableProjectPickerCreateProject
     return null;
   }
 
-  if (scoped)
-    return (
-      <ProductActionButton
-        tone="primary"
-        onClick={() => void props.onCreateProject()}
-        {...(createButtonDataUi === undefined ? {} : { 'data-ui': createButtonDataUi })}
-        className="w-full gap-1.5"
-      >
-        <Plus className="size-4 shrink-0" aria-hidden="true" />
-        {props.createButtonLabel}
-      </ProductActionButton>
-    );
   return (
-    <button
-      type="button"
+    <ProductActionButton
+      tone="primary"
+      disabled={props.disabled}
       onClick={() => void props.onCreateProject()}
       {...(createButtonDataUi === undefined ? {} : { 'data-ui': createButtonDataUi })}
-      className="flex cursor-pointer items-center justify-center gap-2 rounded-[14px]
-        border border-[var(--sniptale-color-border-accent-soft)] bg-[var(--sniptale-color-accent-soft)]
-        px-3 py-2.5 text-sm font-semibold text-[var(--sniptale-color-accent-emphasis)]"
+      className={`w-full gap-1.5 ${ACTION_BUTTON_BASE_CLASS}`}
     >
-      <Plus className="h-4 w-4" />
+      <Plus className="size-4 shrink-0" aria-hidden="true" />
       {props.createButtonLabel}
-    </button>
+    </ProductActionButton>
   );
 }
 
 export function ProjectListState(props: {
   activeProjectId: string | null;
   dataUiPrefix?: string;
+  disabled?: boolean;
   emptyLabel: string;
   noResultsLabel: string;
   onSelectProject: (projectId: string) => void;
@@ -205,6 +197,7 @@ export function ProjectListState(props: {
       onSelectProject={props.onSelectProject}
       presentation={props.presentation}
       projects={props.visibleProjects}
+      {...withSearchableProjectPickerDisabled(props.disabled)}
       {...withSearchableProjectPickerOptionalProps(props)}
     />
   );
@@ -213,76 +206,28 @@ export function ProjectListState(props: {
 function ProjectPickerRow(props: {
   active: boolean;
   dataUi?: string;
+  disabled?: boolean;
   onSelect: () => void;
   presentation: 'compact' | 'default';
   project: SearchableProjectPickerProject;
 }) {
-  const scoped = useContext(CommandPressScope);
   const rowDataUi = props.dataUi === undefined ? {} : { 'data-ui': props.dataUi };
-  if (scoped)
-    return (
-      <ProductActionButton
-        tone="toggle"
-        active={props.active}
-        aria-pressed={props.active}
-        onClick={props.onSelect}
-        title={props.project.name}
-        {...rowDataUi}
-        className="min-w-0 w-full !justify-start gap-1.5"
-      >
-        <FolderKanban className="size-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate">{props.project.name}</span>
-      </ProductActionButton>
-    );
-  const rowClassName = [
-    'flex items-center gap-3 rounded-[16px] border transition',
-    props.presentation === 'compact' ? 'px-2.5 py-2' : 'px-3 py-3',
-    props.active
-      ? 'border-[var(--sniptale-color-border-accent-strong)] bg-[var(--sniptale-color-accent-soft)]'
-      : 'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]',
-  ].join(' ');
 
   return (
-    <div className={rowClassName}>
-      <button
-        type="button"
-        onClick={props.onSelect}
-        title={props.project.name}
-        {...rowDataUi}
-        className={`flex min-w-0 flex-1 cursor-pointer items-center text-left ${
-          props.presentation === 'compact' ? 'gap-2' : 'gap-3'
-        }`}
-      >
-        <ProjectPickerRowIcon presentation={props.presentation} />
-        <div className="min-w-0 flex-1">
-          <div
-            className={`truncate font-semibold text-[var(--sniptale-color-text-primary)] ${
-              props.presentation === 'compact' ? 'text-[13px]' : 'text-sm'
-            }`}
-          >
-            {props.project.name}
-          </div>
-        </div>
-      </button>
-      {props.active ? (
-        <Check className="h-4 w-4 text-[var(--sniptale-color-accent-emphasis)]" />
-      ) : null}
-    </div>
-  );
-}
-
-function ProjectPickerRowIcon(props: { presentation: 'compact' | 'default' }) {
-  if (props.presentation === 'compact') {
-    return null;
-  }
-
-  return (
-    <div
-      className="flex h-9 w-9 items-center justify-center rounded-[14px]
-        bg-[color:color-mix(in_srgb,var(--sniptale-color-accent-soft)_68%,transparent)]
-        text-[var(--sniptale-color-accent-emphasis)]"
+    <ProductActionButton
+      tone="toggle"
+      active={props.active}
+      aria-pressed={props.active}
+      disabled={props.disabled}
+      onClick={props.onSelect}
+      title={props.project.name}
+      {...rowDataUi}
+      className={`min-w-0 w-full !justify-start gap-2 ${ACTION_BUTTON_BASE_CLASS}`}
     >
-      <FolderKanban className="h-4 w-4" />
-    </div>
+      {props.presentation === 'compact' ? null : (
+        <FolderKanban className="size-4 shrink-0" aria-hidden="true" />
+      )}
+      <span className="min-w-0 flex-1 truncate text-left">{props.project.name}</span>
+    </ProductActionButton>
   );
 }

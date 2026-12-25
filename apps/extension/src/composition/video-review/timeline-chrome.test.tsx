@@ -184,16 +184,22 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
     const clear = host.querySelector<HTMLButtonElement>(
       '[aria-label="gallery.videoReview.clearPlaybackRange"]'
     )!;
-    const exporter = host.querySelector<HTMLButtonElement>(
-      '[data-ui="gallery.videoReview.openExport"]'
-    )!;
-    expect(exporter.dataset['toolbarPriority']).toBe('4');
-    expect(exporter.getAttribute('aria-pressed')).toBe('false');
     expect(host.querySelector('[data-toolbar-utilities]')?.textContent).toContain('Notes');
     act(() => clear.click());
-    act(() => exporter.click());
     expect(onClearPlaybackRange).toHaveBeenCalledOnce();
+    const more = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.moreActions"]'
+    )!;
+    act(() => more.click());
+    const exporter =
+      document
+        .querySelector('[data-ui="gallery.videoReview.openExport"]')
+        ?.closest<HTMLButtonElement>('[role="menuitem"]') ?? null;
+    expect(exporter).not.toBeNull();
+    expect(exporter!.classList.contains('sniptale-popover-item-selected')).toBe(false);
+    act(() => exporter!.click());
     expect(onOpenExport).toHaveBeenCalledOnce();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
     act(() =>
       root.render(
         <ReviewToolbar
@@ -207,9 +213,17 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
       )
     );
     expect(clear.disabled).toBe(true);
-    expect(exporter.getAttribute('aria-pressed')).toBe('true');
     act(() => clear.click());
     expect(onClearPlaybackRange).toHaveBeenCalledOnce();
+    act(() => more.click());
+    const activeExporter =
+      document
+        .querySelector('[data-ui="gallery.videoReview.openExport"]')
+        ?.closest<HTMLButtonElement>('[role="menuitem"]') ?? null;
+    expect(activeExporter).not.toBeNull();
+    expect(activeExporter!.classList.contains('sniptale-popover-item-selected')).toBe(true);
+    expect(activeExporter!.disabled).toBe(false);
+    act(() => more.click());
     act(() =>
       root.render(<ReviewToolbar {...props} utilityControls={<button>Project utilities</button>} />)
     );
@@ -414,7 +428,7 @@ it('keeps ruler and lane markers aligned across source-time bounds without captu
       expect(cap.style.transform).toBe(`translateX(${left}px)`);
       expect(cap.style.left).toBe('0px');
       expect(lane.style.transform).toBe(cap.style.transform);
-      expect(cap.classList.contains('bottom-0')).toBe(true);
+      expect(cap.classList.contains('-bottom-[2px]')).toBe(true);
       expect(lane.classList.contains('bottom-2')).toBe(true);
       for (const marker of [cap, lane]) {
         expect(marker.getAttribute('aria-hidden')).toBe('true');
@@ -619,6 +633,7 @@ it('exposes paused elapsed/total in Play hint only when inline clock hides and i
       const layout = toolbar.dataset['layout'];
       const transport = toolbar.dataset['transport'];
       if (layout === 'balanced') return transport ? 850 : 1200;
+      if (layout === 'two-row') return 900;
       if (layout === 'single-row') {
         if (transport === 'minimal') return 820;
         return 1080;

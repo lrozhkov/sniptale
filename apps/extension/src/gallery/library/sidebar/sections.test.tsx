@@ -16,7 +16,20 @@ vi.mock('../../../platform/i18n/catalog-transport', () => ({
 beforeAll(() => prepareGalleryTranslations('ru'));
 import { translate } from '../../../platform/i18n';
 import { GallerySavedViewError } from '../../../composition/persistence/gallery-saved-views';
-import { GalleryFacetFilters, GalleryFolderList } from './sections';
+import {
+  GalleryFacetFilters as Filters,
+  GalleryFilterActions,
+  GalleryFolderList,
+} from './sections';
+
+function GalleryFacetFilters(props: Parameters<typeof Filters>[0]) {
+  return (
+    <>
+      <Filters {...props} />
+      <GalleryFilterActions {...props} />
+    </>
+  );
+}
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -33,13 +46,13 @@ function findButton(label: string) {
   );
 }
 
-function click(element: Element | null | undefined) {
+function click(element: Element | null | undefined, detail = 0) {
   if (!(element instanceof HTMLElement)) {
     throw new Error('Expected clickable element');
   }
 
   act(() => {
-    element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
   });
 }
 
@@ -216,6 +229,7 @@ it('reveals saved views in batches and requests sibling reordering', () => {
   expect(findButton('View 6')).toBeUndefined();
   click(findButton(translate('gallery.app.savedViewShowMore')));
   expect(findButton('View 6')).toBeDefined();
+  expect(document.activeElement).toBe(findButton('View 6'));
 
   const moveButton = container?.querySelector<HTMLButtonElement>(
     `[aria-label="${translate('gallery.app.savedViewMoveUp')} View 6"]`
@@ -224,7 +238,38 @@ it('reveals saved views in batches and requests sibling reordering', () => {
   expect(document.activeElement).toBe(moveButton);
   click(moveButton);
   expect(onMoveSavedView).toHaveBeenCalledWith('view-6', 'up');
+  expect(document.activeElement).toBe(moveButton);
+  click(moveButton, 1);
   expect(document.activeElement).not.toBe(moveButton);
+  const toggle = container?.querySelector<HTMLButtonElement>(
+    '[data-gallery-folder="screenshot"] [aria-expanded]'
+  );
+  expect(findButton(translate('gallery.app.savedViewShowMore'))).toBeUndefined();
+  click(toggle);
+  click(toggle);
+  expect(findButton(translate('gallery.app.savedViewShowMore'))).toBeDefined();
+  expect(findButton('View 6')).toBeUndefined();
+  render(
+    <GalleryFolderList
+      countsKnown
+      counts={{ all: 6, audio: 0, export: 0, recording: 0, scenario: 0, screenshot: 6 }}
+      folderFilter="screenshot"
+      activeSavedView={views[5]!}
+      savedViews={views}
+      savedViewsLoaded
+      onFolderFilterChange={vi.fn()}
+    />
+  );
+  expect(findButton('View 6')?.getAttribute('aria-pressed')).toBe('true');
+  expect(findButton(translate('gallery.app.savedViewShowMore'))).toBeDefined();
+  click(toggle);
+  expect(findButton('View 6')).toBeUndefined();
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+  click(toggle);
+  expect(findButton('View 6')?.getAttribute('aria-pressed')).toBe('true');
+  click(findButton(translate('gallery.app.savedViewShowMore')));
+  expect(findButton('View 5')).toBeDefined();
+  expect(document.activeElement).toBe(findButton('View 5'));
 });
 
 it('renders searchable facet groups and forwards tag, status, and range selections', () => {
@@ -300,7 +345,9 @@ it('renders searchable facet groups and forwards tag, status, and range selectio
   for (const section of Array.from(container?.querySelectorAll('details') ?? [])) {
     expect(section.className).toContain('py-0.5');
   }
-  expect(initialSummaries[0]?.textContent).toContain(`${translate('gallery.app.facetSelected')} 2`);
+  expect(initialSummaries[0]?.textContent).not.toContain(
+    `${translate('gallery.app.facetSelected')} 2`
+  );
   expect(initialSummaries[1]?.textContent).toContain('beta');
   expect(initialSummaries[1]?.textContent).not.toContain(
     `${translate('gallery.app.facetSelected')} 1`
@@ -326,9 +373,9 @@ it('renders searchable facet groups and forwards tag, status, and range selectio
   expect(onActiveTagsChange).toHaveBeenCalledWith(['beta', 'alpha']);
   expect(onScopeChange).toHaveBeenCalledWith('temporary');
   expect(onFacetFilterChange).toHaveBeenCalledWith('size', ['small']);
-  expect(container?.textContent).toContain(`${translate('gallery.app.facetSelected')} 2`);
-  expect(container?.textContent).toContain(`${translate('gallery.app.facetResults')}: 2`);
-  expect(findButton(translate('gallery.app.selectAllResults'))).toBeDefined();
+  expect(container?.textContent).not.toContain(`${translate('gallery.app.facetSelected')} 2`);
+  expect(container?.textContent).not.toContain(`${translate('gallery.app.facetResults')}: 2`);
+  expect(findButton(translate('gallery.app.selectAllResults'))).toBeUndefined();
 
   click(
     container?.querySelector(
@@ -618,7 +665,7 @@ it('shows search and scrolling only for facet lists with more than ten values', 
   expect(onActiveTagsChange).toHaveBeenCalledWith(['tag-10']);
 });
 
-it('shows result selection for a non-default section without a redundant filter reset', () => {
+it('leaves selection to the results toolbar and omits redundant reset in a category', () => {
   const onSelectAll = vi.fn();
   render(
     <GalleryFacetFilters
@@ -649,10 +696,9 @@ it('shows result selection for a non-default section without a redundant filter 
     />
   );
 
-  click(findButton(translate('gallery.app.selectAllResults')));
-
-  expect(onSelectAll).toHaveBeenCalledOnce();
-  expect(container?.textContent).toContain(`${translate('gallery.app.facetResults')}: 3`);
+  expect(findButton(translate('gallery.app.selectAllResults'))).toBeUndefined();
+  expect(onSelectAll).not.toHaveBeenCalled();
+  expect(container?.textContent).not.toContain(`${translate('gallery.app.facetResults')}: 3`);
   expect(findButton(translate('gallery.app.facetResetAll'))).toBeUndefined();
 });
 
@@ -700,8 +746,10 @@ it('keeps a selected unavailable facet visible and allows only clearing it', () 
   const unavailableInput = Array.from(
     container?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
   ).find((input) => input.closest('label')?.textContent?.includes('shots.example'));
-  expect(unavailableInput?.disabled).toBe(true);
-  expect(unavailableInput?.closest('label')?.getAttribute('aria-disabled')).toBe('true');
+  expect(unavailableInput?.disabled).toBe(false);
+  act(() => unavailableInput?.click());
+  expect(onFacetFilterChange).toHaveBeenCalledWith('source', []);
+  onFacetFilterChange.mockClear();
 
   click(
     container?.querySelector(
@@ -790,4 +838,52 @@ it('preserves the Find query and accessible name through focus and blur', () => 
   expect(input.value).toBe('PNG');
   expect(input.getAttribute('aria-label')).toBe(label);
   expect(container!.querySelector('label')!.textContent).toContain('PNG');
+});
+
+it('clears and ignores facet search when the facet stops being searchable', () => {
+  const allOptions = Array.from({ length: 11 }, (_, index) => ({
+    count: 1,
+    label: `tag-${index}`,
+    value: `tag-${index}`,
+  }));
+  const baseProps = createFacetProps(true);
+
+  render(
+    <GalleryFacetFilters
+      {...baseProps}
+      facets={[{ id: 'tags', searchable: true, options: allOptions }]}
+    />
+  );
+  click(container?.querySelector('summary'));
+
+  const searchInput = container?.querySelector<HTMLInputElement>(
+    `input[placeholder="${translate('gallery.app.facetSearch')}"]`
+  );
+  if (!searchInput) throw new Error('Expected facet search input');
+  act(() => updateInputValue(searchInput, 'tag-10'));
+  expect(container?.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+
+  render(
+    <GalleryFacetFilters
+      {...baseProps}
+      facets={[{ id: 'tags', searchable: false, options: allOptions.slice(0, 2) }]}
+    />
+  );
+  expect(
+    container?.querySelector(`input[placeholder="${translate('gallery.app.facetSearch')}"]`)
+  ).toBeNull();
+  expect(container?.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+  expect(container?.textContent).not.toContain(translate('gallery.app.facetNoMatches'));
+
+  render(
+    <GalleryFacetFilters
+      {...baseProps}
+      facets={[{ id: 'tags', searchable: true, options: allOptions }]}
+    />
+  );
+  const restoredInput = container?.querySelector<HTMLInputElement>(
+    `input[placeholder="${translate('gallery.app.facetSearch')}"]`
+  );
+  expect(restoredInput?.value).toBe('');
+  expect(container?.querySelectorAll('input[type="checkbox"]')).toHaveLength(11);
 });

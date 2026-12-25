@@ -1,13 +1,8 @@
 import { parseSimplifySettings } from '../../../../features/simplify/settings';
 import {
-  DRAWING_ARROW_WIDTHS,
-  DRAWING_BLUR_STRENGTHS,
+  DRAWING_PARAMETER_LIMITS,
   DRAWING_MARKER_OPACITIES,
-  DRAWING_MARKER_WIDTHS,
-  DRAWING_OUTLINE_WIDTHS,
-  DRAWING_PENCIL_WIDTHS,
   DRAWING_TEXT_FONT_FAMILIES,
-  DRAWING_TEXT_SIZES,
   type DrawingArrowDesign,
   type DrawingFontFamily,
   type DrawingShapeKind,
@@ -30,6 +25,17 @@ const isColor = (value: unknown): value is string =>
   typeof value === 'string' && (OPAQUE_HEX_COLOR.test(value) || ALPHA_HEX_COLOR.test(value));
 const isNumberOption = (value: unknown, options: readonly number[]): value is number =>
   typeof value === 'number' && options.includes(value);
+function isParameter(value: unknown, tool: keyof typeof DRAWING_PARAMETER_LIMITS): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= DRAWING_PARAMETER_LIMITS[tool]
+  );
+}
+function inputMode(settings: Record<string, unknown>) {
+  return typeof settings['manual'] === 'boolean' ? { manual: settings['manual'] } : {};
+}
 const isStringOption = <Value extends string>(
   value: unknown,
   options: readonly Value[]
@@ -55,14 +61,46 @@ function parseDefaults(value: unknown, fallback: DrawingToolDefaults): DrawingTo
       ? { ...fallback.simplify }
       : parseSimplifySettings(value['simplify']);
   if (!simplify) return null;
+  for (const settings of [pencil, marker, shape, arrow, blur, text]) {
+    if (
+      isRecord(settings) &&
+      settings['manual'] !== undefined &&
+      typeof settings['manual'] !== 'boolean'
+    )
+      return null;
+  }
+  if (
+    isRecord(marker) &&
+    marker['manualOpacity'] !== undefined &&
+    typeof marker['manualOpacity'] !== 'boolean'
+  )
+    return null;
+  let blurSettings = fallback.blur;
+  if (blur !== undefined) {
+    if (
+      !isRecord(blur) ||
+      typeof blur['amount'] !== 'number' ||
+      !Number.isInteger(blur['amount']) ||
+      blur['amount'] < 1 ||
+      blur['amount'] > 60 ||
+      (blur['clean'] !== undefined && typeof blur['clean'] !== 'boolean')
+    )
+      return null;
+    blurSettings = {
+      ...inputMode(blur),
+      // The first exact-input toolbar stored values up to 60, beyond the document limit.
+      amount: Math.min(blur['amount'], DRAWING_PARAMETER_LIMITS.blur),
+      ...(blur['clean'] === undefined ? {} : { clean: blur['clean'] }),
+    };
+  }
   if (
     !isRecord(pencil) ||
     !isColor(pencil['color']) ||
-    !isNumberOption(pencil['width'], DRAWING_PENCIL_WIDTHS) ||
+    !isParameter(pencil['width'], 'pencil') ||
     !isRecord(marker) ||
     !isColor(marker['color']) ||
     !isNumberOption(marker['opacity'], DRAWING_MARKER_OPACITIES) ||
-    !isNumberOption(marker['width'], DRAWING_MARKER_WIDTHS) ||
+    !isParameter(marker['width'], 'marker') ||
     !isRecord(shape) ||
     !isColor(shape['color']) ||
     !(
@@ -71,58 +109,51 @@ function parseDefaults(value: unknown, fallback: DrawingToolDefaults): DrawingTo
       isColor(shape['fillColor'])
     ) ||
     !isStringOption(shape['kind'], SHAPE_KINDS) ||
-    !isNumberOption(shape['width'], DRAWING_OUTLINE_WIDTHS) ||
+    !isParameter(shape['width'], 'shape') ||
     !isRecord(arrow) ||
     !isColor(arrow['color']) ||
     !isStringOption(arrow['design'], ARROW_DESIGNS) ||
     !(arrow['drawFromTip'] === undefined || typeof arrow['drawFromTip'] === 'boolean') ||
     typeof arrow['dynamicWidth'] !== 'boolean' ||
-    !isNumberOption(arrow['width'], DRAWING_ARROW_WIDTHS) ||
-    !(
-      blur === undefined ||
-      (isRecord(blur) &&
-        isNumberOption(blur['amount'], DRAWING_BLUR_STRENGTHS) &&
-        (blur['clean'] === undefined || typeof blur['clean'] === 'boolean'))
-    ) ||
+    !isParameter(arrow['width'], 'arrow') ||
     !isRecord(text) ||
     !isColor(text['color']) ||
     !(text['backgroundColor'] === null || isColor(text['backgroundColor'])) ||
     !isStringOption<DrawingFontFamily>(text['fontFamily'], DRAWING_TEXT_FONT_FAMILIES) ||
-    !isNumberOption(text['fontSize'], DRAWING_TEXT_SIZES)
+    !isParameter(text['fontSize'], 'text')
   ) {
     return null;
   }
   return {
     simplify,
-    pencil: { color: pencil['color'], width: pencil['width'] },
+    pencil: { ...inputMode(pencil), color: pencil['color'], width: pencil['width'] },
     marker: {
+      ...inputMode(marker),
+      ...(typeof marker['manualOpacity'] === 'boolean'
+        ? { manualOpacity: marker['manualOpacity'] }
+        : {}),
       color: marker['color'],
       opacity: marker['opacity'],
       width: marker['width'],
     },
     shape: {
+      ...inputMode(shape),
       color: shape['color'],
       fillColor: shape['fillColor'] ?? null,
       kind: shape['kind'] === 'parallelogram' ? 'rectangle' : shape['kind'],
       width: shape['width'],
     },
     arrow: {
+      ...inputMode(arrow),
       color: arrow['color'],
       design: arrow['design'],
       drawFromTip: arrow['drawFromTip'] ?? false,
       dynamicWidth: arrow['dynamicWidth'],
       width: arrow['width'],
     },
-    blur:
-      blur === undefined
-        ? { ...fallback.blur }
-        : {
-            amount: (blur as { amount: number }).amount,
-            ...((blur as Record<string, unknown>)['clean'] === undefined
-              ? {}
-              : { clean: (blur as { clean: boolean }).clean }),
-          },
+    blur: { ...blurSettings },
     text: {
+      ...inputMode(text),
       backgroundColor: text['backgroundColor'],
       color: text['color'],
       fontFamily: text['fontFamily'],

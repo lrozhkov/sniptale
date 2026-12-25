@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
-import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EditorTechnicalDataPicker } from './technical-data-picker';
@@ -58,14 +58,18 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('groups page fields as checkboxes and text styling in compact disclosures', async () => {
+it('groups page fields as checked option rows and text styling in compact disclosures', async () => {
   await act(async () => root.render(<EditorTechnicalDataPicker onInsert={vi.fn()} />));
 
-  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
-  for (const checkbox of container.querySelectorAll('input[type="checkbox"]')) {
-    expect(checkbox.classList.contains('sniptale-parameter-check')).toBe(true);
-    expect(checkbox.classList.contains('sniptale-parameter-check--round')).toBe(true);
-    expect(checkbox.closest('.sniptale-boolean-parameter')).not.toBeNull();
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+  const fields = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('button[data-ui^="editor.technical-data.field-"]')
+  );
+  expect(fields).toHaveLength(3);
+  for (const field of fields) {
+    expect(field.getAttribute('data-command-surface')).toBe('field');
+    expect(field.getAttribute('aria-pressed')).toBe('false');
+    expect(field.querySelector('svg[data-state="inactive"]')).not.toBeNull();
   }
   const disclosures = Array.from(
     container.querySelectorAll<HTMLDetailsElement>('details[data-ui="editor.inspector.disclosure"]')
@@ -118,10 +122,14 @@ it('keeps page-data typography and colors separate from the text tool', async ()
 
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.font-handwritten"]')
+      .querySelector<HTMLButtonElement>(
+        '[data-ui="editor.technical-data.font-row"] button[aria-label="content.toolbar.drawingTextFontHandwritten"]'
+      )
       ?.click();
     container
-      .querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.size-36"]')
+      .querySelector<HTMLButtonElement>(
+        '[data-ui="editor.technical-data.size-row"] button[aria-label="36"]'
+      )
       ?.click();
     textColor?.click();
   });
@@ -168,23 +176,24 @@ it('keeps page-data typography and colors separate from the text tool', async ()
 it('keeps font and size in shared parameter slots with readable previews and quiet color pickers', async () => {
   await act(async () => root.render(<EditorTechnicalDataPicker onInsert={vi.fn()} />));
 
-  for (const [row, options, count] of [
-    ['font-row', 'font-options', 4],
-    ['size-row', 'size-options', 3],
+  for (const [row, count] of [
+    ['font-row', 4],
+    ['size-row', 3],
   ] as const) {
     const rowElement = container.querySelector(`[data-ui="editor.technical-data.${row}"]`);
-    const buttons = rowElement?.querySelectorAll(
-      `[data-ui="editor.technical-data.${options}"] button`
+    const segmented = rowElement?.querySelector(
+      '[data-ui="shared.ui.compact-inspector.segmented-row"]'
     );
+    const buttons = segmented?.querySelectorAll('button');
     expect(rowElement?.className).toContain('sniptale-parameter-row');
     expect(rowElement?.querySelector('.sniptale-parameter-name')).not.toBeNull();
     expect(rowElement?.querySelector('.sniptale-parameter-value')).not.toBeNull();
+    expect(segmented).not.toBeNull();
     expect(buttons).toHaveLength(count);
-    for (const button of buttons ?? []) expect(button.className).toContain('h-8');
   }
 
   const serifPreview = container.querySelector<HTMLElement>(
-    '[data-ui="editor.technical-data.font-serif"] span[style]'
+    '[data-ui="editor.technical-data.font-row"] button[aria-label="content.toolbar.drawingTextFontSerif"] span[style]'
   );
   expect(serifPreview?.textContent).toBe('Aa');
   expect(serifPreview?.style.fontFamily).toContain('serif');
@@ -205,10 +214,10 @@ it('offers layout only for multiple fields and inserts them in canonical order',
 
   act(() => {
     container
-      .querySelector<HTMLInputElement>('[data-ui="editor.technical-data.field-browser"]')
+      .querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.field-browser"]')
       ?.click();
     container
-      .querySelector<HTMLInputElement>('[data-ui="editor.technical-data.field-url"]')
+      .querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.field-url"]')
       ?.click();
   });
 
@@ -252,14 +261,20 @@ it('restores the last inserted selection and layout on a new mount', async () =>
   const onInsert = vi.fn();
   await act(async () => root.render(<EditorTechnicalDataPicker onInsert={onInsert} />));
 
-  const date = container.querySelector<HTMLInputElement>(
+  const url = container.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.technical-data.field-url"]'
+  );
+  const date = container.querySelector<HTMLButtonElement>(
     '[data-ui="editor.technical-data.field-date"]'
   );
-  const browser = container.querySelector<HTMLInputElement>(
+  const browser = container.querySelector<HTMLButtonElement>(
     '[data-ui="editor.technical-data.field-browser"]'
   );
-  expect(date?.checked).toBe(true);
-  expect(browser?.checked).toBe(true);
+  expect(url?.getAttribute('aria-pressed')).toBe('false');
+  expect(date?.getAttribute('aria-pressed')).toBe('true');
+  expect(date?.querySelector('svg[data-state="active"]')).not.toBeNull();
+  expect(browser?.getAttribute('aria-pressed')).toBe('true');
+  expect(browser?.querySelector('svg[data-state="active"]')).not.toBeNull();
   expect(
     Array.from(container.querySelectorAll('button'))
       .find((button) => button.textContent === 'editor.compact.technicalDataLayoutRow')
@@ -281,16 +296,17 @@ it('preserves user changes made before the saved preference loads', async () => 
     })
   );
   act(() => root.render(<EditorTechnicalDataPicker onInsert={vi.fn()} />));
-  const url = container.querySelector<HTMLInputElement>(
+  const url = container.querySelector<HTMLButtonElement>(
     '[data-ui="editor.technical-data.field-url"]'
   );
   act(() => url?.click());
   await act(async () => resolveLoad({ kinds: ['date'], layout: 'row' }));
-  expect(url?.checked).toBe(true);
+  expect(url?.getAttribute('aria-pressed')).toBe('true');
   expect(
-    container.querySelector<HTMLInputElement>('[data-ui="editor.technical-data.field-date"]')
-      ?.checked
-  ).toBe(false);
+    container
+      .querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.field-date"]')
+      ?.getAttribute('aria-pressed')
+  ).toBe('false');
 });
 
 it('reports when insertion succeeds but saving the preference fails', async () => {
@@ -298,7 +314,7 @@ it('reports when insertion succeeds but saving the preference fails', async () =
   await act(async () => root.render(<EditorTechnicalDataPicker onInsert={vi.fn()} />));
   act(() =>
     container
-      .querySelector<HTMLInputElement>('[data-ui="editor.technical-data.field-url"]')
+      .querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.field-url"]')
       ?.click()
   );
   await act(async () => {
@@ -311,38 +327,39 @@ it('reports when insertion succeeds but saving the preference fails', async () =
   );
 });
 
-it('uses neutral property choices only in migrated hosts while retaining authored previews and settings', async () => {
+it('uses shared segmented choices in inspector layout while retaining authored previews and settings', async () => {
   const ordinaryTextSettings = useEditorStore.getState().toolSettings.text;
-  const renderPicker = (scoped: boolean) =>
-    act(async () =>
-      root.render(
-        <CommandPressScope value={scoped}>
-          <EditorTechnicalDataPicker onInsert={vi.fn()} />
-        </CommandPressScope>
-      )
-    );
-  await renderPicker(true);
+  await act(async () =>
+    root.render(
+      <InspectorLayout>
+        <EditorTechnicalDataPicker onInsert={vi.fn()} />
+      </InspectorLayout>
+    )
+  );
+  const fontRow = container.querySelector('[data-ui="editor.technical-data.font-row"]')!;
+  const sizeRow = container.querySelector('[data-ui="editor.technical-data.size-row"]')!;
+  const fontSegments = fontRow.querySelector(
+    '[data-ui="shared.ui.compact-inspector.segmented-row"]'
+  )!;
+  const sizeSegments = sizeRow.querySelector(
+    '[data-ui="shared.ui.compact-inspector.segmented-row"]'
+  )!;
+  expect(fontSegments.getAttribute('data-icon-only')).toBe('true');
+  expect(fontSegments.classList.contains('sniptale-property-segments')).toBe(true);
+  expect(sizeSegments.classList.contains('sniptale-property-segments')).toBe(true);
   const font = () =>
-    container.querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.font-serif"]')!;
-  const size = () =>
-    container.querySelector<HTMLButtonElement>('[data-ui="editor.technical-data.size-24"]')!;
-  for (const option of [font(), size()]) {
-    expect(option.dataset['commandProperty']).toBe('true');
-    expect(option.classList.contains('sniptale-toggle')).toBe(false);
-  }
+    fontRow.querySelector<HTMLButtonElement>(
+      'button[aria-label="content.toolbar.drawingTextFontSerif"]'
+    )!;
+  const size = () => sizeRow.querySelector<HTMLButtonElement>('button[aria-label="24"]')!;
   act(() => {
     font().click();
     size().click();
   });
   expect(font().getAttribute('aria-pressed')).toBe('true');
   expect(size().getAttribute('aria-pressed')).toBe('true');
-  expect(font().classList.contains('sniptale-glass-toolbar-button--active')).toBe(false);
+  expect(size().title).toBe('24px');
   expect(font().querySelector<HTMLElement>('span[style]')!.style.fontFamily).toContain('serif');
-  await renderPicker(false);
-  expect(font().hasAttribute('data-command-property')).toBe(false);
-  expect(size().hasAttribute('data-command-property')).toBe(false);
-  expect(font().classList.contains('sniptale-glass-toolbar-button--active')).toBe(true);
-  expect(size().classList.contains('sniptale-toggle')).toBe(true);
   expect(useEditorStore.getState().technicalDataTextSettings).toMatchObject({
     fontFamily: 'serif',
     fontSize: 24,

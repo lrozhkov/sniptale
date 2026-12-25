@@ -507,10 +507,12 @@ export function planReviewProjectConversion(args: {
               ? { cursorAppearance: structuredClone(authored.cursorAppearance) }
               : {}),
             cursorMotions: structuredClone(
-              (edits.some((edit) => edit.kind === 'freeze') ||
-              authored.cursorMotions?.some((motion) => motion.visualAnchor)
-                ? projectReviewCursorMotions(authored.cursorMotions, segments)
-                : authored.cursorMotions) ?? []
+              (
+                (edits.some((edit) => edit.kind === 'freeze') ||
+                authored.cursorMotions?.some((motion) => motion.visualAnchor)
+                  ? projectReviewCursorMotions(authored.cursorMotions, segments)
+                  : authored.cursorMotions) ?? []
+              ).map(({ binding: _binding, ...motion }) => motion)
             ),
             cursorEnabled:
               args.ui.mode === 'advanced' &&

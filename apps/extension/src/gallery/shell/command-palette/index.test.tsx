@@ -148,3 +148,22 @@ it('builds gallery command actions and forwards the canonical command palette pr
     })
   );
 });
+
+it('skips building library actions while the palette is closed', () => {
+  const { controller } = createController();
+  mocks.buildGalleryCommandPaletteActions.mockClear();
+  act(() => {
+    root?.render(
+      <GalleryCommandPalette
+        controller={controller}
+        actions={createActions()}
+        isOpen={false}
+        onClose={vi.fn()}
+      />
+    );
+  });
+  expect(mocks.buildGalleryCommandPaletteActions).not.toHaveBeenCalled();
+  expect(mocks.commandPaletteProps).toHaveBeenLastCalledWith(
+    expect.objectContaining({ actions: [], isOpen: false })
+  );
+});

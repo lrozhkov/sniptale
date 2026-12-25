@@ -77,6 +77,42 @@ it('uses the exact rendered order in list and expands collapsed grid groups for 
     targetId: 'webcam',
   });
 });
+
+it('resolves range endpoints across non-selectable units in either direction', () => {
+  const local1 = createMediaItem({ id: 'local-1' });
+  const remote1 = createMediaItem({ id: 'remote-1' });
+  const local2 = createMediaItem({ id: 'local-2' });
+  const local3 = createMediaItem({ id: 'local-3' });
+  const units = [
+    { id: local1.id, item: local1, selectableIds: [local1.id] },
+    { id: remote1.id, item: remote1, selectableIds: [] },
+    { id: local2.id, item: local2, selectableIds: [local2.id] },
+    { id: local3.id, item: local3, selectableIds: [local3.id] },
+  ];
+
+  expect(getGalleryUnitRangeEndpoints(units, 1, 2)).toEqual({
+    anchorId: 'local-2',
+    targetId: 'local-2',
+  });
+  expect(getGalleryUnitRangeEndpoints(units, 1, 3)).toEqual({
+    anchorId: 'local-2',
+    targetId: 'local-3',
+  });
+  expect(getGalleryUnitRangeEndpoints(units, 1, 0)).toEqual({
+    anchorId: 'local-1',
+    targetId: 'local-1',
+  });
+  expect(getGalleryUnitRangeEndpoints(units, 0, 1)).toEqual({
+    anchorId: 'local-1',
+    targetId: 'local-1',
+  });
+  expect(getGalleryUnitRangeEndpoints(units, 3, 1)).toEqual({
+    anchorId: 'local-3',
+    targetId: 'local-2',
+  });
+  expect(getGalleryUnitRangeEndpoints(units, 1, 1)).toBeNull();
+  expect(getGalleryUnitRangeEndpoints(units, -1, 2)).toBeNull();
+});
 it('moves by grid geometry without jumping sideways at the top or bottom row', () => {
   expect(getGalleryNavigationIndex('ArrowUp', 1, 8, 3)).toBe(1);
   expect(getGalleryNavigationIndex('ArrowDown', 1, 8, 3)).toBe(4);

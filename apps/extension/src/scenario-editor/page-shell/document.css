@@ -150,6 +150,10 @@
   border-radius: var(--sniptale-radius-md);
   background: color-mix(in srgb, var(--guide-callout-color) 8%, var(--guide-paper));
 }
+.guide-read-document .guide-note-callout > svg {
+  justify-self: center;
+  margin-top: 0.25em;
+}
 .guide-note-callout[data-tone='info'] {
   --guide-callout-color: var(--sniptale-color-info);
 }
@@ -198,4 +202,65 @@
   width: 100%;
   border-style: solid;
   border-radius: var(--sniptale-radius-sm);
+}
+
+/* Editor-only document field hover/focus keeps paper contrast, avoids hover reflow and signals two-step selection. */
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  .guide-voice-field:is(:hover, :focus-within):not([data-disabled])
+  > :is(input, textarea):not(:disabled) {
+  border-color: var(--guide-border);
+  background: color-mix(in srgb, var(--guide-border) 15%, var(--guide-paper));
+}
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  .guide-block[data-selected='false']:not(:focus-within)
+  .guide-voice-field:hover:not(:focus-within)
+  > textarea:not(:disabled),
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  > :is(article, section)[data-selected='false']:not(:focus-within)
+  > :is(header, h2)
+  > .guide-voice-field:hover:not(:focus-within)
+  > textarea:not(:disabled),
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  > section[data-selected='false']:not(:focus-within)
+  > .guide-voice-field:hover:not(:focus-within)
+  > textarea:not(:disabled) {
+  border-color: transparent;
+  background: transparent;
+  cursor: pointer;
+}
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  .guide-block[data-selected='false']
+  .guide-voice-field
+  > textarea:not(:disabled) {
+  cursor: pointer;
+}
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  .guide-block[data-selected='false'][data-guide-hover]:not(:focus-within) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--guide-border) 85%, transparent);
+}
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  .guide-voice-field:hover:not(:focus-within):not([data-voice-visible]) {
+  --guide-voice-accessory-space: 0.375rem;
+}
+.sniptale-scenario-workspace
+  .guide-page
+  .guide-document
+  .guide-voice-field:hover:not(:focus-within):not([data-voice-visible])
+  > .sniptale-field-clear {
+  opacity: 0;
+  pointer-events: none;
 }

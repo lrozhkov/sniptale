@@ -3,31 +3,26 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { WORKSPACE_INSPECTOR_MIN_WIDTH } from '../../ui/workspace-panel-dimensions';
 
 type PanelSide = 'left' | 'right';
-type GuideLeftSection = 'structure' | 'resources';
-type Representation = 'guide' | 'tour';
 const minimumEditorWidth = 1280;
 const layoutWidth = () => Math.max(minimumEditorWidth, window.innerWidth);
 const limits = {
   left: { min: 180, max: 320, initial: 320 },
-  right: { min: WORKSPACE_INSPECTOR_MIN_WIDTH, max: 420, initial: 420 },
+  right: { min: WORKSPACE_INSPECTOR_MIN_WIDTH, max: 720, initial: 420 },
 };
 
 /** Owns disposable panel visibility and dimensions; resizing never edits the guide. */
-export function useGuidePanels(representation: Representation = 'guide') {
+export function useGuidePanels() {
   const [presentation, setPresentation] = useState<'sections' | 'all'>('sections');
   const [rightScope, setRightScope] = useState<'selection' | 'document'>('selection');
   const [viewport, setViewport] = useState(layoutWidth);
+  const [materials, setMaterials] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
-  const [leftSections, setLeftSections] = useState<Record<Representation, GuideLeftSection>>({
-    guide: 'structure',
-    tour: 'structure',
-  });
   const [rightOpen, setRightOpen] = useState(true);
   const [requested, setWidths] = useState(() => ({
     left: limits.left.initial,
     right: Math.max(
       limits.right.min,
-      Math.min(limits.right.max, layoutWidth() - 32 - 640 - limits.left.initial)
+      Math.min(limits.right.initial, layoutWidth() - 32 - 640 - limits.left.initial)
     ),
   }));
   const budget = viewport - 32 - 640;
@@ -38,7 +33,7 @@ export function useGuidePanels(representation: Representation = 'guide') {
   );
   const right = Math.min(
     requested.right,
-    inline ? Math.max(limits.right.min, budget - left) : limits.right.max
+    Math.max(limits.right.min, budget - (leftOpen ? left : 0))
   );
   const widths = { left, right };
   const bounds = {
@@ -48,7 +43,7 @@ export function useGuidePanels(representation: Representation = 'guide') {
     },
     right: {
       ...limits.right,
-      max: inline ? Math.min(limits.right.max, budget - left) : limits.right.max,
+      max: Math.min(limits.right.max, budget - (leftOpen ? left : 0)),
     },
   };
   const cancel = useRef<(() => void) | null>(null);
@@ -69,6 +64,8 @@ export function useGuidePanels(representation: Representation = 'guide') {
     }));
   };
   return {
+    materials,
+    setMaterials,
     leftOpen,
     rightOpen,
     presentation,
@@ -78,11 +75,6 @@ export function useGuidePanels(representation: Representation = 'guide') {
     openRight: (scope: 'selection' | 'document') => {
       setRightScope(scope);
       setRightOpen(true);
-    },
-    leftSection: leftSections[representation],
-    openLeft: (section: GuideLeftSection) => {
-      setLeftSections((current) => ({ ...current, [representation]: section }));
-      setLeftOpen(true);
     },
     toggleLeft: () => setLeftOpen((open) => !open),
     toggleRight: () => setRightOpen((open) => !open),
@@ -115,6 +107,7 @@ export function GuidePanelDivider({
     <div
       className={`guide-panel-divider guide-panel-divider-${side}`}
       role="separator"
+      title={label}
       aria-label={label}
       aria-orientation="vertical"
       aria-valuemin={bound.min}
@@ -123,7 +116,8 @@ export function GuidePanelDivider({
       tabIndex={0}
       onDoubleClick={() => panels.resize(side, bound.max)}
       onKeyDown={(event) => {
-        if (event.key === 'Home') panels.resize(side, bound.max);
+        if (event.key === 'Enter') panels.resize(side, limits[side].initial);
+        else if (event.key === 'Home') panels.resize(side, bound.max);
         else if (event.key === 'End') panels.resize(side, bound.min);
         else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
           panels.resize(

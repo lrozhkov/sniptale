@@ -28,6 +28,26 @@ export interface SequenceRange {
   end: number;
 }
 
+export interface ProjectScene extends SequenceRange {
+  id: string;
+  title: string;
+  chapter: boolean;
+  excluded: boolean;
+}
+export const markerColors = ['blue', 'teal', 'gold', 'rose', 'violet'] as const;
+export interface ProjectMarker {
+  id: string;
+  time: number;
+  title: string;
+  chapter: boolean;
+  color: (typeof markerColors)[number];
+  clipId?: string;
+}
+export interface ProjectStructure {
+  scenes: readonly ProjectScene[];
+  markers: readonly ProjectMarker[];
+}
+
 /** Missing families inherit. An explicit null disables a header or filter stack. */
 export interface AppearanceOverride {
   background?: QuickEditBackgroundSettings;
@@ -36,6 +56,7 @@ export interface AppearanceOverride {
 }
 
 export interface SequenceStyle extends SequenceRange {
+  binding?: 'timeline' | 'recording';
   id: string;
   appearance: AppearanceOverride;
   enter?: QuickEditSourceStyleTransition;
@@ -68,12 +89,14 @@ export interface SequenceBinding {
   id: string;
   kind: 'focus' | 'effect' | 'label' | 'shape' | 'cursor' | 'press' | 'caption';
   itemId: string;
-  /** Physical interval and its phase at attachment, including offsets inside holds. */
+  /** Physical clip spans, or remaining project spans for a layer spanning gaps after a ripple. */
   anchor?: NonNullable<import('../visual-anchor').ReviewVisualPlacement['visualAnchor']>;
   time: 'material' | 'project';
   position: 'layer' | 'canvas';
   /** Omit to follow the same clip when it moves between tracks. */
   positionTrackId?: string;
+  /** Result seconds between the material and an independently slipped authored layer. */
+  timingOffset?: number;
 }
 
 export interface SequenceMediaSpan {
@@ -85,11 +108,26 @@ export interface SequenceMediaSpan {
   holds: readonly SequenceHold[];
 }
 
+export const STILL_CLIP_SECONDS = 5;
+
+export type ClipFollower = {
+  kind: 'music' | 'voiceover' | 'sound' | 'caption';
+  itemId: string;
+  /** Clip-local point that owns the whole item across a split. */
+  at: number;
+};
+
 export interface SequenceClip extends SequenceMediaSpan {
+  followers?: readonly ClipFollower[];
+  /** A static image is held for its entire result interval, including in basic mode. */
+  still?: true;
   id: string;
   occurrenceId: string;
   /** File seconds subtracted from the picture only. This never relocates a key or an edit. */
   syncOffset?: number;
+  /** Requested picture fades in result seconds. A configured join takes precedence. */
+  fadeIn?: number;
+  fadeOut?: number;
   bindings?: readonly SequenceBinding[];
   /** A ripple cut retains the material at its collapsed boundary for explicit recovery. */
   cut?: {
@@ -105,6 +143,8 @@ export interface SequenceClip extends SequenceMediaSpan {
     volume?: number;
     muted?: boolean;
     detached?: boolean;
+    fadeIn?: number;
+    fadeOut?: number;
     speedMode?: 'speed' | 'mute';
   };
 }
@@ -120,6 +160,8 @@ export interface SequenceGain extends SequenceRange {
 
 /** A transfer retains the sampled material, never a live reference to its former clip. */
 export interface SequenceSound extends SequenceMediaSpan {
+  fadeIn?: number;
+  fadeOut?: number;
   id: string;
   lane: 'voiceover' | 'music';
   speedMode?: 'speed' | 'mute';
@@ -138,6 +180,7 @@ export type SequenceLayout =
   | { kind: 'grid' | 'column'; partnerIds: readonly string[]; ownerIndex?: number };
 
 export interface SequencePosition {
+  cameraHidden?: boolean;
   layout: SequenceLayout;
   placement: QuickEditWebcamPosition['placement'];
   crop?: QuickEditWebcamPosition['crop'];
@@ -166,7 +209,15 @@ export const videoOutputLanes = [
 ] as const;
 export type VideoOutputLane = (typeof videoOutputLanes)[number];
 
+export interface WebcamLayout {
+  enabled: boolean;
+  position: SequencePosition;
+  positions: readonly SequencePositionKey[];
+  decoration: NonNullable<SequenceTrack['decoration']>;
+}
+
 export interface SequenceTrack {
+  webcam?: WebcamLayout;
   name?: string;
   id: string;
   bindings?: readonly SequenceBinding[];
@@ -232,6 +283,7 @@ export interface Carousel {
 }
 
 export interface CompositionScene {
+  automatic?: boolean;
   carousel?: Carousel;
   /** An explicit null leaves single-video mode inherited from the project. */
   soloId?: string | null;
@@ -258,6 +310,7 @@ export interface SequenceComposition {
 
 /** Authored output clock. Tracks paint in array order, independent of editor row order. */
 export interface ReviewSequence {
+  structure?: ProjectStructure;
   composition?: SequenceComposition;
   /** Removing the last target does not turn its annotations into global overlays. */
   unplaced?: readonly Pick<SequenceBinding, 'kind' | 'itemId'>[];
@@ -271,6 +324,7 @@ export type SequenceIds = () => string;
 
 /** Persisted operation names are shared with the admission schema. */
 export const sequenceActions = [
+  'structure',
   'replace-source',
   'insert',
   'split',
@@ -299,6 +353,7 @@ export const sequenceActions = [
   'order',
   'add-track',
   'rename-track',
+  'webcam-layout',
   'delete-track',
   'clip-audio',
   'detach',
@@ -309,6 +364,7 @@ export const sequenceActions = [
   'track-audio',
   'remove-gain',
   'sync',
+  'clip-fade',
   'hidden',
   'decoration',
 ] as const;

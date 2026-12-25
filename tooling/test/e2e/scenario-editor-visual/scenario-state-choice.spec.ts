@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { openVisualHarness, stateOption } from './scenario-editor-visual.helpers';
+import { switchScenarioMode } from './scenario-mode';
 
 test('scenario state choices keep localized names, keyboard focus and the accepted value', async ({
   page,
@@ -18,7 +19,7 @@ test('scenario state choices keep localized names, keyboard focus and the accept
     }
   );
   const commands = page.locator('.guide-page-header');
-  await commands.getByRole('button', { name: 'Интерактивный тур', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   await commands.getByRole('button', { name: 'Оформление', exact: true }).click();
   const inspector = page.locator('#guide-inspector-panel');
   await inspector.getByRole('tab', { name: 'Воспроизведение', exact: true }).click();
@@ -97,18 +98,18 @@ test('scenario modes restore their own navigation and name the resource destinat
   });
   const commands = page.locator('.guide-page-header');
   const library = page.locator('#guide-library-panel');
-  const resources = library.getByRole('tab', { name: 'Resources', exact: true });
-  const slides = library.getByRole('tab', { name: 'Slides', exact: true });
-  const tour = commands.getByRole('button', { name: 'Interactive tour', exact: true });
-  const guide = commands.getByRole('button', { name: 'Guide', exact: true });
-  await resources.click();
-  await tour.click();
-  await expect(slides).toHaveAttribute('aria-selected', 'true');
+  const leftHeading = library.locator('.guide-inspector-heading h2');
+  await expect(library.getByRole('tablist')).toHaveCount(0);
+  await expect(leftHeading).toHaveText('Outline');
+  await expect(library.locator('.guide-panel-heading button')).toHaveCount(1);
+  await expect(commands.locator('[data-primary-menu]')).toBeVisible();
+  await switchScenarioMode(page, 'tour');
+  await expect(leftHeading).toHaveText('Slides');
   await library.locator('.tour-slide-select').filter({ hasText: 'Tour after' }).click();
-  await guide.click();
-  await expect(resources).toHaveAttribute('aria-selected', 'true');
-  await tour.click();
-  await expect(slides).toHaveAttribute('aria-selected', 'true');
+  await switchScenarioMode(page, 'guide');
+  await expect(leftHeading).toHaveText('Outline');
+  await switchScenarioMode(page, 'tour');
+  await expect(leftHeading).toHaveText('Slides');
   await expect(page.locator('#guide-inspector-panel .guide-inspector-heading h2')).toHaveText(
     'Tour after'
   );

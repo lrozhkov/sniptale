@@ -1,7 +1,5 @@
 import {
   drawReviewGraphic,
-  needsLabelIsolation,
-  reviewRegionBlocked,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
 import {
@@ -383,7 +381,6 @@ export async function reviewGpuContentLayers(args: {
   geometry: ReviewPresentedGeometry;
   annotationTextTime?: number;
   includeAnnotationText?: boolean;
-  flatSample?: boolean;
   preparedWindow?: boolean;
   prepareViewportText?: boolean;
   sourceTime: number;
@@ -747,34 +744,9 @@ export async function reviewGpuContentLayers(args: {
       ...reviewGpuViewportAnnotationLayers({
         packages: viewport,
         live:
-          args.picture &&
-          nativeGraphics.length &&
-          !reviewRegionBlocked(
-            nativeGraphics,
-            scene.zoomRegions,
-            annotationTextTime,
-            lane,
-            annotationSegments,
-            args.flatSample &&
-              !geometry.layout.spatial &&
-              !scene.webcam &&
-              !scene.background.motion &&
-              !scene.sourceStyles?.length &&
-              !scene.sourceFilters
-              ? {
-                  plane: dimensions.canonical,
-                  source: scene.source,
-                  video: geometry.layout.videoTransform,
-                }
-              : undefined
-          )
+          args.picture && nativeGraphics.some((c) => 'kind' in c && c.frame.sourceX !== undefined)
             ? {
                 picture: args.picture,
-                isolateSample: needsLabelIsolation(
-                  nativeGraphics,
-                  annotationTextTime,
-                  annotationSegments
-                ),
                 width: scene.source.width,
                 height: scene.source.height,
                 crop: base.sourceCrop,

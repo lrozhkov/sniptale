@@ -20,26 +20,26 @@ export function GalleryEmptyState(props: {
 
   return (
     <div
-      className="flex h-full min-h-32 flex-col items-center justify-center p-4
-        rounded-[4px]
-        border border-dashed border-[var(--sniptale-color-border-soft)]
-        bg-[var(--sniptale-color-surface-panel)] text-center text-[var(--sniptale-color-text-muted)]"
+      className="flex h-full min-h-32 flex-col items-center justify-center rounded-[4px]
+        p-6 text-center text-[var(--sniptale-color-text-muted)]"
     >
-      {isStartState ? (
-        <Library
-          className="mb-3 h-8 w-8 text-[var(--sniptale-color-text-muted)]"
-          aria-hidden="true"
-        />
-      ) : (
-        <SearchX
-          className="mb-3 h-8 w-8 text-[var(--sniptale-color-text-muted)]"
-          aria-hidden="true"
-        />
-      )}
+      <div
+        className="mb-3 flex h-11 w-11 items-center justify-center rounded-[var(--sniptale-radius-md)]
+          border border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-canvas)]
+          text-[var(--sniptale-color-text-secondary)]"
+      >
+        {isStartState ? (
+          <Library className="h-5 w-5" aria-hidden="true" />
+        ) : (
+          <SearchX className="h-5 w-5" aria-hidden="true" />
+        )}
+      </div>
       <div className="text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">
         {title}
       </div>
-      <div className="mt-2 max-w-md text-[14px] leading-5">{description}</div>
+      <div className="mt-1.5 max-w-md text-[13px] leading-5 text-[var(--sniptale-color-text-secondary)]">
+        {description}
+      </div>
     </div>
   );
 }

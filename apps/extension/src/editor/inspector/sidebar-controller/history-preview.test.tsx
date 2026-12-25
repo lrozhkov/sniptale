@@ -2,6 +2,7 @@
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { translate } from '../../../platform/i18n';
 import { NumericRow } from '../../../ui/compact-inspector-controls/numeric';
 import { useSelectionSettingsHistoryPreview } from './history-preview';
 
@@ -51,10 +52,11 @@ it('records a new object edit to the old origin after canceling a numeric previe
   try {
     act(() => root.render(<Surface />));
     const field = host.querySelector<HTMLInputElement>('input')!;
+    const increaseLabel = translate('shared.ui.numericIncrease').replace('{field}', 'Width');
     act(() => {
       field.focus();
       host
-        .querySelector<HTMLButtonElement>('button[aria-label="Width increase"]')!
+        .querySelector<HTMLButtonElement>(`button[aria-label="${increaseLabel}"]`)!
         .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     });
     expect(field.value).toBe('11');

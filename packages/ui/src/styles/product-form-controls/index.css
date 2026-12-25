@@ -2,6 +2,37 @@
 @import './select.css';
 @import './segments.css';
 
+/* The frame owns the corners. The editable value keeps a rectangular selection. */
+@layer theme {
+  :is(
+    .sniptale-input,
+    .sniptale-textarea,
+    .sniptale-compact-workspace,
+    .sniptale-select-search,
+    .sniptale-text-value,
+    [role='dialog']
+  ) {
+    &:is(input, textarea),
+    & :is(input, textarea, [contenteditable='true']) {
+      caret-color: var(--sniptale-color-accent) !important;
+      &:focus::selection {
+        color: var(--sniptale-control-selection-text) !important;
+        background-color: var(--sniptale-control-selection) !important;
+        text-shadow: none !important;
+      }
+    }
+  }
+
+  :is(.sniptale-text-value:has(> input.sniptale-input-compact), .sniptale-select-search)
+    > :is(input, textarea) {
+    font: var(--sniptale-control-value-font) !important;
+    font-variant-numeric: tabular-nums !important;
+    letter-spacing: normal !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+  }
+}
+
 .sniptale-textarea {
   --sniptale-textarea-resize-grip: linear-gradient(
       to top left,
@@ -14,11 +45,53 @@
     right bottom / 8px 8px no-repeat;
 }
 
+.sniptale-field-surface,
 .sniptale-input,
-.sniptale-textarea {
-  cursor: text;
+.sniptale-textarea,
+.sniptale-text-value > :is(input, textarea) {
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-control-radius);
+  background: var(--sniptale-color-field);
+  color: var(--sniptale-color-text-primary);
+  font: var(--sniptale-control-value-font);
+  font-variant-numeric: tabular-nums;
 }
 
+.sniptale-input,
+.sniptale-textarea,
+.sniptale-text-value > :is(input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--sniptale-control-height);
+  padding: 6px 8px;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  letter-spacing: normal;
+  outline: none;
+  box-shadow: none;
+  transition:
+    border-color var(--sniptale-control-hover-duration),
+    background-color var(--sniptale-control-hover-duration);
+}
+.sniptale-input.font-mono,
+.sniptale-textarea.font-mono {
+  font-family: var(--font-mono, monospace);
+}
+.sniptale-textarea {
+  display: block;
+  min-height: 90px;
+  resize: vertical;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+:is(.sniptale-input, .sniptale-textarea):enabled:is(:hover, :focus) {
+  border-color: var(--sniptale-control-focus-edge);
+}
+:is(.sniptale-input, .sniptale-textarea):is(.sniptale-input-error, [aria-invalid='true']) {
+  border-color: var(--sniptale-color-danger);
+}
 .sniptale-input[type='number'] {
   appearance: textfield;
 }
@@ -31,9 +104,9 @@
 
 .sniptale-input::placeholder,
 .sniptale-textarea::placeholder {
-  color: var(--sniptale-color-text-dim);
-  font-style: italic;
-  opacity: 0.72;
+  color: var(--sniptale-color-text-muted-strong);
+  font-style: var(--sniptale-placeholder-style, normal);
+  opacity: 0.85;
 }
 
 .sniptale-input:focus::placeholder,
@@ -42,106 +115,204 @@
   opacity: 0;
 }
 
-.sniptale-input.sniptale-input-compact {
-  min-height: 32px;
-  padding: 6px 8px;
-  border-radius: 4px;
-  font-size: 13px;
-  line-height: 18px;
-}
-
 .sniptale-input:disabled,
 .sniptale-textarea:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
-.sniptale-product-toggle {
+.sniptale-product-toggle,
+.sniptale-glass-switch {
   position: relative;
   display: inline-flex;
-  width: 46px;
-  height: 28px;
-  flex-shrink: 0;
+  flex: none;
   align-items: center;
-  padding: 2px;
-  border: 1px solid color-mix(in srgb, var(--sniptale-color-border-soft) 92%, transparent);
+  width: 40px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
   border-radius: 999px;
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-surface-input) 78%,
-    var(--sniptale-color-surface-panel) 22%
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--sniptale-color-border-subtle) 42%, transparent);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
   cursor: pointer;
-  transition:
-    border-color 0.2s,
-    background-color 0.2s,
-    box-shadow 0.2s,
-    transform 0.2s;
+}
+
+:is(.sniptale-product-toggle, .sniptale-glass-switch):not([data-state-label])::before {
+  content: '';
+  position: absolute;
+  inset-inline: 12px;
+  top: calc(50% - 1px);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--sniptale-color-text-dim);
+  transition: background-color 110ms var(--sniptale-ease-standard);
+}
+
+:is(.sniptale-product-toggle-checked, .sniptale-glass-switch--on):not([data-state-label])::before {
+  background: var(--sniptale-color-accent);
+}
+
+:is(.sniptale-product-toggle, .sniptale-glass-switch):not([data-state-label])
+  :is(.sniptale-product-toggle-thumb, .sniptale-glass-switch-thumb) {
+  position: absolute;
+  top: calc(50% - 8px);
+  inset-inline-start: 4px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1px solid var(--sniptale-color-text-muted);
+  border-radius: 50%;
+  background: var(--sniptale-color-toggle-thumb);
+  box-shadow: none;
+  transform: translateX(0);
+  transition: transform 110ms var(--sniptale-ease-standard);
+}
+
+:is(.sniptale-product-toggle-checked, .sniptale-glass-switch--on):not([data-state-label])
+  :is(.sniptale-product-toggle-thumb, .sniptale-glass-switch-thumb) {
+  transform: translateX(16px);
 }
 
 .sniptale-product-toggle-sm {
   width: 36px;
   height: 22px;
-  padding: 2px;
+  min-height: 22px;
 }
 
-.sniptale-product-toggle:focus-visible {
+.sniptale-product-toggle-sm:not([data-state-label])::before {
+  inset-inline: 11px;
+}
+
+.sniptale-product-toggle-sm:not([data-state-label]) .sniptale-product-toggle-thumb {
+  top: calc(50% - 7px);
+  inset-inline-start: 4px;
+  width: 14px;
+  height: 14px;
+}
+
+.sniptale-product-toggle-sm.sniptale-product-toggle-checked:not([data-state-label])
+  .sniptale-product-toggle-thumb {
+  transform: translateX(14px);
+}
+
+:is(.sniptale-product-toggle, .sniptale-glass-switch):focus-visible {
   outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
   box-shadow: none;
 }
 
-[data-sniptale-input-modality='pointer'] .sniptale-product-toggle:focus-visible,
-:host([data-sniptale-input-modality='pointer']) .sniptale-product-toggle:focus-visible {
+[data-sniptale-input-modality='pointer']
+  :is(.sniptale-product-toggle, .sniptale-glass-switch):focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  :is(.sniptale-product-toggle, .sniptale-glass-switch):focus-visible {
   outline: none;
   box-shadow: none;
 }
 
-.sniptale-product-toggle:disabled {
-  opacity: 0.55;
+:is(.sniptale-product-toggle, .sniptale-glass-switch):disabled {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-.sniptale-product-toggle-checked {
-  border-color: var(--sniptale-color-accent);
-  background: var(--sniptale-color-accent);
+/* Keep the activation area, keyboard behavior and accessible name of state-label switches. */
+:is(button.sniptale-product-toggle, button.sniptale-glass-switch)[role='switch'][data-state-label] {
+  display: block;
+  flex: none;
+  width: 40px;
+  height: var(--sniptale-parameter-control-height, var(--sniptale-control-height));
+  min-height: var(--sniptale-parameter-control-height, var(--sniptale-control-height));
+  padding: 0;
+  border: 0;
+  border-radius: var(--sniptale-control-radius);
+  background: transparent;
+  box-shadow: none;
 }
 
-.sniptale-product-toggle-thumb {
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sniptale-color-surface-panel) 82%, white 18%);
-  box-shadow:
-    0 2px 6px color-mix(in srgb, var(--sniptale-color-overlay) 24%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--sniptale-color-border-subtle) 16%, transparent);
-  transition:
-    transform 0.18s ease-out,
-    background-color 0.18s ease-out,
-    box-shadow 0.18s ease-out;
+:is(
+    button.sniptale-product-toggle,
+    button.sniptale-glass-switch
+  )[role='switch'][data-state-label]::before,
+:is(button.sniptale-product-toggle, button.sniptale-glass-switch)[data-state-label]
+  :is(.sniptale-product-toggle-thumb, .sniptale-glass-switch-thumb) {
+  display: none;
 }
 
-.sniptale-product-toggle-sm .sniptale-product-toggle-thumb {
-  width: 16px;
-  height: 16px;
+:is(
+    button.sniptale-product-toggle,
+    button.sniptale-glass-switch
+  )[role='switch'][data-state-label]::after {
+  content: attr(data-state-label);
+  display: grid;
+  place-items: center;
+  height: 26px;
+  border-radius: var(--sniptale-control-radius);
+  background: var(--sniptale-color-field);
+  color: var(--sniptale-color-text-secondary);
+  font: 500 12px / 16px var(--sniptale-font-interface);
 }
 
-.sniptale-product-toggle-checked .sniptale-product-toggle-thumb {
-  transform: translateX(18px);
-  background: var(--sniptale-color-text-inverse);
-  box-shadow:
-    0 3px 8px color-mix(in srgb, var(--sniptale-color-overlay) 26%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--sniptale-color-border-subtle) 16%, transparent);
+:is(
+    button.sniptale-product-toggle,
+    button.sniptale-glass-switch
+  )[data-state-label][aria-checked='true']::after {
+  background: var(--sniptale-color-accent-soft);
+  color: var(--sniptale-color-accent);
 }
 
-.sniptale-product-toggle-sm.sniptale-product-toggle-checked .sniptale-product-toggle-thumb {
-  transform: translateX(14px);
+:is(
+    button.sniptale-product-toggle,
+    button.sniptale-glass-switch
+  )[data-state-label]:enabled:hover::after {
+  box-shadow: inset 0 0 0 1px var(--sniptale-control-focus-edge);
 }
 
-.sniptale-input:not([type='number']):not([inputmode='decimal']):not([inputmode='numeric']):not(
-    .font-mono
-  ),
-.sniptale-textarea:not(.font-mono) {
-  font-family: var(--sniptale-font-document-sans);
+@media (prefers-reduced-motion: reduce) {
+  :is(.sniptale-product-toggle, .sniptale-glass-switch)::before,
+  .sniptale-product-toggle-thumb,
+  .sniptale-glass-switch-thumb {
+    transition: none;
+  }
+}
+
+.sniptale-text-value {
+  position: relative;
+  min-width: 0;
+}
+.sniptale-text-value:has(> input.sniptale-input-compact) {
+  background: var(--sniptale-color-field);
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-control-radius);
+  transition: border-color var(--sniptale-control-hover-duration) ease;
+}
+.sniptale-text-value:has(> input.sniptale-input-compact:enabled):is(:hover, :focus-within) {
+  border-color: var(--sniptale-control-focus-edge);
+}
+.sniptale-text-value:has(> input.sniptale-input-compact[aria-invalid='true']) {
+  border-color: var(--sniptale-color-danger);
+}
+.sniptale-text-value > input.sniptale-input-compact {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  height: calc(var(--sniptale-control-height) - 2px);
+  padding: 2px 8px;
+  border: 0;
+}
+
+@container (min-width: 580px) {
+  :is(
+      button.sniptale-product-toggle,
+      button.sniptale-glass-switch
+    )[role='switch'][data-state-label][data-full-state-label] {
+    width: 96px;
+  }
+
+  :is(
+      button.sniptale-product-toggle,
+      button.sniptale-glass-switch
+    )[role='switch'][data-state-label][data-full-state-label]::after {
+    content: attr(data-full-state-label);
+  }
 }

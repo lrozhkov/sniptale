@@ -11,17 +11,12 @@ import {
   ProductModalHeader,
 } from '@sniptale/ui/product-modal';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { CompactInput, CompactSelect } from '../../chrome/ui';
+import { SelectField, TextField } from '../../chrome/ui';
 import {
   useEditorVectorLibrarySession,
   useEditorVectorLibrarySnapshot,
 } from '../../application/vector-elements/context';
-import { editorVectorErrorMessage } from './catalog';
-import { translate } from '../../../platform/i18n';
-
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
+import { editorElementsMessage as message, editorVectorErrorMessage } from './catalog';
 
 function ImportDestinationFields({
   collections,
@@ -42,40 +37,37 @@ function ImportDestinationFields({
 }) {
   return (
     <>
-      <label className="block space-y-1 text-xs">
-        <span>{message('importTo')}</span>
-        <CompactSelect
-          aria-label={message('importTo')}
-          value={destination}
-          disabled={disabled}
-          onChange={setDestination}
-          options={[
-            { value: '', label: message('newImportCollection') },
-            ...collections.map((collection) => ({
-              value: collection.id,
-              label: collection.name,
-            })),
-          ]}
-        />
-      </label>
+      <SelectField
+        label={message('importTo')}
+        value={destination}
+        disabled={disabled}
+        onChange={setDestination}
+        menuClassName="min-w-[12rem]"
+        options={[
+          { value: '', label: message('newImportCollection') },
+          ...collections.map((collection) => ({
+            value: collection.id,
+            label: collection.name,
+          })),
+        ]}
+      />
       {!destination ? (
-        <label className="block space-y-1 text-xs">
-          <span>{message('collectionName')}</span>
-          <CompactInput
-            aria-label={message('collectionName')}
+        <div className="space-y-1">
+          <TextField
+            label={message('collectionName')}
             value={name}
             maxLength={120}
             disabled={disabled}
-            aria-invalid={!valid}
+            invalid={!valid}
             autoFocus
             onChange={(event) => setName(event.currentTarget.value)}
           />
           {!valid ? (
-            <span className="block text-[var(--sniptale-color-danger)]">
+            <span className="block text-xs text-[var(--sniptale-color-danger)]">
               {message('importNameInvalid')}
             </span>
           ) : null}
-        </label>
+        </div>
       ) : null}
     </>
   );

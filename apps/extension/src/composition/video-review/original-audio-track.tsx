@@ -1,3 +1,4 @@
+import { OriginalClipFades } from './sequence-audio';
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { ReviewTrackVisibilityButton } from './track-row';
@@ -28,7 +29,7 @@ import {
   useState,
   type PointerEvent,
 } from 'react';
-import { Volume2, VolumeX, Link2 } from 'lucide-react';
+import { AudioWaveform, Volume2, VolumeX, Link2 } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import type {
@@ -116,8 +117,12 @@ export function ReviewOriginalAudioTrack(props: ReviewOriginalAudioTrackProps) {
   const committed = useCommittedReviewAudioCommands(receivers);
   const commands = useMemo(
     () => ({
-      beforeAction: ((action) =>
-        runReviewBeforeAction(committed.current.beforeAction, action)) satisfies ReviewBeforeAction,
+      beforeAction: ((action, refused) =>
+        runReviewBeforeAction(
+          committed.current.beforeAction,
+          action,
+          refused
+        )) satisfies ReviewBeforeAction,
       onOriginal: (patch: Partial<QuickEditOriginalAudio>) => committed.current.onOriginal(patch),
       onRange: (range: ReviewAnchor) => committed.current.onRange?.(range),
       onSelectSpeed: (edit: ReviewEdit) => committed.current.onSelectSpeed?.(edit),
@@ -210,7 +215,7 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
       track="originalAudio"
       muted={muted}
       label={translate('gallery.videoReview.audioOriginal')}
-      icon={muted ? VolumeX : Volume2}
+      icon={AudioWaveform}
       controls={
         <OriginalAudioControls
           original={props.original}
@@ -243,6 +248,7 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
             gainAt={gainAt}
             sampleTime={hasFreeze ? sampleTime : undefined}
           />
+          <OriginalClipFades />
           {ranges.map((range) => (
             <ReviewOriginalGainBlock
               compact={props.compact}
@@ -251,7 +257,7 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
               projection={props.projection}
               row={rows.get(range.id) ?? 0}
               duration={duration}
-              preview={preview}
+              preview={preview ?? gesture.waiting}
               selected={props.editor?.selectedOriginalId === range.id}
               busy={props.busy}
               onSelect={() =>
@@ -501,6 +507,19 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
   const magnet = useReviewTimelineMagnet({ domain: projection ? 'display' : 'source' });
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
+  const [landing, setLanding] = useState<Drag | null>(null);
+  const basis = landing && props.editor?.originalRanges.find((item) => item.id === landing.id);
+  const waiting =
+    landing &&
+    basis &&
+    basis.start === landing.start &&
+    basis.end === landing.end &&
+    (!landing.level || basis.volume === landing.level.initial)
+      ? landing
+      : null;
+  useLayoutEffect(() => {
+    if (landing && !waiting) setLanding(null);
+  }, [landing, waiting]);
   const boundary = preview;
   const resizeRange =
     boundary?.edge &&
@@ -681,6 +700,7 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
   });
   return {
     preview,
+    waiting,
     handlers: {
       onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
         if (props.busy || event.button !== 0 || !props.editor) return;
@@ -823,12 +843,16 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           else current.admission.cancel();
           return;
         }
+        const release = { ...current, moved: false };
+        const clear = () => setLanding((value) => (value === release ? null : value));
+        if (current.id && props.editor) setLanding(release);
         current.admission.commit(() => {
-          if (!lifetime.canCommit(current.id ? 'item' : 'range')) return;
+          if (!lifetime.canCommit(current.id ? 'item' : 'range')) return clear();
           if (current.id) {
             if (current.level) {
               if (current.level.volume !== current.level.initial)
-                props.editor?.patchOriginal(current.id, { volume: current.level.volume });
+                props.editor?.patchOriginal(current.id, { volume: current.level.volume }, clear);
+              else clear();
               return;
             }
             if (
@@ -836,7 +860,11 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
               (current.from !== current.start || current.to !== current.end)
             )
               commitResize(current.admission);
-            props.editor?.patchOriginal(current.id, { start: current.from, end: current.to });
+            props.editor?.patchOriginal(
+              current.id,
+              { start: current.from, end: current.to },
+              clear
+            );
           } else {
             const range: ReviewAnchor = {
               kind: 'range',
@@ -850,7 +878,7 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
             props.onRange?.(range);
             if (props.editor?.originalTool) props.editor.addOriginal(range);
           }
-        });
+        }, clear);
       },
       onPointerCancel: () => {
         drag.current?.admission.cancel();

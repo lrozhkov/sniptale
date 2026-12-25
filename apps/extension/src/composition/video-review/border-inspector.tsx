@@ -44,7 +44,7 @@ export function ReviewBorderAnimation(props: BorderAnimationProps) {
       >
         <fieldset
           aria-label={phaseLabel}
-          className="review-inspector-phase min-w-0 sniptale-parameter-stack"
+          className="review-inspector-phase sniptale-parameter-stack m-0 min-w-0 border-0 p-0"
         >
           {phase === 'hold' ? (
             <BorderHoldFields
@@ -76,7 +76,13 @@ export function ReviewBorderAnimation(props: BorderAnimationProps) {
     );
   });
   return !standalone && !props.grouped && phases.length > 1 ? (
-    <div className="review-inspector-columns">{sections}</div>
+    <div className="review-inspector-columns">
+      {sections.map((section, index) => (
+        <div key={phases[index]} className="min-w-0">
+          {section}
+        </div>
+      ))}
+    </div>
   ) : (
     <>{sections}</>
   );
@@ -119,6 +125,7 @@ function ReviewBorderPhaseFields({
         unit="s"
         step={0.1}
         precision={2}
+        enterBehavior="blur"
         scrubEnabled={false}
         stepperPlacement="sides"
         disabled={clock.type === 'none'}

@@ -7,7 +7,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { focusNextCompactInput } from '@sniptale/ui/compact-inspector-controls/focus';
+import {
+  focusNextCompactInput,
+  selectFieldOnEntry,
+} from '@sniptale/ui/compact-inspector-controls/focus';
 import {
   clampNumber,
   formatCompactEditNumber,
@@ -17,6 +20,7 @@ import {
 } from './shared';
 
 interface NumericValueStateParams {
+  onDraftValue?: ((value: number) => void) | undefined;
   enterBehavior?: 'next' | 'blur' | undefined;
   max?: number | undefined;
   min?: number | undefined;
@@ -35,11 +39,12 @@ export function useNumericValueFieldState(params: NumericValueStateParams) {
   const draftState = useNumericDraftState(params);
   const actions = useNumericFieldActions({ ...params, draftState });
   const stepOrigin = useRef<{ value: number | null } | null>(null);
-  const previewStep = (direction: 1 | -1) => {
+  const previewStep = (direction: 1 | -1, count = 1) => {
     stepOrigin.current ??= { value: params.value };
     applyNumericStep({
       ...params,
       direction,
+      count,
       draftState,
       onPreviewValue: (value) => {
         if (stepOrigin.current?.value !== null) params.onPreviewValue(value);
@@ -55,14 +60,17 @@ export function useNumericValueFieldState(params: NumericValueStateParams) {
       return;
     }
     stepOrigin.current = null;
-    params.onCommitValue(draftState.stepValueRef.current);
+    const commit =
+      origin.value === null && params.onDraftValue ? params.onDraftValue : params.onCommitValue;
+    commit(draftState.stepValueRef.current);
   };
   const cancelStep = () => {
     const origin = stepOrigin.current;
     stepOrigin.current = null;
     if (origin === null) return;
     draftState.stepValueRef.current = origin.value ?? 0;
-    draftState.setDraft(formatCompactEditNumber(origin.value, { precision: params.precision }));
+    const nextDraft = formatCompactEditNumber(origin.value, { precision: params.precision });
+    draftState.setDraft(nextDraft === draftState.editValue ? null : nextDraft);
     if (params.onCancelValue) params.onCancelValue(origin.value);
     else if (origin.value !== null) params.onPreviewValue(origin.value);
   };
@@ -70,6 +78,7 @@ export function useNumericValueFieldState(params: NumericValueStateParams) {
   return {
     ...draftState,
     ...actions,
+    draftValue: draftState.editing ? parseNumericDraft(draftState.draft, params.unit) : null,
     previewStep,
     finishStep,
     cancelStep,
@@ -81,14 +90,16 @@ function useNumericDraftState({
   unit,
   value,
 }: Pick<NumericValueStateParams, 'precision' | 'unit' | 'value'>) {
+  const displayValue = value === 0 ? 0 : value;
+  const editValue = formatCompactEditNumber(displayValue, { precision });
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(() => formatCompactEditNumber(value, { precision }));
+  const [draft, setDraft] = useState<string | null>(null);
   const editingRef = useRef(false);
   const dirtyRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const stepValueRef = useRef(value ?? 0);
-  const syncedPropKeyRef = useRef('');
-  const propKey = `${value ?? 'mixed'}|${precision ?? 'auto'}|${unit}`;
+  const stepValueRef = useRef(displayValue ?? 0);
+  const propKey = `${displayValue ?? 'mixed'}|${precision ?? 'auto'}|${unit}`;
+  const syncedPropKeyRef = useRef(propKey);
 
   useEffect(() => {
     if (editing && dirtyRef.current) {
@@ -99,17 +110,19 @@ function useNumericDraftState({
       return;
     }
     syncedPropKeyRef.current = propKey;
-    stepValueRef.current = value ?? 0;
-    setDraft(formatCompactEditNumber(value, { precision }));
-  }, [editing, precision, propKey, value]);
+    stepValueRef.current = displayValue ?? 0;
+    if (draft !== null) {
+      setDraft(null);
+    }
+  }, [displayValue, draft, editing, propKey]);
 
   return {
-    draft,
+    draft: draft ?? editValue,
     dirtyRef,
     editing,
     editingRef,
-    editValue: formatCompactEditNumber(value, { precision }),
-    appliedValue: value ?? 0,
+    editValue,
+    appliedValue: displayValue ?? 0,
     inputRef,
     setDraft,
     setEditing,
@@ -121,6 +134,7 @@ function useNumericDraftState({
 type NumericDraftState = ReturnType<typeof useNumericDraftState>;
 
 function useNumericFieldActions({
+  onDraftValue,
   enterBehavior,
   draftState,
   max,
@@ -154,7 +168,18 @@ function useNumericFieldActions({
     beginNumericEditing({ disabled, draftState, event });
   };
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
-    updateNumericDraft({ draftState, event, max, min, precision, unit });
+    const next = updateNumericDraft({
+      draftState,
+      event,
+      max,
+      min,
+      precision,
+      unit,
+      normalizeValue: onDraftValue ? normalizeValue : undefined,
+    });
+    if (next !== undefined && onDraftValue) {
+      onDraftValue(next);
+    }
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     handleNumericKeyDown({ commitDraft, draftState, event, enterBehavior });
@@ -164,6 +189,10 @@ function useNumericFieldActions({
   };
 
   return { applyStep, commitDraft, handleChange, handleFocus, handleKeyDown, handlePointerDown };
+}
+
+function parseNumericDraft(value: string, unit: CompactInspectorUnit): number | null {
+  return parseCompactNumber(value.replace(',', '.'), unit);
 }
 
 function commitNumericDraft({
@@ -187,22 +216,25 @@ function commitNumericDraft({
     cancelNumericEditing(draftState);
     return;
   }
-  const parsed = parseCompactNumber(draftState.draft, unit);
+  const parsed = parseNumericDraft(draftState.draft, unit);
   draftState.dirtyRef.current = false;
   draftState.editingRef.current = false;
   if (parsed === null) {
     cancelNumericEditing(draftState);
     return;
   }
-  const next = clampNumber(normalizeValue?.(parsed) ?? parsed, min, max);
+  const clamped = clampNumber(normalizeValue?.(parsed) ?? parsed, min, max);
+  const next = clamped === 0 ? 0 : clamped;
   draftState.stepValueRef.current = next;
   draftState.setEditing(false);
-  draftState.setDraft(formatCompactEditNumber(next, { precision }));
+  const nextDraft = formatCompactEditNumber(next, { precision });
+  draftState.setDraft(nextDraft === draftState.editValue ? null : nextDraft);
   onCommitValue(next);
 }
 
 function applyNumericStep({
   direction,
+  count = 1,
   draftState,
   max,
   min,
@@ -224,16 +256,25 @@ function applyNumericStep({
   | 'step'
 > & {
   direction: 1 | -1;
+  count?: number;
   draftState: NumericDraftState;
 }) {
   draftState.dirtyRef.current = false;
-  const stepped = getStepValue
-    ? getStepValue(draftState.stepValueRef.current, direction)
-    : draftState.stepValueRef.current + step * direction;
-  const next = clampNumber(normalizeValue?.(stepped) ?? stepped, min, max);
+  let next = draftState.stepValueRef.current;
+  // Only custom boundaries and normalization need intermediate steps.
+  const stride = getStepValue || normalizeValue ? 1 : count;
+  for (let i = 0; i < count; i += stride) {
+    const stepped = getStepValue
+      ? getStepValue(next, direction)
+      : Number((next + step * direction * stride).toPrecision(15));
+    const clamped = clampNumber(normalizeValue?.(stepped) ?? stepped, min, max);
+    if (clamped === next) break;
+    next = clamped === 0 ? 0 : clamped;
+  }
   draftState.stepValueRef.current = next;
   draftState.setEditing(draftState.editingRef.current);
-  draftState.setDraft(formatCompactEditNumber(next, { precision }));
+  const nextDraft = formatCompactEditNumber(next, { precision });
+  draftState.setDraft(nextDraft === draftState.editValue ? null : nextDraft);
   onPreviewValue(next);
   onCommitValue(next);
 }
@@ -243,9 +284,10 @@ function updateNumericDraft({
   event,
   max,
   min,
+  normalizeValue,
   precision,
   unit,
-}: Pick<NumericValueStateParams, 'max' | 'min' | 'precision' | 'unit'> & {
+}: Pick<NumericValueStateParams, 'max' | 'min' | 'normalizeValue' | 'precision' | 'unit'> & {
   draftState: NumericDraftState;
   event: ChangeEvent<HTMLInputElement>;
 }) {
@@ -255,14 +297,15 @@ function updateNumericDraft({
     draftState.editingRef.current = true;
     draftState.setEditing(true);
   }
-  const parsed = parseCompactNumber(nextDraft, unit);
+  const parsed = parseNumericDraft(nextDraft, unit);
   if (parsed === null) {
     draftState.setDraft(nextDraft);
     return;
   }
-  const next = clampNumber(parsed, min, max);
-  draftState.stepValueRef.current = next;
+  const next = clampNumber(normalizeValue?.(parsed) ?? parsed, min, max);
+  draftState.stepValueRef.current = next === 0 ? 0 : next;
   draftState.setDraft(resolveVisibleNumericDraft({ draftState, next, nextDraft, precision, unit }));
+  return draftState.stepValueRef.current;
 }
 
 function beginNumericEditing({
@@ -280,14 +323,8 @@ function beginNumericEditing({
   draftState.dirtyRef.current = false;
   draftState.editingRef.current = true;
   draftState.setEditing(true);
-  draftState.setDraft(draftState.editValue);
-  const input = event.currentTarget;
-  window.requestAnimationFrame(() => {
-    const root = input.getRootNode();
-    const active =
-      root instanceof ShadowRoot ? root.activeElement : input.ownerDocument.activeElement;
-    if (active === input && draftState.editingRef.current) input.select();
-  });
+  draftState.setDraft(null);
+  selectFieldOnEntry(event.currentTarget);
 }
 
 function cancelNumericEditing(draftState: NumericDraftState) {
@@ -295,7 +332,7 @@ function cancelNumericEditing(draftState: NumericDraftState) {
   draftState.stepValueRef.current = draftState.appliedValue;
   draftState.editingRef.current = false;
   draftState.setEditing(false);
-  draftState.setDraft(draftState.editValue);
+  draftState.setDraft(null);
 }
 
 function handleNumericKeyDown({
@@ -309,6 +346,7 @@ function handleNumericKeyDown({
   draftState: NumericDraftState;
   event: KeyboardEvent<HTMLInputElement>;
 }) {
+  if (event.nativeEvent.isComposing) return;
   if (event.key === 'Enter') {
     event.preventDefault();
     commitDraft();

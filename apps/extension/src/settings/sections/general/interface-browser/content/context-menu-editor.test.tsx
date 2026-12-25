@@ -232,7 +232,16 @@ it('retains failed edits and retries the current draft', async () => {
   update.mockRejectedValueOnce(new Error('storage unavailable'));
   await moveDown('section:recommended-screenshots');
   await settleDebounce();
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain('try again');
+  const alert = container.querySelector('[role="alert"]');
+  const workspace = container.querySelector('.context-menu-workspace');
+  expect(alert?.textContent).toContain('try again');
+  expect(
+    Boolean(
+      alert &&
+      workspace &&
+      alert.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING
+    )
+  ).toBe(true);
   await click('Retry saving');
   expect(update).toHaveBeenCalledTimes(2);
 });
@@ -483,6 +492,7 @@ it('returns an entire section to the catalog and Undo restores the saved hierarc
     });
     expect(container.querySelector('[data-tree-key="section:recommended-screenshots"]')).toBeNull();
     expect(document.activeElement).toBe(catalog);
+    expect(container.querySelector('[role="status"]')).toBeNull();
     await settleDebounce();
     const removedTree = update.mock.calls.at(-1)![0].layout;
     expect(JSON.stringify(removedTree)).not.toContain('recommended-screenshots');
@@ -534,7 +544,16 @@ it('offers safe undo when restoring the recommended configuration over a customi
 
   await click(translate('settings.appearance.contextMenuRestore', 'en'));
   expect(container.querySelector('[data-tree-key="section:custom-tools"]')).toBeNull();
-  expect(container.querySelector('[role="status"]')).not.toBeNull();
+  const status = container.querySelector('[role="status"]');
+  const workspace = container.querySelector('.context-menu-workspace');
+  expect(status).not.toBeNull();
+  expect(
+    Boolean(
+      status &&
+      workspace &&
+      status.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING
+    )
+  ).toBe(true);
   await settleDebounce();
   expect(update.mock.calls.at(-1)?.[0].layout.nodes[0]).toMatchObject({
     type: 'section',

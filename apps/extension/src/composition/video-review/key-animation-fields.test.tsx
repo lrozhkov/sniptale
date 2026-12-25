@@ -25,44 +25,8 @@ afterEach(() => {
 
 vi.mock('../../ui/compact-inspector-controls', async (original) => ({
   ...(await original<typeof import('../../ui/compact-inspector-controls')>()),
-  SelectField: (p: {
-    label: string;
-    value: string;
-    options: { value: string; label: string }[];
-    onChange(value: string): void;
-  }) => (
-    <select aria-label={p.label} value={p.value} onChange={(e) => p.onChange(e.target.value)}>
-      <option value="" />
-      {p.options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
-  ),
   ColorField: (p: { label: string; value: string; onChange(value: string): void }) => (
     <input aria-label={p.label} value={p.value} onChange={(e) => p.onChange(e.target.value)} />
-  ),
-}));
-vi.mock('../../ui/compact-inspector-controls/control-renderers', () => ({
-  CompactSegmentedSelector: (p: {
-    ariaLabel: string;
-    value: string;
-    options: { value: string; label: string }[];
-    onChange(value: string): void;
-  }) => (
-    <select
-      aria-label={p.ariaLabel}
-      value={p.value}
-      onChange={(event) => p.onChange(event.target.value)}
-    >
-      <option value="" />
-      {p.options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
   ),
 }));
 it('provides local numeric drafts, larger typed values, and per-property batch patches', () => {
@@ -124,22 +88,22 @@ it('provides local numeric drafts, larger typed values, and per-property batch p
   }
   section('appearance');
   for (const name of ['keyColor', 'keyBackground']) act(() => edit(input(name), '#aabbcc80'));
-  expect(change).toHaveBeenLastCalledWith({ style: { background: '#aabbcc80', opacity: 1 } });
-  for (const [name, value] of [
-    ['keyPosition', 'top-right'],
-    ['keyEntrance', 'slide'],
-    ['keyDisplay', 'off'],
-  ]) {
-    section(name === 'keyPosition' ? 'position' : 'display');
-    const node = host.querySelector<HTMLSelectElement>(
-      `select[aria-label="gallery.videoReview.${name}"]`
-    )!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(node, value);
-      node.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+  expect(change).toHaveBeenLastCalledWith({ style: { background: '#aabbcc80' } });
+  for (const [tab, group, option, patch] of [
+    ['position', 'keyPosition', 'key_top-right', { style: { position: 'top-right' } }],
+    ['display', 'keyEntrance', 'key_slide', { style: { entrance: 'slide' } }],
+    ['display', 'keyDisplay', 'click_off', { enabled: false }],
+  ] as const) {
+    section(tab);
+    const choices = host.querySelector(`[role="group"][aria-label="gallery.videoReview.${group}"]`);
+    const button = choices?.querySelector<HTMLButtonElement>(
+      `button[aria-label="gallery.videoReview.${option}"]`
+    );
+    expect(button).toBeInstanceOf(HTMLButtonElement);
+    change.mockClear();
+    act(() => button!.click());
+    expect(change).toHaveBeenCalledExactlyOnceWith(patch);
   }
-  expect(change).toHaveBeenLastCalledWith({ enabled: false });
   act(() =>
     host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.keyReset"]')!.click()
   );

@@ -116,6 +116,9 @@ async function setNetwork(enabled: boolean) {
 it('opens management without network traffic, checks explicitly and preserves stored disable', async () => {
   mocks.settings!.networkEnabled = false;
   await render();
+  expect(host.querySelector('.settings-control-description')?.textContent).toContain(
+    'settings.editor.icons.networkDescription'
+  );
   expect(mocks.check).not.toHaveBeenCalled();
   expect(mocks.permission).not.toHaveBeenCalled();
   expect(button('settings.editor.icons.check').disabled).toBe(true);
@@ -187,7 +190,10 @@ it('cancels collection creation without writes and preserves the name after refu
     next.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   );
   expect(next.value).toBe('Arrows');
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(host.querySelector('.sniptale-modal [role="alert"]')?.textContent).toContain(
+    'settings.editor.icons.saveFailed'
+  );
   mocks.library.createCollection.mockResolvedValueOnce(undefined);
   await act(async () =>
     next.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))

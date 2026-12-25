@@ -63,17 +63,28 @@ it.each(['tilt', 'rotation', 'focus'] as const)(
     );
     expect(ranges).toEqual(
       tool === 'focus'
-        ? ['gallery.videoReview.depthStrength', 'gallery.videoReview.depthSoftness']
+        ? [
+            'gallery.videoReview.depthStrength range',
+            'gallery.videoReview.depthSoftness range',
+            'gallery.videoReview.depthX range',
+            'gallery.videoReview.depthY range',
+            'gallery.videoReview.depthWidth range',
+          ]
         : tool === 'tilt'
-          ? ['gallery.videoReview.perspectiveStrength']
-          : []
+          ? [
+              'gallery.videoReview.perspectiveX range',
+              'gallery.videoReview.perspectiveY range',
+              'gallery.videoReview.perspectiveZ range',
+              'gallery.videoReview.perspectiveStrength range',
+            ]
+          : ['gallery.videoReview.perspectiveZ range']
     );
     expect(onChange).not.toHaveBeenCalled();
   }
 );
 
 it.each(['pointerup', 'pointercancel', 'Escape'])(
-  'shows a stepper draft and handles %s without leaking intermediate edits',
+  'shows a dial draft and handles %s without leaking intermediate edits',
   async (finish) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
@@ -100,10 +111,17 @@ it.each(['pointerup', 'pointercancel', 'Escape'])(
     const field = host.querySelector<HTMLInputElement>(
       'input[aria-label="gallery.videoReview.perspectiveY"]'
     )!;
-    const stepper = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="gallery.videoReview.perspectiveY increase"]'
+    const range = host.querySelector<HTMLInputElement>(
+      'input[type="range"][aria-label="gallery.videoReview.perspectiveY range"]'
     )!;
-    act(() => stepper.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() => range.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        range,
+        '20.1'
+      );
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     expect(field.value).toBe('20.1');
     expect(
       field.closest('[data-ui="shared.ui.compact-inspector.numeric-row"]')?.textContent
@@ -653,5 +671,183 @@ it('preserves focus when precise position is unavailable and restores focus afte
   expect(details.open).toBe(true);
   expect(document.activeElement).toBe(depthX);
   expect(onHandled).toHaveBeenCalledWith(3);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+function setupFocusMap(map: HTMLDivElement) {
+  vi.spyOn(map, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    width: 100,
+    height: 100,
+    right: 100,
+    bottom: 100,
+    toJSON: () => ({}),
+  } as DOMRect);
+  const captured = new Set<number>();
+  map.setPointerCapture = vi.fn((id: number) => {
+    captured.add(id);
+  });
+  map.hasPointerCapture = vi.fn((id: number) => captured.has(id));
+  map.releasePointerCapture = vi.fn((id: number) => {
+    captured.delete(id);
+  });
+  return { captured };
+}
+
+function dispatchPointer(
+  target: HTMLElement,
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'lostpointercapture',
+  init: { pointerId: number; clientX?: number; clientY?: number; button?: number }
+) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: init.button ?? 0,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
+  });
+  Object.defineProperty(event, 'pointerId', { value: init.pointerId });
+  act(() => {
+    target.dispatchEvent(event);
+  });
+}
+
+it('cancels CameraFocusMap drag on Escape, lostpointercapture, and unmount while ignoring secondary pointers', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  hosts.push(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const onChange = vi.fn();
+  const onPreview = vi.fn();
+  const areaRegion = {
+    ...createQuickEditZoomRegion({ id: 'focus-map', at: 0 }),
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true },
+    depthOfField: {
+      ...DEFAULT_QUICK_EDIT_DEPTH,
+      enabled: true,
+      mode: 'area' as const,
+      x: 0.5,
+      y: 0.5,
+    },
+  };
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        region={areaRegion}
+        onChange={onChange}
+        onPreview={onPreview}
+      />
+    )
+  );
+  const map = host.querySelector<HTMLDivElement>('[data-ui="focus.camera.focusMap"]')!;
+  expect(map).not.toBeNull();
+  const { captured } = setupFocusMap(map);
+
+  // Escape cancels an active drag, clears preview, releases capture, and blocks commit on release.
+  dispatchPointer(map, 'pointerdown', { pointerId: 1, clientX: 20, clientY: 30 });
+  expect(onPreview).toHaveBeenLastCalledWith({
+    depthOfField: { ...areaRegion.depthOfField, x: 0.2, y: 0.3 },
+  });
+  expect(captured.has(1)).toBe(true);
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+  });
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+  expect(captured.has(1)).toBe(false);
+  dispatchPointer(map, 'pointerup', { pointerId: 1, clientX: 20, clientY: 30 });
+  expect(onChange).not.toHaveBeenCalled();
+
+  // Secondary pointer cannot overwrite, cancel, or commit the active pointer gesture.
+  onPreview.mockClear();
+  dispatchPointer(map, 'pointerdown', { pointerId: 1, clientX: 25, clientY: 35 });
+  expect(onPreview).toHaveBeenLastCalledWith({
+    depthOfField: { ...areaRegion.depthOfField, x: 0.25, y: 0.35 },
+  });
+  dispatchPointer(map, 'pointerdown', { pointerId: 2, clientX: 80, clientY: 80 });
+  dispatchPointer(map, 'pointermove', { pointerId: 2, clientX: 90, clientY: 90 });
+  dispatchPointer(map, 'pointerup', { pointerId: 2, clientX: 90, clientY: 90 });
+  dispatchPointer(map, 'pointercancel', { pointerId: 2 });
+  expect(captured.has(2)).toBe(false);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onPreview).toHaveBeenLastCalledWith({
+    depthOfField: { ...areaRegion.depthOfField, x: 0.25, y: 0.35 },
+  });
+  dispatchPointer(map, 'pointermove', { pointerId: 1, clientX: 40, clientY: 60 });
+  dispatchPointer(map, 'pointerup', { pointerId: 1, clientX: 40, clientY: 60 });
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({
+    depthOfField: { ...areaRegion.depthOfField, x: 0.4, y: 0.6 },
+  });
+
+  // Lost pointer capture cancels the drag without committing.
+  onChange.mockClear();
+  onPreview.mockClear();
+  dispatchPointer(map, 'pointerdown', { pointerId: 3, clientX: 10, clientY: 20 });
+  expect(onPreview).toHaveBeenLastCalledWith({
+    depthOfField: { ...areaRegion.depthOfField, x: 0.1, y: 0.2 },
+  });
+  dispatchPointer(map, 'lostpointercapture', { pointerId: 3 });
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+  dispatchPointer(map, 'pointerup', { pointerId: 3, clientX: 10, clientY: 20 });
+  expect(onChange).not.toHaveBeenCalled();
+
+  // Unmounting during an active drag clears preview without committing.
+  onChange.mockClear();
+  onPreview.mockClear();
+  dispatchPointer(map, 'pointerdown', { pointerId: 4, clientX: 70, clientY: 80 });
+  expect(onPreview).toHaveBeenLastCalledWith({
+    depthOfField: { ...areaRegion.depthOfField, x: 0.7, y: 0.8 },
+  });
+  act(() => root.unmount());
+  expect(onPreview).toHaveBeenLastCalledWith(null);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('blocks CameraFocusMap gestures inside a disabled fieldset', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  hosts.push(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const onChange = vi.fn();
+  const onPreview = vi.fn();
+  const areaRegion = {
+    ...createQuickEditZoomRegion({ id: 'focus-map-disabled', at: 0 }),
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true },
+    depthOfField: {
+      ...DEFAULT_QUICK_EDIT_DEPTH,
+      enabled: true,
+      mode: 'area' as const,
+      x: 0.5,
+      y: 0.5,
+    },
+  };
+  act(() =>
+    root.render(
+      <fieldset disabled>
+        <ReviewSpatialInspector
+          section="focus"
+          tool="tilt"
+          region={areaRegion}
+          onChange={onChange}
+          onPreview={onPreview}
+        />
+      </fieldset>
+    )
+  );
+  const map = host.querySelector<HTMLDivElement>('[data-ui="focus.camera.focusMap"]')!;
+  setupFocusMap(map);
+  dispatchPointer(map, 'pointerdown', { pointerId: 1, clientX: 20, clientY: 30 });
+  dispatchPointer(map, 'pointermove', { pointerId: 1, clientX: 40, clientY: 60 });
+  dispatchPointer(map, 'pointerup', { pointerId: 1, clientX: 40, clientY: 60 });
+  expect(onPreview).not.toHaveBeenCalled();
   expect(onChange).not.toHaveBeenCalled();
 });

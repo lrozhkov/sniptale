@@ -71,10 +71,9 @@ export function LayerName(props: {
 }) {
   if (props.editableName.editingName) {
     return (
-      <span className="sniptale-text-value relative block min-w-0 flex-1">
+      <span className="sniptale-text-value relative block min-w-0 flex-1" data-framed="">
         <CompactInput
           aria-label={props.layer.name}
-          className="pr-8"
           ref={props.editableName.inputRef}
           value={props.editableName.draftName}
           onChange={(event) => props.editableName.setDraftName(event.currentTarget.value)}

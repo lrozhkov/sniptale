@@ -39,7 +39,11 @@ export function useReviewCommentActions(args: {
     if (annotation.anchor.kind === 'point' || annotation.anchor.kind === 'range')
       args.setSelection(annotation.anchor);
   };
-  const add = (marker?: ReviewTelemetryMarker, context?: ReviewCommandContext) => {
+  const add = (
+    marker?: ReviewTelemetryMarker,
+    context?: ReviewCommandContext,
+    open?: (anchor: ReviewAnchor) => void
+  ) => {
     if (args.busy || args.exporterPhase !== 'idle' || !args.canStart()) return;
     const captured = context ?? args.commands.capture();
     if (!captured) return;
@@ -54,6 +58,7 @@ export function useReviewCommentActions(args: {
           ? { kind: 'range', ...reviewInsertionTarget(insertion.time, insertion.range)! }
           : { kind: 'point', time: insertion.time };
       args.seek(anchor.kind === 'point' ? anchor.time : anchor.start, false);
+      if (open && !marker) return open(anchor);
       if (args.review?.getSnapshot()) {
         // Only the visible task composer may write. A blank draft would race its first submission.
         args.review.target({

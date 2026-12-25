@@ -4,7 +4,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MediaLibraryItem } from '../persistence/media-library/contracts';
-import { ReviewPresentationLibrary } from './presentation-library';
+import { ReviewPresentationLibrary, ReviewImageLibrary } from './presentation-library';
 import { usePresentationLibrary } from './use-presentation-library';
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
 
@@ -30,7 +30,7 @@ let closedWhileConnected: boolean[];
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   closedWhileConnected = [];
-  library.list.mockResolvedValue([]);
+  library.list.mockReset().mockResolvedValue([]);
   library.thumbnail.mockReset();
   library.views.mockResolvedValue([]);
   vi.stubGlobal(
@@ -107,16 +107,18 @@ it('ignores a stale listing after switching the requested media kind', async () 
   );
   library.list.mockResolvedValueOnce([item('still.png', 'image')]);
   function Listing({ kind }: { kind: 'video' | 'image' }) {
-    const { status, visibleItems } = usePresentationLibrary(kind, '', '');
+    const { status, retry, visibleItems } = usePresentationLibrary(kind, '', '');
     return (
-      <span>
+      <button onClick={retry}>
         {status}:{visibleItems.map((row) => row.filename).join(',')}
-      </span>
+      </button>
     );
   }
   await act(async () => root.render(<Listing kind="video" />));
   expect(host.textContent).toBe('loading:');
   await act(async () => root.render(<Listing kind="image" />));
+  expect(library.list).toHaveBeenCalledTimes(1);
+  await act(async () => host.querySelector('button')!.click());
   expect(host.textContent).toBe('ready:still.png');
   await act(async () => resolveOld([item('old.webm', 'video')]));
   expect(host.textContent).toBe('ready:still.png');
@@ -211,10 +213,10 @@ it('offers only live matching media and passes identity without reading source b
     )
   );
   const drawer = document.querySelector<HTMLDialogElement>('dialog[aria-label]')!;
-  expect(drawer.querySelectorAll('button[title="video.webm"]')).toHaveLength(1);
-  expect(drawer.textContent).not.toContain('still.png');
-  expect(drawer.textContent).not.toContain('trash.webm');
-  act(() => drawer.querySelector<HTMLButtonElement>('button[title="video.webm"]')!.click());
+  expect(drawer.querySelectorAll('button[title="video"]')).toHaveLength(1);
+  expect(drawer.textContent).not.toContain('still');
+  expect(drawer.textContent).not.toContain('trash');
+  act(() => drawer.querySelector<HTMLButtonElement>('button[title="video"]')!.click());
   expect(select).toHaveBeenCalledExactlyOnceWith('video.webm');
   expect(library.thumbnail).not.toHaveBeenCalled();
   await act(async () =>
@@ -228,9 +230,9 @@ it('offers only live matching media and passes identity without reading source b
       />
     )
   );
-  expect(drawer.textContent).toContain('still.png');
-  expect(drawer.textContent).toContain('shot.png');
-  expect(drawer.querySelector('button[title="video.webm"]')).toBeNull();
+  expect(drawer.textContent).toContain('still');
+  expect(drawer.textContent).toContain('shot');
+  expect(drawer.querySelector('button[title="video"]')).toBeNull();
 });
 
 it('loads only a visible thumbnail and revokes its URL when the drawer closes', async () => {
@@ -403,4 +405,104 @@ it('uses the connected presentation catalog instead of opening the local databas
     )
   );
   expect(host.textContent).toContain('failed:');
+});
+
+it('selects a local image in the inspector and allows recovery from an acquisition failure', async () => {
+  library.list.mockResolvedValue([item('poster.png', 'image')]);
+  const onSelect = vi.fn(),
+    onRemoteSelect = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReviewImageLibrary
+        anchor={host}
+        busy={false}
+        failed
+        onClose={vi.fn()}
+        onSelect={onSelect}
+        onRemoteSelect={onRemoteSelect}
+        onUpload={vi.fn()}
+      />
+    )
+  );
+  expect(document.querySelector('[role=alert]')).not.toBeNull();
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('button[title="poster"]')!.click()
+  );
+  expect(onSelect).toHaveBeenCalledWith('poster.png');
+  expect(onRemoteSelect).not.toHaveBeenCalled();
+});
+
+it('switches in place, chooses a previewed still and routes an image upload without a video import', async () => {
+  library.list.mockResolvedValue([item('poster.png', 'image'), item('movie.webm', 'video')]);
+  const onSelect = vi.fn(),
+    onStill = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReviewPresentationLibrary
+        kind="sequence"
+        anchor={host}
+        busy={false}
+        onClose={vi.fn()}
+        onSelect={onSelect}
+        onStill={onStill}
+      />
+    )
+  );
+  const dialog = document.querySelector('dialog[aria-label]')!;
+  await act(async () =>
+    dialog.querySelectorAll<HTMLButtonElement>('.review-media-types button')[1]!.click()
+  );
+  expect(document.querySelector('dialog[aria-label]')).toBe(dialog);
+  expect(library.list).toHaveBeenCalledOnce();
+  await act(async () => dialog.querySelector<HTMLButtonElement>('.review-media-eye')!.click());
+  expect(onStill).not.toHaveBeenCalled();
+  await act(async () =>
+    dialog.querySelector<HTMLButtonElement>('.review-preset-footer-apply')!.click()
+  );
+  expect(onStill).toHaveBeenCalledWith({ libraryId: 'poster.png' }, 'poster.png');
+  const input = dialog.querySelector<HTMLInputElement>('input[type=file]')!;
+  const file = new File(['pixels'], 'cover.png', { type: 'image/png' });
+  Object.defineProperty(input, 'files', { value: [file] });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(onStill).toHaveBeenCalledWith({ file }, 'cover.png');
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
+it('asks for confirmation before importing a duplicate video and refreshes the connected list', async () => {
+  const file = new File(['video'], 'movie.webm', { type: 'video/webm' });
+  const onSelect = vi.fn();
+  const list = vi.fn<NonNullable<React.ContextType<typeof ReviewPresentationContext>>['list']>(
+    async () => [[], []]
+  );
+  const importVideo = vi
+    .fn()
+    .mockResolvedValueOnce('duplicate')
+    .mockResolvedValueOnce('recording:copy');
+  await act(async () =>
+    root.render(
+      <ReviewPresentationContext.Provider value={{ list, importVideo, thumbnail: vi.fn() }}>
+        <ReviewPresentationLibrary
+          kind="sequence"
+          anchor={host}
+          busy={false}
+          onClose={vi.fn()}
+          onSelect={onSelect}
+        />
+      </ReviewPresentationContext.Provider>
+    )
+  );
+  const dialog = document.querySelector('dialog[aria-label]')!;
+  const input = dialog.querySelector<HTMLInputElement>('input[type=file]')!;
+  Object.defineProperty(input, 'files', { value: [file] });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(importVideo).toHaveBeenCalledWith(file, false, expect.any(AbortSignal));
+  expect(onSelect).not.toHaveBeenCalled();
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
+  expect(importVideo).toHaveBeenCalledWith(file, true, expect.any(AbortSignal));
+  expect(onSelect).toHaveBeenCalledWith('recording:copy', file);
+  expect(list).toHaveBeenCalledTimes(2);
 });

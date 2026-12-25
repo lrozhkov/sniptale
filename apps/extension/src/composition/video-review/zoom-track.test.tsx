@@ -424,7 +424,7 @@ it('reserves the middle third of a minimum-width focus clip for selection and mo
   const handles = block.querySelectorAll<HTMLElement>('[data-zoom-edge]');
   expect(handles).toHaveLength(2);
   for (const handle of handles) {
-    expect(handle.classList.contains('max-w-[33%]')).toBe(true);
+    expect(handle.classList.contains('max-w-[34%]')).toBe(true);
     expect(handle.style.maxWidth).toBe('');
   }
 });
@@ -1033,7 +1033,7 @@ it('ignores secondary pointers during a Focus keyframe drag and discards on owne
   const k2 = block.querySelector<HTMLElement>('[data-focus-key="k2"]')!;
 
   expect(k1.style.cursor).toBe('grab');
-  expect(k2.style.cursor).toBe('pointer');
+  expect(k2.style.cursor).toBe('grab');
   await dispatchPointer(k1, 'pointerdown', 200, 1);
   expect(k1.style.cursor).toBe('grab');
   await dispatchPointer(block, 'pointermove', 300, 1);
@@ -1985,42 +1985,54 @@ it(
         Object.defineProperty(event, 'pointerId', { value: pointerId });
         target.dispatchEvent(event);
       });
+    const settle = () =>
+      act(async () => {
+        vi.advanceTimersByTime(120);
+      });
 
-    let mounted = mount(true);
-    // Display-projected regions without sourceAnchor must declare display snap domain.
-    expect(mounted.first.dataset['reviewSnapDomain']).toBe('display');
-    expect(mounted.second.dataset['reviewSnapDomain']).toBe('display');
-    expect(Number(mounted.second.dataset['reviewSnapStart'])).toBeCloseTo(7, 4);
-    expect(Number(mounted.second.dataset['reviewSnapEnd'])).toBeCloseTo(9, 4);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let mounted = mount(true);
+      // Display-projected regions without sourceAnchor must declare display snap domain.
+      expect(mounted.first.dataset['reviewSnapDomain']).toBe('display');
+      expect(mounted.second.dataset['reviewSnapDomain']).toBe('display');
+      expect(Number(mounted.second.dataset['reviewSnapStart'])).toBeCloseTo(7, 4);
+      expect(Number(mounted.second.dataset['reviewSnapEnd'])).toBeCloseTo(9, 4);
 
-    // Move 'a' rightwards so end is 4px before 'b' (display 7.0) without tying the freeze end at 4.0:
-    // snaps and highlights b's start edge.
-    await dispatchPointer(mounted.first, 'pointerdown', 100, 1);
-    await dispatchPointer(mounted.first, 'pointermove', 596, 1);
-    expect(mounted.second.dataset['reviewMagnetEdge']).toBe('start');
-    expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((5 / 12) * 100, 3);
+      // Move 'a' rightwards so end is 4px before 'b' (display 7.0) without tying the freeze end at 4.0:
+      // snaps and highlights b's start edge once the pointer settles.
+      await dispatchPointer(mounted.first, 'pointerdown', 100, 1);
+      await dispatchPointer(mounted.first, 'pointermove', 596, 1);
+      await settle();
+      expect(mounted.second.dataset['reviewMagnetEdge']).toBe('start');
+      expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((5 / 12) * 100, 3);
 
-    // Move 'a' further into 'b' near 'blocked' (display 8.0): moveQuickEditZoomRegion clamps against 'b',
-    // so highlight on 'blocked' must be cleared.
-    await dispatchPointer(mounted.first, 'pointermove', 696, 1);
-    expect(mounted.blocked.dataset['reviewMagnetEdge']).toBeUndefined();
-    await dispatchPointer(mounted.first, 'pointerup', 596, 1);
+      // Move 'a' further into 'b' near 'blocked' (display 8.0): moveQuickEditZoomRegion clamps against 'b',
+      // so highlight on 'blocked' must be cleared.
+      await dispatchPointer(mounted.first, 'pointermove', 696, 1);
+      await settle();
+      expect(mounted.blocked.dataset['reviewMagnetEdge']).toBeUndefined();
+      await dispatchPointer(mounted.first, 'pointerup', 596, 1);
 
-    // Global magnet toggle off disables snapping without Alt, and Alt temporarily enables snapping.
-    commit.mockClear();
-    mounted = mount(false);
-    await dispatchPointer(mounted.first, 'pointerdown', 100, 2);
-    await dispatchPointer(mounted.first, 'pointermove', 596, 2);
-    expect(mounted.second.dataset['reviewMagnetEdge']).toBeUndefined();
-    expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((4.96 / 12) * 100, 3);
-    await dispatchPointer(mounted.first, 'pointerup', 596, 2);
+      // Global magnet toggle off disables snapping without Alt, and Alt temporarily enables snapping.
+      commit.mockClear();
+      mounted = mount(false);
+      await dispatchPointer(mounted.first, 'pointerdown', 100, 2);
+      await dispatchPointer(mounted.first, 'pointermove', 596, 2);
+      await settle();
+      expect(mounted.second.dataset['reviewMagnetEdge']).toBeUndefined();
+      expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((4.96 / 12) * 100, 3);
+      await dispatchPointer(mounted.first, 'pointerup', 596, 2);
 
-    commit.mockClear();
-    await dispatchPointer(mounted.first, 'pointerdown', 100, 3, true);
-    await dispatchPointer(mounted.first, 'pointermove', 596, 3, true);
-    expect(mounted.second.dataset['reviewMagnetEdge']).toBe('start');
-    expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((5 / 12) * 100, 3);
-    await dispatchPointer(mounted.first, 'pointerup', 596, 3, true);
+      commit.mockClear();
+      await dispatchPointer(mounted.first, 'pointerdown', 100, 3, true);
+      await dispatchPointer(mounted.first, 'pointermove', 596, 3, true);
+      expect(mounted.second.dataset['reviewMagnetEdge']).toBe('start');
+      expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((5 / 12) * 100, 3);
+      await dispatchPointer(mounted.first, 'pointerup', 596, 3, true);
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 
@@ -2107,39 +2119,59 @@ it(
         target.dispatchEvent(event);
       });
 
-    // Drag k-mid from 2.5s (x=500) to x=404 (4px from target at 2.0s -> at=0.4).
-    let mounted = mount(true);
-    await dispatchPointer(mounted.mid, 'pointerdown', 500, 1);
-    await dispatchPointer(mounted.block, 'pointermove', 404, 1);
-    expect(mounted.target.dataset['reviewMagnetEdge']).toBe('point');
-    await dispatchPointer(mounted.block, 'pointerup', 404, 1);
-    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(0.4, 6));
-    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+    const settle = () =>
+      act(async () => {
+        vi.advanceTimersByTime(120);
+      });
 
-    // Alt bypasses snapping and clears highlight.
-    onMoveKey.mockClear();
-    await dispatchPointer(mounted.mid, 'pointerdown', 500, 2, true);
-    await dispatchPointer(mounted.block, 'pointermove', 404, 2, true);
-    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
-    await dispatchPointer(mounted.block, 'pointerup', 404, 2, true);
-    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(2.02 / 5, 5));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // Drag k-mid from 2.5s (x=500) to x=404 (4px from target at 2.0s -> at=0.4).
+      let mounted = mount(true);
+      await dispatchPointer(mounted.mid, 'pointerdown', 500, 1);
+      await dispatchPointer(mounted.block, 'pointermove', 404, 1);
+      await settle();
+      expect(mounted.target.dataset['reviewMagnetEdge']).toBe('point');
+      await dispatchPointer(mounted.block, 'pointerup', 404, 1);
+      expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(0.4, 6));
+      expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
 
-    // Global magnet toggle off disables snapping without Alt, and Alt temporarily enables snapping.
-    onMoveKey.mockClear();
-    mounted = mount(false);
-    await dispatchPointer(mounted.mid, 'pointerdown', 500, 3);
-    await dispatchPointer(mounted.block, 'pointermove', 404, 3);
-    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
-    await dispatchPointer(mounted.block, 'pointerup', 404, 3);
-    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(2.02 / 5, 5));
+      // Alt bypasses snapping and clears highlight.
+      onMoveKey.mockClear();
+      await dispatchPointer(mounted.mid, 'pointerdown', 500, 2, true);
+      await dispatchPointer(mounted.block, 'pointermove', 404, 2, true);
+      expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+      await dispatchPointer(mounted.block, 'pointerup', 404, 2, true);
+      expect(onMoveKey).toHaveBeenLastCalledWith(
+        'spatial-3d',
+        'k-mid',
+        expect.closeTo(2.02 / 5, 5)
+      );
 
-    onMoveKey.mockClear();
-    await dispatchPointer(mounted.mid, 'pointerdown', 500, 4, true);
-    await dispatchPointer(mounted.block, 'pointermove', 404, 4, true);
-    expect(mounted.target.dataset['reviewMagnetEdge']).toBe('point');
-    await dispatchPointer(mounted.block, 'pointerup', 404, 4, true);
-    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(0.4, 6));
-    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+      // Global magnet toggle off disables snapping without Alt, and Alt temporarily enables snapping.
+      onMoveKey.mockClear();
+      mounted = mount(false);
+      await dispatchPointer(mounted.mid, 'pointerdown', 500, 3);
+      await dispatchPointer(mounted.block, 'pointermove', 404, 3);
+      await settle();
+      expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+      await dispatchPointer(mounted.block, 'pointerup', 404, 3);
+      expect(onMoveKey).toHaveBeenLastCalledWith(
+        'spatial-3d',
+        'k-mid',
+        expect.closeTo(2.02 / 5, 5)
+      );
+
+      onMoveKey.mockClear();
+      await dispatchPointer(mounted.mid, 'pointerdown', 500, 4, true);
+      await dispatchPointer(mounted.block, 'pointermove', 404, 4, true);
+      expect(mounted.target.dataset['reviewMagnetEdge']).toBe('point');
+      await dispatchPointer(mounted.block, 'pointerup', 404, 4, true);
+      expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(0.4, 6));
+      expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 
@@ -2198,57 +2230,69 @@ it(
         block.dispatchEvent(event);
       });
 
-    // Global magnet ON: stationary Alt keydown unsnaps immediately; pointerup commits unsnapped.
-    await dispatch('pointerdown', 200, 1);
-    await dispatch('pointermove', 305, 1);
-    expect(block.style.left).toBe('30%');
-    expect(guideNode()?.style.left).toBe('50%');
-    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+    const settle = () =>
+      act(async () => {
+        vi.advanceTimersByTime(120);
+      });
 
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    expect(guideNode()).toBeNull();
-    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // Global magnet ON: stationary Alt keydown unsnaps immediately; pointerup commits unsnapped.
+      await dispatch('pointerdown', 200, 1);
+      await dispatch('pointermove', 305, 1);
+      await settle();
+      expect(block.style.left).toBe('30%');
+      expect(guideNode()?.style.left).toBe('50%');
+      expect(target.dataset['reviewMagnetEdge']).toBe('start');
 
-    await dispatch('pointerup', 305, 1, true);
-    expect(commit).toHaveBeenLastCalledWith(
-      'z1',
-      expect.objectContaining({
-        start: expect.closeTo(3.05, 6),
-        end: expect.closeTo(5.05, 6),
-      }),
-      'move'
-    );
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      expect(guideNode()).toBeNull();
+      expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
 
-    // Global magnet OFF: stationary Alt keydown snaps; keyup reverses back to unsnapped.
-    commit.mockClear();
-    magnetEnabled = false;
-    mount();
-    await dispatch('pointerdown', 200, 2);
-    await dispatch('pointermove', 305, 2);
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    expect(guideNode()).toBeNull();
-    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+      await dispatch('pointerup', 305, 1, true);
+      expect(commit).toHaveBeenLastCalledWith(
+        'z1',
+        expect.objectContaining({
+          start: expect.closeTo(3.05, 6),
+          end: expect.closeTo(5.05, 6),
+        }),
+        'move'
+      );
 
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-    expect(block.style.left).toBe('30%');
-    expect(guideNode()?.style.left).toBe('50%');
-    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+      // Global magnet OFF: stationary Alt keydown snaps; keyup reverses back to unsnapped.
+      commit.mockClear();
+      magnetEnabled = false;
+      mount();
+      await dispatch('pointerdown', 200, 2);
+      await dispatch('pointermove', 305, 2);
+      await settle();
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      expect(guideNode()).toBeNull();
+      expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
 
-    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
-    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
-    expect(guideNode()).toBeNull();
-    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      expect(block.style.left).toBe('30%');
+      expect(guideNode()?.style.left).toBe('50%');
+      expect(target.dataset['reviewMagnetEdge']).toBe('start');
 
-    await dispatch('pointerup', 305, 2, false);
-    expect(commit).toHaveBeenLastCalledWith(
-      'z1',
-      expect.objectContaining({
-        start: expect.closeTo(3.05, 6),
-        end: expect.closeTo(5.05, 6),
-      }),
-      'move'
-    );
+      act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+      expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+      expect(guideNode()).toBeNull();
+      expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+
+      await dispatch('pointerup', 305, 2, false);
+      expect(commit).toHaveBeenLastCalledWith(
+        'z1',
+        expect.objectContaining({
+          start: expect.closeTo(3.05, 6),
+          end: expect.closeTo(5.05, 6),
+        }),
+        'move'
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 

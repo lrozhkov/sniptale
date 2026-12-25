@@ -109,7 +109,12 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(inspector.locator('.guide-ai-scope-summary')).toHaveText('Text-only step');
     await expect(inspector.getByText('Test provider / Test model', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => Reflect.get(window, 'guideAiRequests'))).toEqual([]);
-    await chooseInspectorValue(page, inspector, 'Selection scope', 'Choose steps');
+    await chooseInspectorValue(
+      page,
+      inspector.locator('.guide-inspector-group-body'),
+      'Selection scope',
+      'Choose steps'
+    );
     await expect(inspector.getByText('Introduction', { exact: true })).toBeVisible();
     await inspector.getByRole('button', { name: 'Clear selection', exact: true }).click();
     await inspector.getByRole('searchbox', { name: 'Find a step or section' }).fill('Text-only');
@@ -119,16 +124,31 @@ for (const theme of ['light', 'dark'] as const) {
       body: await page.screenshot(),
       contentType: 'image/png',
     });
-    await chooseInspectorValue(page, inspector, 'Selection scope', 'Entire guide');
+    await chooseInspectorValue(
+      page,
+      inspector.locator('.guide-inspector-group-body'),
+      'Selection scope',
+      'Entire guide'
+    );
     await expect(inspector.getByText('Selected 2 of 2', { exact: true })).toBeVisible();
-    await chooseInspectorValue(page, inspector, 'Selection scope', 'Choose steps');
+    await chooseInspectorValue(
+      page,
+      inspector.locator('.guide-inspector-group-body'),
+      'Selection scope',
+      'Choose steps'
+    );
     await expect(
       inspector.getByRole('checkbox', { name: 'Text-only step', exact: true })
     ).toBeChecked();
     await expect(
       inspector.getByRole('checkbox', { name: 'Compare two images', exact: true })
     ).not.toBeChecked();
-    await chooseInspectorValue(page, inspector, 'Selection scope', 'Entire guide');
+    await chooseInspectorValue(
+      page,
+      inspector.locator('.guide-inspector-group-body'),
+      'Selection scope',
+      'Entire guide'
+    );
     await inspector
       .getByRole('button', { name: 'Test provider / Test model', exact: true })
       .click();
@@ -151,19 +171,25 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(prompts.getByRole('button', { name: 'Replace names', exact: true })).toHaveCount(
       0
     );
-    const templates = prompts.getByRole('button', { name: 'Templates', exact: true });
-    await expect(inspector.getByRole('button', { name: 'Shorten', exact: true })).toBeHidden();
+    const templates = prompts.getByRole('button', { name: /^Templates(?:$|: )/ });
+    await expect(page.getByRole('option', { name: /^Shorten/ })).toBeHidden();
     await templates.click();
-    await inspector.getByRole('button', { name: 'Shorten', exact: true }).click();
+    await page.getByRole('option', { name: /^Shorten/ }).click();
     await expect(inspector.locator('textarea')).toHaveValue(/shorten|Shorten/);
     const field = await inspector.locator('textarea').boundingBox();
     const mic = await inspector.locator('[data-ui="scenario.voice-input"]').boundingBox();
     expect(field).not.toBeNull();
     expect(mic).not.toBeNull();
     const frame = (await inspector.locator('.guide-ai-prompt-input').boundingBox())!;
+    const templateBounds = (await templates.boundingBox())!;
+    expect(templateBounds.x).toBeGreaterThanOrEqual(frame.x);
+    expect(templateBounds.x + templateBounds.width).toBeLessThan(mic!.x);
+    expect(templateBounds.y).toBeGreaterThanOrEqual(field!.y + field!.height);
+    expect(templateBounds.y + templateBounds.height).toBeLessThanOrEqual(frame.y + frame.height);
     expect(mic!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
     expect(mic!.y + mic!.height).toBeLessThanOrEqual(frame.y + frame.height);
     const prompt = inspector.locator('.guide-ai-prompt-input textarea');
+    await expect(prompt).toHaveCSS('outline-style', 'none');
     const acceptedPrompt = await prompt.inputValue();
     expect(
       await inspector.locator('[data-ui="scenario.voice-input"]').evaluate((node) => {
@@ -302,10 +328,16 @@ for (const theme of ['light', 'dark'] as const) {
       });
     });
     await trigger.click();
-    await chooseInspectorValue(page, inspector, 'Selection scope', 'Entire guide');
+    await chooseInspectorValue(
+      page,
+      inspector.locator('.guide-inspector-group-body'),
+      'Selection scope',
+      'Entire guide'
+    );
     await inspector.getByRole('button', { name: 'Get suggestions', exact: true }).click();
     await expect(inspector.getByText('Rebuilt guide', { exact: true })).toBeVisible();
     await expect(inspector.getByText('Verify the result offline.', { exact: true })).toBeVisible();
+    await inspector.getByRole('button', { name: /^Apply selected \(/u }).scrollIntoViewIfNeeded();
     await expect(inspector.getByRole('button', { name: /^Apply selected \(/u })).toBeInViewport({
       ratio: 1,
     });
@@ -337,7 +369,13 @@ for (const [theme, viewport] of [
     await trigger.click();
     const inspector = page.locator('[data-ui="scenario-editor.ai-inspector"]');
     const field = inspector.locator('.guide-ai-prompt-input textarea');
-    await expect(field).toHaveCSS('font-family', /Sniptale Text/);
+    await expect(field).toHaveCSS('font-size', '13px');
+    await expect(field).toHaveCSS(
+      'font-family',
+      await inspector.evaluate((n) =>
+        getComputedStyle(n).getPropertyValue('--sniptale-control-font-family').trim()
+      )
+    );
     await expect(field).toHaveCSS('font-weight', '400');
     await field.fill(Array.from({ length: 24 }, (_, line) => `Строка ${line + 1}`).join('\n'));
     await field.hover();
@@ -361,6 +399,9 @@ for (const [theme, viewport] of [
     const editor = (await field.boundingBox())!;
     const templates = (await inspector.locator('.guide-ai-prompt-templates').boundingBox())!;
     expect(editor.y + editor.height).toBeLessThanOrEqual(templates.y);
+    await inspector
+      .getByRole('button', { name: 'Получить предложения', exact: true })
+      .scrollIntoViewIfNeeded();
     await expect(
       inspector.getByRole('button', { name: 'Получить предложения', exact: true })
     ).toBeInViewport();
@@ -384,12 +425,19 @@ for (const theme of ['light', 'dark'] as const) {
     await openVisualHarness(page, hostOrigin, theme, 'ru', { width: 1280, height: 560 });
     await page.getByRole('button', { name: 'Помощь AI', exact: true }).click();
     const inspector = page.locator('[data-ui="scenario-editor.ai-inspector"]');
-    const scope = inspector.getByRole('button', { name: 'Область обработки', exact: true });
+    const scope = inspector
+      .locator('.guide-inspector-group-body')
+      .getByRole('button', { name: 'Область обработки', exact: true });
     const scopeHeading = inspector.getByRole('heading', { name: 'Область обработки', exact: true });
     const headingBox = (await scopeHeading.boundingBox())!;
     const scopeBox = (await scope.boundingBox())!;
     expect(scopeBox.y - headingBox.y - headingBox.height).toBeLessThanOrEqual(20);
-    await chooseInspectorValue(page, inspector, 'Область обработки', 'Выбрать шаги');
+    await chooseInspectorValue(
+      page,
+      inspector.locator('.guide-inspector-group-body'),
+      'Область обработки',
+      'Выбрать шаги'
+    );
     const search = inspector.getByPlaceholder('Найти шаг или раздел', { exact: true });
     await expect(search).toHaveAccessibleName('Найти шаг или раздел');
     await expect(search).not.toHaveAttribute('spellcheck');
@@ -414,6 +462,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(search).toBeFocused();
     await expect(search).toHaveValue('');
     await expect(second).toBeChecked();
+    await inspector
+      .getByRole('button', { name: 'Получить предложения', exact: true })
+      .scrollIntoViewIfNeeded();
     await expect(
       inspector.getByRole('button', { name: 'Получить предложения', exact: true })
     ).toBeInViewport({ ratio: 1 });

@@ -69,14 +69,6 @@ vi.mock('../../../composition/video-review', () => ({
   ),
 }));
 
-vi.mock('./media', () => ({
-  PreviewMedia: (props: Pick<PreviewPanelProps, 'item' | 'previewUrl'>) => (
-    <div data-ui="preview.media">
-      {props.item.filename}:{props.previewUrl ?? 'no-preview'}
-    </div>
-  ),
-}));
-
 vi.mock('./sidebar-sections', () => ({
   PreviewReadFailure: () => null,
   PreviewActions: (props: Pick<PreviewPanelProps, 'trashMode' | 'onRestoreTrash'>) =>
@@ -886,4 +878,28 @@ it('does not open a different local revision for a completed historical receipt'
   expect(video.current).toHaveBeenCalledExactlyOnceWith(item.remote.selection);
   expect(container!.querySelector('[data-ui="preview.videoReview"]')).toBeNull();
   expect(container!.querySelector('[role=alert]')).not.toBeNull();
+});
+
+it('keeps adjacent navigation available while previewing remote materials', () => {
+  const onNext = vi.fn();
+  render(
+    createProps({
+      item: remoteItem(),
+      previewUrl: null,
+      navigation: {
+        current: 1,
+        total: 2,
+        hasPrevious: false,
+        hasNext: true,
+        onPrevious: vi.fn(),
+        onNext,
+      },
+    })
+  );
+  expect(container?.querySelector('[data-ui="remote-thumbnail"]')).not.toBeNull();
+  const next = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.preview.navigationZone.next"]'
+  );
+  act(() => next?.click());
+  expect(onNext).toHaveBeenCalledOnce();
 });

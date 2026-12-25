@@ -30,7 +30,6 @@ export type LiveAreaView = {
   layout?: LiveLayout;
   locked?: boolean;
   source: boolean;
-  blocked: boolean;
 };
 type Area = { x: number; y: number; width: number; height: number };
 type Size = Pick<Area, 'width' | 'height'>;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Clapperboard, Plus } from 'lucide-react';
+import { ArrowUpRight, ChevronUp, Clapperboard, Plus } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { createSecureRandomUuid } from '@sniptale/platform/security/secure-random-id';
@@ -30,6 +30,7 @@ function ProjectActions(props: {
   const active = useRef(false);
   const running = useRef(false);
   const consumedRequest = useRef<string | undefined>(undefined);
+  const triggerHost = useRef<HTMLDivElement>(null);
   useEffect(() => {
     active.current = true;
     return () => {
@@ -69,76 +70,112 @@ function ProjectActions(props: {
 
   return (
     <>
-      <ReviewActionPair
-        pending={pending}
-        openTab={
-          props.onOpenTab && !choices ? () => run(() => showProjects(true), true) : undefined
-        }
-      >
-        <ProductActionButton
-          compact
-          tone="secondary"
-          type="button"
-          data-ui={props.dataUi}
-          className="gallery-preview-action"
-          disabled={pending}
-          aria-expanded={choices !== null}
-          aria-busy={pending}
-          onClick={() => (choices ? setChoices(null) : void run(showProjects))}
-        >
-          {props.icon}
-          {translate(props.label)}
-        </ProductActionButton>
-      </ReviewActionPair>
-      {choices?.map((project) => (
+      <div ref={triggerHost}>
         <ReviewActionPair
-          key={project.id}
-          name={project.name}
+          primary
           pending={pending}
           openTab={
-            props.onOpenTab ? () => run(() => props.onOpenTab?.(project.id), true) : undefined
+            props.onOpenTab && !choices ? () => run(() => showProjects(true), true) : undefined
           }
         >
           <ProductActionButton
             compact
-            tone="secondary"
+            tone="primary"
             type="button"
-            className="gallery-preview-related"
-            disabled={pending}
-            title={project.name}
-            onClick={() => void run(() => props.onOpenExisting(project.id))}
-          >
-            {props.icon}
-            <span className="min-w-0">
-              <span className="block truncate">{project.name}</span>
-              <span className="block text-xs">{reviewPlacementLabel(project)}</span>
-            </span>
-            <span className="shrink-0 text-xs">{formatDate(project.updatedAt)}</span>
-          </ProductActionButton>
-        </ReviewActionPair>
-      ))}
-      {choices ? (
-        <ReviewActionPair
-          name={translate(props.newLabel)}
-          pending={pending}
-          openTab={props.onOpenTab ? () => run(() => props.onOpenTab?.(), true) : undefined}
-        >
-          <ProductActionButton
-            compact
-            tone="secondary"
-            type="button"
+            data-ui={props.dataUi}
             className="gallery-preview-action"
             disabled={pending}
-            onClick={() => void run(props.onOpenNew)}
+            aria-expanded={choices !== null}
+            aria-busy={pending}
+            onClick={() => (choices ? setChoices(null) : void run(showProjects))}
           >
-            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {translate(props.newLabel)}
+            {props.icon}
+            <span>{translate(props.label)}</span>
+            {choices !== null ? (
+              <ChevronUp
+                className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--sniptale-color-text-secondary)]"
+                aria-hidden="true"
+              />
+            ) : null}
           </ProductActionButton>
         </ReviewActionPair>
+      </div>
+      {choices ? (
+        <div
+          className="space-y-1 rounded-[6px] border border-[var(--sniptale-color-border-soft)]
+            bg-[var(--sniptale-color-surface-canvas)] p-1.5"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            setChoices(null);
+            triggerHost.current?.querySelector<HTMLButtonElement>('button')?.focus();
+          }}
+        >
+          {choices.map((project) => {
+            const placement = reviewPlacementLabel(project);
+            return (
+              <ReviewActionPair
+                key={project.id}
+                name={project.name}
+                pending={pending}
+                openTab={
+                  props.onOpenTab ? () => run(() => props.onOpenTab?.(project.id), true) : undefined
+                }
+              >
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  type="button"
+                  className="gallery-preview-related"
+                  disabled={pending}
+                  title={project.name}
+                  onClick={() => void run(() => props.onOpenExisting(project.id))}
+                >
+                  {props.icon}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{project.name}</span>
+                    {placement ? (
+                      <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
+                        {placement}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
+                    {formatDate(project.updatedAt)}
+                  </span>
+                </ProductActionButton>
+              </ReviewActionPair>
+            );
+          })}
+          <div className="border-t border-[var(--sniptale-color-border-subtle)] pt-1">
+            <ReviewActionPair
+              name={translate(props.newLabel)}
+              pending={pending}
+              openTab={props.onOpenTab ? () => run(() => props.onOpenTab?.(), true) : undefined}
+            >
+              <ProductActionButton
+                compact
+                tone="secondary"
+                type="button"
+                className="gallery-preview-action"
+                disabled={pending}
+                onClick={() => void run(props.onOpenNew)}
+              >
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {translate(props.newLabel)}
+              </ProductActionButton>
+            </ReviewActionPair>
+          </div>
+        </div>
       ) : null}
-      {pending ? <p role="status">{translate('gallery.preview.projectsLoading')}</p> : null}
+      {pending ? (
+        <p role="status" className="px-1 text-xs text-[var(--sniptale-color-text-secondary)]">
+          {translate('gallery.preview.projectsLoading')}
+        </p>
+      ) : null}
       {failure ? (
-        <p role="alert">
+        <p role="alert" className="px-1 text-xs text-[var(--sniptale-color-danger)]">
           {translate(
             failure === 'tab'
               ? 'gallery.preview.reviewTabFailed'

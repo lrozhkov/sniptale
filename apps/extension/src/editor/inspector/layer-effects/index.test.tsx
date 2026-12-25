@@ -150,6 +150,18 @@ it('renders empty state and layer effect helper fallbacks', () => {
 
 it('renders accepted brightness and neutral contrast sliders without opening a catalog', () => {
   const props = renderPanel();
+  const adjustments = container?.querySelector('[data-section="adjustments"]');
+  const disclosures = Array.from(
+    adjustments?.querySelectorAll<HTMLDetailsElement>(':scope > details.sniptale-disclosure') ?? []
+  );
+  expect(adjustments?.classList.contains('sniptale-parameter-stack')).toBe(true);
+  expect(disclosures).toHaveLength(2);
+  expect(disclosures[0]?.open).toBe(true);
+  expect(disclosures[0]?.querySelector('summary')?.textContent).toBe(
+    'editor.layerEffects.toneAndColor'
+  );
+  expect(disclosures[1]?.open).toBe(false);
+  expect(disclosures[1]?.querySelector('summary')?.textContent).toBe('editor.layerEffects.gamma');
   const brightness = queryNumericInput('editor.layerEffects.brightness');
   const contrast = queryNumericInput('editor.layerEffects.contrast');
   expect(brightness?.value).toBe('0.25');
@@ -184,6 +196,30 @@ it('shows a real poster in the catalogue and forwards Bake from the image inspec
   expect(bake).toHaveBeenCalledWith('layer-1');
 });
 
+it('cancels filter catalog preview via the header back/cancel button and restores trigger focus', async () => {
+  const props = renderPanel({
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
+  });
+  const add = container?.querySelector<HTMLButtonElement>('.review-preset-field button');
+  await act(async () => add?.click());
+  const back = container?.querySelector<HTMLButtonElement>(
+    '.layer-effects-inspector .review-preset-drawer > .review-preset-header > button.review-preset-back'
+  );
+  expect(back?.getAttribute('aria-label')).toBe('common.actions.cancel');
+  const invert = container
+    ?.querySelector('img[src$="review-filter-invert.webp"]')
+    ?.closest('button');
+  await act(async () => {
+    invert?.click();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+  expect(props.previewLayerEffect).toHaveBeenCalledWith('layer-1', { id: 'invert', enabled: true });
+  await act(async () => back?.click());
+  expect(container?.querySelector('.review-preset-drawer')).toBeNull();
+  expect(props.resetLayerEffectPreview).toHaveBeenCalledWith('layer-1');
+  expect(document.activeElement).toBe(add);
+});
+
 it('hides Bake when the raster permission owner rejects the target', () => {
   const canBakeLayerEffects = vi.fn(() => false);
   const props = renderPanel({
@@ -208,18 +244,22 @@ it('edits the retained filter rows and can add a filter from the illustrated cat
   const featured = container?.querySelector('[data-layer-filter="vignette"]');
   const secondary = container?.querySelector('[data-layer-filter="sepia"]');
   const click = async (container: ParentNode | null | undefined, selector: string) => {
-    const button = container?.querySelector<HTMLButtonElement>(selector);
+    const button = container?.querySelector<HTMLElement>(selector);
     if (!button) throw new Error('Expected enabled layer effect action');
     await act(async () => button.click());
   };
-  await click(featured, '.sniptale-disclosure-trigger');
+  await click(featured, 'summary');
   expect(featured?.querySelector('fieldset')).not.toBeNull();
-  await click(featured, '.sniptale-disclosure-trigger');
+  await click(featured, 'summary');
   expect(featured?.querySelector('fieldset')).toBeNull();
+  expect(featured?.querySelector('[role="switch"]')?.getAttribute('data-state-label')).toBe(
+    'shared.ui.stateChoice.shortOn'
+  );
   await click(featured, '[role="switch"]');
+  expect(featured?.querySelector('fieldset')).toBeNull();
   await click(featured, 'button[title="videoEditor.sidebar.sourceFiltersDown"]');
   await click(secondary, 'button[title="videoEditor.sidebar.sourceFiltersUp"]');
-  await click(featured, '.sniptale-disclosure-trigger');
+  await click(featured, 'summary');
   await click(featured, 'button[title="editor.toolbar.layerEffectsRemove"]');
   expect(featured?.querySelector('fieldset')).toBeNull();
   expect(props.updateLayerEffect).toHaveBeenCalledWith('layer-1', { ...vignette, enabled: false });
@@ -267,7 +307,7 @@ it('restores the accepted slider value when the correction command rejects', asy
   renderPanel({ updateLayerEffect });
   const label = 'editor.layerEffects.brightness';
   await act(async () => {
-    const input = queryNumericInput(label);
+    const input = queryNumericInput(`${label} range`);
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     input?.dispatchEvent(new KeyboardEvent('keyup', { key: 'End', bubbles: true }));
   });
@@ -276,6 +316,7 @@ it('restores the accepted slider value when the correction command rejects', asy
     enabled: true,
     amount: 1,
   });
+  expect(queryNumericInput(`${label} range`)?.value).toBe('0.25');
   expect(queryNumericInput(label)?.value).toBe('0.25');
   expect(queryNumericInput(label)?.disabled).toBe(false);
 });

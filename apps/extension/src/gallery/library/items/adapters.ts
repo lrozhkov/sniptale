@@ -284,7 +284,10 @@ export function createGalleryItems(args: {
     ...mediaItems,
     ...imageProjectItems,
     ...videoProjectItems,
-    ...(args.quickEditProjects ?? []).map(createQuickEditProjectGalleryItem),
+    ...(args.quickEditProjects ?? []).map((project) => ({
+      ...createQuickEditProjectGalleryItem(project),
+      hasThumbnail: args.thumbnailIds.has(project.aggregateId),
+    })),
     ...scenarioItems,
     ...exportItems,
   ].sort((left, right) => {

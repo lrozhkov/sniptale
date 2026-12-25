@@ -504,3 +504,12 @@ it('releases a virtual layout owner when its real partner selects a new group', 
   });
   expect(() => validateComposition({ ...sequence, composition })).not.toThrow();
 });
+
+it('protects a locked track when only the automatic layout changes', () => {
+  const locked = {
+    ...sequence,
+    tracks: tracks.map((track) => ({ ...track, locked: track.id === 'four' })),
+  };
+  const composition = withScene(compositionOf(locked), null, { automatic: true });
+  expect(() => validateComposition({ ...locked, composition }, locked)).toThrow('track-locked');
+});

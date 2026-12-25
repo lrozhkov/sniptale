@@ -21,6 +21,7 @@ import { projectSequenceResources } from './project-sequence';
 
 const id = z.string().min(1).max(512);
 const query = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('project-cover') }),
   z.strictObject({ kind: z.literal('sequence-original'), id }),
   z.strictObject({ kind: z.literal('presentation-library'), sequence: z.literal(true).optional() }),
   z.strictObject({
@@ -42,7 +43,8 @@ type Query = z.infer<typeof query>;
 type Session = Pick<
   LoadedReview['session'],
   'getSnapshot' | 'readAnnotationResource' | 'subscribe'
->;
+> &
+  Partial<Pick<LoadedReview['session'], 'readProjectCover'>>;
 
 function summary(item: EffectBundleCatalogListItem): EffectBundleCatalogListItem {
   if (item.status !== 'ready') return item;
@@ -131,8 +133,14 @@ export function projectResources(
       controller.signal.throwIfAborted();
       const request = query.parse(input);
       switch (request.kind) {
+        case 'project-cover': {
+          const blob = await session.readProjectCover?.();
+          if (!blob || blob.size > 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(blob.type))
+            return { value: null };
+          return { value: await blobToDataUrl(blob) };
+        }
         case 'sequence-original':
-          return sequence?.read(request.id) ?? null;
+          return sequence ? await sequence.read(request.id) : null;
         case 'presentation-thumbnail': {
           const { getMediaLibraryEntry } =
             await import('../../composition/persistence/media-library');
@@ -212,7 +220,7 @@ export function projectResources(
               value: [
                 cards,
                 views.filter((view) =>
-                  ['all', 'screenshot', 'recording'].includes(view.folderFilter)
+                  ['all', 'screenshot', 'recording', 'audio'].includes(view.folderFilter)
                 ),
               ],
             };
@@ -241,23 +249,26 @@ export function projectResources(
           const ids = new Set([...audio.voiceover, ...audio.music].map((clip) => clip.assetId));
           const { listMediaLibrary } = await import('../../composition/persistence/media-library');
           const items = await listMediaLibrary({ includeProjectRetained: true });
-          return {
-            value: items.flatMap((item) => {
-              if (item.source.kind !== 'project-asset') return [];
-              const id = 'project-asset:' + item.source.projectAssetId;
-              return ids.has(id) && owns(id)
-                ? [
-                    [
-                      id,
-                      {
-                        filename: item.filename,
-                        ...(item.duration !== null ? { duration: item.duration } : {}),
-                      },
-                    ],
-                  ]
-                : [];
-            }),
-          };
+          controller.signal.throwIfAborted();
+          const metadata = new Map<string, { filename: string; duration?: number }>();
+          for (const item of items) {
+            if (item.source.kind !== 'project-asset') continue;
+            const id = 'project-asset:' + item.source.projectAssetId;
+            if (ids.has(id) && owns(id))
+              metadata.set(id, {
+                filename: item.filename,
+                ...(item.duration !== null ? { duration: item.duration } : {}),
+              });
+          }
+          const missing = [...ids].filter((id) => !metadata.has(id) && owns(id));
+          if (missing.length) {
+            const { boundAudioNames } =
+              await import('../../composition/persistence/projects/library-audio-source');
+            for (const [id, info] of await boundAudioNames(missing).catch(() => []))
+              metadata.set(id, info);
+          }
+          controller.signal.throwIfAborted();
+          return { value: [...metadata].filter(([id]) => owns(id)) };
         }
         case 'waveform': {
           if (!analyze) return null;

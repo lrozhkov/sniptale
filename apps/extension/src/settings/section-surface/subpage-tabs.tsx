@@ -35,7 +35,7 @@ function SettingsSubpageTabButton({
       {...props}
       {...press.props}
       type="button"
-      title={label}
+      title={undefined}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
       disabled={disabled}

@@ -597,7 +597,7 @@ it('shows filenames and visible handles, and clamps the preview to the original 
   vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
   const block = lane.querySelector<HTMLDivElement>('[role="button"]')!;
   expect(block.title).toBe('voice.wav');
-  expect(block.textContent?.trim()).toBe('');
+  expect(block.textContent?.trim()).toBe('voice');
   expect(block.querySelectorAll('[data-audio-edge].review-timeline-resize-handle')).toHaveLength(2);
   Object.assign(block, { setPointerCapture: vi.fn() });
   const edge = block.querySelector('[data-audio-edge="end"]')!;
@@ -1624,19 +1624,25 @@ it('snaps a held clip to the painted end before Freeze and respects Alt bypass',
     Object.defineProperty(event, 'pointerId', { value: 1 });
     act(() => block.dispatchEvent(event));
   };
-  pointer('pointerdown', 600);
-  pointer('pointermove', 404);
-  expect(magnet.dataset['reviewMagnetEdge']).toBe('end');
-  expect(Number.parseFloat(block.style.left)).toBeCloseTo((4 / 14) * 100, 4);
-  pointer('pointerup', 404);
-  expect(edgeCommit).toHaveBeenCalledOnce();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    pointer('pointerdown', 600);
+    pointer('pointermove', 404);
+    act(() => vi.advanceTimersByTime(120));
+    expect(magnet.dataset['reviewMagnetEdge']).toBe('end');
+    expect(Number.parseFloat(block.style.left)).toBeCloseTo((4 / 14) * 100, 4);
+    pointer('pointerup', 404);
+    expect(edgeCommit).toHaveBeenCalledOnce();
 
-  pointer('pointerdown', 600, true);
-  pointer('pointermove', 404, true);
-  expect(magnet.dataset['reviewMagnetEdge']).toBeUndefined();
-  expect(Number.parseFloat(block.style.left)).toBeCloseTo((4.04 / 14) * 100, 4);
-  pointer('pointerup', 404, true);
-  expect(edgeCommit).toHaveBeenCalledTimes(2);
+    pointer('pointerdown', 600, true);
+    pointer('pointermove', 404, true);
+    expect(magnet.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(Number.parseFloat(block.style.left)).toBeCloseTo((4.04 / 14) * 100, 4);
+    pointer('pointerup', 404, true);
+    expect(edgeCommit).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('trims anchored Voiceover end across authored gap, non-crossing Freeze, and crossing Freeze', async () => {
@@ -2336,59 +2342,67 @@ it(
       releasePointerCapture: vi.fn(),
     });
 
-    // Resize end from 4s -> 4.96s: phantom start+delta would be 2.96s (within 8px of 3s),
-    // but only the active end edge is evaluated (and 4.96s snaps to 5s).
-    const endHandle = block.querySelector<HTMLElement>('[data-audio-edge="end"]')!;
-    await act(async () =>
-      endHandle.dispatchEvent(
-        new MouseEvent('pointerdown', { bubbles: true, clientX: 400, clientY: 56, button: 0 })
-      )
-    );
-    await act(async () =>
-      block.dispatchEvent(
-        new MouseEvent('pointermove', { bubbles: true, clientX: 496, clientY: 56, button: 0 })
-      )
-    );
-    expect(phantomStart.getAttribute('data-review-magnet-edge')).toBeNull();
-    expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBe('point');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // Resize end from 4s -> 4.96s: phantom start+delta would be 2.96s (within 8px of 3s),
+      // but only the active end edge is evaluated (and 4.96s snaps to 5s once settled).
+      const endHandle = block.querySelector<HTMLElement>('[data-audio-edge="end"]')!;
+      await act(async () =>
+        endHandle.dispatchEvent(
+          new MouseEvent('pointerdown', { bubbles: true, clientX: 400, clientY: 56, button: 0 })
+        )
+      );
+      await act(async () =>
+        block.dispatchEvent(
+          new MouseEvent('pointermove', { bubbles: true, clientX: 496, clientY: 56, button: 0 })
+        )
+      );
+      await act(async () => vi.advanceTimersByTime(120));
+      expect(phantomStart.getAttribute('data-review-magnet-edge')).toBeNull();
+      expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBe('point');
 
-    // Drag end to 5.96s (near 6s target), but assetDuration=3 clamps end to 5s -> highlight must clear.
-    await act(async () =>
-      block.dispatchEvent(
-        new MouseEvent('pointermove', { bubbles: true, clientX: 596, clientY: 56, button: 0 })
-      )
-    );
-    expect(clampedEnd.getAttribute('data-review-magnet-edge')).toBeNull();
-    expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBeNull();
-    expect(block.style.width).toBe('30%');
-    await act(async () =>
-      block.dispatchEvent(
-        new MouseEvent('pointerup', { bubbles: true, clientX: 596, clientY: 56, button: 0 })
-      )
-    );
-    expect(onTrimClip).toHaveBeenLastCalledWith('voiceover', 'a1', 'end', 5, 4);
+      // Drag end to 5.96s (near 6s target), but assetDuration=3 clamps end to 5s -> highlight must clear.
+      await act(async () =>
+        block.dispatchEvent(
+          new MouseEvent('pointermove', { bubbles: true, clientX: 596, clientY: 56, button: 0 })
+        )
+      );
+      await act(async () => vi.advanceTimersByTime(120));
+      expect(clampedEnd.getAttribute('data-review-magnet-edge')).toBeNull();
+      expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBeNull();
+      expect(block.style.width).toBe('30%');
+      await act(async () =>
+        block.dispatchEvent(
+          new MouseEvent('pointerup', { bubbles: true, clientX: 596, clientY: 56, button: 0 })
+        )
+      );
+      expect(onTrimClip).toHaveBeenLastCalledWith('voiceover', 'a1', 'end', 5, 4);
 
-    // Resize start from 2s -> 1s (no target near 1s): phantom end+delta would be 3s
-    // (exact hit on phantomStart), so only the active start edge may be evaluated.
-    const startHandle = block.querySelector<HTMLElement>('[data-audio-edge="start"]')!;
-    await act(async () =>
-      startHandle.dispatchEvent(
-        new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 56, button: 0 })
-      )
-    );
-    await act(async () =>
-      block.dispatchEvent(
-        new MouseEvent('pointermove', { bubbles: true, clientX: 100, clientY: 56, button: 0 })
-      )
-    );
-    expect(phantomStart.getAttribute('data-review-magnet-edge')).toBeNull();
-    expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBeNull();
-    await act(async () =>
-      block.dispatchEvent(
-        new MouseEvent('pointerup', { bubbles: true, clientX: 100, clientY: 56, button: 0 })
-      )
-    );
-    expect(onTrimClip).toHaveBeenLastCalledWith('voiceover', 'a1', 'start', 1, 4);
+      // Resize start from 2s -> 1s (no target near 1s): phantom end+delta would be 3s
+      // (exact hit on phantomStart), so only the active start edge may be evaluated.
+      const startHandle = block.querySelector<HTMLElement>('[data-audio-edge="start"]')!;
+      await act(async () =>
+        startHandle.dispatchEvent(
+          new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 56, button: 0 })
+        )
+      );
+      await act(async () =>
+        block.dispatchEvent(
+          new MouseEvent('pointermove', { bubbles: true, clientX: 100, clientY: 56, button: 0 })
+        )
+      );
+      await act(async () => vi.advanceTimersByTime(120));
+      expect(phantomStart.getAttribute('data-review-magnet-edge')).toBeNull();
+      expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBeNull();
+      await act(async () =>
+        block.dispatchEvent(
+          new MouseEvent('pointerup', { bubbles: true, clientX: 100, clientY: 56, button: 0 })
+        )
+      );
+      expect(onTrimClip).toHaveBeenLastCalledWith('voiceover', 'a1', 'start', 1, 4);
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 
@@ -2463,78 +2477,86 @@ it('ignores targets across a 10s cut and respects global magnet toggle and Alt b
     return { beforeCut, afterCut, block };
   };
 
-  // Enabled: moving end to display 1.95s (result 1.95s, near cut at result 2.0s / display 12s)
-  // must NOT snap to or highlight after-cut at display 12s.
-  let ui = await renderWithMagnet(true);
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 56, button: 0 })
-    )
-  );
-  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointermove', { bubbles: true, clientX: 95, clientY: 56, button: 0 })
-    )
-  );
-  expect(ui.afterCut.getAttribute('data-review-magnet-edge')).toBeNull();
-  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    // Enabled: moving end to display 1.95s (result 1.95s, near cut at result 2.0s / display 12s)
+    // must NOT snap to or highlight after-cut at display 12s.
+    let ui = await renderWithMagnet(true);
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 56, button: 0 })
+      )
+    );
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 95, clientY: 56, button: 0 })
+      )
+    );
+    await act(async () => vi.advanceTimersByTime(120));
+    expect(ui.afterCut.getAttribute('data-review-magnet-edge')).toBeNull();
+    expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
 
-  // Moving end to display 1.76s (within 8px of before-cut at 1.8s) snaps and highlights before-cut.
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointermove', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
-    )
-  );
-  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBe('point');
+    // Moving end to display 1.76s (within 8px of before-cut at 1.8s) snaps and highlights before-cut once settled.
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
+      )
+    );
+    await act(async () => vi.advanceTimersByTime(120));
+    expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBe('point');
 
-  // Holding Alt bypasses snap and clears highlight.
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointermove', {
-        bubbles: true,
-        clientX: 76,
-        clientY: 56,
-        button: 0,
-        altKey: true,
-      })
-    )
-  );
-  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointerup', {
-        bubbles: true,
-        clientX: 76,
-        clientY: 56,
-        button: 0,
-        altKey: true,
-      })
-    )
-  );
-  expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'v1', 0.76);
+    // Holding Alt bypasses snap and clears highlight.
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          clientX: 76,
+          clientY: 56,
+          button: 0,
+          altKey: true,
+        })
+      )
+    );
+    expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          clientX: 76,
+          clientY: 56,
+          button: 0,
+          altKey: true,
+        })
+      )
+    );
+    expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'v1', 0.76);
 
-  // Disabled global toggle: suppresses both DOM targets and fallback snapTimes.
-  onMoveClip.mockClear();
-  ui = await renderWithMagnet(false);
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 56, button: 0 })
-    )
-  );
-  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointermove', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
-    )
-  );
-  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
-  await act(async () =>
-    ui.block.dispatchEvent(
-      new MouseEvent('pointerup', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
-    )
-  );
-  expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'v1', 0.76);
+    // Disabled global toggle: suppresses both DOM targets and fallback snapTimes.
+    onMoveClip.mockClear();
+    ui = await renderWithMagnet(false);
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 56, button: 0 })
+      )
+    );
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
+      )
+    );
+    await act(async () => vi.advanceTimersByTime(120));
+    expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
+    await act(async () =>
+      ui.block.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
+      )
+    );
+    expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'v1', 0.76);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it(

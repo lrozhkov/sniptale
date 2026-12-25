@@ -3,16 +3,21 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_EDITOR_FRAME_SETTINGS } from '../../../features/editor/document/constants';
+import type { EditorFrameSettings } from '../../../features/editor/document/types';
 import { FramePaddingSection } from './padding';
 
 let container: HTMLDivElement;
 let root: Root;
 let current = DEFAULT_EDITOR_FRAME_SETTINGS;
+let setExternalFrame: (next: EditorFrameSettings) => void = () => undefined;
+
 function Harness() {
   const [frame, setFrame] = useState(DEFAULT_EDITOR_FRAME_SETTINGS);
   current = frame;
+  setExternalFrame = setFrame;
   return <FramePaddingSection frameDraft={frame} setFrameDraft={setFrame} />;
 }
+
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
@@ -20,13 +25,15 @@ beforeEach(async () => {
   root = createRoot(container);
   await act(async () => root.render(<Harness />));
 });
+
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
 });
-async function enterValue(value: string) {
-  const field = container.querySelector<HTMLInputElement>('input[type="text"]')!;
+
+async function enterValue(value: string, inputIndex = 0) {
+  const field = container.querySelectorAll<HTMLInputElement>('input[type="text"]')[inputIndex]!;
   await act(async () => {
     field.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
@@ -36,10 +43,29 @@ async function enterValue(value: string) {
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   );
 }
-it('keeps a compact slider and supports manual padding above its common range', async () => {
-  const range = container.querySelector<HTMLInputElement>('input[type="range"]')!;
-  expect(range.max).toBe('256');
-  expect(range.value).toBe('32');
+
+it('uses a shared compact 0–4096 px stepper without any slider in normal or hover state', async () => {
+  expect(container.querySelectorAll('input[type="range"]')).toHaveLength(0);
+  expect(container.querySelector('[data-ui="editor.frame.padding-slider"]')).toBeNull();
+
+  const field = container.querySelector<HTMLElement>(
+    '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+  )!;
+  expect(field.dataset['density']).toBe('compact');
+  expect(field.dataset['stepperPlacement']).toBe('sides');
+  expect(field.dataset['focusAppearance']).toBe('accent-box');
+  expect(
+    field.querySelectorAll('[data-ui="shared.ui.compact-inspector.numeric-stepper"] button')
+  ).toHaveLength(2);
+
+  const row = container.querySelector<HTMLElement>('[data-padding-hover="all"]')!;
+  const input = field.querySelector<HTMLInputElement>('input[type="text"]')!;
+  await act(async () => {
+    row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+    input.focus();
+  });
+  expect(container.querySelectorAll('input[type="range"]')).toHaveLength(0);
+
   await enterValue('1024');
   expect(current).toMatchObject({
     paddingTop: 1024,
@@ -47,7 +73,6 @@ it('keeps a compact slider and supports manual padding above its common range', 
     paddingBottom: 1024,
     paddingLeft: 1024,
   });
-  expect(range.value).toBe('256');
   await enterValue('-10');
   expect(current.paddingTop).toBe(0);
   await enterValue('9000');
@@ -55,103 +80,87 @@ it('keeps a compact slider and supports manual padding above its common range', 
   await enterValue('invalid');
   expect(current.paddingTop).toBe(4096);
 });
-it('offers four independently editable sides without short inline sliders', async () => {
-  for (const name of ['all', 'vertical', 'horizontal']) {
+
+it('supports axis linking and four independent compact steppers with centered split link buttons', async () => {
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-padding-link="all"]')?.click()
+  );
+  expect(container.querySelectorAll('input[type="range"]')).toHaveLength(0);
+  expect(
+    container.querySelectorAll(
+      '[data-ui="shared.ui.compact-inspector.numeric-value-field"][data-density="compact"]'
+    )
+  ).toHaveLength(2);
+
+  await enterValue('48', 0);
+  expect(current).toMatchObject({
+    paddingTop: 48,
+    paddingBottom: 48,
+    paddingLeft: 32,
+    paddingRight: 32,
+  });
+
+  for (const axis of ['vertical', 'horizontal'] as const) {
     await act(async () =>
-      container.querySelector<HTMLButtonElement>(`[data-padding-link="${name}"]`)?.click()
+      container.querySelector<HTMLButtonElement>(`[data-padding-link="${axis}"]`)?.click()
     );
+    const axisGroup = container.querySelector(`[data-padding-axis="${axis}"]`)!;
+    const axisLink = axisGroup.querySelector(`[data-padding-axis-link="${axis}"]`);
+    expect(axisLink?.querySelector(`[data-padding-link="${axis}"]`)).not.toBeNull();
+    expect(axisLink?.className).toContain('items-center');
   }
-  expect(container.querySelectorAll('input[type="range"]')).toHaveLength(4);
-  await enterValue('75');
+
+  const steppers = container.querySelectorAll<HTMLElement>(
+    '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+  );
+  expect(steppers).toHaveLength(4);
+  for (const stepper of steppers) {
+    expect(stepper.dataset['density']).toBe('compact');
+    expect(stepper.dataset['stepperPlacement']).toBe('sides');
+  }
+  expect(container.querySelectorAll('input[type="range"]')).toHaveLength(0);
+
+  const topHover = container.querySelector<HTMLElement>('[data-padding-hover="top"]');
+  expect(topHover).not.toBeNull();
+  await act(async () => {
+    topHover?.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  });
+  expect(container.querySelectorAll('input[type="range"]')).toHaveLength(0);
+
+  await enterValue('75', 0);
   expect(current).toMatchObject({
     paddingTop: 75,
-    paddingRight: 32,
-    paddingBottom: 32,
+    paddingBottom: 48,
     paddingLeft: 32,
+    paddingRight: 32,
   });
 });
 
-it('allocates a lower strip for the linked slider after its value row', () => {
-  const fields = container.querySelector('[data-ui="shared.linked-padding-fields"]');
-  const row = fields?.firstElementChild;
-  const range = fields?.querySelector('input[type="range"]');
-  expect(row?.querySelector('input[type="text"]')).not.toBeNull();
-  expect(range?.closest('[data-ui="editor.frame.padding-slider"]')).not.toBeNull();
-  const slider = range?.closest('[data-ui="editor.frame.padding-slider"]');
-  expect(slider?.previousElementSibling).toBe(row);
-  expect(slider?.className).toContain('relative');
-  expect(slider?.className).not.toContain('absolute');
-  expect(slider?.className).toContain('h-2');
-  expect(
-    range
-      ?.closest('[data-ui="shared.ui.compact-inspector.numeric-range-scrub"]')
-      ?.getAttribute('aria-hidden')
-  ).toBe('true');
-  expect(range?.getAttribute('tabindex')).toBe('-1');
-  expect(row?.querySelector('[data-focus-appearance="accent-box"]')).not.toBeNull();
-});
-
-it('reveals just one side slider while unlinked padding labels are hovered', async () => {
-  for (const name of ['all', 'vertical', 'horizontal']) {
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>(`[data-padding-link="${name}"]`)?.click()
-    );
-  }
-  const label = container.querySelector<HTMLElement>('[data-padding-hover="top"]');
-  await act(async () => {
-    label?.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
-  });
-  const rows = Array.from(
-    container.querySelectorAll<HTMLElement>('[data-ui="shared.ui.compact-inspector.numeric-row"]')
-  );
-  expect(rows.map((row) => row.dataset['rangeVisible'])).toEqual([
-    'true',
-    'false',
-    'false',
-    'false',
-  ]);
-});
-
-it('keeps the linked padding slider keyboard reachable after numeric input focus', async () => {
+it('supports keyboard stepping and Escape cancellation on compact padding steppers', async () => {
   const input = container.querySelector<HTMLInputElement>('input[type="text"]')!;
-  const range = container.querySelector<HTMLInputElement>('input[type="range"]')!;
-  await act(async () => input.focus());
-  expect(range.tabIndex).toBe(0);
-  expect(range.closest('[data-ui="shared.linked-padding-fields"]')).not.toBeNull();
-});
+  await act(async () => {
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  });
+  expect(current).toMatchObject({
+    paddingTop: 33,
+    paddingRight: 33,
+    paddingBottom: 33,
+    paddingLeft: 33,
+  });
 
-it('retains the scrub during dragging after leaving the padding label', async () => {
-  const label = container.querySelector('[data-padding-hover="all"]')!;
-  const range = container.querySelector<HTMLInputElement>('input[type="range"]')!;
-  const fields = container.querySelector('[data-ui="editor.frame.padding-fields"]')!;
-  await act(async () => label.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })));
-  expect(range.tabIndex).toBe(0);
-  await act(async () => range.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
-  await act(async () =>
-    fields.dispatchEvent(
-      new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })
-    )
-  );
-  expect(range.tabIndex).toBe(0);
-  await act(async () => range.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
-  expect(range.tabIndex).toBe(-1);
-});
-
-it('reveals the linked slider from the gap between label and value and keeps it reachable', async () => {
-  const row = container.querySelector(
-    '[data-ui="shared.linked-padding-fields"]'
-  )!.firstElementChild!;
-  const range = container.querySelector<HTMLInputElement>('input[type="range"]')!;
-  await act(async () => row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })));
-  expect(range.tabIndex).toBe(0);
-  await act(async () => range.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })));
-  expect(range.tabIndex).toBe(0);
-  await enterValue('48');
-  expect(current.paddingTop).toBe(48);
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '120');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(current.paddingTop).toBe(33);
+  expect(input.value).toBe('33');
 });
 
 for (const split of [false, true]) {
-  it(`previews ${split ? 'independent' : 'linked'} padding before accepting once`, async () => {
+  it(`previews, commits once, and cancels ${split ? 'independent' : 'linked'} padding via stepper hold`, async () => {
     const commit = vi.fn();
     const preview = vi.fn();
     function LiveHarness() {
@@ -179,21 +188,61 @@ for (const split of [false, true]) {
         );
       }
     }
-    const range = container.querySelector<HTMLInputElement>('input[type="range"]')!;
+
+    const increase = container.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="shared.ui.compact-inspector.numeric-stepper"] button'
+    )[1]!;
+
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(range, '73');
-      range.dispatchEvent(new Event('input', { bubbles: true }));
+      increase.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
     });
     expect(preview).toHaveBeenCalledTimes(1);
     expect(commit).not.toHaveBeenCalled();
     expect(current).toMatchObject(
       split
-        ? { paddingTop: 73, paddingBottom: 32, paddingLeft: 32, paddingRight: 32 }
-        : { paddingTop: 73, paddingBottom: 73, paddingLeft: 73, paddingRight: 73 }
+        ? { paddingTop: 33, paddingBottom: 32, paddingLeft: 32, paddingRight: 32 }
+        : { paddingTop: 33, paddingBottom: 33, paddingLeft: 33, paddingRight: 33 }
     );
-    await act(async () =>
-      range.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }))
-    );
+
+    await act(async () => {
+      window.dispatchEvent(new Event('pointerup'));
+    });
     expect(commit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      increase.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    });
+    expect(current.paddingTop).toBe(34);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(current).toMatchObject(
+      split
+        ? { paddingTop: 33, paddingBottom: 32, paddingLeft: 32, paddingRight: 32 }
+        : { paddingTop: 33, paddingBottom: 33, paddingLeft: 33, paddingRight: 33 }
+    );
   });
 }
+
+it('reconciles link state when history restores external padding values', async () => {
+  await act(async () =>
+    setExternalFrame({
+      ...DEFAULT_EDITOR_FRAME_SETTINGS,
+      paddingTop: 10,
+      paddingBottom: 20,
+      paddingLeft: 30,
+      paddingRight: 40,
+    })
+  );
+  expect(container.querySelector('[data-padding-link="all"]')?.getAttribute('aria-pressed')).toBe(
+    'false'
+  );
+  expect(container.querySelectorAll('input[type="text"]')).toHaveLength(4);
+
+  await act(async () => setExternalFrame(DEFAULT_EDITOR_FRAME_SETTINGS));
+  expect(container.querySelector('[data-padding-link="all"]')?.getAttribute('aria-pressed')).toBe(
+    'true'
+  );
+  expect(container.querySelectorAll('input[type="text"]')).toHaveLength(1);
+});

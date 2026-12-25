@@ -31,10 +31,10 @@ export function PreviewSourceField({
     <section
       key={item.id}
       data-ui="gallery.preview.source"
-      className="mt-1"
+      className="border-t border-[var(--sniptale-color-border-subtle)] pt-2"
       aria-label={translate('gallery.preview.source')}
     >
-      <div className="space-y-2 text-[13px] font-normal leading-[18px]">
+      <div className="space-y-1.5 text-[13px] font-normal leading-[18px]">
         <dl className="gallery-preview-properties">
           <SourceRow
             label={translate('gallery.preview.origin')}
@@ -77,37 +77,48 @@ export function PreviewSourceField({
           item.project.availability === 'unsupported' ||
           item.project.lifecycle?.trashedAt !== undefined ||
           item.lifecycle?.trashedAt !== undefined) ? (
-          <p role="status">{translate('gallery.preview.exportSourceUnavailable')}</p>
+          <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.preview.exportSourceUnavailable')}
+          </p>
         ) : null}
-        {title ? <p className="break-words">{title}</p> : null}
+        {title ? (
+          <p className="break-words text-xs text-[var(--sniptale-color-text-primary)]">{title}</p>
+        ) : null}
         {href && !trashMode ? (
           <a
             href={href}
             target="_blank"
             rel="noreferrer"
-            className="block break-all text-[var(--sniptale-color-info)] hover:underline"
+            className="block break-all text-xs text-[var(--sniptale-color-info)] hover:underline"
           >
             {item.sourceUrl}
           </a>
-        ) : item.sourceUrl || !title ? (
-          <p className="break-all">
+        ) : item.sourceUrl ||
+          (!title && (item.kind === 'screenshot' || item.kind === 'web-archive')) ? (
+          <p className="break-all text-xs text-[var(--sniptale-color-text-secondary)]">
             {item.sourceUrl || translate('gallery.preview.sourceUrlMissing')}
           </p>
         ) : null}
         {metadata.status === 'loading' ? (
-          <p role="status">{translate('gallery.preview.sourceLoading')}</p>
+          <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.preview.sourceLoading')}
+          </p>
         ) : null}
         {metadata.status === 'missing' ? (
-          <p role="status">{translate('gallery.preview.sourceUnavailable')}</p>
+          <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.preview.sourceUnavailable')}
+          </p>
         ) : null}
         {metadata.status === 'unavailable' ? (
-          <div>
-            <p>{translate('gallery.preview.sourceUnavailable')}</p>
+          <div className="space-y-1.5">
+            <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+              {translate('gallery.preview.sourceUnavailable')}
+            </p>
             <ProductActionButton
               compact
               tone="secondary"
               type="button"
-              className={getControlSecondaryButtonClassName({ density: 'compact' })}
+              className={`gallery-preview-action ${getControlSecondaryButtonClassName({ density: 'compact' })}`}
               onClick={metadata.retry}
             >
               <RotateCw className="h-4 w-4 shrink-0" aria-hidden="true" />

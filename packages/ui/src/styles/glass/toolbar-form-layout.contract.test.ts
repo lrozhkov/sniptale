@@ -11,8 +11,16 @@ describe('glass.toolbar-form-layout contract', () => {
   it('keeps toolbar shell and button chrome on the layout owner', () => {
     expect(glassToolbarFormLayoutStylesheet).toContain('.sniptale-glass-toolbar {');
     expect(glassToolbarFormLayoutStylesheet).toContain('.sniptale-glass-toolbar-button {');
+    expect(glassToolbarFormLayoutStylesheet).toContain(
+      '.sniptale-glass-toolbar-button:focus-visible {'
+    );
     expect(glassToolbarFormLayoutStylesheet).toContain('.sniptale-glass-toolbar-button:disabled {');
     expect(glassToolbarFormLayoutStylesheet).toContain('.sniptale-glass-toolbar-divider {');
+    expect(glassToolbarFormLayoutStylesheet).toContain(
+      'border-radius: var(--sniptale-control-radius);'
+    );
+    expect(glassToolbarFormLayoutStylesheet).toContain('background: var(--sniptale-control-edge);');
+    expect(glassToolbarFormLayoutStylesheet).not.toContain('linear-gradient(');
     expect(glassToolbarFormLayoutStylesheet).toMatch(
       /\.sniptale-glass-toolbar-button--active\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;/s
     );
@@ -28,15 +36,12 @@ describe('glass.toolbar-form-layout contract', () => {
   });
 });
 
-it('aligns content action toolbars with the main toolbar control geometry', () => {
-  const selector =
-    ':host .sniptale-glass-toolbar:is(.sniptale-action-toolbar, .sniptale-callout-format-toolbar) {';
-  const block = glassToolbarFormLayoutStylesheet
-    .slice(glassToolbarFormLayoutStylesheet.indexOf(selector))
-    .split('}')[0];
-  expect(block).toContain('border-radius: 4px');
-  expect(glassToolbarFormLayoutStylesheet.replace(/\s+/gu, ' ')).toContain(
-    ':host :is(.sniptale-action-toolbar, .sniptale-callout-format-toolbar) .sniptale-glass-toolbar-button'
-  );
-  expect(glassToolbarFormLayoutStylesheet).toContain('width: 32px');
+it('uses the same geometry for content actions and ordinary floating toolbars', () => {
+  const button = glassToolbarFormLayoutStylesheet.match(
+    /\.sniptale-glass-toolbar-button\s*\{([^}]+)\}/
+  )?.[1];
+  expect(button).toContain('width: var(--sniptale-control-height);');
+  expect(button).toContain('height: var(--sniptale-control-height);');
+  expect(button).toContain('border-radius: var(--sniptale-control-radius);');
+  expect(glassToolbarFormLayoutStylesheet).not.toContain('border-radius: 4px;');
 });

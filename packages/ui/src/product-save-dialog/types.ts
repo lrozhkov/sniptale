@@ -4,6 +4,7 @@ export interface ProductSaveDialogPresetItem {
   id: string;
   title: ReactNode;
   path: ReactNode;
+  selected?: boolean;
 }
 
 export interface ProductSaveDialogProps {
@@ -23,6 +24,7 @@ export interface ProductSaveDialogProps {
   presetsEmptyState?: ReactNode;
   systemFolderLabel: ReactNode;
   systemFolderHint: ReactNode;
+  systemFolderSelected?: boolean;
   onChoosePreset: (presetId: string, event: MouseEvent<HTMLButtonElement>) => void;
   onChooseSystemFolder: (event: MouseEvent<HTMLButtonElement>) => void;
   onClose: () => void;

@@ -145,13 +145,57 @@ it('keeps rejected catalog selection open and closes only after an accepted bind
   )!;
   act(() => choose.click());
   expect(choose.getAttribute('aria-expanded')).toBe('true');
-  const entry = host.querySelector<HTMLButtonElement>('.tour-audio-picker .tour-audio-name')!;
+  const entry = host.querySelector<HTMLButtonElement>(
+    '.tour-audio-picker [data-tour-audio-choice]'
+  )!;
   act(() => entry.click());
   expect(host.contains(entry)).toBe(true);
   expect(onChoose).toHaveBeenLastCalledWith(resource);
   act(() => entry.click());
   expect(host.querySelector('.tour-audio-picker')).toBeNull();
   expect(choose.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('opens audio catalog inside the inspector drawer placement and releases it on Escape or unmount', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const drawerHost = document.createElement('div');
+  document.body.append(host, drawerHost);
+  root = createRoot(host);
+  const setActive = vi.fn();
+  const resource = { assetId: 'voice', duration: 3, name: 'Voice.wav' };
+  act(() =>
+    root.render(
+      <TourNarrationPlacement.Provider value={{ host: drawerHost, setActive }}>
+        <TourNarrationAcquisition
+          destination={{ slideId: 'slide', objectId: null, expectedNarration: null }}
+          disabled={false}
+          onImport={vi.fn()}
+          catalog={{ resources: [resource], disabled: false, onChoose: () => true }}
+          t={createTranslator('en')}
+        />
+      </TourNarrationPlacement.Provider>
+    )
+  );
+  const choose = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent === 'From resources'
+  )!;
+  act(() => choose.click());
+  expect(setActive).toHaveBeenLastCalledWith(true);
+  expect(host.querySelector('[data-ui="tour.audio.picker"]')).toBeNull();
+  expect(drawerHost.querySelector('[data-ui="tour.audio.picker"]')).not.toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  act(() =>
+    drawerHost
+      .querySelector('[data-ui="tour.audio.picker"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  );
+  expect(setActive).toHaveBeenLastCalledWith(false);
+  expect(drawerHost.querySelector('[data-ui="tour.audio.picker"]')).toBeNull();
+  act(() => choose.click());
+  expect(setActive).toHaveBeenLastCalledWith(true);
+  act(() => root.unmount());
+  expect(setActive).toHaveBeenLastCalledWith(false);
+  drawerHost.remove();
 });
 
 it('preserves independent import and catalog binding disable states', () => {
@@ -182,12 +226,12 @@ it('preserves independent import and catalog binding disable states', () => {
   draw(true, false);
   expect(choose.matches(':disabled')).toBe(true);
   expect(
-    host.querySelector<HTMLButtonElement>('.tour-audio-picker .tour-audio-name')!.disabled
+    host.querySelector<HTMLButtonElement>('.tour-audio-picker [data-tour-audio-choice]')!.disabled
   ).toBe(false);
   draw(false, true);
   expect(choose.disabled).toBe(true);
   expect(
-    host.querySelector<HTMLButtonElement>('.tour-audio-picker .tour-audio-name')!.disabled
+    host.querySelector<HTMLButtonElement>('.tour-audio-picker [data-tour-audio-choice]')!.disabled
   ).toBe(true);
   expect(host.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(false);
 });

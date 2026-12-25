@@ -1,3 +1,4 @@
+import { settingsErrorClassName } from '../../../section-surface/classes';
 import { useId, useMemo, useState, type FormEvent } from 'react';
 
 import { translate } from '../../../../platform/i18n';
@@ -10,6 +11,7 @@ import {
   ProductModalFooter,
   ProductModalHeader,
 } from '@sniptale/ui/product-modal';
+import { settingsModalClassName } from '../../../section-surface';
 import { aiSecretUnlockRuntime } from './runtime';
 
 function readUnlockRequestId(): string | null {
@@ -81,7 +83,14 @@ function useAISecretUnlockForm(requestId: string | null) {
     }
   };
 
-  return { error, handleSubmit, isSubmitting, passphrase, setPassphrase };
+  const handlePassphraseChange = (value: string) => {
+    setPassphrase(value);
+    if (requestId && error) {
+      setError(null);
+    }
+  };
+
+  return { error, handleSubmit, isSubmitting, passphrase, setPassphrase: handlePassphraseChange };
 }
 
 type AISecretUnlockModalProps = {
@@ -100,9 +109,10 @@ function AISecretUnlockPassphraseField(
     'error' | 'isSubmitting' | 'onPassphraseChange' | 'passphrase' | 'requestId'
   >
 ) {
+  const fieldError = props.requestId ? props.error : null;
   return (
     <ProductField
-      error={props.error}
+      error={fieldError}
       label={translate('settings.aiProviders.secretProtectionPassphraseLabel')}
     >
       <ProductInput
@@ -110,6 +120,7 @@ function AISecretUnlockPassphraseField(
         aria-label={translate('settings.aiProviders.secretProtectionPassphraseLabel')}
         autoFocus
         disabled={props.isSubmitting || !props.requestId}
+        invalid={Boolean(fieldError)}
         onChange={(event) => props.onPassphraseChange(event.currentTarget.value)}
         type="password"
         value={props.passphrase}
@@ -131,16 +142,20 @@ function AISecretUnlockFooter(
         onClick={props.onCancel}
         tone="secondary"
       >
-        {translate('common.actions.cancel')}
+        {translate(props.requestId ? 'common.actions.cancel' : 'common.actions.close')}
       </ProductActionButton>
-      <ProductActionButton
-        compact
-        disabled={props.isSubmitting || !props.requestId}
-        form={props.formId}
-        type="submit"
-      >
-        {translate('settings.aiProviders.secretProtectionUnlockAction')}
-      </ProductActionButton>
+      {props.requestId ? (
+        <ProductActionButton
+          compact
+          tone="primary"
+          aria-busy={props.isSubmitting || undefined}
+          disabled={props.isSubmitting}
+          form={props.formId}
+          type="submit"
+        >
+          {translate('settings.aiProviders.secretProtectionUnlockAction')}
+        </ProductActionButton>
+      ) : null}
     </ProductModalFooter>
   );
 }
@@ -151,6 +166,7 @@ function AISecretUnlockModal(props: AISecretUnlockModalProps) {
   return (
     <ProductModal
       closeOnBackdrop={false}
+      dialogClassName={settingsModalClassName}
       labelledBy={titleId}
       maxWidth="420px"
       width="calc(100vw - 32px)"
@@ -170,7 +186,12 @@ function AISecretUnlockModal(props: AISecretUnlockModalProps) {
         }
       />
       <ProductModalBody compact>
-        <form id={formId} className="space-y-4" onSubmit={props.onSubmit}>
+        <form id={formId} className="space-y-3" onSubmit={props.onSubmit}>
+          {!props.requestId && props.error ? (
+            <div role="alert" className={settingsErrorClassName}>
+              {props.error}
+            </div>
+          ) : null}
           <AISecretUnlockPassphraseField
             error={props.error}
             isSubmitting={props.isSubmitting}

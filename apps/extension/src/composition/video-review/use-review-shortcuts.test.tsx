@@ -42,7 +42,7 @@ it('navigates from the live clock without a periodic editor render', () => {
     act(() => root.render(<Harness />));
     clock = 6;
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-    expect(seek).toHaveBeenCalledWith(6.1);
+    expect(seek).toHaveBeenCalledWith(6 + 1 / 30, false);
   } finally {
     act(() => root.unmount());
     host.remove();

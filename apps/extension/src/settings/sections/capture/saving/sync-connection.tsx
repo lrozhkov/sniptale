@@ -18,9 +18,15 @@ import {
   SettingsControlRow,
   SettingsGroup,
   settingsCompactWorkbenchClassName,
+  settingsDividerClassName,
+  settingsModalClassName,
   settingsNeutralBadgeClassName,
   settingsSuccessBadgeClassName,
 } from '../../../section-surface';
+import {
+  settingsErrorClassName,
+  settingsInsetSurfaceClassName,
+} from '../../../section-surface/classes';
 import {
   createSyncConnectionController,
   type SyncConnectionViewState,
@@ -211,6 +217,8 @@ function ConnectedCredentialControls({
           </div>
         </form>
       ) : null}
+      <div className={`mx-2 ${settingsDividerClassName}`} />
+      <SettingsSecretProtectionParticipantSummary participant="webdav" />
     </SettingsGroup>
   );
 }
@@ -333,7 +341,7 @@ function SyncConnectionForm({
       className="space-y-3 pt-1"
       data-ui="settings.sync-setup"
     >
-      <div className="max-w-[440px] px-2">
+      <div className="max-w-[560px] px-2">
         <CompactSegmentedSelector<'join' | 'create'>
           columns={2}
           ariaLabel={translate('settings.syncConnection.title')}
@@ -380,7 +388,7 @@ function SyncConnectionForm({
       </p>
       {discovery ? (
         <div
-          className="space-y-2.5 border-t border-[var(--sniptale-color-border-soft)] px-2 pt-3"
+          className="mx-2 space-y-2 border-t border-[var(--sniptale-color-border-soft)] pt-3"
           data-ui="settings.sync-discovery"
         >
           <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
@@ -393,14 +401,20 @@ function SyncConnectionForm({
             )}
           </p>
           {discovery.candidates.length > 0 ? (
-            <fieldset className="space-y-2">
+            <fieldset className="space-y-1.5">
               <legend className="mb-1.5 text-xs font-medium text-[var(--sniptale-color-text-primary)]">
                 {translate('settings.syncConnection.selectWorkspace')}
               </legend>
               {discovery.candidates.map((candidate, index) => (
                 <label
                   key={`${candidate.prefix}:${candidate.identity.fingerprint}`}
-                  className="flex min-w-0 items-start gap-2 text-sm"
+                  className={[
+                    'flex min-w-0 cursor-pointer items-start gap-2 rounded-[4px] border',
+                    'px-2.5 py-1.5 text-[13px] transition-colors',
+                    selected === index
+                      ? 'border-[var(--sniptale-color-border-strong)] bg-[var(--sniptale-color-surface-input)]'
+                      : 'border-[var(--sniptale-color-border-soft)] hover:bg-[var(--sniptale-color-surface-hover)]',
+                  ].join(' ')}
                 >
                   <input
                     className="mt-1 h-3.5 w-3.5 shrink-0 accent-[var(--sniptale-color-text-primary)]"
@@ -426,7 +440,10 @@ function SyncConnectionForm({
       ) : null}
       {ready ? (
         <div
-          className="space-y-2.5 border-t border-[var(--sniptale-color-border-soft)] px-2 pt-3"
+          className={[
+            'mx-2 space-y-2 rounded-[4px] border border-[var(--sniptale-color-border-soft)] p-3',
+            settingsInsetSurfaceClassName,
+          ].join(' ')}
           data-ui="settings.sync-storage-policy"
         >
           <h3 className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]">
@@ -546,6 +563,7 @@ function SyncCheckpointControls({
         <ProductSelect<string>
           ref={trigger}
           aria-label={translate('settings.syncConnection.checkpointInterval')}
+          containerClassName="settings-compact-select-shell"
           value={state.checkpointInterval === null ? '' : String(state.checkpointInterval)}
           placeholder={translate('settings.syncConnection.checkpointUnavailable')}
           options={SYNC_CHECKPOINT_INTERVALS.map((interval) => ({
@@ -620,7 +638,7 @@ function LocalOnlyConfirmation({
       onConfirm={() => {
         void controller.confirmLocalOnly();
       }}
-      dialogClassName="sniptale-compact-workspace"
+      dialogClassName={settingsModalClassName}
       message={
         <>
           <span className="block">{translate('settings.syncConnection.localOnlyDescription')}</span>
@@ -714,14 +732,9 @@ export function SyncConnectionSection() {
     'max-w-[560px] rounded-[4px] border border-[var(--sniptale-color-border-soft)]',
     'px-2.5 py-1.5 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]',
   ].join(' ');
-  const dangerBannerClassName = [
-    'max-w-[560px] rounded-[4px] border px-2.5 py-1.5 text-xs leading-4',
-    'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_30%,transparent)]',
-    'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_8%,transparent)]',
-    'text-[var(--sniptale-color-danger)]',
-  ].join(' ');
+  const dangerBannerClassName = `${settingsErrorClassName} max-w-[560px]`;
   const pausedBannerClassName = [
-    'max-w-[560px] space-y-2 rounded-[4px] border p-3',
+    'mx-2 max-w-[560px] flex flex-wrap items-center justify-between gap-2 rounded-[4px] border px-3 py-2',
     'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_30%,transparent)]',
     'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_8%,transparent)]',
   ].join(' ');
@@ -756,12 +769,13 @@ export function SyncConnectionSection() {
       aria-busy={busy || (status === null && !message)}
       className={`${settingsCompactWorkbenchClassName} space-y-4`}
     >
-      <SettingsGroup>
-        <SettingsSecretProtectionParticipantSummary participant="webdav" />
-      </SettingsGroup>
-
       <SettingsGroup
         title={translate('settings.syncConnection.title')}
+        description={
+          status !== null && !connected
+            ? translate('settings.syncConnection.unconfigured')
+            : undefined
+        }
         actions={
           connected ? (
             <span className={statusBadgeClassName}>
@@ -774,28 +788,36 @@ export function SyncConnectionSection() {
           ) : null
         }
       >
-        <div className="space-y-1.5 px-2">
-          <p className="text-sm text-[var(--sniptale-color-text-secondary)]">{statusText}</p>
-          {status?.connection ? (
-            <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
-              {status.connection.rootUrl}
-            </p>
-          ) : null}
-          {status?.workspace && !connected ? (
-            <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
-              {status.workspace.rootUrl}
-            </p>
-          ) : null}
-          {workspaceRunning ? (
-            <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('settings.syncConnection.connecting')}
-            </p>
-          ) : ready && !connected ? (
-            <p role="status" className="text-xs text-[var(--sniptale-color-text-primary)]">
-              {translate('settings.syncConnection.ready')}
-            </p>
-          ) : null}
-        </div>
+        {status === null ||
+        status.connection ||
+        (status.workspace && !connected) ||
+        workspaceRunning ||
+        (ready && !connected) ? (
+          <div className="space-y-1.5 px-2">
+            {status === null ? (
+              <p className="text-xs text-[var(--sniptale-color-text-secondary)]">{statusText}</p>
+            ) : null}
+            {status?.connection ? (
+              <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
+                {status.connection.rootUrl}
+              </p>
+            ) : null}
+            {status?.workspace && !connected ? (
+              <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
+                {status.workspace.rootUrl}
+              </p>
+            ) : null}
+            {workspaceRunning ? (
+              <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                {translate('settings.syncConnection.connecting')}
+              </p>
+            ) : ready && !connected ? (
+              <p role="status" className="text-xs text-[var(--sniptale-color-text-primary)]">
+                {translate('settings.syncConnection.ready')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         {status === null && message ? (
           <div className="px-2 pt-1">
@@ -849,6 +871,25 @@ export function SyncConnectionSection() {
 
         {!localOnlyFeedback && feedback ? <div className="px-2 pt-1">{feedback}</div> : null}
 
+        {status?.connection?.phase === 'paused' ? (
+          <div className="px-2 pt-1">
+            <div className={pausedBannerClassName}>
+              <p role="status" className="text-xs leading-4 text-[var(--sniptale-color-warning)]">
+                {translate('settings.syncConnection.paused')}
+              </p>
+              <ProductActionButton
+                compact
+                tone="primary"
+                type="button"
+                disabled={disabled}
+                onClick={() => void controller.resumeConnection()}
+              >
+                {translate('settings.syncConnection.resumeConnection')}
+              </ProductActionButton>
+            </div>
+          </div>
+        ) : null}
+
         {status !== null && !connected ? (
           <SyncConnectionForm
             controller={controller}
@@ -860,29 +901,16 @@ export function SyncConnectionSection() {
         ) : null}
       </SettingsGroup>
 
-      {status?.connection?.phase === 'paused' ? (
-        <div className={pausedBannerClassName}>
-          <p role="status" className="text-xs leading-4 text-[var(--sniptale-color-warning)]">
-            {translate('settings.syncConnection.paused')}
-          </p>
-          <ProductActionButton
-            compact
-            tone="primary"
-            type="button"
-            disabled={disabled}
-            onClick={() => void controller.resumeConnection()}
-          >
-            {translate('settings.syncConnection.resumeConnection')}
-          </ProductActionButton>
-        </div>
-      ) : null}
-
       {connected ? (
         <SyncCheckpointControls state={state} controller={controller} disabled={disabled} />
       ) : null}
       {connected ? (
         <ConnectedCredentialControls state={state} controller={controller} disabled={disabled} />
-      ) : null}
+      ) : (
+        <SettingsGroup>
+          <SettingsSecretProtectionParticipantSummary participant="webdav" />
+        </SettingsGroup>
+      )}
 
       {state.localOnly ? (
         <LocalOnlyConfirmation state={state.localOnly} controller={controller} />

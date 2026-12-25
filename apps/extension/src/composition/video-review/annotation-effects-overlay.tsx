@@ -1,3 +1,11 @@
+import {
+  previewHandles,
+  PreviewGrip,
+  selectionBorder,
+  selectionColor,
+  type BoxGrip,
+} from './preview-selection';
+import { shapePose } from './preview-transform';
 import { measureReviewAnnotationBody } from '../../workflows/video-review/annotation-body-bounds';
 import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect-runtime-sandbox';
 import { resolveReviewAnnotationEffectControls } from '../../features/video/review/annotation-effects/layout';
@@ -9,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type PointerEvent,
 } from 'react';
 import { type AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
@@ -31,6 +40,7 @@ import { graphicName } from './graphic-kind';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import type { CameraScreenPanel } from '../../features/video/project/camera/split';
 import {
+  applyShapePose,
   applyReviewShapeMove,
   isPointInReviewAnnotationSplitClip,
   reviewAnnotationCanonicalPointer,
@@ -89,6 +99,7 @@ type InstanceDrag = {
   ready: boolean;
   moved: boolean;
   bypass: boolean;
+  modifiers?: { ctrlKey: boolean; shiftKey: boolean };
   disableSnap?: boolean;
   targets: ReturnType<typeof reviewAnnotationMagnetTargets>;
   locks: AnnotationMagnetLocks;
@@ -103,7 +114,7 @@ type ShapeDrag = {
   start: Point;
   startClient: Point;
   point: Point;
-  kind: 'move';
+  kind: 'move' | BoxGrip;
   node: SVGSVGElement;
   pointerId: number;
   admission: ReturnType<typeof deferReviewGesture> | null;
@@ -111,6 +122,7 @@ type ShapeDrag = {
   ready: boolean;
   moved: boolean;
   bypass: boolean;
+  modifiers?: { ctrlKey: boolean; shiftKey: boolean };
   disableSnap?: boolean;
   targets: { x: number[]; y: number[] };
   locks: AnnotationMagnetLocks;
@@ -179,6 +191,8 @@ export function ReviewAnnotationOverlay({
   );
   const [guides, setGuides] = useState<AnnotationMagnetGuide[]>([]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragCursor, setDragCursor] = useState('grabbing');
+  const [activeGrip, setActiveGrip] = useState<Drag['kind'] | null>(null);
   const previewLatest = useRef<(current: Drag) => void>(() => undefined);
   const parsedDocuments = useRef(
     new Map<string, { source: string; document: AnimationTemplate | null }>()
@@ -312,6 +326,7 @@ export function ReviewAnnotationOverlay({
     const current = drag.current;
     drag.current = null;
     setDraggingId(null);
+    setActiveGrip(null);
     setGuides([]);
     current?.admission?.cancel();
     if (current?.ready) latest.current.editor.cancelGesture();
@@ -330,9 +345,11 @@ export function ReviewAnnotationOverlay({
         cancel();
       }
     };
+    window.addEventListener('blur', cancel);
     window.addEventListener('keydown', escape, true);
     window.addEventListener('keyup', escape, true);
     return () => {
+      window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', escape, true);
       window.removeEventListener('keyup', escape, true);
       cancel();
@@ -355,6 +372,20 @@ export function ReviewAnnotationOverlay({
       : size;
     if (current.target === 'shape') {
       if (!current.moved) return;
+      if (current.kind !== 'move') {
+        const { clip, at, geometry, kind, start, point, modifiers } = current;
+        const pose = shapePose(
+          sampleRectangle(clip, clip, at),
+          geometry.viewport,
+          kind,
+          start,
+          point,
+          clip.kind === 'line' || clip.kind === 'arrow',
+          modifiers
+        );
+        latest.current.editor.previewGesture(applyShapePose(clip, at, pose));
+        return;
+      }
       const dx = (current.point.x - current.start.x) / current.geometry.viewport.width;
       const dy = (current.point.y - current.start.y) / current.geometry.viewport.height;
       if (!current.disableSnap) {
@@ -388,7 +419,7 @@ export function ReviewAnnotationOverlay({
     if (movement) current.moved = true;
     const patch =
       movement ??
-      (current.moved && current.kind === 'move'
+      (current.moved && !(typeof current.kind === 'object' && 'anchor' in current.kind)
         ? { transform: current.instance.transform }
         : undefined);
     if (patch?.transform && current.kind === 'move' && !current.disableSnap) {
@@ -434,6 +465,30 @@ export function ReviewAnnotationOverlay({
     else binding.onSelect(id);
     return true;
   };
+  const startOverlayDrag = (
+    current: Drag,
+    id: string,
+    kind: Drag['kind'],
+    event: PointerEvent<SVGElement>
+  ) => {
+    drag.current = current;
+    setDraggingId(id);
+    setActiveGrip(kind);
+    setDragCursor(
+      kind === 'move' || kind === 'rotate' ? 'grabbing' : event.currentTarget.style.cursor
+    );
+    current.node.setPointerCapture(event.pointerId);
+    current.admission = deferReviewGesture(binding.beforeAction, () => {
+      if (drag.current !== current) return;
+      latest.current.onSelect(id);
+      if (!latest.current.editor.beginGesture(id)) {
+        cancel();
+        return;
+      }
+      current.ready = true;
+      preview(current);
+    });
+  };
   const begin = (
     event: PointerEvent<SVGElement>,
     instance: ReviewAnnotationEffect,
@@ -469,21 +524,14 @@ export function ReviewAnnotationOverlay({
       locks: {},
       targets: reviewAnnotationMagnetTargets(instance, readActiveInstances(), geometry),
     };
-    drag.current = current;
-    if (kind === 'move') setDraggingId(instance.id);
-    node.setPointerCapture(event.pointerId);
-    current.admission = deferReviewGesture(binding.beforeAction, () => {
-      if (drag.current !== current) return;
-      latest.current.onSelect(instance.id);
-      if (!latest.current.editor.beginGesture(instance.id)) {
-        cancel();
-        return;
-      }
-      current.ready = true;
-      preview(current);
-    });
+    startOverlayDrag(current, instance.id, kind, event);
   };
-  const beginShape = (event: PointerEvent<SVGElement>, clip: ReviewShapeClip, at: number) => {
+  const beginShape = (
+    event: PointerEvent<SVGElement>,
+    clip: ReviewShapeClip,
+    at: number,
+    kind: ShapeDrag['kind'] = 'move'
+  ) => {
     if (
       event.button !== 0 ||
       binding.busy ||
@@ -517,7 +565,7 @@ export function ReviewAnnotationOverlay({
       start,
       startClient: { x: event.clientX, y: event.clientY },
       point: start,
-      kind: 'move',
+      kind,
       node,
       pointerId: event.pointerId,
       admission: null,
@@ -528,19 +576,7 @@ export function ReviewAnnotationOverlay({
       locks: {},
       targets: reviewShapeMagnetTargets(clip.id, activeShapes, activeInstances, geometry),
     };
-    drag.current = current;
-    setDraggingId(clip.id);
-    node.setPointerCapture(event.pointerId);
-    current.admission = deferReviewGesture(binding.beforeAction, () => {
-      if (drag.current !== current) return;
-      latest.current.onSelect(clip.id);
-      if (!latest.current.editor.beginGesture(clip.id)) {
-        cancel();
-        return;
-      }
-      current.ready = true;
-      preview(current);
-    });
+    startOverlayDrag(current, clip.id, kind, event);
   };
   const keyboard = (
     event: ReactKeyboardEvent<SVGElement>,
@@ -611,7 +647,8 @@ export function ReviewAnnotationOverlay({
     event: ReactKeyboardEvent<SVGElement>,
     clip: ReviewShapeClip,
     at: number,
-    center: Point
+    center: Point,
+    grip?: BoxGrip
   ) => {
     if (binding.busy || binding.editor.pending) return;
     if (selectByKeyboard(event, clip.id)) return;
@@ -627,7 +664,24 @@ export function ReviewAnnotationOverlay({
     if (geometry.layer && !end) return;
     const dx = (end ? end.x - center.x : delta.x) / geometry.viewport.width;
     const dy = (end ? end.y - center.y : delta.y) / geometry.viewport.height;
-    const nextClip = applyReviewShapeMove(clip, at, dx, dy);
+    const frame = sampleRectangle(clip, clip, at);
+    const nextClip =
+      grip === undefined
+        ? applyReviewShapeMove(clip, at, dx, dy)
+        : applyShapePose(
+            clip,
+            at,
+            grip === 'rotate'
+              ? { rotation: frame.rotation + (delta.x || delta.y) }
+              : shapePose(
+                  frame,
+                  geometry.viewport,
+                  grip,
+                  center,
+                  end ?? { x: center.x + delta.x, y: center.y + delta.y },
+                  clip.kind === 'line' || clip.kind === 'arrow'
+                )
+          );
     const edit = () => {
       if (!latest.current.editor.beginGesture(clip.id)) return;
       latest.current.onSelect(clip.id);
@@ -641,13 +695,14 @@ export function ReviewAnnotationOverlay({
     if (!current || current.ended) return;
     current.ended = true;
     setDraggingId(null);
+    setActiveGrip(null);
     setGuides([]);
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     current.admission?.commit(() => {
       if (drag.current !== current) return;
       drag.current = null;
-      if (current.target === 'shape' && !current.moved) latest.current.editor.cancelGesture();
+      if (!current.moved) latest.current.editor.cancelGesture();
       else void latest.current.editor.commitGesture();
     });
   };
@@ -658,13 +713,12 @@ export function ReviewAnnotationOverlay({
   const splitTransform = reviewAnnotationSplitScreenTransform(geometry.viewport, splitScreen);
   const displayWidth = Math.max(1, size.width * (splitTransform?.sx ?? 1));
   const displayHeight = Math.max(1, size.height * (splitTransform?.sy ?? 1));
-  const rx = (5 * geometry.viewport.width) / displayWidth,
-    ry = (5 * geometry.viewport.height) / displayHeight;
+  const plane = previewHandles(geometry.viewport, { width: displayWidth, height: displayHeight });
   const overlayBody = (
     <>
       <g
         data-ui="gallery.videoReview.annotationMagnetGuides"
-        stroke="var(--sniptale-color-accent)"
+        stroke="var(--sniptale-color-canvas-magnet, #9854d8)"
         strokeWidth={1}
         strokeDasharray="4 3"
       >
@@ -696,12 +750,7 @@ export function ReviewAnnotationOverlay({
         }
         if (binding.editor.previewLane?.enabled && !binding.liveView?.source) {
           for (const entry of binding.editor.previewLane.shapeClips ?? []) {
-            if (
-              !entry.enabled ||
-              entry.fullFrame ||
-              (entry.sourceX !== undefined && binding.selectedId === entry.id && binding.liveView)
-            )
-              continue;
+            if (!entry.enabled || entry.fullFrame) continue;
             const clock = resolveReviewAnnotationTextTime(entry, binding.time, binding.segments);
             if (!clock) continue;
             const frame = sampleRectangle(entry, entry, clock.elapsed);
@@ -717,14 +766,25 @@ export function ReviewAnnotationOverlay({
         }
         const onScreen = (item: (typeof items)[number]) =>
           item.kind === 'shape' || item.entry.attachment === 'viewport';
+        // Keep hit testing in layer order, with only the active controls above other layers.
         items.sort((a, b) => Number(onScreen(a)) - Number(onScreen(b)) || a.order - b.order);
-        return items.map((item) => {
+        let controls: ReactNode = null;
+        const bodies = items.map((item) => {
           if (item.kind === 'shape') {
             const { clip: shapeClip, at, frame } = item;
             const shapeBounds = reviewShapeBodyBounds(shapeClip, frame, geometry.viewport);
-            const { box, center, arrowSize, radius, strokeWidth } = shapeBounds;
+            const { box, center, arrowSize, radius, strokeWidth, corners } = shapeBounds;
+            const connector = shapeClip.kind === 'line' || shapeClip.kind === 'arrow';
             const selected = binding.selectedId === shapeClip.id;
-            const cursor = disabled ? 'default' : draggingId === shapeClip.id ? 'grabbing' : 'grab';
+            const liveBox = selected && shapeClip.sourceX !== undefined && !!binding.liveView;
+            const shapeLocked =
+              shapeClip.graphicTrack === null && !!binding.editor.lane?.canvasGraphics?.locked;
+            const cursor =
+              disabled || shapeLocked
+                ? 'default'
+                : draggingId === shapeClip.id
+                  ? 'grabbing'
+                  : 'grab';
             const sharedProps = {
               'data-shape-id': shapeClip.id,
               'data-shape-kind': shapeClip.kind,
@@ -748,90 +808,136 @@ export function ReviewAnnotationOverlay({
             const arrowPoints = `${halfW},0 ${arrowTailX},${-arrowSize / 2} ${arrowTailX},${arrowSize / 2}`;
             const shaftEnd =
               shapeClip.kind === 'arrow' ? Math.max(-halfW, halfW - arrowSize * 0.65) : halfW;
-            return (
-              <g
-                key={shapeClip.id}
-                transform={`translate(${center.x} ${center.y}) rotate(${box.rotation})`}
-              >
-                {shapeClip.kind === 'ellipse' ? (
-                  <ellipse
-                    {...sharedProps}
-                    cx={0}
-                    cy={0}
-                    rx={halfW}
-                    ry={halfH}
-                    fill="transparent"
-                    stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
-                    strokeWidth={1.5}
-                    vectorEffect="non-scaling-stroke"
-                    className="pointer-events-auto"
-                  />
-                ) : shapeClip.kind === 'line' || shapeClip.kind === 'arrow' ? (
-                  <g {...sharedProps}>
-                    <line
-                      data-shape-hit="shaft"
-                      x1={-halfW}
-                      y1={0}
-                      x2={halfW}
-                      y2={0}
-                      stroke="transparent"
-                      strokeLinecap="round"
-                      strokeWidth={connectorHitWidth}
+            if (selected)
+              controls = (
+                <>
+                  {!liveBox && !connector && (
+                    <polygon
+                      points={corners.map((p) => p.x + ',' + p.y).join(' ')}
+                      fill="none"
+                      stroke={selectionColor}
+                      strokeWidth={selectionBorder}
                       vectorEffect="non-scaling-stroke"
-                      className="pointer-events-auto"
+                      pointerEvents="none"
                     />
-                    {shapeClip.kind === 'arrow' ? (
-                      <polygon
-                        data-shape-hit="head"
-                        points={arrowPoints}
+                  )}
+                  {!disabled &&
+                    !shapeLocked &&
+                    plane
+                      .box(corners, connector ? 'connector' : 'shape')
+                      .filter((handle) => !liveBox || handle.grip === 'rotate')
+                      .map((handle) => (
+                        <PreviewGrip
+                          key={handle.grip}
+                          plane={plane}
+                          point={handle.point}
+                          kind={handle.style}
+                          hit={handle.hit}
+                          angle={handle.angle}
+                          cursor={handle.cursor}
+                          data-handle={
+                            handle.grip === 'rotate' ? 'rotate' : 'resize-' + handle.grip
+                          }
+                          name={translate(
+                            handle.grip === 'rotate'
+                              ? 'gallery.videoReview.annotationRotate'
+                              : 'gallery.videoReview.annotationResize'
+                          )}
+                          active={draggingId === shapeClip.id && activeGrip === handle.grip}
+                          tabIndex={0}
+                          onPointerDown={(event) => beginShape(event, shapeClip, at, handle.grip)}
+                          onKeyDown={(event) =>
+                            keyboardShape(event, shapeClip, at, handle.point, handle.grip)
+                          }
+                        />
+                      ))}
+                </>
+              );
+            return (
+              <g key={shapeClip.id}>
+                {!liveBox && (
+                  <g transform={`translate(${center.x} ${center.y}) rotate(${box.rotation})`}>
+                    {shapeClip.kind === 'ellipse' ? (
+                      <ellipse
+                        {...sharedProps}
+                        cx={0}
+                        cy={0}
+                        rx={halfW}
+                        ry={halfH}
                         fill="transparent"
                         stroke="transparent"
-                        strokeWidth={8}
-                        strokeLinejoin="round"
+                        strokeWidth={selectionBorder}
                         vectorEffect="non-scaling-stroke"
                         className="pointer-events-auto"
                       />
-                    ) : null}
-                    {selected ? (
-                      <>
+                    ) : shapeClip.kind === 'line' || shapeClip.kind === 'arrow' ? (
+                      <g {...sharedProps}>
                         <line
+                          data-shape-hit="shaft"
                           x1={-halfW}
                           y1={0}
-                          x2={shaftEnd}
+                          x2={halfW}
                           y2={0}
-                          stroke="var(--sniptale-color-accent)"
-                          strokeWidth={1.5}
+                          stroke="transparent"
+                          strokeLinecap="round"
+                          strokeWidth={connectorHitWidth}
                           vectorEffect="non-scaling-stroke"
-                          className="pointer-events-none"
+                          className="pointer-events-auto"
                         />
                         {shapeClip.kind === 'arrow' ? (
                           <polygon
+                            data-shape-hit="head"
                             points={arrowPoints}
-                            fill="none"
-                            stroke="var(--sniptale-color-accent)"
-                            strokeWidth={1.5}
+                            fill="transparent"
+                            stroke="transparent"
+                            strokeWidth={8}
+                            strokeLinejoin="round"
                             vectorEffect="non-scaling-stroke"
-                            className="pointer-events-none"
+                            className="pointer-events-auto"
                           />
                         ) : null}
-                      </>
-                    ) : null}
+                        {selected ? (
+                          <>
+                            <line
+                              x1={-halfW}
+                              y1={0}
+                              x2={shaftEnd}
+                              y2={0}
+                              stroke={selectionColor}
+                              strokeWidth={selectionBorder}
+                              vectorEffect="non-scaling-stroke"
+                              className="pointer-events-none"
+                            />
+                            {shapeClip.kind === 'arrow' ? (
+                              <polygon
+                                points={arrowPoints}
+                                fill="none"
+                                stroke={selectionColor}
+                                strokeWidth={selectionBorder}
+                                vectorEffect="non-scaling-stroke"
+                                className="pointer-events-none"
+                              />
+                            ) : null}
+                          </>
+                        ) : null}
+                      </g>
+                    ) : (
+                      <rect
+                        {...sharedProps}
+                        x={-halfW}
+                        y={-halfH}
+                        width={box.width}
+                        height={box.height}
+                        rx={radius}
+                        ry={radius}
+                        fill="transparent"
+                        stroke="transparent"
+                        strokeWidth={selectionBorder}
+                        vectorEffect="non-scaling-stroke"
+                        className="pointer-events-auto"
+                      />
+                    )}
                   </g>
-                ) : (
-                  <rect
-                    {...sharedProps}
-                    x={-halfW}
-                    y={-halfH}
-                    width={box.width}
-                    height={box.height}
-                    rx={radius}
-                    ry={radius}
-                    fill="transparent"
-                    stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
-                    strokeWidth={1.5}
-                    vectorEffect="non-scaling-stroke"
-                    className="pointer-events-auto"
-                  />
                 )}
               </g>
             );
@@ -851,73 +957,84 @@ export function ReviewAnnotationOverlay({
           const body = reviewAnnotationBodyGeometry(instance, document, geometry);
           if (!body) return null;
           const selected = binding.selectedId === instance.id;
-          const top = body.corners[0],
-            right = body.corners[1];
-          const rotate =
-            top && right ? { x: (top.x + right.x) / 2, y: (top.y + right.y) / 2 - ry * 4 } : null;
+          const instanceLocked =
+            instance.graphicTrack === null && !!binding.editor.lane?.canvasGraphics?.locked;
           const label = resolveEffectLocaleText(document.label, locale);
-          const handle = (point: Point, kind: InstanceDrag['kind'], name: string, key: string) => {
-            const resizing = kind === 'resize' || (typeof kind === 'object' && 'resize' in kind);
-            const anchor = typeof kind === 'object' && 'anchor' in kind;
-            let display = point;
-            if (resizing) {
-              const center = {
-                x: body.corners.reduce((sum, p) => sum + p.x, 0) / 4,
-                y: body.corners.reduce((sum, p) => sum + p.y, 0) / 4,
-              };
-              const dx = ((point.x - center.x) * displayWidth) / geometry.viewport.width;
-              const dy = ((point.y - center.y) * displayHeight) / geometry.viewport.height;
-              const length = Math.hypot(dx, dy);
-              if (length > 0)
-                display = {
-                  x: point.x + ((dx / length) * 6 * geometry.viewport.width) / displayWidth,
-                  y: point.y + ((dy / length) * 6 * geometry.viewport.height) / displayHeight,
-                };
-            }
-            const Tag = resizing ? 'rect' : 'ellipse';
-            return (
-              <Tag
-                key={key}
-                data-handle={key}
-                role="button"
-                tabIndex={binding.busy ? -1 : 0}
-                aria-label={name}
-                aria-disabled={disabled}
-                {...(resizing
-                  ? {
-                      x: display.x - rx * 0.8,
-                      y: display.y - ry * 0.8,
-                      width: rx * 1.6,
-                      height: ry * 1.6,
-                    }
-                  : { cx: display.x, cy: display.y })}
-                rx={resizing ? rx / 5 : rx}
-                ry={resizing ? ry / 5 : ry}
-                fill={
-                  anchor ? 'var(--sniptale-color-accent)' : 'var(--sniptale-color-surface-panel)'
+          const handle = (
+            point: Point,
+            kind: InstanceDrag['kind'],
+            name: string,
+            key: string,
+            cursor: string,
+            angle = 0,
+            hit?: number
+          ) => (
+            <PreviewGrip
+              key={key}
+              data-handle={key}
+              plane={plane}
+              point={point}
+              name={name}
+              kind={
+                kind === 'rotate'
+                  ? 'rotate'
+                  : typeof kind === 'object' && 'anchor' in kind
+                    ? 'point'
+                    : 'corner'
+              }
+              active={
+                draggingId === instance.id && JSON.stringify(activeGrip) === JSON.stringify(kind)
+              }
+              angle={angle}
+              cursor={cursor}
+              hit={hit}
+              tabIndex={0}
+              onPointerDown={(event) => begin(event, instance, document, kind)}
+              onKeyDown={(event) => keyboard(event, instance, document, kind, point)}
+            />
+          );
+          if (selected && !instanceLocked && !disabled)
+            controls = (
+              <g
+                clipPath={
+                  instance.attachment === 'content'
+                    ? `url(#${clipId}${cropClip ? '-crop' : ''})`
+                    : undefined
                 }
-                stroke={
-                  anchor ? 'var(--sniptale-color-surface-panel)' : 'var(--sniptale-color-accent)'
-                }
-                vectorEffect="non-scaling-stroke"
-                className="pointer-events-auto"
-                style={{
-                  cursor:
-                    kind === 'rotate'
-                      ? 'grab'
-                      : anchor
-                        ? 'move'
-                        : typeof kind === 'object' && (kind.resize === 1 || kind.resize === 3)
-                          ? 'nesw-resize'
-                          : 'nwse-resize',
-                }}
-                onPointerDown={(event) => begin(event, instance, document, kind)}
-                onKeyDown={(event) => keyboard(event, instance, document, kind, display)}
               >
-                <title>{name}</title>
-              </Tag>
+                {plane.box(body.corners, 'uniform').map(({ point, grip, cursor, angle, hit }) => {
+                  if (grip === 'rotate')
+                    return handle(
+                      point,
+                      grip,
+                      translate('gallery.videoReview.annotationRotate'),
+                      'rotate',
+                      cursor
+                    );
+                  if (grip === 4 || grip === 5 || grip === 6 || grip === 7) return null;
+                  return handle(
+                    point,
+                    grip === 2 ? 'resize' : { resize: grip },
+                    translate('gallery.videoReview.annotationResize'),
+                    grip === 2 ? 'resize' : 'resize-' + grip,
+                    cursor,
+                    angle,
+                    hit
+                  );
+                })}
+                {body.handles.map(
+                  (item) =>
+                    item.point &&
+                    handle(
+                      item.point,
+                      { anchor: item.id },
+                      resolveEffectLocaleText(item.label, locale),
+                      item.id,
+                      'move'
+                    )
+                )}
+              </g>
             );
-          };
           return (
             <g
               key={instance.id}
@@ -936,12 +1053,17 @@ export function ReviewAnnotationOverlay({
                 aria-disabled={disabled}
                 points={body.corners.map((point) => `${point.x},${point.y}`).join(' ')}
                 fill="transparent"
-                stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
-                strokeWidth={1.5}
+                stroke={selected ? selectionColor : 'transparent'}
+                strokeWidth={selectionBorder}
                 vectorEffect="non-scaling-stroke"
                 className="pointer-events-auto"
                 style={{
-                  cursor: disabled ? 'default' : draggingId === instance.id ? 'grabbing' : 'grab',
+                  cursor:
+                    disabled || instanceLocked
+                      ? 'default'
+                      : draggingId === instance.id
+                        ? 'grabbing'
+                        : 'grab',
                 }}
                 onPointerDown={(event) => begin(event, instance, document, 'move')}
                 onKeyDown={(event) => {
@@ -949,55 +1071,15 @@ export function ReviewAnnotationOverlay({
                   if (point) keyboard(event, instance, document, 'move', point);
                 }}
               />
-              {selected &&
-                body.corners.map((point, index) => {
-                  if (index === 2)
-                    return handle(
-                      point,
-                      'resize',
-                      translate('gallery.videoReview.annotationResize'),
-                      'resize'
-                    );
-                  if (index !== 0 && index !== 1 && index !== 3) return null;
-                  return handle(
-                    point,
-                    { resize: index },
-                    translate('gallery.videoReview.annotationResize'),
-                    `resize-${index}`
-                  );
-                })}
-              {selected && rotate && top && right ? (
-                <line
-                  x1={(top.x + right.x) / 2}
-                  y1={(top.y + right.y) / 2}
-                  x2={rotate.x}
-                  y2={rotate.y}
-                  stroke="var(--sniptale-color-accent)"
-                  vectorEffect="non-scaling-stroke"
-                />
-              ) : null}
-              {selected &&
-                rotate &&
-                handle(
-                  rotate,
-                  'rotate',
-                  translate('gallery.videoReview.annotationRotate'),
-                  'rotate'
-                )}
-              {selected &&
-                body.handles.map(
-                  (item) =>
-                    item.point &&
-                    handle(
-                      item.point,
-                      { anchor: item.id },
-                      resolveEffectLocaleText(item.label, locale),
-                      item.id
-                    )
-                )}
             </g>
           );
         });
+        return (
+          <>
+            {bodies}
+            {controls}
+          </>
+        );
       })()}
     </>
   );
@@ -1007,7 +1089,7 @@ export function ReviewAnnotationOverlay({
       <svg
         data-ui="gallery.videoReview.annotationOverlay"
         className="pointer-events-none absolute inset-0 h-full w-full"
-        style={draggingId ? { cursor: 'grabbing' } : undefined}
+        style={draggingId ? { cursor: dragCursor } : undefined}
         viewBox={`0 0 ${geometry.viewport.width} ${geometry.viewport.height}`}
         preserveAspectRatio="none"
         onPointerMove={(event) => {
@@ -1022,6 +1104,7 @@ export function ReviewAnnotationOverlay({
               raw
             );
           if (!canonical) return;
+          current.modifiers = { ctrlKey: event.ctrlKey || event.metaKey, shiftKey: event.shiftKey };
           if (current.target === 'shape') {
             current.point = canonical;
             current.bypass = event.altKey;

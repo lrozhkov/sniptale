@@ -576,6 +576,9 @@ export async function startSurfaceServer(options) {
           id: profile === options.profile ? (options.id ?? null) : null,
           locale: options.locale ?? 'en',
           theme: options.theme ?? 'light',
+          ...(profile === 'library' && options.libraryDemo === true && options.mode === 'source'
+            ? { libraryDemo: true }
+            : {}),
           fixtureUrl: options.fixture ? '/__dev_surface/fixture' : null,
           fixtureDigest: options.fixtureDigest ?? null,
           ...(builtTarget?.kind === 'dist' ? { manifest: builtTarget.manifest } : {}),

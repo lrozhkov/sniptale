@@ -28,10 +28,11 @@ export function LayerMutationButtons(props: LayerMutationButtonsProps) {
       {buttons.map((button) => (
         <EditorIconButton
           variant="utility"
+          density="compact"
           key={button.title}
           title={button.title}
           onClick={button.onClick}
-          className="h-[26px] w-[26px] shrink-0"
+
           {...(button.disabled === undefined ? {} : { disabled: button.disabled })}
           {...(button.danger === undefined ? {} : { danger: button.danger })}
         >

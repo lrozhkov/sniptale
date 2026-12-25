@@ -144,7 +144,6 @@ export type VideoCompositionVisualLayer =
   | VideoCompositionLayerBase<VideoCompositionResolvedAnnotationClip, 'annotation'>
   | (VideoCompositionLayerBase<VideoProjectEffectClip, 'effect'> & VideoCompositionAttachment)
   | (VideoCompositionLayerBase<VideoProjectShapeClip, 'shape'> & {
-      isolateSample?: true;
       sampleOwner?: Extract<VideoCompositionVisualLayer, { kind: 'video' }>;
     });
 

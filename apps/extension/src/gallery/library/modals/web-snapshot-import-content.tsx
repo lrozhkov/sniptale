@@ -8,9 +8,12 @@ import { GalleryModalFrame } from './frame';
 
 function SummaryRow(props: { label: string; value: string | number }) {
   return (
-    <div className="flex min-h-8 items-center justify-between gap-4 py-2 text-[13px] leading-[18px] font-medium">
-      <span className="text-[var(--sniptale-color-text-secondary)]">{props.label}</span>
-      <span className="min-w-0 break-words text-right font-medium" title={String(props.value)}>
+    <div className="flex min-h-8 items-center justify-between gap-4 py-1.5 text-[13px] leading-[18px] font-medium">
+      <span className="shrink-0 text-[var(--sniptale-color-text-secondary)]">{props.label}</span>
+      <span
+        className="min-w-0 break-words text-right font-medium tabular-nums text-[var(--sniptale-color-text-primary)]"
+        title={String(props.value)}
+      >
         {props.value}
       </span>
     </div>
@@ -42,12 +45,14 @@ export function WebSnapshotImportModalContent(props: {
     <GalleryModalFrame
       title={translate('gallery.importModal.webSnapshotTitle')}
       description={translate('gallery.importModal.webSnapshotDescription')}
-      maxWidthClassName="max-w-lg"
+      maxWidth="32rem"
+      closeDisabled={isImporting}
       onClose={props.onClose}
     >
       <div
-        className="mt-4 divide-y divide-[var(--sniptale-color-border-soft)] rounded-[4px]
-        border border-[var(--sniptale-color-border-soft)] px-3"
+        className="mt-3 divide-y divide-[var(--sniptale-color-border-soft)]
+        rounded-[var(--sniptale-control-radius)] border border-[var(--sniptale-color-border-soft)]
+        bg-[var(--sniptale-color-surface-muted)] px-3"
       >
         <SummaryRow
           label={translate('gallery.importModal.webSnapshotName')}
@@ -74,20 +79,27 @@ export function WebSnapshotImportModalContent(props: {
       </div>
 
       <div
-        className="mt-3 flex items-start gap-2 rounded-[4px]
-        bg-[var(--sniptale-color-surface-canvas)] px-3 py-2.5 text-sm leading-5 font-normal
+        className="mt-3 flex items-start gap-2 rounded-[var(--sniptale-control-radius)]
+        bg-[var(--sniptale-color-surface-canvas)] px-3 py-2 text-[12px] leading-[18px] font-normal
         text-[var(--sniptale-color-text-secondary)]"
       >
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--sniptale-color-text-secondary)]" />
+        <ShieldCheck
+          aria-hidden="true"
+          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--sniptale-color-success)]"
+        />
         <span>{translate('gallery.importModal.webSnapshotSafety')}</span>
       </div>
 
       {inspection.warnings.length > 0 ? (
-        <div className="mt-3 select-text text-sm leading-5 font-normal text-[var(--sniptale-color-text-secondary)]">
+        <div
+          className="mt-3 select-text rounded-[var(--sniptale-control-radius)] border
+          border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-muted)]
+          px-3 py-2 text-[12px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)]"
+        >
           <div className="font-semibold text-[var(--sniptale-color-text-primary)]">
             {translate('gallery.importModal.webSnapshotWarnings')} · {inspection.warnings.length}
           </div>
-          <ul className="mt-1 max-h-24 list-disc space-y-1 overflow-y-auto pl-4">
+          <ul className="sniptale-modal-scroll mt-1 max-h-24 list-disc space-y-1 overflow-y-auto pl-4">
             {inspection.warnings.slice(0, 5).map((warning) => (
               <li key={warning}>{warning}</li>
             ))}
@@ -95,7 +107,10 @@ export function WebSnapshotImportModalContent(props: {
         </div>
       ) : null}
 
-      <div className="mt-4 flex justify-end gap-2">
+      <div
+        className="sticky bottom-0 z-10 -mx-4 mt-4 flex shrink-0 flex-wrap items-center justify-end gap-2
+        bg-[var(--sniptale-color-surface-panel)] px-4 py-3"
+      >
         <ProductActionButton
           compact
           type="button"

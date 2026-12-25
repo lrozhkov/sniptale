@@ -13,7 +13,6 @@ describe('glass aggregator contract', () => {
   it('keeps the canonical glass owner as the import-only aggregator', () => {
     expect(glassOwnerStylesheet.trim()).toBe(
       [
-        "@import './expired-overlay.css';",
         "@import './popover-foundation.css';",
         "@import './popover-controls.css';",
         "@import './toolbar-form-layout.css';",

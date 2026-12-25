@@ -376,10 +376,10 @@ function createGuideProjectCommands({
   rejectAction: (action: Exclude<GuideActionError, 'structure'>) => void;
   prepareExit: () => Promise<boolean>;
 }) {
-  const create = async (name: string) => {
+  const create = async (name: string, mode: 'guide' | 'tour' = 'guide') => {
     if (!(await prepareExit())) return false;
     return mutate(
-      () => createScenarioProjectRecord(name),
+      () => createScenarioProjectRecord(name, mode),
       openProject,
       () => setStatus('failed')
     );

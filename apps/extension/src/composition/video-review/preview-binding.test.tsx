@@ -76,6 +76,7 @@ vi.mock('./preview-frame', () => ({
   },
 }));
 vi.mock('./feedback', () => ({
+  ReviewMoveFeedback: () => null,
   ReviewFeedback: (props: unknown) => {
     io.feedback(props);
     return null;
@@ -376,6 +377,7 @@ beforeEach(() => {
       subscribe: () => () => {},
     },
     message: 'notice',
+    messageInfo: false,
     clickCues: [],
     keyCues: [],
     displayRegion: undefined,
@@ -764,6 +766,10 @@ it('uses effective preview controls and retains geometry while overlays are hidd
     changeShape: vi.fn(),
     splitShape: vi.fn(),
     copyGroup: vi.fn(),
+    canvasActive: false,
+    selectCanvas: vi.fn(),
+    updateCanvas: vi.fn(),
+    transfer: vi.fn(),
     reorderLayers: vi.fn(),
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
@@ -1259,6 +1265,10 @@ it('forwards annotationMagnetEnabled to stage annotationEditing without mutating
     changeShape: vi.fn(),
     splitShape: vi.fn(),
     copyGroup: vi.fn(),
+    canvasActive: false,
+    selectCanvas: vi.fn(),
+    updateCanvas: vi.fn(),
+    transfer: vi.fn(),
     reorderLayers: vi.fn(),
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
@@ -1352,6 +1362,13 @@ it('wires clickEditing with preserve selection, mouse track lock, and pauses/ove
   expect(stage().clickEditing).toBeDefined();
   expect(stage().clickEditing?.selectedId).toBe('click-1');
   expect(stage().clickEditing?.disabled).toBe(false);
+
+  // The sequence paints the ring itself. Only the handle belongs on the stage.
+  state.layerClicks = [{ ...state.clickCues[0]!, trackId: 'screen' }];
+  state.clickCues = [];
+  await render(true);
+  expect(stage().clickCues).toEqual([]);
+  expect(stage().clickEditing?.layerClicks).toEqual(state.layerClicks);
 
   // Selecting a click from the stage uses preserve intent so playhead/anchor time never shifts.
   stage().clickEditing?.onSelect('click-1');

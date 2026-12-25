@@ -140,7 +140,7 @@ it('uses a plain source title and a row above the retained list and individual s
     )!;
     const tabs = [...footer.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     expect(tabs).toHaveLength(3);
-    expect(tabs[0]!.getAttribute('aria-label')).toBe('gallery.videoReview.trackTab');
+    expect(tabs[0]!.getAttribute('aria-label')).toBe('gallery.videoReview.trackList');
     expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
     const list = host.querySelector<HTMLInputElement>('[aria-label="source-filter"]')!;
     list.value = 'changed filter';
@@ -632,7 +632,7 @@ it('uses the resolved section in the breadcrumb without rerendering ancestors', 
 
   try {
     await act(async () => root.render(<Fixture />));
-    expect(breadcrumb()?.textContent).toBe('gallery.videoReview.trackTab');
+    expect(breadcrumb()?.textContent).toBe('gallery.videoReview.trackList');
     expect(separator()?.textContent).toBe('/');
     expect(
       host
@@ -668,7 +668,7 @@ it('uses the resolved section in the breadcrumb without rerendering ancestors', 
 
     // Controlled external updates via trackView propagate to the breadcrumb.
     await act(async () => trackView.show('source', 'list'));
-    expect(breadcrumb()?.textContent).toBe('gallery.videoReview.trackTab');
+    expect(breadcrumb()?.textContent).toBe('gallery.videoReview.trackList');
     await act(async () => trackView.choose('source', 'style'));
     expect(breadcrumb()?.textContent).toBe('Style');
 
@@ -788,8 +788,19 @@ it('keeps track and segmented buttons in place when the active tab changes', () 
     expect(slotWidths()).toEqual(['', '', '', '', '', '']);
     expect(animateCalls).not.toHaveBeenCalled();
 
-    // Resizing to wide 525px expands all 6 labels with deterministic widths independent of active tab.
+    // Resizing to 525px uses compact full labels with deterministic widths independent of active tab.
     width = 525;
+    act(() => resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver)));
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels-compact');
+    const compactWidths = slotWidths();
+    expect(compactWidths.every((value) => value.endsWith('px'))).toBe(true);
+    act(() => tabs()[0]!.click());
+    act(() => tabs()[3]!.click());
+    expect(slotWidths()).toEqual(compactWidths);
+    expect(animateCalls).not.toHaveBeenCalled();
+
+    // Resizing to wide 585px expands all 6 labels with deterministic widths independent of active tab.
+    width = 585;
     act(() => resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver)));
     expect(tablist().getAttribute('data-track-layout')).toBe('labels');
     const wideWidths = slotWidths();
@@ -867,7 +878,8 @@ it('shows the breadcrumb when the selected tab caption is hidden or clipped', as
     const slot = labelNode.closest<HTMLElement>('[data-inspector-tab-motion]');
     const slotWidth = Number.parseFloat(slot?.style.getPropertyValue('--review-tab-width') ?? '');
     if (!Number.isFinite(slotWidth)) return Math.max(0, Math.floor((width - 8) / 2) - 32);
-    return Math.max(0, Math.floor(slotWidth - 32));
+    const chrome = tablist.getAttribute('data-track-layout') === 'labels-compact' ? 24 : 32;
+    return Math.max(0, Math.floor(slotWidth - chrome));
   };
   const labelNaturalWidth = (labelNode: HTMLElement): number => {
     const tablist = labelNode.closest<HTMLElement>('[role="tablist"]');
@@ -954,51 +966,57 @@ it('shows the breadcrumb when the selected tab caption is hidden or clipped', as
     expect(host.querySelector('h2')?.textContent).toBe('gallery.videoReview.sourceVideo');
     const rendersAfterMount = ancestorRenders;
 
-    // Medium width clips long captions while short captions still fit.
-    width = 480;
+    // Compact width keeps all full captions visible without showing a duplicate breadcrumb.
+    width = 700;
     await act(async () =>
       resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
     );
-    expect(tablist().getAttribute('data-track-layout')).toBe('labels');
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels-compact');
     await act(async () => tabs()[2]!.click());
     expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
     expect(breadcrumb()).toBeNull();
 
-    // Switching to a clipped caption shows the breadcrumb without ancestor rerenders.
-    tabs()[2]!.focus();
-    await act(async () =>
-      tabs()[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    );
-    expect(tabs()[3]!.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs()[3]);
-    expect(breadcrumb()?.textContent).toBe('Intro & Outro');
-    expect(separator()?.textContent).toBe('/');
-    expect(ancestorRenders).toBe(rendersAfterMount);
-
-    // Switching back to a fitting caption hides the breadcrumb and preserves focus.
-    await act(async () =>
-      tabs()[3]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-    );
-    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs()[2]);
-    expect(breadcrumb()).toBeNull();
-    expect(ancestorRenders).toBe(rendersAfterMount);
-
+    // Actual DOM clipping of the selected caption shows the breadcrumb without ancestor rerenders.
     clipStyleByOnePixel = true;
     await act(async () =>
       resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
     );
     expect(breadcrumb()?.textContent).toBe('Style');
+    expect(separator()?.textContent).toBe('/');
+    expect(ancestorRenders).toBe(rendersAfterMount);
     clipStyleByOnePixel = false;
+    await act(async () =>
+      resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
+    );
+    expect(breadcrumb()).toBeNull();
 
     // Resizing down to icon-only mode shows the breadcrumb while keeping focus on the active tab.
+    tabs()[2]!.focus();
     width = 305;
     await act(async () =>
       resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
     );
     expect(tablist().getAttribute('data-track-layout')).toBe('icons');
     expect(breadcrumb()?.textContent).toBe('Style');
+    expect(separator()?.textContent).toBe('/');
     expect(document.activeElement).toBe(tabs()[2]);
+
+    // Keyboard navigation in icon-only mode updates the breadcrumb without ancestor rerenders.
+    await act(async () =>
+      tabs()[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    );
+    expect(tabs()[3]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs()[3]);
+    expect(breadcrumb()?.textContent).toBe('Intro & Outro');
+    expect(ancestorRenders).toBe(rendersAfterMount);
+
+    await act(async () =>
+      tabs()[3]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    );
+    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs()[2]);
+    expect(breadcrumb()?.textContent).toBe('Style');
+    expect(ancestorRenders).toBe(rendersAfterMount);
 
     // Resizing back to a width where the selected label fits hides the breadcrumb again.
     width = 760;

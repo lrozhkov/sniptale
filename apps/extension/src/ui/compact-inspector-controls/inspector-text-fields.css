@@ -1,23 +1,64 @@
-.sniptale-text-value[data-framed] {
-  position: relative;
-  min-width: 0;
+/* The frame owns the corners. The editable value keeps a rectangular selection. */
+@layer theme {
+  :is(
+    .sniptale-inspector-surface,
+    .sniptale-parameter-menu,
+    .sniptale-numeric-entry,
+    .sniptale-picker-root,
+    .inspector-hex-editor,
+    .alpha-value,
+    .numeric-editor,
+    .sniptale-inspector-search,
+    .sniptale-catalog-search
+  ) {
+    &:is(input, textarea),
+    & :is(input, textarea, [contenteditable='true']) {
+      caret-color: var(--sniptale-color-accent) !important;
+      &:focus::selection {
+        color: var(--sniptale-control-selection-text) !important;
+        background-color: var(--sniptale-control-selection) !important;
+        text-shadow: none !important;
+      }
+    }
+  }
+
+  :is(
+      .sniptale-numeric-entry,
+      .numeric-editor,
+      .number-readout,
+      .inspector-hex-editor,
+      .alpha-value,
+      .sniptale-inspector-search,
+      .sniptale-catalog-search,
+      .sniptale-picker-number
+    )
+    > :is(input, textarea) {
+    font: var(--sniptale-control-value-font) !important;
+    font-variant-numeric: tabular-nums !important;
+    letter-spacing: normal !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+  }
 }
+
 .sniptale-modal :is(.sniptale-input, .sniptale-textarea):not(.font-mono) {
   --sniptale-font-document-sans: var(--sniptale-font-interface);
 }
 
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > .sniptale-field-clear {
+.sniptale-text-value > .sniptale-field-clear {
   position: absolute;
   inset-block-start: 4px;
-  inset-inline-end: 2px;
+  inset-inline-end: 4px;
+  border-radius: var(--sniptale-control-inner-radius, 4px);
   opacity: 0;
   pointer-events: none;
 }
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value):hover
-  > .sniptale-field-clear,
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > .sniptale-field-clear:focus-visible {
+.sniptale-text-value > input + .sniptale-field-clear {
+  inset-block: 0;
+  margin-block: auto;
+}
+.sniptale-text-value:hover > .sniptale-field-clear,
+.sniptale-text-value > .sniptale-field-clear:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
@@ -32,6 +73,22 @@
 .sniptale-text-value:has(> .sniptale-textarea-accessory) {
   position: relative;
 }
+
+.sniptale-text-value:has(> .sniptale-field-clear) > input.sniptale-input-compact {
+  padding-inline-end: 28px;
+}
+
+.sniptale-text-value > textarea.sniptale-parameter-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 80px;
+  padding: 7px 9px;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  resize: vertical;
+}
+
 .sniptale-text-value[data-multiline='true']:has(.sniptale-textarea-accessory > button) > textarea {
   padding-inline-end: 38px;
 }
@@ -53,64 +110,99 @@
   pointer-events: auto;
 }
 
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > :is(input, textarea) {
-  border: 1px solid var(--sniptale-color-field-border);
-  border-radius: 4px;
-  background: var(--sniptale-color-field);
-  font: var(--font-control-weight, var(--sniptale-font-weight-interface, 400))
-    var(--font-control-size, 13px)/var(--font-control-line, 18px)
-    var(--font-ui, var(--sniptale-font-interface));
+.sniptale-text-value > :is(input, textarea):hover:enabled {
+  border-color: var(--sniptale-control-focus-edge, var(--sniptale-color-field-focus));
 }
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > :is(input, textarea)::placeholder {
-  color: var(--sniptale-color-text-muted-strong);
-  opacity: 1;
-  font-style: italic;
+.sniptale-text-value
+  > :is(input, textarea):enabled:not([aria-invalid='true'], .sniptale-input-error):focus {
+  border-color: var(--sniptale-control-focus-edge);
 }
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > :is(input, textarea):focus::placeholder {
-  color: transparent;
-  opacity: 0;
-}
-
-.sniptale-text-value[data-framed] > input.sniptale-input-compact {
-  box-sizing: border-box;
-  width: 100%;
-  height: var(--sniptale-parameter-control-height, 32px);
-  padding: 2px 8px;
-}
-
-.sniptale-text-value[data-framed]:has(> .sniptale-field-clear) > input.sniptale-input-compact {
-  padding-inline-end: 28px;
-}
-
-.sniptale-text-value[data-framed] > textarea.sniptale-parameter-textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 80px;
-  padding-block: 8px;
-  padding-inline-start: 8px;
-  resize: vertical;
-}
-
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > :is(input, textarea):hover:enabled {
-  background: var(--sniptale-color-field-hover);
-}
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > :is(input, textarea):focus {
-  border-color: var(--sniptale-color-field-focus);
-}
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
-  > :is(input, textarea)[aria-invalid='true'] {
+.sniptale-text-value > :is(input, textarea)[aria-invalid='true'] {
   border-color: var(--sniptale-color-danger);
 }
 
-:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value):has(> input:focus)
-  > .sniptale-field-clear {
+.sniptale-text-value:has(> input:focus) > .sniptale-field-clear {
   opacity: 0;
   pointer-events: none;
+}
+
+.sniptale-inspector-search {
+  display: grid;
+  align-items: center;
+  flex-shrink: 0;
+  min-inline-size: 0;
+  grid-template-columns: 16px minmax(0, 1fr) 24px;
+  gap: 6px;
+  min-block-size: var(--sniptale-control-height, 32px);
+  block-size: var(--sniptale-control-height, 32px);
+  padding-inline: 9px 4px;
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-control-radius, 6px);
+  background: var(--sniptale-color-field);
+  color: var(--sniptale-color-text-secondary);
+  box-shadow: none;
+  transition:
+    border-color var(--sniptale-control-hover-duration, 120ms),
+    background-color var(--sniptale-control-hover-duration, 120ms);
+}
+.sniptale-inspector-search:has(> input[type='search']:enabled):hover {
+  border-color: var(--sniptale-control-focus-edge, var(--sniptale-color-field-focus));
+  background: var(--sniptale-color-field);
+}
+.sniptale-inspector-search:has(> input[type='search']:enabled):focus-within {
+  border-color: var(--sniptale-color-accent);
+  background: var(--sniptale-color-field);
+  box-shadow: none;
+}
+.sniptale-inspector-search:has(> input[type='search']:disabled) {
+  opacity: 0.6;
+}
+.sniptale-inspector-search > svg {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  stroke-width: var(--sniptale-control-icon-stroke, 1.75);
+  color: var(--sniptale-color-text-secondary);
+}
+.sniptale-inspector-search > input[type='search'] {
+  min-inline-size: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--sniptale-color-text-primary);
+  font: var(--sniptale-inspector-value-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+.sniptale-inspector-search > input[type='search']::placeholder {
+  color: var(--sniptale-color-text-muted-strong);
+  opacity: 0.85;
+  font-style: var(--sniptale-placeholder-style, normal);
+  font-weight: var(--sniptale-font-weight-interface, 400);
+}
+.sniptale-inspector-search > input[type='search']:focus::placeholder {
+  color: transparent;
+}
+.sniptale-inspector-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+.sniptale-inspector-search > .sniptale-field-clear {
+  border-radius: var(--sniptale-control-inner-radius);
+  position: static;
+  visibility: hidden;
+}
+.sniptale-inspector-search:is(:focus-within, :has(> input:hover, > .sniptale-field-clear:hover))
+  > .sniptale-field-clear:not(:disabled) {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+.sniptale-inspector-search > .sniptale-field-clear:focus-visible {
+  outline: 1px solid var(--sniptale-color-text-muted-strong);
+  outline-offset: -1px;
 }
 
 textarea.sniptale-compact-text-scroll::-webkit-scrollbar {
@@ -127,12 +219,12 @@ textarea.sniptale-compact-text-scroll::-webkit-scrollbar-button {
 }
 textarea.sniptale-compact-text-scroll::-webkit-scrollbar-thumb {
   border: 1px solid transparent;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sniptale-color-text-secondary) 30%, transparent) padding-box;
+  border-radius: var(--sniptale-control-radius, 6px);
+  background: var(--sniptale-color-field-border) padding-box;
   cursor: default;
 }
 textarea.sniptale-compact-text-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in srgb, var(--sniptale-color-text-secondary) 45%, transparent);
+  background-color: var(--sniptale-color-text-secondary);
 }
 textarea.sniptale-compact-text-scroll::-webkit-resizer {
   background: var(--sniptale-textarea-resize-grip);

@@ -13,11 +13,13 @@ vi.mock('@sniptale/ui/product-feedback/confirm-dialog', async (importOriginal) =
   ...(await importOriginal<typeof import('@sniptale/ui/product-feedback/confirm-dialog')>()),
   ProductConfirmDialog: (props: {
     isOpen: boolean;
+    message: React.ReactNode;
     onCancel: () => void;
     onConfirm: () => void;
   }) =>
     props.isOpen ? (
       <div data-testid="confirm-dialog">
+        {props.message}
         <button onClick={props.onConfirm}>confirm</button>
         <button onClick={props.onCancel}>cancel-delete</button>
       </div>
@@ -27,6 +29,7 @@ vi.mock('@sniptale/ui/product-feedback/confirm-dialog', async (importOriginal) =
 vi.mock('./profile-editor', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./profile-editor')>()),
   VideoQualityProfileEditor: (props: {
+    error: string | null;
     onClose: () => void;
     onSave: (profile: VideoRecordingProfile) => Promise<void>;
     profile?: VideoRecordingProfile;
@@ -34,6 +37,7 @@ vi.mock('./profile-editor', async (importOriginal) => ({
     const profile = props.profile;
     return (
       <div data-testid="profile-editor">
+        {props.error}
         <button onClick={props.onClose}>close-editor</button>
         {profile ? <button onClick={() => void props.onSave(profile)}>save-editor</button> : null}
       </div>
@@ -132,18 +136,40 @@ it('renders profile groups and forwards profile, editor, and delete actions', ()
   const props = renderContent();
   expect(container?.textContent).toContain('Review');
   expect(container?.textContent).toContain('720p · MP4 · H.264 (AVC) · 30 fps');
-  expect(container?.textContent).toContain('save error');
+  for (const id of ['profile-editor', 'confirm-dialog']) {
+    expect(container?.querySelector(`[data-testid="${id}"]`)?.textContent).toContain('save error');
+  }
+  expect(container?.querySelector('[data-testid="confirm-dialog"]')?.textContent).toContain(
+    customProfile.name
+  );
   expect(container?.textContent).toContain('settings.collection.defaultBadge');
 
   const builtInRow = container?.querySelector(
     `[data-settings-collection-item="${props.profiles.builtIn[0]?.id}"]`
   );
   expect(builtInRow?.querySelector('[aria-label="settings.collection.actions.menu"]')).toBeNull();
-  expect(builtInRow?.querySelector('[data-collection-direct-action="set-default"]')).not.toBeNull();
+  const builtInDefault = builtInRow?.querySelector<HTMLButtonElement>(
+    '[data-collection-direct-action="set-default"]'
+  );
+  expect(builtInDefault).not.toBeNull();
+  expect(builtInDefault?.getAttribute('aria-label')).toBe('settings.collection.actions.setDefault');
+  expect(builtInDefault?.getAttribute('aria-pressed')).toBe('false');
+  expect(builtInDefault?.getAttribute('aria-disabled')).toBeNull();
   expect(builtInRow?.querySelector('[aria-label="settings.collection.dragHandle"]')).toBeNull();
 
-  const customHandle = container?.querySelector<HTMLElement>(
-    `[data-settings-collection-item="${customProfile.id}"] [aria-label="settings.collection.dragHandle"]`
+  const customRow = container?.querySelector(
+    `[data-settings-collection-item="${customProfile.id}"]`
+  );
+  const customDefault = customRow?.querySelector<HTMLButtonElement>(
+    '[data-collection-direct-action="set-default"]'
+  );
+  expect(customDefault).not.toBeNull();
+  expect(customDefault?.getAttribute('aria-label')).toBe('settings.collection.defaultBadge');
+  expect(customDefault?.getAttribute('aria-pressed')).toBe('true');
+  expect(customDefault?.getAttribute('aria-disabled')).toBe('true');
+
+  const customHandle = customRow?.querySelector<HTMLElement>(
+    '[aria-label="settings.collection.dragHandle"]'
   );
   expect(customHandle).not.toBeNull();
 
@@ -151,22 +177,36 @@ it('renders profile groups and forwards profile, editor, and delete actions', ()
     button.textContent?.includes('settings.videoQuality.addProfile')
   );
   act(() => addButton?.click());
-  act(() =>
-    Array.from(container?.querySelectorAll('button') ?? [])
-      .find((button) => button.textContent === 'settings.collection.actions.setDefault')
-      ?.click()
-  );
+  act(() => customDefault?.click());
+  expect(props.actions.selectProfile).not.toHaveBeenCalled();
+  act(() => builtInDefault?.click());
   act(() => customHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
   act(() =>
     customHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
   );
   act(() => customHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
   clickByLabel('settings.collection.actions.edit');
-  act(() =>
-    Array.from(container?.querySelectorAll('button') ?? [])
-      .find((button) => button.textContent === 'settings.collection.actions.delete')
-      ?.click()
+
+  expect(customRow?.querySelector('[role="menu"]')).toBeNull();
+  expect(customRow?.querySelector('[data-ui="settings.collection.delete"]')).toBeNull();
+  const customMenuTrigger = customRow?.querySelector<HTMLButtonElement>(
+    'button[aria-haspopup="menu"][aria-label="settings.collection.actions.menu"]'
   );
+  expect(customMenuTrigger).not.toBeNull();
+  expect(customMenuTrigger?.getAttribute('aria-expanded')).toBe('false');
+  act(() => customMenuTrigger?.click());
+  expect(customMenuTrigger?.getAttribute('aria-expanded')).toBe('true');
+  const customMenu = customRow?.querySelector('[role="menu"]');
+  expect(customMenu).not.toBeNull();
+  const deleteMenuItem = customMenu?.querySelector<HTMLButtonElement>(
+    '[role="menuitem"][data-ui="settings.collection.delete"]'
+  );
+  expect(deleteMenuItem).not.toBeNull();
+  expect(deleteMenuItem?.textContent).toBe('settings.collection.actions.delete');
+  expect(deleteMenuItem?.disabled).toBe(false);
+  act(() => deleteMenuItem?.click());
+  expect(customRow?.querySelector('[role="menu"]')).toBeNull();
+  expect(customMenuTrigger?.getAttribute('aria-expanded')).toBe('false');
   act(() =>
     Array.from(container?.querySelectorAll('button') ?? [])
       .find((button) => button.textContent === 'save-editor')
@@ -189,8 +229,8 @@ it('renders profile groups and forwards profile, editor, and delete actions', ()
   );
 
   expect(props.dialogs.setEditor).toHaveBeenCalled();
-  expect(props.dialogs.setDeleteProfile).toHaveBeenCalled();
-  expect(props.actions.selectProfile).toHaveBeenCalled();
+  expect(props.dialogs.setDeleteProfile).toHaveBeenCalledWith(customProfile);
+  expect(props.actions.selectProfile).toHaveBeenCalledWith(props.profiles.builtIn[0]);
   expect(props.actions.reorderProfile).toHaveBeenCalledWith(customProfile.id, null);
   expect(props.actions.saveProfile).toHaveBeenCalledWith(customProfile);
   expect(props.actions.confirmDelete).toHaveBeenCalled();
@@ -218,4 +258,10 @@ it('renders the empty custom state without dialogs', () => {
   expect(container?.textContent).toContain('settings.videoQuality.customEmpty');
   expect(container?.querySelector('[data-testid="profile-editor"]')).toBeNull();
   expect(container?.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+});
+
+it('does not expose inactive profile commands after a failed load', () => {
+  renderContent(createProps({ state: { busy: false, settings: null, error: 'load failed' } }));
+  expect(container?.querySelector('[role="alert"]')?.textContent).toBe('load failed');
+  expect(container?.querySelector('button')).toBeNull();
 });

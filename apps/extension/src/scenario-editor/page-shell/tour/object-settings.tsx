@@ -20,7 +20,6 @@ import {
   Crosshair,
   MessageSquare,
   ZoomIn,
-  PanelsTopLeft,
   Timer,
   ScanSearch,
   Palette,
@@ -58,14 +57,15 @@ export function TourHotspotSettings({
   t,
 }: SettingsProps<TourHotspot>) {
   const renderSections = useTourInspectorSections(presentation, t, narration);
-  return renderSections('hotspot', [
-    {
-      id: 'content',
-      icon: MessageSquare,
-      label: t('scenario.editor.textLabel'),
-      categorized: true,
-      content: (
-        <>
+  return renderSections(
+    'hotspot',
+    [
+      {
+        id: 'content',
+        icon: MessageSquare,
+        label: t('scenario.editor.textLabel'),
+        categorized: true,
+        content: (
           <GuideInspectorGroup
             id="hotspot"
             collapsible={false}
@@ -80,84 +80,94 @@ export function TourHotspotSettings({
               onChange={(text) => onChange({ ...value, text })}
             />
           </GuideInspectorGroup>
-        </>
-      ),
-    },
-    {
-      id: 'appearance',
-      icon: Palette,
-      label: t('scenario.editor.appearance'),
-      categorized: true,
-      content: (
-        <GuideInspectorGroup id="appearance" icon={Palette} title={t('scenario.editor.appearance')}>
-          <TourHotspotVisualSettings value={value} disabled={disabled} t={t} onChange={onChange} />
-          {value.visual.kind === 'point' && (
-            <TourPointFields
-              point={value.point}
+        ),
+      },
+      {
+        id: 'appearance',
+        icon: Palette,
+        label: t('scenario.editor.appearance'),
+        categorized: true,
+        content: (
+          <GuideInspectorGroup
+            id="appearance"
+            icon={Palette}
+            title={t('scenario.editor.appearance')}
+          >
+            <TourHotspotVisualSettings
+              value={value}
               disabled={disabled}
-              onChange={(point) => onChange({ ...value, point })}
+              t={t}
+              onChange={onChange}
             />
-          )}
-          {value.visual.kind === 'point' && (
-            <>
-              <ToggleField
-                presentation="segments"
+            {value.visual.kind === 'point' && (
+              <TourPointFields
+                point={value.point}
                 disabled={disabled}
-                value={Boolean(value.markerAppearance)}
-                label={t('scenario.editor.tourMarkerInherit')}
-                choiceLabels={[t('scenario.editor.fromTour'), t('scenario.editor.customStyle')]}
-                onChange={(custom) =>
-                  onChange({
-                    ...value,
-                    markerAppearance: custom ? resolveTourMarkerAppearance(tour.style) : null,
-                  })
-                }
+                onChange={(point) => onChange({ ...value, point })}
               />
-              {value.markerAppearance && (
-                <TourMarkerFields
-                  value={resolveTourMarkerAppearance(tour.style, value)}
-                  accent={tour.style.accent}
-                  disabled={disabled || !value.markerAppearance}
-                  t={t}
-                  onChange={(markerAppearance) => onChange({ ...value, markerAppearance })}
+            )}
+            {value.visual.kind === 'point' && (
+              <>
+                <ToggleField
+                  presentation="segments"
+                  disabled={disabled}
+                  value={Boolean(value.markerAppearance)}
+                  label={t('scenario.editor.tourMarkerInherit')}
+                  choiceLabels={[t('scenario.editor.fromTour'), t('scenario.editor.customStyle')]}
+                  onChange={(custom) =>
+                    onChange({
+                      ...value,
+                      markerAppearance: custom ? resolveTourMarkerAppearance(tour.style) : null,
+                    })
+                  }
                 />
-              )}
-            </>
-          )}
-        </GuideInspectorGroup>
-      ),
-    },
-    {
-      id: 'textAppearance',
-      icon: PanelsTopLeft,
-      label: t('scenario.editor.tourTextAppearance'),
-      categorized: true,
-      content: (
-        <GuideInspectorGroup
-          id="textAppearance"
-          icon={Type}
-          title={t('scenario.editor.tourTextAppearance')}
-        >
-          <TourTextPresentation
-            kind="hotspot"
-            value={value.appearance}
-            defaults={tourTextDefaults(tour.style, 'hotspot')}
-            disabled={disabled}
-            onChange={(appearance) => onChange({ ...value, appearance })}
-            t={t}
-          />
-        </GuideInspectorGroup>
-      ),
-    },
-    {
-      id: 'targetArea',
-      icon: ZoomIn,
-      label: t('scenario.editor.tourTargetArea'),
-      categorized: true,
-      content: <TourTargetArea value={value} disabled={disabled} onChange={onChange} t={t} />,
-    },
-    ...actionTimingAndCameraSections(timing, camera, t),
-  ]);
+                {value.markerAppearance && (
+                  <TourMarkerFields
+                    value={resolveTourMarkerAppearance(tour.style, value)}
+                    accent={tour.style.accent}
+                    disabled={disabled || !value.markerAppearance}
+                    t={t}
+                    onChange={(markerAppearance) => onChange({ ...value, markerAppearance })}
+                  />
+                )}
+              </>
+            )}
+          </GuideInspectorGroup>
+        ),
+      },
+      {
+        id: 'textAppearance',
+        icon: Type,
+        label: t('scenario.editor.tourTextAppearance'),
+        categorized: true,
+        content: (
+          <GuideInspectorGroup
+            id="textAppearance"
+            icon={Type}
+            title={t('scenario.editor.tourTextAppearance')}
+          >
+            <TourTextPresentation
+              kind="hotspot"
+              value={value.appearance}
+              defaults={tourTextDefaults(tour.style, 'hotspot')}
+              disabled={disabled}
+              onChange={(appearance) => onChange({ ...value, appearance })}
+              t={t}
+            />
+          </GuideInspectorGroup>
+        ),
+      },
+      {
+        id: 'targetArea',
+        icon: ZoomIn,
+        label: t('scenario.editor.tourTargetArea'),
+        categorized: true,
+        content: <TourTargetArea value={value} disabled={disabled} onChange={onChange} t={t} />,
+      },
+      ...actionTimingAndCameraSections(timing, camera, t),
+    ],
+    { secondColumnFrom: 'targetArea' }
+  );
 }
 
 function TourHotspotVisualSettings({
@@ -356,53 +366,57 @@ export function TourAnnotationSettings({
   t,
 }: SettingsProps<TourAnnotation>) {
   const renderSections = useTourInspectorSections(presentation, t, narration);
-  return renderSections('annotation', [
-    {
-      id: 'content',
-      icon: MessageSquare,
-      label: t('scenario.editor.textLabel'),
-      categorized: true,
-      content: (
-        <GuideInspectorGroup
-          id="annotation"
-          icon={MessageSquare}
-          title={t('scenario.editor.textLabel')}
-          collapsible={false}
-        >
-          <TourTextField
-            label={t('scenario.editor.textLabel')}
-            headingOwnsLabel
-            value={value.text}
-            disabled={disabled}
-            onChange={(text) => onChange({ ...value, text })}
-          />
-        </GuideInspectorGroup>
-      ),
-    },
-    {
-      id: 'textAppearance',
-      icon: PanelsTopLeft,
-      label: t('scenario.editor.tourTextAppearance'),
-      categorized: true,
-      content: (
-        <GuideInspectorGroup
-          id="textAppearance"
-          icon={Type}
-          title={t('scenario.editor.tourTextAppearance')}
-        >
-          <TourTextPresentation
-            kind="annotation"
-            value={value.appearance}
-            defaults={tour.style.textAppearance}
-            disabled={disabled}
-            onChange={(appearance) => onChange({ ...value, appearance })}
-            t={t}
-          />
-        </GuideInspectorGroup>
-      ),
-    },
-    ...actionTimingAndCameraSections(timing, camera, t),
-  ]);
+  return renderSections(
+    'annotation',
+    [
+      {
+        id: 'content',
+        icon: MessageSquare,
+        label: t('scenario.editor.textLabel'),
+        categorized: true,
+        content: (
+          <GuideInspectorGroup
+            id="annotation"
+            icon={MessageSquare}
+            title={t('scenario.editor.textLabel')}
+            collapsible={false}
+          >
+            <TourTextField
+              label={t('scenario.editor.textLabel')}
+              headingOwnsLabel
+              value={value.text}
+              disabled={disabled}
+              onChange={(text) => onChange({ ...value, text })}
+            />
+          </GuideInspectorGroup>
+        ),
+      },
+      {
+        id: 'textAppearance',
+        icon: Type,
+        label: t('scenario.editor.tourTextAppearance'),
+        categorized: true,
+        content: (
+          <GuideInspectorGroup
+            id="textAppearance"
+            icon={Type}
+            title={t('scenario.editor.tourTextAppearance')}
+          >
+            <TourTextPresentation
+              kind="annotation"
+              value={value.appearance}
+              defaults={tour.style.textAppearance}
+              disabled={disabled}
+              onChange={(appearance) => onChange({ ...value, appearance })}
+              t={t}
+            />
+          </GuideInspectorGroup>
+        ),
+      },
+      ...actionTimingAndCameraSections(timing, camera, t),
+    ],
+    { secondColumnFrom: 'timing' }
+  );
 }
 
 function TourRectFields({
@@ -459,7 +473,7 @@ export function TourMarkerFields({
 }) {
   const [expanded, setExpanded] = useInspectorDisclosure('marker-pulse-details', false);
   return (
-    <div className="tour-text-field">
+    <div className="sniptale-parameter-stack">
       <ToggleField
         presentation="segments"
         label={t('scenario.editor.tourMarkerFill')}
@@ -499,11 +513,9 @@ export function TourMarkerFields({
         <div className="flex items-end gap-2">
           <WorkspaceColorField
             className="tour-marker-color min-w-0 flex-1"
-
             label={t('scenario.editor.tourMarkerPulseColor')}
             title={t('scenario.editor.tourMarkerPulseColor')}
             value={value.pulseColor ?? accent}
-
             disabled={disabled}
             allowAlpha={false}
             allowTransparent={false}

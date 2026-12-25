@@ -1,10 +1,11 @@
 import { LibraryLoadingPanel } from '../../../composition/library-loading';
-import { useRef, type Ref } from 'react';
+import { memo, useRef, useSyncExternalStore, type Ref, type RefObject } from 'react';
 import { useGalleryLibraryShortcuts } from '../../library/keyboard/use-library-shortcuts';
 import { isGalleryListInteractionEnabled } from './list-interaction';
 import { GalleryHeader } from '../../library/main-content/header';
 import { GalleryMainContent } from '../../library/main-content';
 import { GalleryOverlays } from './overlays';
+import { isGallerySelectableItem } from '../../library/items';
 import { GallerySidebar } from '../../library/sidebar';
 import { GalleryImportProgressCard } from '../../library/import-progress-card';
 import type { GalleryAppLayoutProps } from './types';
@@ -73,6 +74,12 @@ function GallerySidebarSection(props: GalleryAppLayoutProps) {
       facetFilters={state.filters.facetFilters}
       facets={state.derived.facets}
       filteredItemCount={state.derived.filteredItems.length}
+      allFilteredSelected={
+        Boolean(state.filters.trashMode) &&
+        state.derived.filteredItems.every(
+          (item) => !isGallerySelectableItem(item) || state.selection.selectedIds.has(item.id)
+        )
+      }
       folderFilter={state.filters.folderFilter}
       isSavedViewDirty={state.filters.isSavedViewDirty}
       savedViews={state.filters.savedViews}
@@ -94,11 +101,25 @@ function GallerySidebarSection(props: GalleryAppLayoutProps) {
   );
 }
 
+const subscribeStaticGrid = () => () => {};
+
 function GalleryMainSection(props: GalleryAppLayoutProps) {
   const { gridViewportRef, state } = props;
+  const gridWindow = state.derived.gridWindow;
+  const snapshot = useSyncExternalStore(
+    gridWindow?.subscribe ?? subscribeStaticGrid,
+    gridWindow?.getSnapshot ?? (() => null),
+    () => null
+  );
 
   return (
     <GalleryMainContent
+      resultActions={{
+        visible: props.state.derived.hasResultContext,
+        count: props.state.derived.filteredItems.length,
+        disabled: props.state.storage.isBusy,
+        onSelectAll: props.onSelectAllFiltered,
+      }}
       navigationContext={JSON.stringify([
         state.filters.trashMode,
         state.filters.folderFilter,
@@ -118,7 +139,7 @@ function GalleryMainSection(props: GalleryAppLayoutProps) {
       banner={state.storage.banner}
       filteredItems={state.derived.filteredItems}
       folderFilter={state.filters.folderFilter}
-      gridMetrics={state.derived.gridMetrics}
+      gridMetrics={snapshot ?? state.derived.gridMetrics}
       gridWidth={state.derived.gridWidth}
       gridViewportRef={gridViewportRef}
       isLoading={state.storage.isLoading}
@@ -130,7 +151,7 @@ function GalleryMainSection(props: GalleryAppLayoutProps) {
       selectedSize={state.selection.selectedSize}
       selectionTagDraft={state.selection.selectionTagDraft}
       sortMode={state.filters.sortMode}
-      visibleItems={state.derived.visibleItems}
+      visibleItems={snapshot?.visibleItems ?? state.derived.visibleItems}
       viewMode={props.viewMode}
       onApplySelectionTag={props.onApplySelectionTag}
       onBannerDismiss={props.onBannerDismiss}
@@ -181,8 +202,24 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
           onDismiss={props.onActiveImportDismiss}
         />
       ) : null}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-clip">
+      <GalleryBrowser {...props} searchRef={searchRef} />
+    </GalleryImportDropTarget>
+  );
+}
+
+// The modal owns input while open. Resume the browser with the latest props on close.
+const GalleryBrowser = memo(
+  function GalleryBrowser(
+    props: GalleryAppLayoutProps & { searchRef: RefObject<HTMLInputElement | null> }
+  ) {
+    const { searchRef } = props;
+    return (
+      <div
+        inert={Boolean(props.state.preview.session.item)}
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-clip [&>*:not(:last-child)]:mr-3"
+      >
         <GalleryHeader
+          {...(props.onTrashModeChange ? { onTrashModeChange: props.onTrashModeChange } : {})}
           {...(import.meta.env.MODE === 'standalone'
             ? { titleAction: <EditorSettingsButton /> }
             : {})}
@@ -190,15 +227,8 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
             inputRef: searchRef,
             onExit: () => props.gridViewportRef.current?.focus(),
           }}
-          resultActions={{
-            visible: props.state.derived.hasResultContext,
-            count: props.state.derived.filteredItems.length,
-            disabled: props.state.storage.isBusy,
-            onSelectAll: props.onSelectAllFiltered,
-          }}
           trashMode={Boolean(props.state.filters.trashMode)}
           activeStorageBarClass={props.state.derived.activeStorageBarClass}
-          allTags={props.state.derived.allTags}
           folderFilter={props.state.filters.folderFilter}
           isBusy={props.state.storage.isBusy}
           importTriggerRef={props.importTriggerRef}
@@ -206,9 +236,6 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
           {...(props.webSnapshotImportTriggerRef
             ? { webSnapshotImportTriggerRef: props.webSnapshotImportTriggerRef }
             : {})}
-          onApplySelectionTag={props.onApplySelectionTag}
-          onClearSelection={props.onClearSelection}
-          onDeleteMany={props.onDeleteMany}
           onDeleteAll={(opening) => props.onDeleteMany(props.state.derived.allItems, opening)}
           onExportBackup={props.onExportBackup}
           onSearchChange={props.onSearchChange}
@@ -218,15 +245,9 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
           {...(props.onImportWebSnapshotClick
             ? { onImportWebSnapshotClick: props.onImportWebSnapshotClick }
             : {})}
-          onSelectionTagDraftChange={props.onSelectionTagDraftChange}
-          onSelectionBackup={props.onSelectionBackup}
-          onSelectionZip={props.onSelectionZip}
           onSortModeChange={props.onSortModeChange}
           onViewModeChange={props.onViewModeChange}
           search={props.state.filters.search}
-          selectedItems={props.state.selection.selectedItems}
-          selectedSize={props.state.selection.selectedSize}
-          selectionTagDraft={props.state.selection.selectionTagDraft}
           sortMode={props.state.filters.sortMode}
           storageInfo={props.state.storage.storageInfo}
           viewMode={props.viewMode}
@@ -234,11 +255,17 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
         {!Reflect.has(globalThis, 'sniptaleConnectedGallery') && (
           <GalleryRecordingRecovery disabled={props.state.storage.isBusy} />
         )}
-        <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden [&>:first-child]:mb-3">
           <GallerySidebarSection {...props} />
           <GalleryMainSection {...props} />
         </div>
       </div>
-    </GalleryImportDropTarget>
-  );
-}
+    );
+  },
+  (before, after) =>
+    Boolean(before.state.preview.session.item && after.state.preview.session.item) &&
+    before.state.derived.filteredItems === after.state.derived.filteredItems &&
+    before.state.storage.isBusy === after.state.storage.isBusy &&
+    before.state.storage.isLoading === after.state.storage.isLoading &&
+    before.viewMode === after.viewMode
+);

@@ -1,3 +1,11 @@
+import { useStructure } from './project-structure';
+import {
+  StructureTools,
+  StructureStrip,
+  StructurePointRail,
+  useRailLayout,
+} from './structure-strip';
+import { screenSequence } from '../../features/video/review/montage/webcam';
 import { compositionOf } from '../../features/video/review/montage/composition';
 import { createPortal } from 'react-dom';
 import { duplicatePositionAction } from './sequence-position';
@@ -12,7 +20,7 @@ import {
 } from './playback-presentation-clock';
 import { documentAutosaveLabels } from '../../ui/document-autosave-labels';
 import { ReviewTrackRow } from './track-row';
-import { ReviewKeyboardHelp } from './keyboard-help';
+import { ReviewKeyboardHelp, ExportMenuContext } from './keyboard-help';
 import { reviewWheelZoom } from './timeline-geometry';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
@@ -37,16 +45,16 @@ import {
   Pause,
   SkipBack,
   SkipForward,
-  BetweenHorizontalStart,
-  BetweenHorizontalEnd,
+  ScanLine,
+  FoldHorizontal,
   Undo2,
   Redo2,
-  FileVideo,
   SlidersHorizontal,
 } from 'lucide-react';
 import {
   memo,
   useCallback,
+  useMemo,
   useContext,
   useLayoutEffect,
   useEffect,
@@ -77,8 +85,7 @@ export function ReviewRuler({
       data-ui="gallery.videoReview.ruler"
       aria-hidden={interaction ? undefined : true}
       {...interaction}
-      className="relative h-7 select-none overflow-hidden outline-none focus-visible:ring-1
-        focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)] touch-none"
+      className="relative h-[var(--review-ruler-height,36px)] select-none overflow-hidden outline-none touch-none"
     >
       <ReviewPlaybackRangeOverlay
         ruler
@@ -120,14 +127,12 @@ const ReviewRulerTicks = memo(function ReviewRulerTicks({
         return (
           <div
             key={index}
-            className="absolute bottom-0 border-l border-[var(--sniptale-color-border-soft)]"
+            className="absolute bottom-0 border-l"
+            data-ruler-tick={labelled ? 'major' : 'minor'}
             style={{ left: `${(time / end) * 100}%`, height: labelled ? 9 : 4 }}
           >
             {labelled ? (
-              <span
-                className="absolute -top-4 left-1 whitespace-nowrap text-[10px] tabular-nums
-                  text-[var(--sniptale-color-text-muted)]"
-              >
+              <span className="absolute -top-4 left-1 whitespace-nowrap tabular-nums">
                 {major >= 1 ? reviewTimeLabel(time).replace(/\.0$/, '') : reviewTimeLabel(time)}
               </span>
             ) : null}
@@ -155,7 +160,7 @@ function ReviewRulerTail({ duration, width }: { duration: number; width: number 
     <div
       ref={node}
       aria-hidden
-      className="pointer-events-none absolute left-full top-0 h-7 overflow-hidden opacity-60"
+      className="pointer-events-none absolute left-full top-0 h-full overflow-hidden opacity-60"
       style={{ width: 'var(--review-tail)' }}
     >
       <div className="absolute inset-y-0 right-0" style={{ width: width + tail }}>
@@ -165,11 +170,12 @@ function ReviewRulerTail({ duration, width }: { duration: number; width: number 
   );
 }
 
-/** Sticky ruler chrome shares the track coordinate system and keeps its marker above scrolled lanes. */
 export function ReviewRulerRow(props: {
   extended?: boolean;
   tasks?: ReactNode;
+  taskAnchors?: readonly import('../../features/video/review/types').ReviewAnnotation[];
   tasksBusy?: boolean;
+  onTaskSeek?: ((time: number, snap?: boolean) => void) | undefined;
   taskRange?: ReviewPlaybackRange | null | undefined;
   time: number;
   duration: number;
@@ -179,39 +185,65 @@ export function ReviewRulerRow(props: {
   interaction: HTMLAttributes<HTMLDivElement>;
   range?: ReviewPlaybackRange | null | undefined;
 }) {
+  const structure = useStructure();
+  const layout = useRailLayout(props.width, props.taskAnchors);
+  const rangeOverlay = (
+    <ReviewPlaybackRangeOverlay
+      taskRail
+      range={props.range ?? props.taskRange ?? null}
+      duration={props.duration}
+      gutter={0}
+      width={props.width}
+    />
+  );
   return (
-    <div
-      data-ui="gallery.videoReview.rulerRow"
-      className="sticky top-0 z-40 bg-[var(--sniptale-color-surface-panel)]"
-    >
-      <ReviewTrackRow ruler label="" rulerContent={props.controls}>
-        <ReviewRuler
-          duration={props.duration}
-          width={props.width}
-          interaction={props.interaction}
-          range={props.range}
-        />
-        {props.extended && <ReviewRulerTail duration={props.duration} width={props.width} />}
-        {props.tasks ? (
-          <div data-review-task-rail="" inert={props.tasksBusy} className="relative isolate h-6">
-            <div className="absolute inset-x-0 top-full isolate">{props.tasks}</div>
-            <ReviewPlaybackRangeOverlay
-              taskRail
-              range={props.range ?? props.taskRange ?? null}
+    <div className="review-ruler-window">
+      <div
+        data-ui="gallery.videoReview.rulerRow"
+        data-structure={structure ? 'true' : undefined}
+        className="relative bg-[var(--sniptale-color-surface-panel)]"
+      >
+        <ReviewTrackRow
+          ruler
+          label=""
+          rulerContent={<div className="review-ruler-actions">{props.controls}</div>}
+        >
+          <div
+            className="review-structure-rail"
+            data-overlay-points={layout.captions ? true : undefined}
+          >
+            <StructureStrip width={props.width} layout={layout} />
+            <StructurePointRail
+              layout={layout}
               duration={props.duration}
-              gutter={0}
+              onSeek={props.onTaskSeek}
               width={props.width}
-            />
+              anchors={props.taskAnchors}
+              busy={props.tasksBusy}
+              tasks={props.tasks}
+            >
+              {!structure && rangeOverlay}
+            </StructurePointRail>
+            {structure && rangeOverlay}
           </div>
-        ) : null}
-      </ReviewTrackRow>
-      <ReviewPlayhead
-        ruler
-        time={props.time}
-        duration={props.duration}
-        gutter={props.gutter}
-        width={props.width}
-      />
+          <div className="relative">
+            <ReviewRuler
+              duration={props.duration}
+              width={props.width}
+              interaction={props.interaction}
+              range={props.range}
+            />
+            {props.extended && <ReviewRulerTail duration={props.duration} width={props.width} />}
+          </div>
+        </ReviewTrackRow>
+        <ReviewPlayhead
+          ruler
+          time={props.time}
+          duration={props.duration}
+          gutter={props.gutter}
+          width={props.width}
+        />
+      </div>
     </div>
   );
 }
@@ -359,15 +391,17 @@ export function ReviewPlayhead(props: {
   const clock = useContext(ReviewPlaybackPresentationClockContext);
   const node = useRef<HTMLDivElement>(null);
   const position = useCallback(
-    (time: number) =>
-      props.gutter + Math.max(0, Math.min(1, time / props.duration)) * props.width - 5,
+    (time: number) => {
+      const left = props.gutter + Math.max(0, Math.min(1, time / props.duration)) * props.width - 5;
+      const scale = window.devicePixelRatio || 1;
+      return Math.round(left * scale) / scale;
+    },
     [props.gutter, props.duration, props.width]
   );
   const update = useCallback(() => {
     if (clock?.isPlaying() && node.current) {
-      const scale = window.devicePixelRatio || 1;
       // Avoid new composition damage while the playing marker is in the same device pixel.
-      const left = Math.round(position(clock.read()) * scale) / scale;
+      const left = position(clock.read());
       const displayed = Number.parseFloat(node.current.style.transform.slice('translateX('.length));
       // CSS serializes fractional pixels; sub-millipixel roundoff is not a new position.
       if (!Number.isFinite(displayed) || Math.abs(displayed - left) > 0.001)
@@ -382,14 +416,18 @@ export function ReviewPlayhead(props: {
       aria-hidden="true"
       ref={node}
       data-ui={props.ruler ? 'gallery.videoReview.rulerPlayhead' : 'gallery.videoReview.playhead'}
-      className={`pointer-events-none absolute ${props.ruler ? 'bottom-0' : 'bottom-2'} top-0 z-20
-        bg-[var(--sniptale-color-accent-emphasis)] group-focus-visible/plane:brightness-125`}
+      className={[
+        'pointer-events-none absolute z-20 bg-[var(--sniptale-color-accent-emphasis)]',
+        props.ruler ? '-bottom-[2px] h-[13px] rounded-t-[2px]' : 'bottom-2 top-0',
+      ].join(' ')}
       style={{
         left: 0,
         transform: `translateX(${position(clock?.isPlaying() ? clock.read() : props.time)}px)`,
         willChange: 'transform',
         width: 10,
-        clipPath: 'polygon(0 0, 100% 0, 55% 8px, 55% 100%, 45% 100%, 45% 8px)',
+        clipPath: props.ruler
+          ? 'polygon(0 0, 100% 0, 100% 5px, 60% 9px, 60% 100%, 40% 100%, 40% 9px, 0 5px)'
+          : 'inset(0 40%)',
       }}
     />
   );
@@ -431,12 +469,22 @@ export function ReviewToolbar(props: {
     onInlineClockHiddenChange: setInlineClockHidden,
   });
   const menuOpen = viewportFolded && viewportMenuOpen;
+  const exportMenu = useMemo(
+    () => ({ open: props.onOpenExport, active: !!props.exportActive }),
+    [props.onOpenExport, props.exportActive]
+  );
   const sequence = useContext(SequenceControlsContext);
   const clip = sequence?.clip;
   const track = sequence?.track;
   const leftId = sequence?.focus.leftId;
-  const composition = sequence && compositionOf(sequence.sequence);
-  const point = composition?.points.find((item) => item.id === sequence?.focus.positionId);
+  const composition = useMemo(
+    () => sequence?.sequence && compositionOf(screenSequence(sequence.sequence)),
+    [sequence?.sequence]
+  );
+  const webcam = track?.webcam?.enabled ? track.webcam : undefined;
+  const point = (webcam?.positions ?? composition?.points)?.find(
+    (item) => item.id === sequence?.focus.positionId
+  );
   const join =
     leftId && track?.joins.find((item) => item.leftId === leftId && item.rightId === clip?.id);
   const videoLane = !!sequence?.active && !sequence.selectedObject && !sequence.editing;
@@ -509,34 +557,36 @@ export function ReviewToolbar(props: {
         >
           <SkipForward size={16} aria-hidden="true" />
         </ReviewButton>
-        <div
-          data-transport-clock={props.playbackRange ? undefined : ''}
-          className="flex h-8 min-w-0 items-center justify-center text-center"
-        >
-          {props.playbackRange ? (
-            <ReviewLoopSummary
-              range={props.playbackRange}
-              busy={props.busy}
-              onClear={props.onClearPlaybackRange}
-            />
-          ) : (
-            <ReviewPlaybackClock
-              time={props.time}
-              duration={props.duration}
-              playing={props.playing}
-            />
-          )}
-        </div>
-        {!props.playbackRange &&
-        props.resultDuration !== undefined &&
-        Math.abs(props.resultDuration - props.duration) > 0.05 ? (
-          <output
-            title={translate('gallery.videoReview.resultDuration')}
-            className="review-result-duration"
+        <div data-transport-readout="" className="flex min-w-0 items-center gap-1.5">
+          <div
+            data-transport-clock={props.playbackRange ? undefined : ''}
+            className="flex h-8 min-w-0 items-center justify-center text-center"
           >
-            → {reviewTimeLabel(props.resultDuration)}
-          </output>
-        ) : null}
+            {props.playbackRange ? (
+              <ReviewLoopSummary
+                range={props.playbackRange}
+                busy={props.busy}
+                onClear={props.onClearPlaybackRange}
+              />
+            ) : (
+              <ReviewPlaybackClock
+                time={props.time}
+                duration={props.duration}
+                playing={props.playing}
+              />
+            )}
+          </div>
+          {!props.playbackRange &&
+          props.resultDuration !== undefined &&
+          Math.abs(props.resultDuration - props.duration) > 0.05 ? (
+            <output
+              title={translate('gallery.videoReview.resultDuration')}
+              className="review-result-duration"
+            >
+              → {reviewTimeLabel(props.resultDuration)}
+            </output>
+          ) : null}
+        </div>
       </div>
       <div data-toolbar-side="trailing" className="flex min-w-0 items-center justify-end gap-0.5">
         <ReviewSelectionActionsToolbar
@@ -550,7 +600,7 @@ export function ReviewToolbar(props: {
             !interval &&
             (join || point) &&
             sequence &&
-            (join || !sequence.compositionLocked) &&
+            (join || webcam || !sequence.compositionLocked) &&
             track &&
             !track.locked &&
             sequence.active &&
@@ -580,18 +630,28 @@ export function ReviewToolbar(props: {
                             rightId: join.rightId,
                             settings: null,
                           }
-                        : {
-                            kind: 'composition',
-                            value: {
-                              ...composition!,
-                              points: composition!.points.filter((item) => item !== point),
-                            },
-                          }
+                        : webcam
+                          ? {
+                              kind: 'webcam-layout',
+                              trackId: track.id,
+                              value: {
+                                ...webcam,
+                                positions: webcam.positions.filter((item) => item !== point),
+                              },
+                            }
+                          : {
+                              kind: 'composition',
+                              value: {
+                                ...composition!,
+                                points: composition!.points.filter((item) => item !== point),
+                              },
+                            }
                     ),
                   clear: sequence.clear,
                 }
               : actions && sequence
                 ? {
+                    preview: actions.preview,
                     clipActions: !actions.group && !clip?.cut && (
                       <>
                         <ReviewSequenceSplitButton controls={sequence} />
@@ -607,10 +667,17 @@ export function ReviewToolbar(props: {
                     ripple: !clip?.cut && !actions.blocked && (
                       <ReviewButton
                         label={translate('gallery.videoReview.sequenceRipple')}
+                        title={
+                          actions.group
+                            ? translate('gallery.videoReview.groupCutScope')
+                            : translate('gallery.videoReview.sequenceRippleHint')
+                        }
                         data-ui="gallery.videoReview.sequenceRipple"
+                        className="review-inspector-danger"
+                        {...actions.preview('ripple')}
                         onClick={() => actions.remove(true)}
                       >
-                        <BetweenHorizontalEnd size={16} aria-hidden />
+                        <FoldHorizontal size={16} aria-hidden />
                       </ReviewButton>
                     ),
                     interval:
@@ -621,6 +688,11 @@ export function ReviewToolbar(props: {
                               actions.group?.end ?? clipEnd(clip)
                             )
                         : undefined,
+                    duplicateLabel: translate(
+                      actions.group
+                        ? 'gallery.videoReview.duplicateAfterGroup'
+                        : 'gallery.videoReview.sequenceDuplicate'
+                    ),
                     duplicate: clip?.cut || actions.blocked ? undefined : actions.duplicate,
                     removeLabel: translate(
                       actions.group
@@ -656,7 +728,7 @@ export function ReviewToolbar(props: {
                 className={plain}
                 onClick={() => props.onZoom(1)}
               >
-                <BetweenHorizontalStart size={16} aria-hidden="true" />
+                <ScanLine size={16} aria-hidden="true" />
               </ReviewButton>
             </>
           ) : null}
@@ -668,25 +740,12 @@ export function ReviewToolbar(props: {
           zoom={props.zoom}
           onZoom={props.onZoom}
         />
-        <div data-toolbar-utilities className="flex shrink-0 items-center gap-0.5">
-          {props.onOpenExport ? (
-            <>
-              <ReviewToolbarSeparator />
-              {props.inspectorControls}
-              <ReviewButton
-                data-ui="gallery.videoReview.openExport"
-                label={translate('gallery.videoReview.exportSection')}
-                toolbarLabel={translate('gallery.videoReview.exportSection')}
-                toolbarPriority={4}
-                aria-pressed={!!props.exportActive}
-                className={plain}
-                onClick={props.onOpenExport}
-              >
-                <FileVideo size={16} aria-hidden="true" />
-              </ReviewButton>
-            </>
-          ) : null}
-          {props.utilityControls ?? <ReviewKeyboardHelp />}
+        <div data-toolbar-utilities className="flex shrink-0 items-center gap-2">
+          <StructureTools />
+          {props.onOpenExport && props.inspectorControls}
+          <ExportMenuContext.Provider value={exportMenu}>
+            {props.utilityControls ?? <ReviewKeyboardHelp />}
+          </ExportMenuContext.Provider>
         </div>
       </div>
     </div>
@@ -705,6 +764,7 @@ function ReviewViewportPopover(props: {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const openedByPointer = useRef(false);
   const { portalStyle } = useGlassSelectLayout({
     portal: true,
     isOpen: open,
@@ -727,7 +787,14 @@ function ReviewViewportPopover(props: {
         'button:not(:disabled), input:not(:disabled)'
       ) ?? []),
     ];
-    focusables()[0]?.focus({ preventScroll: true });
+    const first = focusables()[0];
+    if (first) {
+      if (openedByPointer.current && first instanceof HTMLInputElement && first.type === 'range') {
+        first.setAttribute('data-pointer-focus', 'true');
+      }
+      first.focus({ preventScroll: true });
+    }
+    openedByPointer.current = false;
     return watchReviewTimelineMenu(root, menu, close, (event) => {
       if (event.key === 'Tab') {
         const items = focusables();
@@ -765,8 +832,12 @@ function ReviewViewportPopover(props: {
         aria-expanded={open}
         dataUi="gallery.videoReview.viewportMenuTrigger"
         data-local-space-activation="true"
+        onPointerDown={() => {
+          openedByPointer.current = true;
+        }}
         onClick={() => onOpenChange(!open)}
         onKeyDown={(event) => {
+          openedByPointer.current = false;
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
           event.stopPropagation();
@@ -797,7 +868,7 @@ function ReviewViewportPopover(props: {
                     className={plain}
                     onClick={() => props.onZoom(1)}
                   >
-                    <BetweenHorizontalStart size={16} aria-hidden="true" />
+                    <ScanLine size={16} aria-hidden="true" />
                   </ReviewButton>
                   {props.navigationControls}
                 </div>
@@ -852,6 +923,23 @@ function ReviewZoomSlider(props: {
       step={0.1}
       value={Math.log2(props.value) * 25}
       onChange={(event) => props.onChange(2 ** (event.currentTarget.valueAsNumber / 25))}
+      onPointerDown={(event) => {
+        event.currentTarget.setAttribute('data-pointer-focus', 'true');
+      }}
+      onKeyDown={(event) => {
+        if (
+          event.key === 'Shift' ||
+          event.key === 'Control' ||
+          event.key === 'Alt' ||
+          event.key === 'Meta'
+        ) {
+          return;
+        }
+        event.currentTarget.removeAttribute('data-pointer-focus');
+      }}
+      onBlur={(event) => {
+        event.currentTarget.removeAttribute('data-pointer-focus');
+      }}
       style={rangeStyle}
     />
   );

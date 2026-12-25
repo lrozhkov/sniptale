@@ -1,4 +1,11 @@
-import { projectPresetCollectionFlags, dispatchPresetCollectionAction } from '../preset-collection';
+import {
+  dispatchPresetCollectionAction,
+  editorPresetDialogProps,
+  PresetCollectionDeleteDialog,
+  projectPresetCollectionFlags,
+  type DeletingPresetTarget,
+} from '../preset-collection';
+import { movePresetOrder } from '../preset-order';
 import { useState } from 'react';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
 import { translate } from '../../../../../platform/i18n';
@@ -17,6 +24,7 @@ import { SurfaceStylePresetEditor } from './editor';
 export function SurfaceStylePresetsSettings() {
   const resources = useSurfaceStylePresetCatalog();
   const [editor, setEditor] = useState<ManagedSurfaceStylePreset | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<DeletingPresetTarget | null>(null);
   const catalog = resources.catalog;
   const presets = resources.presets;
   const items: readonly SettingsCollectionItem[] = presets.map((preset) => ({
@@ -37,8 +45,11 @@ export function SurfaceStylePresetsSettings() {
     ),
     ...projectPresetCollectionFlags(preset),
   }));
-  const onAction = (action: SettingsCollectionAction) =>
-    dispatchPresetCollectionAction(presets, action, setEditor, resources.actions);
+  const onAction = (action: SettingsCollectionAction) => {
+    dispatchPresetCollectionAction(presets, action, setEditor, resources.actions, (preset) =>
+      setDeleting({ id: preset.id, name: preset.name })
+    );
+  };
   return (
     <section className={settingsSectionClassName} data-ui="settings.editor-resources.surfaces">
       <SettingsCollection
@@ -50,26 +61,24 @@ export function SurfaceStylePresetsSettings() {
         items={items}
         onAction={onAction}
         onMove={(intent: SettingsCollectionMoveIntent) => {
-          const ids = presets.map((preset) => preset.id);
-          const from = ids.indexOf(intent.itemId);
-          if (from < 0) return;
-          ids.splice(from, 1);
-          const to = intent.beforeItemId === null ? ids.length : ids.indexOf(intent.beforeItemId);
-          if (to < 0) return;
-          ids.splice(to, 0, intent.itemId);
+          const ids = movePresetOrder(presets, intent);
+          if (!ids) return;
           return resources.actions.onReorderAll(ids);
         }}
         state={catalog ? 'ready' : 'loading'}
       />
       <SurfaceStylePresetEditor
-        onClose={() => setEditor(null)}
-        onSave={(name, style) =>
-          editor === 'new'
-            ? resources.actions.onCreate(name, style)
-            : resources.actions.onEdit(editor!.id, name, style)
-        }
-        open={editor !== null}
-        preset={editor === 'new' ? null : editor}
+        {...editorPresetDialogProps(
+          editor,
+          setEditor,
+          resources.actions.onCreate,
+          resources.actions.onEdit
+        )}
+      />
+      <PresetCollectionDeleteDialog
+        target={deleting}
+        onClear={() => setDeleting(null)}
+        onDelete={resources.actions.onDelete}
       />
     </section>
   );

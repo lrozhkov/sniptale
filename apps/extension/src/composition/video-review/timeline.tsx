@@ -1,3 +1,8 @@
+import { useStructure } from './project-structure';
+import { StructureOverview, SceneDragPreview } from './structure-strip';
+import { clipEnd } from '../../features/video/review/montage/clock';
+import { InsertMonitorContext } from './sequence-insert-preview';
+import { intervalImpact, sequenceGapAt } from './sequence-ranges';
 import { ReviewCompositionRow, SequenceControlsContext } from './sequence-controls';
 import {
   videoDetail,
@@ -26,7 +31,7 @@ import { ReviewTrackVisibilityButton } from './track-row';
 import { ReviewTimelinePanes } from './timeline-panes';
 import {
   ReviewTimelineResizeGuide,
-  type ReviewKeyDragDraft,
+  type ReviewBoundaryDraft,
   type ReviewKeyDropHandle,
   type ReviewResizeCommitHandle,
 } from './timeline-resize-guide';
@@ -56,7 +61,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { ReviewTrackRow, ReviewTrackCuts, reviewTrackMetrics } from './track-row';
 import { createTrackProjection } from './track-projection';
 import { ReviewPlayhead, ReviewRulerRow, ReviewToolbar } from './timeline-chrome';
-import { ReviewCommentMarkers } from './timeline-comment-markers';
+import { ReviewCommentMarkers, TaskRailContext, useTaskDraft } from './timeline-comment-markers';
 import { ReviewSourceLane, type ReviewSourceLaneContentProps } from './timeline-selection';
 import type {
   ComponentProps,
@@ -106,10 +111,10 @@ export type ReviewTimelineZoomAnchor =
   | null;
 
 export type ReviewTimelinePreviewCallbacks = {
-  onHoverIntent?: ((starting: boolean) => void) | undefined;
+  onHoverIntent?: ((starting: boolean, awaitSelectionClick?: boolean) => void) | undefined;
   onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
   onResizePreviewTime?:
-    | ((time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => void)
+    | ((time: number | null, resultTime?: number, draft?: ReviewBoundaryDraft) => void)
     | undefined;
   onResizePreviewRelease?: ((time: number, resultTime?: number) => void) | undefined;
   onKeyDropBegin?: (() => ReviewKeyDropHandle) | undefined;
@@ -124,6 +129,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     sourceId?: string | undefined;
     interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
     keyboardEnabled?: boolean | undefined;
+    retainedActionTracks?: ReadonlyMap<string, string> | undefined;
     mouseEnabled?: boolean | undefined;
     onToggleFamily?(family: 'keyboard' | 'mouse'): void;
     actionsEnabled?: boolean | undefined;
@@ -176,6 +182,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     stylePinned?: boolean;
     textTrack?: ReactNode;
     annotationEffectsTrack?: ReactNode;
+    canvasGraphicsTrack?: ReactNode;
     boundaries?: readonly number[];
     snapTimes?: readonly number[] | undefined;
     onRangeCommit?(range: ReviewAnchor): void;
@@ -204,6 +211,10 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     actionsTrackVisible?: boolean;
     onMarker(marker: ReviewTelemetryMarker): void;
     onComment(annotation: ReviewAnnotation): void;
+    fixedCommentIds?: ReadonlySet<string> | undefined;
+    onMoveComment?:
+      | ((note: ReviewAnnotation, anchor: ReviewAnchor) => Promise<boolean>)
+      | undefined;
   };
 
 const TIMELINE_POINTER_EXCLUDED = [
@@ -215,6 +226,7 @@ const TIMELINE_POINTER_EXCLUDED = [
   '[data-zoom-edge]',
   '[data-motion-edge]',
   '[data-press-edge]',
+  '[data-fade-edge]',
   '[data-text-edge]',
   '[data-annotation-effect-edge]',
   '[data-dragging="true"]',
@@ -263,11 +275,10 @@ function captureTimelinePointer(
 function ReviewTimelineSurface(
   props: Omit<TimelineProps, 'zoomAnchor'> & { zoomAnchor?: number | null | undefined }
 ) {
+  const insertMonitor = useContext(InsertMonitorContext);
   const sequence = useContext(SequenceControlsContext);
   const extended = !!sequence && sequence.cuts?.mode !== 'basic';
-  const reserve = extended ? 12 : 0;
-  const { viewport, gutter, width: viewportWidth } = useReviewTimelineGeometry();
-  const width = viewportWidth * (1 - reserve / 100);
+  const { viewport, gutter, width } = useReviewTimelineGeometry();
   const { zoom, navigation, navigate, onZoom, wheelTarget, follow } = useReviewTimelineNavigation(
     { ...props, extended },
     {
@@ -276,6 +287,8 @@ function ReviewTimelineSurface(
       width,
     }
   );
+  // Fit uses the full viewport. An edge drag can still extend the workspace at any scale.
+  const reserve = zoom > 1 ? 12 : 0;
   const { onHistoryRange, duration } = props;
   const reportedHistory = useRef<{
     report: NonNullable<TimelineProps['onHistoryRange']>;
@@ -291,7 +304,7 @@ function ReviewTimelineSurface(
         ((viewport.current?.scrollLeft ?? 0) / Math.max(1, width * zoom)) * duration
       )
     );
-    const span = (duration * viewportWidth) / Math.max(1, width * zoom);
+    const span = duration / zoom;
     const end = Math.max(start, Math.min(duration, start + span));
     if (!Number.isFinite(start) || !Number.isFinite(end)) return;
     const previous = reportedHistory.current;
@@ -299,7 +312,7 @@ function ReviewTimelineSurface(
       return;
     reportedHistory.current = { report: onHistoryRange, start, end };
     onHistoryRange({ start, end });
-  }, [onHistoryRange, duration, width, zoom, viewport, viewportWidth]);
+  }, [onHistoryRange, duration, width, zoom, viewport]);
   useEffect(() => reportHistoryRange(), [reportHistoryRange]);
   const ruler = useReviewRulerRange({
     ...props,
@@ -419,7 +432,7 @@ function ReviewTimelineSurface(
     applyRelease(approved.sample);
   }, [props.busy, applyRelease]);
   const handleResizeBoundaryTime = useCallback(
-    (time: number | null, draft?: ReviewKeyDragDraft) => {
+    (time: number | null, draft?: ReviewBoundaryDraft) => {
       if (draft) latestOnResizePreviewTime.current?.(time, undefined, draft);
       else latestOnResizePreviewTime.current?.(time);
     },
@@ -430,18 +443,34 @@ function ReviewTimelineSurface(
     hoverIntent.current = { pointerId };
     props.onHoverIntent?.(true);
   };
-  const releaseHoverIntent = (pointerId: number) => {
+  const releaseHoverIntent = (pointerId: number, awaitSelectionClick = false) => {
     if (!hoverIntent.current || hoverIntent.current.pointerId !== pointerId) return false;
     hoverIntent.current = null;
-    props.onHoverIntent?.(false);
+    if (awaitSelectionClick) props.onHoverIntent?.(false, true);
+    else props.onHoverIntent?.(false);
     return true;
   };
   const order = props.trackOrder ?? (sequence ? REVIEW_SEQUENCE_ORDER : REVIEW_TRACK_ORDER);
+  const showInterval =
+    sequence?.active &&
+    !sequence.selectedObject &&
+    !sequence.editing &&
+    !sequence.clip &&
+    !sequence.focus.styleLane &&
+    sequence.focus.positionId === undefined;
+  const intervalHighlight = useMemo(
+    () =>
+      showInterval ? (
+        <SequenceIntervalHighlight previewSource={plane.previewSource} range={ruler.range} />
+      ) : null,
+    [showInterval, plane.previewSource, ruler.range]
+  );
   const rows: Partial<Record<QuickEditTrack, ReactNode>> = {
     keyboard: <ReviewTimelineEvents {...props} family="keyboard" width={width} zoom={zoom} />,
     mouse: <ReviewTimelineEvents {...props} family="mouse" width={width} zoom={zoom} />,
     source: (
       <ReviewPlaneSourceLane
+        intervalHighlight={intervalHighlight}
         previewSource={plane.previewSource}
         selection={props.selection}
         annotations={props.annotations}
@@ -513,11 +542,16 @@ function ReviewTimelineSurface(
       data-ui="gallery.videoReview.timeline"
       data-active-tool-lane={activeLane ?? undefined}
       data-review-note-range={noteRangeSelection ? 'true' : undefined}
-      className={`@container flex min-h-0 ${timelineHeight} min-w-0 max-w-full shrink-0 flex-col
-        overflow-hidden border-t border-[var(--sniptale-color-border-soft)]`}
+      className={`@container relative flex min-h-0 ${timelineHeight} min-w-0 max-w-full shrink-0 flex-col
+        overflow-hidden`}
     >
       <ReviewTimelineHints />
-      <div className="shrink-0" data-ui="gallery.videoReview.timelineChrome">
+      <StructureOverview />
+      <div
+        inert={insertMonitor?.active}
+        className="shrink-0"
+        data-ui="gallery.videoReview.timelineChrome"
+      >
         <ReviewToolbar
           {...props}
           playbackRange={props.playbackRange}
@@ -553,7 +587,7 @@ function ReviewTimelineSurface(
             reportHistoryRange();
           }}
           {...follow.interaction}
-          className={`w-full min-h-0 min-w-0 max-w-full overflow-auto overscroll-contain
+          className={`sniptale-scroll-compact w-full min-h-0 min-w-0 max-w-full overflow-auto overscroll-contain
           ${props.fillHeight ? 'flex-1' : ''}`}
         >
           <div
@@ -563,7 +597,7 @@ function ReviewTimelineSurface(
               extended
                 ? {
                     boxSizing: 'content-box',
-                    width: (100 - reserve) * zoom + '%',
+                    width: 100 * zoom + '%',
                     paddingRight: `calc(${reserve}% + var(--review-extension, 0px))`,
                   }
                 : undefined
@@ -580,7 +614,7 @@ function ReviewTimelineSurface(
               aria-valuemax={props.duration}
               aria-valuenow={props.time}
               aria-valuetext={reviewTimeLabel(props.time)}
-              className={`group/plane relative pb-2 outline-none focus-visible:ring-1
+              className={`relative pb-2 outline-none focus-visible:ring-1
             focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)]
             ${extended ? '' : 'overflow-clip'}`}
               style={
@@ -591,12 +625,13 @@ function ReviewTimelineSurface(
                       ? '100%'
                       : `calc(${zoom * 100}% - ${gutter * (zoom - 1)}px)`,
                   '--review-tail': extended
-                    ? `calc(${(100 * reserve) / ((100 - reserve) * zoom)}% + var(--review-extension, 0px))`
+                    ? `calc(${reserve / zoom}% + var(--review-extension, 0px))`
                     : undefined,
                   '--review-track-gutter': `${gutter}px`,
                 } as CSSProperties
               }
               onPointerDownCapture={(event) => {
+                if (event.target instanceof Element && event.target.closest('.story-rail')) return;
                 cancelPendingResizeApproval();
                 pendingResizeRelease.current = null;
                 resizeReleasePointer.current = null;
@@ -610,6 +645,49 @@ function ReviewTimelineSurface(
                   }
                   hover.clear();
                 }
+              }}
+              onDoubleClick={(event) => {
+                if (
+                  !sequence?.selectInterval ||
+                  sequence.blocked ||
+                  sequence.configuring ||
+                  sequence.editing ||
+                  props.busy ||
+                  event.defaultPrevented ||
+                  event.button !== 0 ||
+                  event.shiftKey ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.altKey
+                )
+                  return;
+                // Pointer capture can retarget both clicks to the time plane.
+                const planeNode = event.currentTarget;
+                const hit =
+                  event.target === planeNode
+                    ? planeNode.ownerDocument.elementFromPoint(event.clientX, event.clientY)
+                    : event.target;
+                if (
+                  !(hit instanceof Element) ||
+                  !planeNode.contains(hit) ||
+                  hit.closest(TIMELINE_POINTER_EXCLUDED) ||
+                  hit.closest(TIMELINE_POINTER_TARGETS)
+                )
+                  return;
+                const row = hit.closest('[data-review-clip-row]');
+                const trackId =
+                  row?.closest<HTMLElement>('[data-review-owner]')?.dataset['reviewOwner'];
+                const displayed = sequence.cuts?.sequence ?? sequence.sequence;
+                const track = displayed.tracks.find((item) => item.id === trackId);
+                if (!track || track.locked) return;
+                const time = planeTimeFromBounds(
+                  planeNode.getBoundingClientRect(),
+                  event.clientX,
+                  props.duration,
+                  gutter
+                );
+                const interval = sequenceGapAt(track, time);
+                if (interval) sequence.select({ trackId: track.id, interval });
               }}
               onPointerDown={plane.onPointerDown}
               onPointerMoveCapture={(event) => {
@@ -629,6 +707,14 @@ function ReviewTimelineSurface(
                 else hover.clear();
               }}
               onPointerMove={plane.onPointerMove}
+              onKeyDown={(event) => {
+                if (
+                  event.target === event.currentTarget &&
+                  !event.shiftKey &&
+                  (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+                )
+                  ruler.interaction.onKeyDown?.(event);
+              }}
               onKeyDownCapture={() => {
                 timelinePointer?.clear();
               }}
@@ -667,7 +753,12 @@ function ReviewTimelineSurface(
               onPointerUp={(event) => {
                 pendingResizeRelease.current = null;
                 plane.onPointerUp(event);
-                releaseHoverIntent(event.pointerId);
+                releaseHoverIntent(
+                  event.pointerId,
+                  event.target instanceof Element &&
+                    !event.target.closest(TIMELINE_POINTER_EXCLUDED) &&
+                    !!event.target.closest(TIMELINE_POINTER_TARGETS)
+                );
                 if (resizeReleasePointer.current === event.pointerId) {
                   resizeReleasePointer.current = null;
                   return;
@@ -714,6 +805,9 @@ function ReviewTimelineSurface(
                 hover.clear();
               }}
             >
+              <SceneDragPreview />
+              <span aria-hidden="true" data-review-magnet-guide="" />
+              {insertMonitor && <div ref={insertMonitor.lane} className="review-insert-layer" />}
               <ReviewPlanePlaybackRangeOverlay
                 previewSource={plane.previewSource}
                 fallbackRange={displayedRange}
@@ -747,19 +841,24 @@ function ReviewTimelineSurface(
               >
                 <ReviewPlaneRulerRow
                   extended={extended}
+                  onTaskSeek={props.onSeek}
+                  taskAnchors={props.annotations}
+                  taskDisplay={props.sourceDisplay?.sourceToDisplay}
                   tasksBusy={!!props.busy}
                   taskRange={displayedRange}
-                  tasks={
-                    props.annotations.some(
+                  renderTasks={(annotations, fixed) =>
+                    annotations.some(
                       ({ anchor }) => anchor.kind === 'point' || anchor.kind === 'range'
                     ) ? (
                       <ReviewCommentMarkers
-                        annotations={props.annotations}
+                        annotations={annotations}
                         duration={props.duration}
                         edits={props.sourceLaneEdits ?? props.edits}
                         selectedAnnotationId={props.selectedAnnotationId}
                         hoveredAnnotation={props.hoveredAnnotation}
                         hoveredAnnotationId={props.hoveredAnnotationId}
+                        fixedCommentIds={fixed ?? props.fixedCommentIds}
+                        onMoveComment={props.onMoveComment}
                         onComment={props.onComment}
                       />
                     ) : null
@@ -779,9 +878,13 @@ function ReviewTimelineSurface(
                   gutter={gutter}
                   width={Math.max(1, width * zoom)}
                 />
-                <div inert={props.busy} className="flex flex-col">
+                <div inert={props.busy || insertMonitor?.active} className="flex flex-col">
                   {order.map((track) => {
                     if (sequence && videoDetail(track)) return null;
+                    if (track === 'canvasGraphics')
+                      return sequence ? (
+                        <Fragment key={track}>{props.canvasGraphicsTrack}</Fragment>
+                      ) : null;
                     if (track === 'composition')
                       return sequence ? (
                         <ReviewCompositionRow key={track} compact={props.sourceCompact} />
@@ -941,6 +1044,51 @@ const ReviewPlaneSourceLanePresentation = memo(function ReviewPlaneSourceLanePre
   return <ReviewSourceLane {...laneProps} {...commands} drawingRange={drawingRange} />;
 });
 
+function SequenceIntervalHighlight({
+  previewSource,
+  range,
+}: {
+  previewSource: ReviewTimelinePlanePreviewSource;
+  range: ReviewPlaybackRange | null;
+}) {
+  const controls = useContext(SequenceControlsContext);
+  const draft = useSyncExternalStore(previewSource.subscribe, previewSource.readTrack);
+  const selection = draft ?? range?.result ?? range ?? controls?.range;
+  const editing = controls?.cuts;
+  if (!controls || !editing?.track || editing.blocked || !selection || !controls.duration)
+    return null;
+  const anchor = { ...selection, kind: 'range' as const };
+  if (!editing.canApply('cut', anchor)) return null;
+  const impact = intervalImpact(editing.track, selection);
+  const position = (start: number, end: number) => ({
+    left: (start / controls.duration) * 100 + '%',
+    width: ((end - start) / controls.duration) * 100 + '%',
+  });
+  return (
+    <>
+      {impact.spans.map(({ start, end }) => (
+        <span key={start} aria-hidden="true" data-review-cut-time="" style={position(start, end)} />
+      ))}
+      {impact.footage.map(({ start, end }) => (
+        <span
+          key={start}
+          aria-hidden="true"
+          data-review-cut-preview=""
+          style={position(start, end)}
+        />
+      ))}
+      {impact.later.map((clip) => (
+        <span
+          key={clip.id}
+          aria-hidden="true"
+          data-review-cut-shift=""
+          style={position(Math.max(impact.end, clip.start), clipEnd(clip))}
+        />
+      ))}
+    </>
+  );
+}
+
 /** Subscribes only the range overlay to imperative track range-drag preview updates. */
 function ReviewPlanePlaybackRangeOverlay(props: {
   previewSource: ReviewTimelinePlanePreviewSource;
@@ -969,11 +1117,36 @@ function ReviewPlanePlaybackRangeOverlay(props: {
 function ReviewPlaneRulerRow(
   props: ComponentProps<typeof ReviewRulerRow> & {
     previewSource: ReviewTimelinePlanePreviewSource;
+    taskDisplay: ((value: number, edge?: 'end') => number) | undefined;
+    renderTasks: (
+      annotations: readonly ReviewAnnotation[],
+      fixed: ReadonlySet<string> | undefined
+    ) => ReactNode;
   }
 ) {
-  const { previewSource, range, ...rulerProps } = props;
+  const { previewSource, range, renderTasks, taskDisplay, ...rulerProps } = props;
+  const draft = useTaskDraft(props.duration, taskDisplay);
+  const feed = useContext(TaskRailContext);
+  const notes = useStructure()?.pointsHidden ? [] : (feed?.annotations ?? props.taskAnchors ?? []);
+  const tasks = renderTasks(notes, feed?.fixedCommentIds);
   const trackPreview = useSyncExternalStore(previewSource.subscribe, previewSource.readTrack);
-  return <ReviewRulerRow {...rulerProps} range={trackPreview ?? range} />;
+  return (
+    <ReviewRulerRow
+      {...rulerProps}
+      taskAnchors={notes}
+      tasks={
+        draft ? (
+          <>
+            {tasks}
+            {draft}
+          </>
+        ) : (
+          tasks
+        )
+      }
+      range={trackPreview ?? range}
+    />
+  );
 }
 
 const REVIEW_TIMELINE_ACTIONS_MAX_HEIGHT =
@@ -1021,9 +1194,11 @@ function ReviewTimelineEvents(
           reviewInteractionFamily(m) === props.family &&
           (!id ||
             !sequence ||
-            (m.sequenceEvent?.trackId ?? videoItemOwner(sequence, 'press', m.ref.id)) === id)
+            (m.sequenceEvent?.trackId ??
+              props.retainedActionTracks?.get(m.ref.id) ??
+              videoItemOwner(sequence, 'press', m.ref.id)) === id)
       ),
-    [props.markers, props.family, id, sequence]
+    [props.markers, props.family, id, sequence, props.retainedActionTracks]
   );
   const selectedKind = props.selectedTelemetryRef?.kind;
   const selectedId = props.selectedTelemetryRef?.id;
@@ -1287,7 +1462,7 @@ export function ReviewTimeline(props: TimelineProps) {
   );
   const onResizePreviewTime = props.onResizePreviewTime;
   const previewResize = useCallback(
-    (value: number | null, _resultTime?: number, draft?: ReviewKeyDragDraft) => {
+    (value: number | null, _resultTime?: number, draft?: ReviewBoundaryDraft) => {
       if (value === null) {
         onResizePreviewTime?.(null);
         return;
@@ -1574,6 +1749,25 @@ export function ReviewTimeline(props: TimelineProps) {
               (item) => item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
             ) ?? marker
           )
+        }
+        onMoveComment={
+          props.onMoveComment
+            ? (note, value) => {
+                const original = props.annotations.find((item) => item.id === note.id);
+                if (!original) return Promise.resolve(false);
+                const mapped = range(value, true);
+                if (
+                  mapped.kind === 'range' &&
+                  original.anchor.kind === 'range' &&
+                  note.anchor.kind === 'range' &&
+                  value.kind === 'range'
+                ) {
+                  if (value.start === note.anchor.start) mapped.start = original.anchor.start;
+                  if (value.end === note.anchor.end) mapped.end = original.anchor.end;
+                }
+                return props.onMoveComment!(original, mapped);
+              }
+            : undefined
         }
         onComment={(note) =>
           props.onComment(props.annotations.find((item) => item.id === note.id) ?? note)

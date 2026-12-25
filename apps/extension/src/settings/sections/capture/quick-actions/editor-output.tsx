@@ -26,7 +26,7 @@ export function QuickActionsEditorAdvancedOutputFields(props: {
   }
 
   return (
-    <div className="mt-3 sniptale-parameter-stack">
+    <div className="sniptale-parameter-stack">
       <QuickActionsFormatField state={props.state} />
       <QuickActionsQualityField state={props.state} />
     </div>
@@ -37,25 +37,29 @@ export function QuickActionsEditorToggleRow(props: {
   state: QuickActionsEditorOutputState;
   includeExitAfterCapture?: boolean;
 }) {
+  if (!props.includeExitAfterCapture) {
+    return null;
+  }
+
   return (
     <div className="sniptale-parameter-stack">
-      {props.includeExitAfterCapture ? (
-        <QuickActionsBooleanToggle
-          checked={Boolean(props.state.editForm?.exitAfterCapture)}
-          label={translate('settings.quickActions.exitAfterCaptureLabel')}
-          onToggle={() =>
-            props.state.updateFormField('exitAfterCapture', !props.state.editForm?.exitAfterCapture)
-          }
-        />
-      ) : null}
+      <QuickActionsBooleanToggle
+        checked={Boolean(props.state.editForm?.exitAfterCapture)}
+        label={translate('settings.quickActions.exitAfterCaptureLabel')}
+        onToggle={() =>
+          props.state.updateFormField('exitAfterCapture', !props.state.editForm?.exitAfterCapture)
+        }
+      />
     </div>
   );
 }
 
 function QuickActionsFormatField(props: { state: QuickActionsEditorOutputState }) {
+  const label = translate('settings.quickActions.imageFormatLabel');
   return (
-    <SettingsControlRow label={translate('settings.quickActions.imageFormatLabel')}>
+    <SettingsControlRow label={label}>
       <ProductSelect
+        aria-label={label}
         controlSize="sm"
         containerClassName="settings-compact-select-shell"
         value={props.state.editForm?.imageFormat || ''}
@@ -75,9 +79,11 @@ function QuickActionsFormatField(props: { state: QuickActionsEditorOutputState }
 }
 
 function QuickActionsQualityField(props: { state: QuickActionsEditorOutputState }) {
+  const label = translate('settings.quickActions.qualityLabel');
   return (
-    <SettingsControlRow label={translate('settings.quickActions.qualityLabel')}>
+    <SettingsControlRow label={label}>
       <ProductSelect
+        aria-label={label}
         controlSize="sm"
         containerClassName="settings-compact-select-shell"
         value={
@@ -103,12 +109,14 @@ function QuickActionsQualityField(props: { state: QuickActionsEditorOutputState 
 }
 
 function QuickActionsAfterCaptureField(props: { state: QuickActionsEditorOutputState }) {
+  const label = translate('settings.quickActions.afterCaptureLabel');
   const allowedActions = props.state.editForm
     ? getAllowedQuickActionAfterCaptureActions(props.state.editForm)
     : null;
   return (
-    <SettingsControlRow label={translate('settings.quickActions.afterCaptureLabel')}>
+    <SettingsControlRow label={label}>
       <ProductSelect
+        aria-label={label}
         controlSize="sm"
         containerClassName="settings-compact-select-shell"
         value={props.state.editForm?.afterCapture ?? 'download_default'}

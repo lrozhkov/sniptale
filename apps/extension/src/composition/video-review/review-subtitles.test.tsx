@@ -90,10 +90,17 @@ it('exports the actual inspector document on the final video clock without chang
         )!
         .click()
     );
-    await fixture.click('subtitlesTitle');
+    await act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-text-voice-trigger="subtitles:all"]')!
+        .click()
+    );
     expect(fixture.host.textContent).toContain('Hidden authored phrase');
-    expect(fixture.button('subtitlesDownload').disabled).toBe(false);
-    await fixture.click('subtitlesDownload');
+    const download = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.textOperationDrawer"] button[aria-label="gallery.videoReview.subtitlesDownload"]'
+    )!;
+    expect(download.disabled).toBe(false);
+    await act(async () => download.click());
     expect(integration.subtitles).toHaveBeenCalledOnce();
     const blob: Blob = integration.subtitles.mock.calls[0]![0];
     const content = await new Promise<string>((resolve) => {

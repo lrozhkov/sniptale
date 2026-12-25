@@ -1,3 +1,4 @@
+import { Search } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../../platform/i18n';
@@ -7,6 +8,7 @@ import type { SettingsTab } from '.';
 import { settingsPageSidebarClassName } from '../../section-surface';
 
 interface SettingsSidebarProps {
+  onSearch?: () => void;
   activeTab: SettingsTab;
   disabled?: boolean;
   onTabChange: (tab: SettingsTab) => void;
@@ -92,7 +94,12 @@ function SettingsSidebarItem(props: {
   );
 }
 
-export function SettingsSidebar({ activeTab, disabled, onTabChange }: SettingsSidebarProps) {
+export function SettingsSidebar({
+  activeTab,
+  disabled,
+  onSearch,
+  onTabChange,
+}: SettingsSidebarProps) {
   const list = useRef<HTMLDivElement>(null);
   const [markerTop, setMarkerTop] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -105,6 +112,7 @@ export function SettingsSidebar({ activeTab, disabled, onTabChange }: SettingsSi
         target.top - node.getBoundingClientRect().top + node.scrollTop + (target.height - 18) / 2
       );
     };
+    selected.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(node);
@@ -120,22 +128,34 @@ export function SettingsSidebar({ activeTab, disabled, onTabChange }: SettingsSi
     >
       <div
         data-ui="settings.sidebar.header"
-        className={`sniptale-settings-sidebar-header border-b border-solid
-          border-[var(--sniptale-color-border-soft)] px-3 py-2.5`}
+        className={`sniptale-settings-sidebar-header flex items-center justify-between border-b border-solid
+          border-[var(--sniptale-color-border-soft)] pl-3 pr-2 py-1`}
       >
         <p
-          className={`text-[12px] leading-4 font-semibold tracking-[0.01em]
+          className={`sniptale-settings-sidebar-title text-[13px] leading-4 font-semibold tracking-[0.01em]
             text-[var(--sniptale-color-text-secondary)]`}
         >
           {sidebarTitle}
         </p>
+        {onSearch ? (
+          <ContentToolbarButton
+            tone="utility"
+            type="button"
+            disabled={disabled}
+            aria-label={translate('settings.navigation.search')}
+            title={translate('settings.navigation.search')}
+            onClick={onSearch}
+          >
+            <Search size={16} aria-hidden="true" />
+          </ContentToolbarButton>
+        ) : null}
       </div>
 
       <div
         ref={list}
         data-ui="settings.sidebar.nav-list"
         className={`sniptale-settings-sidebar-nav-list relative min-h-0 flex-1
-          space-y-2.5 overflow-x-hidden overflow-y-auto p-2`}
+          space-y-2.5 overflow-x-hidden overflow-y-auto overscroll-contain p-2`}
       >
         <span
           aria-hidden="true"

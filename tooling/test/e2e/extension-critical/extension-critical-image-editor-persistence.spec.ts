@@ -688,23 +688,34 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto(`${hostOrigin}${EDITOR_HARNESS_PATH}`);
     await waitForEditorReady(page);
     await page.locator('[data-ui="editor.floating.layers.mode.frame"]').click();
+    await page
+      .locator('[data-ui="editor.frame.background-mode"]')
+      .getByRole('button')
+      .nth(1)
+      .click();
     const fields = page.locator('[data-ui="editor.frame.padding-fields"]');
-    const row = fields.locator('[data-ui="shared.linked-padding-fields"] > div').first();
-    const input = row.locator('input');
+    const row = fields.locator('.sniptale-parameter-row').first();
+    const input = row.getByRole('textbox');
     const label = row.locator('.sniptale-parameter-name');
     await row.scrollIntoViewIfNeeded();
     const labelBox = (await label.boundingBox())!;
     const inputBox = (await input.boundingBox())!;
-    const range = fields.locator('input[type="range"]');
     await page.mouse.move(
       (labelBox.x + labelBox.width + inputBox.x) / 2,
       inputBox.y + inputBox.height / 2
     );
-    await expect(range).toHaveAttribute('tabindex', '0');
-    await range.hover();
-    await expect(range).toHaveAttribute('tabindex', '0');
+    await input.hover();
+    await expect(fields.locator('[data-ui="editor.frame.padding-slider"]')).toHaveCount(0);
+    await expect(fields.locator('input[type="range"]')).toHaveCount(0);
+    await expect(fields.getByRole('slider', { includeHidden: true })).toHaveCount(0);
+    await expect(
+      row.locator('[data-ui="shared.ui.compact-inspector.numeric-stepper"]')
+    ).toBeVisible();
     await input.fill('48');
     await input.press('Enter');
+    await expect(input).toHaveValue('48');
+    await input.fill('72');
+    await input.press('Escape');
     await expect(input).toHaveValue('48');
     await page.screenshot({ path: info.outputPath('padding-hover-gap.png') });
   });

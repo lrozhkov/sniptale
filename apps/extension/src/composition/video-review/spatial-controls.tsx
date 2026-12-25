@@ -1,7 +1,7 @@
+import { CANVAS_ROTATE_DOT_PATH } from '../../ui/drawing-tools/selection-chrome';
 import { createContext, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Focus, Move, RotateCw, Scan } from 'lucide-react';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { Focus, Move, RotateCcw, RotateCw, Scan } from 'lucide-react';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
@@ -12,7 +12,7 @@ import {
   type ReviewSpatialControlPoint,
 } from './spatial-control-geometry';
 import { useSpatialGesture, type SpatialTool, type SpatialAxis } from './spatial-gesture';
-import { ReviewButton, reviewTextButtonClassName } from './controls';
+import { ReviewButton, reviewIconButtonClassName, reviewTextButtonClassName } from './controls';
 import './spatial-controls.css';
 
 const toolLabels = {
@@ -81,8 +81,50 @@ export function ReviewSpatialToolbar(props: {
           ? 'gallery.videoReview.spatialResetRotation'
           : 'gallery.videoReview.spatialResetFocus'
   );
-  if (props.contextual && props.effect === '3d') {
-    const ActiveIcon = toolIcons[props.tool];
+  const compact = props.contextual && props.effect === '3d';
+  const tools =
+    props.effect === '3d' ? (
+      <div
+        className="review-spatial-tools"
+        role="group"
+        aria-label={translate('gallery.videoReview.spatialTools')}
+      >
+        {(['tilt', 'rotation', 'focus'] as const).map((tool) => {
+          const Icon = toolIcons[tool];
+          const active = props.tool === tool;
+          const label = translate(toolLabels[tool]);
+          return (
+            <ReviewButton
+              key={tool}
+              label={label}
+              aria-pressed={active}
+              title={compact || !active ? label : undefined}
+              disabled={props.disabled}
+              className={
+                compact
+                  ? reviewIconButtonClassName
+                  : `${reviewTextButtonClassName} review-spatial-tool ${
+                      active ? 'review-spatial-tool-active' : '!gap-0 !px-0'
+                    }`
+              }
+              onClick={() => props.onTool(tool)}
+            >
+              <Icon size={16} aria-hidden />
+              {!compact && (
+                <span aria-hidden="true" className="review-spatial-tool-label">
+                  {label}
+                </span>
+              )}
+            </ReviewButton>
+          );
+        })}
+      </div>
+    ) : null;
+  const axis =
+    props.tool === 'tilt' ? (
+      <SpatialAxisSwitch axis={props.axis} disabled={props.disabled} onAxis={props.onAxis} />
+    ) : null;
+  if (compact) {
     return (
       <div
         className="review-spatial-toolbar"
@@ -90,27 +132,20 @@ export function ReviewSpatialToolbar(props: {
         data-contextual="true"
       >
         <div className="review-spatial-context-bar" data-ui="gallery.videoReview.spatialContext">
-          {props.tool === 'tilt' ? (
-            <div className="review-spatial-axis-wrap">
-              <SpatialAxisSwitch
-                axis={props.axis}
-                disabled={props.disabled}
-                onAxis={props.onAxis}
-              />
-            </div>
-          ) : (
-            <span className="review-spatial-gesture-badge">
-              <ActiveIcon size={14} aria-hidden />
-              <span>{translate(toolLabels[props.tool])}</span>
-            </span>
-          )}
-          <ReviewButton
-            type="button"
-            className={`${reviewTextButtonClassName} review-spatial-context-reset`}
-            label={resetLabel}
-            disabled={props.disabled}
-            onClick={props.onReset}
-          />
+          {tools}
+          <div className="review-spatial-context-actions">
+            {axis && <div className="review-spatial-axis-wrap">{axis}</div>}
+            <ReviewButton
+              type="button"
+              className={reviewIconButtonClassName}
+              label={resetLabel}
+              title={resetLabel}
+              disabled={props.disabled}
+              onClick={props.onReset}
+            >
+              <RotateCcw size={16} aria-hidden />
+            </ReviewButton>
+          </div>
         </div>
       </div>
     );
@@ -128,44 +163,8 @@ export function ReviewSpatialToolbar(props: {
   );
   return (
     <div className="review-spatial-toolbar" data-ui="gallery.videoReview.spatialTools">
-      {props.effect === '3d' ? (
-        <div
-          className="review-spatial-tools"
-          role="group"
-          aria-label={translate('gallery.videoReview.spatialTools')}
-        >
-          {(['tilt', 'rotation', 'focus'] as const).map((tool) => {
-            const Icon = toolIcons[tool];
-            return (
-              <ProductActionButton
-                type="button"
-                key={tool}
-                compact
-                tone="toggle"
-                active={props.tool === tool}
-                className={`review-spatial-tool ${props.tool === tool ? 'review-spatial-tool-active' : ''}`}
-                aria-label={translate(toolLabels[tool])}
-                aria-pressed={props.tool === tool}
-                title={translate(toolLabels[tool])}
-                disabled={props.disabled}
-                onClick={() => props.onTool(tool)}
-              >
-                <Icon size={15} aria-hidden />
-                <span aria-hidden="true" className="review-spatial-tool-label">
-                  {translate(toolLabels[tool])}
-                </span>
-              </ProductActionButton>
-            );
-          })}
-        </div>
-      ) : null}
-      <div className="review-spatial-context">
-        {props.tool === 'tilt' ? (
-          <SpatialAxisSwitch axis={props.axis} disabled={props.disabled} onAxis={props.onAxis} />
-        ) : (
-          props.children
-        )}
-      </div>
+      {tools}
+      <div className="review-spatial-context">{axis ?? props.children}</div>
       {props.resetTarget === undefined
         ? reset
         : props.resetTarget
@@ -302,7 +301,19 @@ function SpatialRotationHandles({
       aria-label={translate('gallery.videoReview.spatialDragRotation')}
       title={translate('gallery.videoReview.spatialDragRotation')}
     >
-      <RotateCw size={14} aria-hidden />
+      <svg
+        width={24}
+        height={24}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <path d={CANVAS_ROTATE_DOT_PATH} />
+      </svg>
     </button>
   );
 }

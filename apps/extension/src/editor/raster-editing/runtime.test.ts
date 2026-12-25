@@ -32,16 +32,39 @@ it('scopes the mounted owner to its Canvas and disposes all old resources on rem
     preparePreview: async () => null,
   };
   const compute = { run: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
-  const first = mountEditorRasterRuntime({ canvas, adapter, createCompute: () => compute });
+  const delayed = Promise.withResolvers<{ values: { brushSize: number } }>();
+  const prefs = { save: vi.fn(async () => {}), onError: vi.fn() };
+  const first = mountEditorRasterRuntime({
+    canvas,
+    adapter,
+    createCompute: () => compute,
+    preferences: { ...prefs, load: () => delayed.promise },
+  });
   expect(getEditorRasterRuntime(canvas)).toBe(first);
   expect(getEditorRasterRuntime(other)).toBe(null);
   expect(compute.run).not.toHaveBeenCalled();
+  const restored = Promise.withResolvers<{
+    values: { brushSize: number; hardness: number };
+    quick: { grow: boolean };
+  }>();
   const second = mountEditorRasterRuntime({
+    preferences: { ...prefs, load: () => restored.promise },
     canvas,
     adapter,
     createCompute: () => ({ run: vi.fn(), cancel: vi.fn(), dispose: vi.fn() }),
   });
   expect(compute.dispose).toHaveBeenCalledOnce();
+  second.updateSettings({ brushSize: 23 });
+  second.setQuickParameter('brushSize', true);
+  delayed.resolve({ values: { brushSize: 88 } });
+  restored.resolve({ values: { brushSize: 15, hardness: 40 }, quick: { grow: true } });
+  await Promise.all([delayed.promise, restored.promise]);
+  expect(second.getSnapshot()).toMatchObject({
+    settings: { brushSize: 23, hardness: 40 },
+    quickParameters: { brushSize: true, grow: true },
+  });
+  expect(prefs.save).toHaveBeenCalledTimes(2);
+  expect(prefs.onError).not.toHaveBeenCalled();
   expect(getEditorRasterRuntime(canvas)).toBe(second);
   first.dispose();
   expect(getEditorRasterRuntime(canvas)).toBe(second);

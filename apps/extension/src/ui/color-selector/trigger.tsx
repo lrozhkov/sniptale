@@ -53,6 +53,7 @@ interface ColorValueProps {
   allowAlpha: boolean;
   allowTransparent: boolean;
   nativeValuePointerEditing?: boolean | undefined;
+  onPreviewColor?: (color: string | null) => void;
   onCommit: (value: string) => void;
 }
 
@@ -127,6 +128,9 @@ function FramedColorValue(props: ColorValueProps & { hex: string }) {
           disabled={props.disabled}
           errorTarget={errorTarget}
           value={Math.round(alpha * 100)}
+          onPreview={(value) =>
+            props.onPreviewColor?.(value === null ? null : setColorAlpha(props.value, value / 100))
+          }
           onChange={(value) => {
             const next = setColorAlpha(props.value, value / 100);
             if (next && next !== props.value) props.onCommit(next);
@@ -268,19 +272,24 @@ export function ColorSelectorTrigger(props: {
   onOpenPicker: () => void;
 }) {
   const inspector = useInspectorLayout();
+  const compactSwatch = props.pickerOnly === true && props.variant === 'swatch';
   const framed = !props.pickerOnly && resolveFramedColorHex(inspector, props.value) !== null;
   const displayValue = buildTriggerDisplayValue(props.value, props.formatMode);
+  const [preview, setPreview] = useState<string | null>(null);
   const swatchColor =
-    props.value === COLOR_SELECTOR_TRANSPARENT ? 'transparent' : resolvePickerColor(props.value);
+    preview ??
+    (props.value === COLOR_SELECTOR_TRANSPARENT ? 'transparent' : resolvePickerColor(props.value));
   return (
     <div
       className={cx(
-        'relative flex w-full min-w-0 max-w-full items-center gap-1 text-[var(--sniptale-color-text-primary)]',
+        'relative flex items-center text-[var(--sniptale-color-text-primary)]',
+        compactSwatch ? 'w-auto shrink-0 gap-0' : 'w-full min-w-0 max-w-full gap-1',
         props.disabled && 'cursor-not-allowed opacity-55'
       )}
       aria-disabled={props.disabled || undefined}
       data-ui="shared.ui.color-selector.trigger"
       data-variant={props.variant ?? 'value'}
+      data-picker-only={props.pickerOnly ? 'true' : undefined}
       data-framed-color={framed || undefined}
     >
       <button
@@ -324,6 +333,7 @@ export function ColorSelectorTrigger(props: {
           allowAlpha={props.allowAlpha !== false}
           allowTransparent={props.allowTransparent !== false}
           nativeValuePointerEditing={props.nativeValuePointerEditing}
+          onPreviewColor={setPreview}
           onCommit={props.onCommit}
         />
       )}

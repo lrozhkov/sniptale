@@ -241,7 +241,7 @@ export function ReviewProjectTitle({
       </button>
     );
   return (
-    <span className="flex min-w-0 flex-col">
+    <span className="flex min-w-0 flex-col gap-1">
       <ProductInput
         ref={focusInput}
         className="review-project-title w-full min-w-0"
@@ -277,7 +277,7 @@ export function ReviewProjectTitle({
         <span
           id="review-project-rename-error"
           role="alert"
-          className="whitespace-normal text-xs font-normal"
+          className="whitespace-normal text-xs font-normal text-[var(--sniptale-color-danger)]"
         >
           {translate('gallery.videoReview.saveFailed')}
         </span>

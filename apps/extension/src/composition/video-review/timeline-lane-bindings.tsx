@@ -1,8 +1,8 @@
-import { useVideoItems } from './sequence-rows';
+import { GraphicsRowContext, useVideoItems } from './sequence-rows';
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
 import { addReviewShapeKeyAtResultTime } from './annotation-shape-inspector';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
-import { memo, type ComponentProps } from 'react';
+import { memo, useContext, type ComponentProps } from 'react';
 import { ReviewZoomTrack } from './zoom-track';
 import { ReviewAudioTrack } from './audio-track';
 import { ReviewTrackRow, reviewTrackMetrics } from './track-row';
@@ -168,6 +168,9 @@ export function ReviewAudioLane(props: {
       onSelect={props.audio.setSelectedId}
       onMoveClip={props.audio.moveClip}
       onTrimClip={props.audio.trimClip}
+      onFadeClip={(lane, id, field, seconds) =>
+        props.audio.patchClip(lane, id, { [field]: seconds })
+      }
       onPlaceHeldClip={(lane, clip) => {
         const { id, timelineStart, duration, sourceOffset, fadeIn, fadeOut, freezePlacement } =
           clip;
@@ -212,6 +215,7 @@ export function ReviewAnnotationLane({
   advanced: QuickEditAdvancedState;
   onSelect: ((id: string) => void) | undefined;
 }) {
+  const global = useContext(GraphicsRowContext)?.global;
   const focus = useVideoItems(advanced.zoom.regions, 'focus');
   const shapes = useVideoItems(advanced.annotationEffects?.shapeClips ?? [], 'shape');
   const texts = useVideoItems(advanced.annotationEffects?.textClips ?? [], 'label');
@@ -233,8 +237,12 @@ export function ReviewAnnotationLane({
       onSolo={(id) => editor.solo.show({ id })}
       shapeClips={advanced.annotationEffects?.shapeClips ? shapes : undefined}
       textClips={advanced.annotationEffects?.textClips ? texts : undefined}
-      enabled={advanced.annotationEffects?.enabled !== false}
-      onEnabled={editor.enabled}
+      enabled={
+        global
+          ? advanced.annotationEffects?.canvasGraphics?.visible !== false
+          : advanced.annotationEffects?.enabled !== false
+      }
+      onEnabled={global ? (visible) => void editor.updateCanvas({ visible }) : editor.enabled}
       onSelect={(id) => onSelect?.(id)}
       onBegin={editor.beginGesture}
       onPreview={editor.previewGesture}

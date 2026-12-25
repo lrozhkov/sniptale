@@ -93,6 +93,8 @@ function ModelProviderField(props: ModelFormModalContentProps) {
       error={props.errors['providerId']}
     >
       <ProductSelect
+        aria-label={translate('settings.aiProviders.modelProviderLabel')}
+        disabled={props.isSaving}
         value={props.formData.providerId}
         onChange={props.onProviderChange}
         placeholder={translate('settings.aiProviders.modelProviderPlaceholder')}
@@ -117,13 +119,14 @@ function ModelIdentityFields(props: ModelFormModalContentProps) {
         <div className="sniptale-text-value">
           <ProductInput
             ref={name}
+            aria-label={translate('settings.aiProviders.modelNameLabel')}
             type="text"
             value={props.formData.displayName}
             onChange={props.onDisplayNameChange}
             placeholder={translate('settings.aiProviders.modelNamePlaceholder')}
             invalid={Boolean(props.errors['displayName'])}
           />
-          {props.formData.displayName && (
+          {props.formData.displayName && !props.isSaving && (
             <InspectorFieldClear
               label={translate('settings.aiProviders.modelNameLabel')}
               target={name}
@@ -140,6 +143,7 @@ function ModelIdentityFields(props: ModelFormModalContentProps) {
         <div className="sniptale-text-value">
           <ProductInput
             ref={code}
+            aria-label={translate('settings.aiProviders.modelCodeLabel')}
             type="text"
             value={props.formData.modelCode}
             onChange={props.onModelCodeChange}
@@ -147,7 +151,7 @@ function ModelIdentityFields(props: ModelFormModalContentProps) {
             className="font-mono"
             invalid={Boolean(props.errors['modelCode'])}
           />
-          {props.formData.modelCode && (
+          {props.formData.modelCode && !props.isSaving && (
             <InspectorFieldClear
               label={translate('settings.aiProviders.modelCodeLabel')}
               target={code}
@@ -167,6 +171,7 @@ function ModelPromptField(props: ModelFormModalContentProps) {
     >
       <SettingsDraftTextarea
         label={translate('settings.aiProviders.modelPromptLabel')}
+        disabled={props.isSaving}
         value={props.formData.systemPrompt ?? ''}
         onChange={props.onSystemPromptChange}
         placeholder={translate('settings.aiProviders.modelPromptPlaceholder')}
@@ -295,6 +300,7 @@ function ModelLifecycleFields(props: ModelFormModalContentProps) {
 function ModelFormModalBody(props: ModelFormModalContentProps) {
   const manual = props.catalog.mode === 'manual';
   const [parametersOpen, setParametersOpen] = useState(manual);
+  const hasParameterError = Boolean(props.errors['audio'] || props.errors['systemPrompt']);
   const hasModel = manual || Boolean(props.catalog.selected);
   const availableOperations = props.formData.capabilities
     ? AI_MODEL_OPERATIONS.filter(
@@ -304,48 +310,28 @@ function ModelFormModalBody(props: ModelFormModalContentProps) {
   const operation = availableOperations?.includes(props.formData.operation ?? 'text')
     ? (props.formData.operation ?? 'text')
     : (availableOperations?.[0] ?? props.formData.operation ?? 'text');
+  const refreshConnectionsAction =
+    props.errors['submit'] && props.catalog.onRefreshConnections ? (
+      <ProductActionButton
+        compact
+        tone="secondary"
+        disabled={props.isSaving}
+        onClick={props.catalog.onRefreshConnections}
+      >
+        {translate('settings.aiProviders.modelRefreshConnections')}
+      </ProductActionButton>
+    ) : undefined;
   return (
     <AiProvidersFormModalBody
       onSubmit={props.onSubmit}
       {...(props.errors['submit'] === undefined ? {} : { submitError: props.errors['submit'] })}
+      {...(refreshConnectionsAction === undefined
+        ? {}
+        : { submitAction: refreshConnectionsAction })}
     >
       <fieldset disabled={props.isSaving} className="m-0 min-w-0 space-y-3 border-0 p-0">
         <ModelProviderField {...props} />
-        {props.errors['submit'] && props.catalog.onRefreshConnections ? (
-          <ProductActionButton
-            compact
-            tone="secondary"
-            onClick={props.catalog.onRefreshConnections}
-          >
-            {translate('settings.aiProviders.modelRefreshConnections')}
-          </ProductActionButton>
-        ) : null}
-        {manual ? (
-          <>
-            <ModelIdentityFields {...props} />
-            {props.formData.capabilities ? (
-              <ModelProperties
-                capabilities={props.formData.capabilities}
-                onChange={props.catalog.onCapabilitiesChange}
-              />
-            ) : null}
-            <ProductActionButton
-              compact
-              tone="secondary"
-              disabled={!props.catalog.selected}
-              onClick={props.catalog.onReset}
-            >
-              {translate('settings.aiProviders.modelResetCatalog')}
-            </ProductActionButton>
-            {!props.catalog.selected ? (
-              <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-muted)]">
-                {translate('settings.aiProviders.modelResetUnavailable')}
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <ModelCatalogFields {...props} />
-        )}
+        {manual ? <ModelIdentityFields {...props} /> : <ModelCatalogFields {...props} />}
         {hasModel ? (
           <>
             {manual ? <ModelLifecycleFields {...props} /> : null}
@@ -354,7 +340,7 @@ function ModelFormModalBody(props: ModelFormModalContentProps) {
                 dataUi="settings.ai-model.parameters"
                 variant="structural"
                 label={translate('settings.aiProviders.modelAudioParameters')}
-                open={parametersOpen}
+                open={parametersOpen || hasParameterError}
                 onOpenChange={setParametersOpen}
                 bodyClassName="space-y-3 px-2 pt-2"
               >
@@ -368,6 +354,21 @@ function ModelFormModalBody(props: ModelFormModalContentProps) {
                 />
                 {operation === 'text' ? <ModelPromptField {...props} /> : null}
               </InspectorDisclosureView>
+            ) : null}
+            {manual && props.formData.capabilities ? (
+              <ModelProperties
+                capabilities={props.formData.capabilities}
+                onChange={props.catalog.onCapabilitiesChange}
+              />
+            ) : null}
+            {manual && props.catalog.selected ? (
+              <ProductActionButton compact tone="secondary" onClick={props.catalog.onReset}>
+                {translate('settings.aiProviders.modelResetCatalog')}
+              </ProductActionButton>
+            ) : manual && props.isEditing && props.catalog.models.length > 0 ? (
+              <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-muted)]">
+                {translate('settings.aiProviders.modelResetUnavailable')}
+              </p>
             ) : null}
           </>
         ) : null}

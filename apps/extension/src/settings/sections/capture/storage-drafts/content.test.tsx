@@ -137,7 +137,7 @@ it('routes destination, cleanup, and numeric retention selections to their polic
 
 it('omits the repeated Details explanation and static retention hints', () => {
   render();
-  expect(container.querySelector('details')).toBeNull();
+  expect(container.querySelector('details:not([data-ui="settings.group.disclosure"])')).toBeNull();
   expect(container.textContent).not.toContain(
     translate('settings.storageDrafts.newItemsDescription')
   );
@@ -209,4 +209,33 @@ it('keeps management in Library, preserves cleanup warnings, and uses a danger c
   render();
   expect(container.querySelectorAll('dl dd')).toHaveLength(4);
   expect(container.textContent).not.toContain(translate('settings.storageDrafts.loading'));
+});
+
+it('shows usage error with retry on measurement failure and returns to usage grid after recovery', () => {
+  const retryUsage = vi.fn();
+  props.view = 'storage';
+  props.usage = null;
+  props.usageLoadFailed = true;
+  props.usageLoading = false;
+  props.retryUsage = retryUsage;
+  render();
+
+  expect(container.textContent).not.toContain(translate('settings.storageDrafts.loading'));
+  const alert = container.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain(translate('settings.storageDrafts.error'));
+  const retryButton = button(translate('settings.storageDrafts.retry'));
+  expect(retryButton.disabled).toBe(false);
+  act(() => retryButton.click());
+  expect(retryUsage).toHaveBeenCalledOnce();
+
+  props.usageLoading = true;
+  render();
+  expect(button(translate('settings.storageDrafts.retry')).disabled).toBe(true);
+
+  props.usageLoading = false;
+  props.usageLoadFailed = false;
+  props.usage = { available: 70, drafts: 10, library: 20, total: 30 };
+  render();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelectorAll('dl dd')).toHaveLength(4);
 });

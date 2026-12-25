@@ -265,7 +265,7 @@ function fixture(
     ),
   ];
   const select = () =>
-    act(async () => document.querySelector<HTMLButtonElement>('button[title="B.webm"]')!.click());
+    act(async () => document.querySelector<HTMLButtonElement>('button[title="B"]')!.click());
   const confirm = () =>
     act(async () =>
       document
@@ -422,7 +422,7 @@ it('retains the inspector query on Back and returns keyboard focus without modif
       search.dispatchEvent(new Event('input', { bubbles: true }));
       search.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
     });
-    expect(document.activeElement?.getAttribute('title')).toBe('B.webm');
+    expect(document.activeElement?.getAttribute('title')).toBe('B');
     await test.select();
     const escape = () =>
       act(async () => {
@@ -442,6 +442,67 @@ it('retains the inspector query on Back and returns keyboard focus without modif
   }
 });
 
+it.each([
+  [1 / 30, 0],
+  [12 - 1 / 30, 12],
+])('avoids a one-frame remnant when inserting at %s', async (time, boundary) => {
+  const test = fixture();
+  try {
+    await test.render(time);
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    await test.confirm();
+    const clips = test.current().tracks[0]!.clips;
+    expect(clips).toHaveLength(2);
+    expect(clips.find((clip) => clip.sourceId === 'B')?.start).toBe(boundary);
+    expect(clips.find((clip) => clip.sourceId === 'A')).toMatchObject({
+      sourceStart: 0,
+      sourceEnd: 12,
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
+it.each([
+  { edge: 'start', proposed: 0.97, expected: 1, altKey: false },
+  { edge: 'end', proposed: 3.03, expected: 3, altKey: false },
+  { edge: 'end', proposed: 3.03, expected: 3.03, altKey: true },
+  { edge: 'end', proposed: 3.12, expected: 3.12, altKey: false },
+])(
+  'trims $edge at $proposed to $expected against a project seam',
+  async ({ edge, proposed, expected, altKey }) => {
+    const test = fixture();
+    try {
+      await test.render(9);
+      await act(async () => test.button('sequenceInsert').click());
+      await test.select();
+      const grip = document.querySelector<HTMLInputElement>(
+        '.review-source-range [data-edge="' + edge + '"]'
+      )!;
+      vi.spyOn(grip.parentElement!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 400, 32)
+      );
+      await act(async () => {
+        grip.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, altKey }));
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          grip,
+          String(proposed)
+        );
+        grip.dispatchEvent(new Event('input', { bubbles: true }));
+        grip.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, altKey }));
+      });
+      expect(grip.valueAsNumber).toBeCloseTo(expected, 6);
+      await test.confirm();
+      const inserted = test.current().tracks[0]!.clips.find((clip) => clip.sourceId === 'B')!;
+      expect(inserted.start).toBe(9);
+      expect(edge === 'start' ? inserted.sourceStart : inserted.sourceEnd).toBeCloseTo(expected, 6);
+    } finally {
+      await test.dispose();
+    }
+  }
+);
+
 it('inserts B into A through the video drawer and addresses the selected track independently', async () => {
   const test = fixture();
   try {
@@ -449,7 +510,7 @@ it('inserts B into A through the video drawer and addresses the selected track i
     await act(async () => test.clips()[0]!.click());
     expect(test.clips()[0]?.getAttribute('aria-pressed')).toBe('true');
     await act(async () => test.button('sequenceInsert').click());
-    expect(test.host.querySelector('aside button[title="B.webm"]')).not.toBeNull();
+    expect(test.host.querySelector('aside button[title="B"]')).not.toBeNull();
     expect(document.querySelector('dialog')).toBeNull();
     await test.select();
     expect(test.host.querySelector('aside .sniptale-modal')).toBeNull();
@@ -690,6 +751,8 @@ it('moves one clip between video rows at its original time, rejects overlap and 
         });
         Object.defineProperty(event, 'pointerId', { value: 1 });
         from.dispatchEvent(event);
+        if (type === 'pointermove')
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       });
     await point('pointerdown', 1300, 24);
     clock.mockReturnValue(200);
@@ -735,11 +798,16 @@ it('moves one clip between video rows at its original time, rejects overlap and 
     await point('pointerdown', 1300, 24, true, restored);
     clock.mockReturnValue(600);
     await point('pointermove', 900, 108, true, restored);
-    expect(restored.parentElement?.style.left).toBe('75%');
+    // Shift inserts at the dragged coordinate even inside an occupied clip.
+    expect(restored.parentElement?.style.left).toBe('50%');
+    expect(restored.parentElement?.dataset['reviewInserting']).toBe('true');
     await point('pointermove', 400, 108, true, restored);
+    expect(restored.parentElement?.style.left).toBe('18.75%');
+    expect(restored.parentElement?.dataset['reviewInserting']).toBe('true');
+    await point('pointermove', 100, 108, true, restored);
     expect(restored.parentElement?.dataset['reviewInserting']).toBe('true');
     expect(restored.parentElement?.style.left).toBe('0%');
-    await point('pointerup', 400, 108, true, restored);
+    await point('pointerup', 100, 108, true, restored);
     expect(test.current().tracks[0]?.clips).toEqual([
       { ...moved, start: 0 },
       { ...before.tracks[0]!.clips[0]!, start: 4 },
@@ -891,23 +959,29 @@ it('confirms shared layouts and removes the separate camera track in one operati
       item.textContent?.includes(translate('gallery.videoReview.sequenceNewTrack'))
     );
     await act(async () => option!.click());
-    const cameraLabel = translate('gallery.videoReview.sequenceCameraWindow');
+    const cameraLabel = translate('gallery.videoReview.presenterRole');
     const toggle = [...test.host.querySelectorAll('aside *')].find(
       (el) => el.textContent === cameraLabel
     );
     const buttons = toggle!.parentElement!.querySelectorAll<HTMLButtonElement>('button');
     await act(async () => buttons[buttons.length - 1]!.click());
-    expect(document.body.textContent).toContain(
-      translate('gallery.videoReview.sequenceCameraWindow')
-    );
+    expect(document.body.textContent).toContain(translate('gallery.videoReview.presenterRole'));
     await test.confirm();
     const [main, camera] = test.current().tracks;
     expect(camera).toMatchObject({
-      decoration: { mirrored: false },
-      position: { layout: { kind: 'window' } },
+      webcam: {
+        enabled: true,
+        decoration: { mirrored: false },
+        position: { layout: { kind: 'window' } },
+      },
       audio: { muted: true },
     });
     await act(async () => {
+      await test.session.commitSequence({
+        kind: 'webcam-layout',
+        trackId: camera!.id,
+        value: { ...camera!.webcam!, enabled: false },
+      });
       await test.session.commitSequence({
         kind: 'position',
         trackId: camera!.id,
@@ -1231,6 +1305,9 @@ it('selects an empty style lane separately and toggles only its appearance with 
     });
     expect(test.current().tracks[0]).toEqual(before);
     await test.configure();
+    await act(async () => test.button('sequenceStyleVisibility').click());
+    expect(test.current().tracks[0]).toEqual({ ...before, styleHidden: true });
+    await act(async () => test.button('sequenceStyleVisibility').click());
     const toggle = () =>
       test.host.querySelector<HTMLButtonElement>(
         '[data-review-header-detail="style"] [role="switch"]'
@@ -1318,6 +1395,162 @@ it('keeps multi-track video rows collapsed on basic to advanced transition', asy
     expect(folds.map((fold) => fold.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
     expect(test.host.querySelector('[data-review-header-detail="zoom"]')).toBeNull();
   } finally {
+    await test.dispose();
+  }
+});
+
+it('awaits async commit for inactive track styles across rejection, mismatch and acceptance', async () => {
+  const base = sequenceFixture(12);
+  const multiTrack = {
+    ...base,
+    tracks: [
+      ...base.tracks,
+      {
+        ...base.tracks[0]!,
+        id: 'other',
+        clips: [{ ...base.tracks[0]!.clips[0]!, id: 'b1', occurrenceId: 'second' }],
+      },
+    ],
+  };
+  const test = fixture(12, { trackId: 'nested', compact: false }, 'advanced', multiTrack);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    await test.render(0);
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'style',
+        trackId: 'other',
+        replace: false,
+        style: { id: 'other-style', start: 3, end: 6, appearance: {} },
+      });
+    });
+
+    await act(async () => {
+      for (const fold of test.host.querySelectorAll<HTMLButtonElement>(
+        '[data-review-disclosure][aria-expanded=false]'
+      ))
+        fold.click();
+    });
+    const block = test.host.querySelector<HTMLDivElement>(
+      '[data-review-removal-key="source-style:other-style"]'
+    )!;
+    expect(block).toBeTruthy();
+    expect(block.style.left).toBe('25%');
+    vi.spyOn(block.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1200, 36)
+    );
+    block.setPointerCapture = vi.fn();
+    block.hasPointerCapture = vi.fn(() => false);
+    block.releasePointerCapture = vi.fn();
+
+    let now = 0;
+    const drag = async (fromX: number, toX: number, pointerId: number) => {
+      const dispatch = (type: string, clientX: number) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          clientX,
+          altKey: true,
+          button: 0,
+        });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        block.dispatchEvent(event);
+      };
+      await act(async () => {
+        clock.mockReturnValue(now);
+        dispatch('pointerdown', fromX);
+        now += 200;
+        clock.mockReturnValue(now);
+        dispatch('pointermove', toX);
+        dispatch('pointerup', toX);
+      });
+    };
+
+    const originalCommit = test.session.commitSequence.bind(test.session);
+    let pending:
+      | {
+          resolve(value: Awaited<ReturnType<typeof originalCommit>>): void;
+          reject(error: unknown): void;
+          run: () => ReturnType<typeof originalCommit>;
+          command: Parameters<typeof originalCommit>[0];
+          admission: Parameters<typeof originalCommit>[1];
+        }
+      | undefined;
+    const commitSpy = vi.spyOn(test.session, 'commitSequence').mockImplementation(
+      (command, admission) =>
+        new Promise((resolve, reject) => {
+          pending = {
+            resolve,
+            reject,
+            run: () => originalCommit(command, admission),
+            command,
+            admission,
+          };
+        })
+    );
+
+    // 1. Rejection holds preview until settled, then releases preview and committing lock.
+    await drag(400, 700, 1);
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(block.style.left).toBe('50%');
+    await drag(700, 500, 2);
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(block.style.left).toBe('50%');
+
+    await act(async () => {
+      pending!.reject(new Error('storage'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(block.style.left).toBe('25%');
+
+    // 2. Accepted commit whose range mismatches requested placement still settles without selecting.
+    await drag(400, 700, 3);
+    expect(commitSpy).toHaveBeenCalledTimes(2);
+    expect(block.style.left).toBe('50%');
+    await act(async () => {
+      const current = pending!;
+      const command = current.command;
+      if (command.kind !== 'style') throw new Error('expected style command');
+      const result = await originalCommit(
+        { ...command, style: { ...command.style, start: 4.5, end: 7.5 } },
+        current.admission
+      );
+      current.resolve(result);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(block.style.left).toBe('37.5%');
+    expect(
+      test.host
+        .querySelector('[data-review-detail="style"]')
+        ?.getAttribute('data-review-track-selected')
+    ).not.toBe('true');
+
+    // 3. Matching acceptance holds preview until commit resolves, then selects the style lane.
+    await drag(550, 700, 4);
+    expect(commitSpy).toHaveBeenCalledTimes(3);
+    expect(block.style.left).toBe('50%');
+    await drag(700, 550, 5);
+    expect(commitSpy).toHaveBeenCalledTimes(3);
+    expect(block.style.left).toBe('50%');
+    await act(async () => {
+      const result = await pending!.run();
+      pending!.resolve(result);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(test.current().tracks[1]?.styles[0]).toMatchObject({
+      id: 'other-style',
+      start: 6,
+      end: 9,
+    });
+    expect(
+      test.host
+        .querySelector('[data-review-detail="style"]')
+        ?.getAttribute('data-review-track-selected')
+    ).toBe('true');
+  } finally {
+    clock.mockRestore();
     await test.dispose();
   }
 });

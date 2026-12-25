@@ -3,8 +3,8 @@ import type { SettingsCollectionItem } from './types';
 
 const badgeToneClassNames = {
   neutral: 'bg-[var(--sniptale-color-surface-muted)] text-[var(--sniptale-color-text-muted)]',
-  success: 'bg-[var(--sniptale-color-surface-success)] text-[var(--sniptale-color-text-success)]',
-  warning: 'bg-[var(--sniptale-color-surface-warning)] text-[var(--sniptale-color-text-warning)]',
+  success: 'bg-[var(--sniptale-color-success-soft)] text-[var(--sniptale-color-text-primary)]',
+  warning: 'bg-[var(--sniptale-color-warning-soft)] text-[var(--sniptale-color-text-primary)]',
 } as const;
 
 export function SettingsCollectionRowIdentity({ item }: { item: SettingsCollectionItem }) {
@@ -22,11 +22,18 @@ export function SettingsCollectionRowIdentity({ item }: { item: SettingsCollecti
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <div
-          title={typeof item.title === 'string' ? item.title : undefined}
-          className="truncate text-[13px] leading-[18px] font-normal text-[var(--sniptale-color-text)]"
-        >
-          {item.title}
+        <div className="flex items-center gap-2">
+          <div
+            title={typeof item.title === 'string' ? item.title : undefined}
+            className="truncate text-[13px] leading-[18px] font-normal text-[var(--sniptale-color-text-primary)]"
+          >
+            {item.title}
+          </div>
+          {item.isDefault ? (
+            <span className="shrink-0 text-xs text-[var(--sniptale-color-accent)]">
+              {translate('settings.collection.defaultBadge')}
+            </span>
+          ) : null}
         </div>
         {item.meta === undefined ? null : (
           <div
@@ -42,8 +49,7 @@ export function SettingsCollectionRowIdentity({ item }: { item: SettingsCollecti
 }
 
 export function SettingsCollectionRowMarkers({ item }: { item: SettingsCollectionItem }) {
-  const hasBadges =
-    item.isBuiltIn === true || item.isDefault === true || (item.badges?.length ?? 0) > 0;
+  const hasBadges = item.isBuiltIn === true || (item.badges?.length ?? 0) > 0;
   if (!hasBadges && item.supplement === undefined) return null;
   return (
     <div
@@ -66,13 +72,6 @@ export function SettingsCollectionRowMarkers({ item }: { item: SettingsCollectio
           {badge.label}
         </span>
       ))}
-      {item.isDefault ? (
-        <span
-          className={`rounded-[4px] px-2 py-0.5 text-[12px] leading-4 ${badgeToneClassNames.success}`}
-        >
-          {translate('settings.collection.defaultBadge')}
-        </span>
-      ) : null}
     </div>
   );
 }

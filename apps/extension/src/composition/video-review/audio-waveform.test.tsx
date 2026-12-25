@@ -81,6 +81,8 @@ it('uses the displayed width rather than a fixed 240-column envelope', async () 
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   const root = createRoot(host);
+  const bounds = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect');
+  bounds.mockReturnValue(new DOMRect(0, 0, 960, 32));
   const wave = {
     duration: 60,
     peaks: Array.from({ length: 6000 }, (_, i) => (i === 3000 ? 1 : 0)),
@@ -90,9 +92,17 @@ it('uses the displayed width rather than a fixed 240-column envelope', async () 
       root.render(<ReviewAudioWaveform waveform={wave} duration={60} volume={1} muted={false} />)
     );
     const path = host.querySelector('path')!.getAttribute('d')!;
-    expect((path.match(/M/g) ?? []).length).toBeGreaterThan(240);
+    expect((path.match(/M/g) ?? []).length).toBe(320);
     expect(path).toContain('6.00V94.00');
+    bounds.mockReturnValue(new DOMRect(0, 0, 480, 32));
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    const resized = host.querySelector('path')!.getAttribute('d')!;
+    expect((resized.match(/M/g) ?? []).length).toBe(160);
+    expect(resized).toContain('6.00V94.00');
   } finally {
+    bounds.mockRestore();
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
   }

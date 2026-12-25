@@ -33,7 +33,7 @@ describe('buildProductGlassToolbarPreviews', () => {
       root?.render(previews[0]!.preview);
     });
 
-    expect(previews).toHaveLength(3);
+    expect(previews).toHaveLength(1);
     expect(previews[0]).toEqual(
       expect.objectContaining({
         componentId: 'product.ui.glass-toolbar',
@@ -41,6 +41,17 @@ describe('buildProductGlassToolbarPreviews', () => {
         previewId: 'product.ui.glass-toolbar.default',
       })
     );
-    expect(container?.textContent).toContain('B');
+    const button = container?.querySelector('button');
+    expect(button?.getAttribute('aria-label')).toBe('Bold');
+    expect(button?.getAttribute('aria-pressed')).toBe('false');
+    act(() => button?.click());
+    const click = (n: number) => act(() => container!.querySelectorAll('button')[n]!.click());
+    click(1);
+    expect(container?.querySelector('span')?.style.fontStyle).toBe('normal');
+    click(2);
+    expect(container?.textContent).toContain('Restore caption');
+    click(0);
+    expect(container?.textContent).toContain('Frame caption');
+    expect(button?.getAttribute('aria-pressed')).toBe('true');
   });
 });

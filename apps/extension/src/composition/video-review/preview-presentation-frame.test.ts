@@ -487,3 +487,105 @@ it('attaches freezeSampleIdentity only on decoded capture when provided and omit
   expect(withoutToken.value.source.freezeSampleIdentity).toBeUndefined();
   withoutToken.release();
 });
+
+it('returns a completed playback raster to the pool once the GPU snapshot owns its pixels', () => {
+  const f = decodedFixture();
+  const capture = captures.captureDecodedReviewPreviewFrame({
+    ...f.args,
+    binding: { ...f.args.binding, playback: 'raster' },
+  });
+  expect(f.releaseSource).toHaveBeenCalledOnce();
+  expect(capture.value.source.videoFrame!()).toBe(f.raw);
+  expect(f.raw.close).not.toHaveBeenCalled();
+  capture.release();
+  capture.release();
+  expect(f.raw.close).toHaveBeenCalledOnce();
+  expect(f.releaseSource).toHaveBeenCalledOnce();
+});
+
+it('closes earlier native frames when acquiring the next plane fails', () => {
+  const f = decodedFixture();
+  const size = { width: 4, height: 4 };
+  const plane = {
+    source: f.source,
+    rect: { x: 0, y: 0, ...size },
+    opacity: 1,
+    blend: 'over' as const,
+  };
+  const failed = {
+    ...plane,
+    source: {
+      ...f.source,
+      toVideoFrame: () => {
+        throw new Error('expired');
+      },
+    },
+  };
+  expect(() =>
+    captures.captureDecodedReviewPreviewFrame({
+      ...f.args,
+      binding: {
+        ...f.args.binding,
+        source: failed.source,
+        playback: { size, planes: [plane, failed] },
+      },
+    })
+  ).toThrow('expired');
+  expect(f.raw.close).toHaveBeenCalledOnce();
+  expect(f.releaseSource).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+  'keeps native planes alive or falls back to one frame when admitted=%s',
+  (admitted) => {
+    const f = decodedFixture();
+    const size = { width: 4, height: 4 };
+    const base = vi.fn(() => new VideoFrame(f.raw));
+    const top = vi.fn(() => new VideoFrame(f.raw));
+    const inverse = [1, 0, 3, 0, 1, 7, 0, 0, 1] as const;
+    const planes = [base, top].map((toVideoFrame, i) => ({
+      ...(i ? { inverse, clip: { rect: { x: 0, y: 0, ...size }, radius: 0 } } : {}),
+      source: { ...f.source, toVideoFrame },
+      rect: { x: 0, y: 0, ...size },
+      opacity: 1,
+      blend: 'over' as const,
+    }));
+    if (!admitted)
+      f.reserveSource.mockImplementationOnce(() => {
+        throw Error('capacity');
+      });
+    const capture = captures.captureDecodedReviewPreviewFrame({
+      ...f.args,
+      binding: { ...f.args.binding, playback: { size, planes } },
+    });
+    const fallback = { release: vi.fn() };
+    const group = capture.value.source.playbackGroup;
+    if (admitted) {
+      expect(group?.group.layers.map((l) => l.source)).toEqual([
+        base.mock.results[0]!.value,
+        top.mock.results[0]!.value,
+      ]);
+      expect(group?.group.layers[1]).toMatchObject({ inverse, clip: { radius: 0 } });
+      expect(group?.primary).toBe(base.mock.results[0]!.value);
+      expect(f.source.toVideoFrame).not.toHaveBeenCalled();
+      expect(f.releaseSource).not.toHaveBeenCalled();
+      f.reserveSource.mockReturnValueOnce(fallback);
+      expect(capture.value.source.videoFrame!()).toBe(f.raw);
+      expect(capture.value.source.videoFrame!()).toBe(f.raw);
+      expect(f.source.toVideoFrame).toHaveBeenCalledOnce();
+      expect(f.reserveSource).toHaveBeenCalledTimes(2);
+      expect(fallback.release).not.toHaveBeenCalled();
+    } else {
+      expect(group).toBeUndefined();
+      expect(capture.value.source.videoFrame!()).toBe(f.raw);
+      expect(f.releaseSource).toHaveBeenCalledOnce();
+    }
+    capture.release();
+    expect(fallback.release).toHaveBeenCalledTimes(admitted ? 1 : 0);
+    expect(f.raw.close).toHaveBeenCalledOnce();
+    expect(base.mock.results[0]!.value.close).toHaveBeenCalledOnce();
+    expect(top.mock.results[0]!.value.close).toHaveBeenCalledOnce();
+    expect(f.releaseSource).toHaveBeenCalledOnce();
+    expect(f.reservation.release).toHaveBeenCalledOnce();
+  }
+);

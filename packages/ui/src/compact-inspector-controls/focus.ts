@@ -1,3 +1,29 @@
+/** Resolve focus in the control's own document or shadow tree. */
+export function hasFieldFocus(input: HTMLElement | null): boolean {
+  if (!input) return false;
+  const root = input.getRootNode();
+  return (root instanceof ShadowRoot ? root : input.ownerDocument).activeElement === input;
+}
+
+/** Select on entry only. Later clicks and drags use the browser caret. */
+export function selectFieldOnEntry(input: HTMLInputElement | HTMLTextAreaElement): void {
+  if (input.readOnly || input.disabled || !input.value) return;
+  if (input instanceof HTMLInputElement && !['text', 'search', 'url', 'tel'].includes(input.type)) {
+    return;
+  }
+  const value = input.value;
+  input.ownerDocument.defaultView?.requestAnimationFrame(() => {
+    if (
+      hasFieldFocus(input) &&
+      !input.readOnly &&
+      input.value === value &&
+      input.selectionStart === input.selectionEnd
+    ) {
+      input.select();
+    }
+  });
+}
+
 function isFocusableTextInput(element: Element): element is HTMLInputElement {
   if (!(element instanceof HTMLInputElement)) {
     return false;

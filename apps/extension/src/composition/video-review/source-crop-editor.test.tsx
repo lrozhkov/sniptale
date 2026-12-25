@@ -125,12 +125,15 @@ it('commits one bounded crop after pointer and keyboard editing and discards can
       height: expect.closeTo(0.75, 10),
     });
     const label = translate('gallery.videoReview.sourceCropSize');
-    const pencil = ui.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-    act(() => pencil.click());
-    const input = ui.host.querySelector('input[role="spinbutton"]')!;
+    const input = ui.host.querySelector<HTMLInputElement>(
+      `input[type="text"][aria-label="${label}"]`
+    )!;
     act(() => {
+      input.focus();
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '50');
       input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     ui.button('gallery.videoReview.sourceCropApply');
@@ -172,29 +175,52 @@ it('previews the size without changing the accepted crop on Escape', () => {
   const ui = mount();
   try {
     const slider = ui.host.querySelector<HTMLInputElement>('input[type="range"]')!;
-    const context = ui.canvas.getContext('2d')!;
+    const frameWidth = () =>
+      parseFloat(ui.host.querySelector<HTMLElement>('[data-focus-frame]')!.style.width);
     const press = (element: HTMLElement, key: string) =>
       act(() =>
         element.dispatchEvent(
           new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
         )
       );
-    const originalWidth = vi.mocked(context.strokeRect).mock.lastCall![2];
+    const originalWidth = frameWidth();
     press(slider, 'ArrowRight');
-    expect(vi.mocked(context.strokeRect).mock.lastCall?.[2]).toBeGreaterThan(originalWidth);
+    expect(frameWidth()).toBeGreaterThan(originalWidth);
     press(slider, 'Escape');
     expect(ui.cancel).not.toHaveBeenCalled();
-    expect(vi.mocked(context.strokeRect).mock.lastCall?.[2]).toBe(originalWidth);
-    const pencil = ui.host.querySelector<HTMLButtonElement>(
-      `button[aria-label="${translate('gallery.videoReview.sourceCropSize')}"]`
+    expect(frameWidth()).toBe(originalWidth);
+    const number = ui.host.querySelector<HTMLInputElement>(
+      `input[type="text"][aria-label="${translate('gallery.videoReview.sourceCropSize')}"]`
     )!;
-    act(() => pencil.click());
-    const number = ui.host.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+    act(() => {
+      number.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(number, '75');
+      number.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(number.value).toBe('75');
     press(number, 'Escape');
     expect(ui.cancel).not.toHaveBeenCalled();
+    expect(number.value).toBe('50');
     expect(ui.host.querySelector('input[type="range"]')).not.toBeNull();
     press(ui.canvas, 'Escape');
     expect(ui.cancel).toHaveBeenCalledOnce();
+  } finally {
+    ui.dispose();
+  }
+});
+
+it('resizes the crop from the top left while keeping the bottom right fixed', () => {
+  const ui = mount();
+  try {
+    ui.pointer('pointerdown', 120, 68);
+    ui.pointer('pointermove', 168, 95);
+    ui.pointer('pointerup', 168, 95);
+    ui.button('gallery.videoReview.sourceCropApply');
+    const crop = ui.apply.mock.lastCall?.[0];
+    expect(crop.width).toBeCloseTo(0.4);
+    expect(crop.height).toBeCloseTo(0.4);
+    expect(crop.x + crop.width).toBeCloseTo(0.75);
+    expect(crop.y + crop.height).toBeCloseTo(0.75);
   } finally {
     ui.dispose();
   }

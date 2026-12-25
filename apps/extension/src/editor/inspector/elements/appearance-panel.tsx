@@ -5,18 +5,14 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ReviewInspectorDetailDrawer } from '../../../ui/preset-drawer/drawer';
 import { InspectorSurface } from '../../../ui/compact-inspector-controls/layout';
 import { SegmentedRow } from '../../../ui/compact-inspector-controls';
-import { translate } from '../../../platform/i18n';
 import { NumericRow, ColorField } from '../../chrome/ui';
 import type { EditorVectorDefinition } from '../../../features/editor/document/vector-element';
+import { editorElementsMessage as message } from './catalog';
 import {
   createEditorIconAppearance,
   getEditorVectorPresentation,
   type EditorIconAppearance,
 } from './presentation';
-
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
 
 function AppearanceParameters({
   draft,

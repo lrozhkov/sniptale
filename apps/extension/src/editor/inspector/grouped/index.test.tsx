@@ -71,6 +71,8 @@ describe('grouped inspector exports', () => {
     );
 
     const disclosure = container!.querySelector('details')!;
+    expect(disclosure.classList.contains('sniptale-disclosure')).toBe(true);
+    expect(disclosure.getAttribute('data-ui')).toBe('editor.inspector.disclosure');
     expect(disclosure.open).toBe(true);
     act(() => {
       disclosure.open = false;
@@ -148,13 +150,13 @@ describe('grouped inspector exports', () => {
     expect(plain).toMatchObject({
       appearance: 'plain',
       'aria-label': 'Canvas mode',
-      menuClassName: 'editor-inspector-select-menu',
+      menuClassName: 'sniptale-select-wrap',
       value: 'fit',
     });
     expect(field).toMatchObject({
       disabled: true,
       label: 'Content mode',
-      menuClassName: 'editor-inspector-select-menu',
+      menuClassName: 'sniptale-select-wrap',
       value: 'fit',
     });
     expect(field.onChange).toBe(onChange);

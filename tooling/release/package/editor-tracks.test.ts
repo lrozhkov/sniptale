@@ -62,7 +62,7 @@ it('keeps edits.rate as an arbitrary number and publishes canonical ReviewSpeedR
   expect(batchSpeed.properties.rate.enum).toEqual([...REVIEW_SPEED_RATES]);
 });
 
-it('reads the exact @modelcontextprotocol/sdk version from root package.json without duplicating the literal', async () => {
+it('uses the root @modelcontextprotocol/sdk version without duplicating the literal', async () => {
   const rootPkg = JSON.parse(await fs.readFile('package.json', 'utf8'));
   const expectedVersion =
     rootPkg.dependencies?.['@modelcontextprotocol/sdk'] ??

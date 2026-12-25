@@ -1,4 +1,6 @@
 export {
+  DrawerHeaderContext,
+  PresetDrawerHeaderActions,
   PresetDrawerField as ReviewPresetField,
   PresetDrawerHost as ReviewPresetDrawerHost,
   ReviewDetailDrawerChrome,

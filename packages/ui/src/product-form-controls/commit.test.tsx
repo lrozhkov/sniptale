@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ProductInput, ProductRange } from './index';
+import { ProductInput, ProductRange, ProductTextarea } from './index';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -125,4 +125,34 @@ it('does not fail when value finalization happens without a commit handler', asy
   });
 
   expect(input).not.toBeNull();
+});
+
+it('selects framed values on entry and respects manual selection and focus changes', async () => {
+  await renderNode(
+    <div className="sniptale-text-value">
+      <ProductInput defaultValue="title" />
+      <ProductTextarea defaultValue="caption" />
+      <ProductInput defaultValue="locked" readOnly />
+    </div>
+  );
+  const [input, locked] = container!.querySelectorAll('input');
+  const area = container!.querySelector('textarea')!;
+  const frame = () => new Promise(requestAnimationFrame);
+  input!.focus();
+  await frame();
+  expect([input!.selectionStart, input!.selectionEnd]).toEqual([0, 5]);
+  area.focus();
+  area.setSelectionRange(1, 3);
+  await frame();
+  expect([area.selectionStart, area.selectionEnd]).toEqual([1, 3]);
+  input!.focus();
+  input!.setSelectionRange(2, 2);
+  locked!.focus();
+  await frame();
+  expect(input!.selectionEnd).toBe(2);
+  expect(locked!.selectionStart).toBe(locked!.selectionEnd);
+  area.setSelectionRange(1, 1);
+  area.focus();
+  await frame();
+  expect([area.selectionStart, area.selectionEnd]).toEqual([0, 7]);
 });

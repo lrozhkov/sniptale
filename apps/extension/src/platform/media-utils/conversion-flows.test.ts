@@ -173,13 +173,13 @@ describe('media-utils image measurement flows', () => {
 
     const thumbnailBlob = await createImageThumbnailBlob(new Blob(['image']), 320, 180);
     expect(thumbnailBlob.type).toBe('image/webp');
-    expect(FakeOffscreenCanvas.context?.fillRect).toHaveBeenCalledWith(0, 0, 320, 180);
+    expect(FakeOffscreenCanvas.context?.fillRect).not.toHaveBeenCalled();
     expect(FakeOffscreenCanvas.context?.drawImage).toHaveBeenCalledWith(
       expect.anything(),
-      -20,
       0,
-      360,
-      180
+      10,
+      320,
+      160
     );
     expect(FakeOffscreenCanvas.convertToBlobMock).toHaveBeenCalledWith({
       quality: 0.88,

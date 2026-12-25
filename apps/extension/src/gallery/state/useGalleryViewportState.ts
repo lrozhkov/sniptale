@@ -8,8 +8,25 @@ function getViewportContentWidth(viewport: HTMLDivElement) {
   return Math.max(0, viewport.clientWidth - paddingLeft - paddingRight);
 }
 
+function createScrollPosition() {
+  let top = 0;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => top,
+    publish(value: number) {
+      if (value === top) return;
+      top = value;
+      listeners.forEach((notify) => notify());
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
+  };
+}
+
 export function useGalleryViewportState(viewportMounted = true) {
-  const [scrollTop, setScrollTop] = useState(0);
+  const [scroll] = useState(createScrollPosition);
   const [viewportHeight, setViewportHeight] = useState(720);
   const [gridWidth, setGridWidth] = useState(1200);
 
@@ -30,7 +47,7 @@ export function useGalleryViewportState(viewportMounted = true) {
     const updateMeasurements = () => {
       setGridWidth(getViewportContentWidth(viewport));
       setViewportHeight(viewport.clientHeight);
-      setScrollTop(viewport.scrollTop);
+      scroll.publish(viewport.scrollTop);
     };
 
     let scrollFrame: number | null = null;
@@ -38,7 +55,7 @@ export function useGalleryViewportState(viewportMounted = true) {
       if (scrollFrame !== null) return;
       scrollFrame = requestAnimationFrame(() => {
         scrollFrame = null;
-        setScrollTop(viewport.scrollTop);
+        scroll.publish(viewport.scrollTop);
       });
     };
 
@@ -52,9 +69,10 @@ export function useGalleryViewportState(viewportMounted = true) {
       viewport.removeEventListener('scroll', updateScroll);
       if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
     };
-  }, [viewportMounted]);
+  }, [viewportMounted, scroll]);
 
   return {
+    subscribeScroll: scroll.subscribe,
     gridViewportRef,
     gridWidth,
     importInputRef,
@@ -65,7 +83,9 @@ export function useGalleryViewportState(viewportMounted = true) {
       inputRef: webSnapshotImportInputRef,
       triggerRef: webSnapshotImportTriggerRef,
     },
-    scrollTop,
+    get scrollTop() {
+      return scroll.read();
+    },
     viewportHeight,
   };
 }

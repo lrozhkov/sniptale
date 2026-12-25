@@ -37,7 +37,13 @@ export function videoItemOwner(sequence: ReviewSequence, kind: Family, id: strin
 }
 
 export type VisualKind = 'label' | 'shape' | 'effect' | 'focus' | 'cursor' | 'press';
+/** Recorded cursor and speech events retain their material clock. */
+export function followsLayerAcrossGaps(kind: Family) {
+  return kind === 'focus' || kind === 'effect' || kind === 'shape' || kind === 'label';
+}
+
 export interface VisualItem extends ReviewVisualPlacement {
+  graphicTrack?: string | null;
   id: string;
   binding?: 'timeline' | 'recording';
   timeDomain?: 'source' | 'result';
@@ -60,6 +66,7 @@ function visuals(content: QuickEditAdvancedContent) {
 
 export function unchangedClock(a: VisualItem, b: VisualItem) {
   return (
+    a.graphicTrack === b.graphicTrack &&
     a.start === b.start &&
     a.end === b.end &&
     a.binding === b.binding &&
@@ -102,7 +109,7 @@ export function parkRemovedTargets(previous: ReviewSequence, next: ReviewSequenc
   return unplaced.length ? { ...next, unplaced } : next;
 }
 
-// A material anchor cannot represent empty time. Keep a focus gesture spanning
+// A material anchor cannot represent empty time. Keep a layer gesture spanning
 // a gap on this track's project clock so its edges and key phases stay intact.
 function crossesGap(track: SequenceTrack, item: VisualItem) {
   let covered = item.start;
@@ -140,14 +147,14 @@ export function linkSequenceContent(
   content: QuickEditAdvancedContent,
   videoTrackId?: string
 ) {
-  return bindContent(sequence, previous, content, 'focus', videoTrackId);
+  return bindContent(sequence, previous, content, 'visuals', videoTrackId);
 }
 
 function bindContent(
   sequence: ReviewSequence,
   previous: QuickEditAdvancedContent,
   content: QuickEditAdvancedContent,
-  gaps: 'none' | 'empty' | 'focus',
+  gaps: 'none' | 'empty' | 'focus' | 'visuals',
   videoTrackId?: string
 ) {
   if (
@@ -188,19 +195,25 @@ function bindContent(
     if (!old && previousLinks.has(key)) continue;
     if (old && unchangedClock(old, item)) continue;
     changed.add(key);
-    const prior = previousLinks.get(key);
-    const preferred =
-      !old && videoTrackId !== undefined
-        ? sequence.tracks.find((track) => track.id === videoTrackId)
+    if (item.graphicTrack === null) continue;
+    const moved = !!old && item.graphicTrack !== old.graphicTrack;
+    const prior = moved ? undefined : previousLinks.get(key);
+    const requested = moved
+      ? item.graphicTrack
+      : !old
+        ? (videoTrackId ?? item.graphicTrack)
         : undefined;
-    if (!old && videoTrackId !== undefined && (!preferred || preferred.locked))
+    const preferred =
+      requested !== undefined ? sequence.tracks.find((track) => track.id === requested) : undefined;
+    if (requested !== undefined && (!preferred || preferred.locked))
       throw new RangeError('track-unavailable');
-    const owner = owners.get(key) ?? preferred;
+    const owner = moved ? preferred : (owners.get(key) ?? preferred);
     const targetId = prior?.positionTrackId ?? owner?.id;
+    const preserveInterval =
+      gaps === 'visuals' ? followsLayerAcrossGaps(kind) : gaps === 'focus' && kind === 'focus';
     if (
       item.binding === 'timeline' ||
-      (gaps === 'focus' &&
-        kind === 'focus' &&
+      (preserveInterval &&
         owner &&
         !prior?.positionTrackId &&
         (preferred || prior?.position === 'layer') &&
@@ -251,9 +264,13 @@ function bindContent(
     const clips = track.clips.map((clip) => {
       const added = attach.get(clip.id);
       const original = clip.bindings ?? [];
-      const retained = original.filter(
-        (link) => !link.anchor || !changed.has(bindingKey(link.kind, link.itemId))
-      );
+      const retained = original.filter((link) => {
+        const key = bindingKey(link.kind, link.itemId);
+        if (!changed.has(key)) return true;
+        return (
+          !link.anchor && before.get(key)?.item.graphicTrack === after.get(key)?.item.graphicTrack
+        );
+      });
       if (!added && retained.length === original.length) return clip;
       dirty = touched = true;
       const next = { ...clip };

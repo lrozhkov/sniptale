@@ -103,7 +103,7 @@ it('previews separately and imports in selection order after deselection and res
       .querySelector('.guide-import-actions')
       ?.compareDocumentPosition(host.querySelector('.guide-library-browser')!)
   ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  await click('As blocks in selected step');
+  await click('In this step');
   await click('Import selected');
   expect(
     io.import.mock.calls[0]?.[0].sources.map((source: { mediaId: string }) => source.mediaId)
@@ -239,14 +239,14 @@ it('separates destination, ordered selection count and confirmation without chan
   expect(host.querySelector('.guide-import-count')?.textContent).toBe('Selected: 0');
   await files('first.png', 'second.png');
   expect(host.querySelector('.guide-import-count')?.textContent).toBe('Selected: 2');
-  await click('As blocks in selected step');
+  await click('In this step');
   expect(host.querySelector('.guide-import-target')?.textContent).toBe(
     'Add to step “Destination step”'
   );
   expect(
     [...host.querySelectorAll('.guide-library-card-select')].map((node) => node.textContent)
   ).toEqual(['1', '2']);
-  await click('Each as a separate step');
+  await click('New steps');
   expect(host.querySelector('.guide-import-target')?.textContent).toBe(
     'New steps in selection order'
   );
@@ -258,10 +258,10 @@ it('separates destination, ordered selection count and confirmation without chan
 
 it('keeps selected-step insertion disabled without a selected step', async () => {
   await render(null);
-  const blocks = host.querySelector<HTMLButtonElement>('[title="As blocks in selected step"]')!;
+  const blocks = host.querySelector<HTMLButtonElement>('[title="In this step"]')!;
   expect(blocks.disabled).toBe(true);
   await files('first.png');
-  await click('As blocks in selected step');
+  await click('In this step');
   expect(blocks.getAttribute('aria-pressed')).toBe('false');
   await click('Import selected');
   expect(io.import.mock.calls[0]?.[0].placement).toEqual({ kind: 'steps' });
@@ -280,7 +280,7 @@ it.each([
 it('restores image import actions and preserves ordered selection and mode after video return', async () => {
   await render();
   await files('first.png', 'second.png');
-  await click('As blocks in selected step');
+  await click('In this step');
   io.list.mockResolvedValue([
     ...(await io.list()),
     {
@@ -296,8 +296,9 @@ it('restores image import actions and preserves ordered selection and mode after
   await click('All materials');
   for (let cycle = 0; cycle < 2; cycle++) {
     await click('Clip.mp4');
+    expect(io.video.mock.lastCall?.[0].target).toEqual({ kind: 'blocks', stepId: 'step' });
     expect(host.textContent).toContain('Video frame preview');
-    expect(host.querySelector<HTMLElement>('.guide-import-actions')?.hidden).toBe(true);
+    expect(host.querySelector<HTMLElement>('.guide-import-submit')?.hidden).toBe(true);
     await click('Back to materials');
     expect(host.textContent).not.toContain('Video frame preview');
     expect(host.querySelector<HTMLElement>('.guide-import-actions')?.hidden).toBe(false);
@@ -326,7 +327,7 @@ it.each(['steps', 'blocks', 'replacement', 'tour', 'disabled'] as const)(
           ? { kind: 'tour-slides' as const }
           : undefined;
     await render('step', target, { onAddTextStep: add });
-    if (mode === 'blocks') await click('As blocks in selected step');
+    if (mode === 'blocks') await click('In this step');
     io.list.mockResolvedValue([
       {
         id: 'clip',

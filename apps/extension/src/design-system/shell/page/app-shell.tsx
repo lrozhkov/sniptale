@@ -1,18 +1,14 @@
-import type { ReactNode } from 'react';
-import type { AppLocale } from '../../../platform/i18n';
-import { translate } from '../../../platform/i18n';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowLeft, Boxes, SwatchBook } from 'lucide-react';
+import { translate, type AppLocale } from '../../../platform/i18n';
 import type { AppTheme } from '../../../ui/theme';
 import { DesignSystemCatalogExplorerSection } from './catalog-explorer';
 import { DesignSystemTokenGroupsSection } from './catalog-sections';
 import { DesignSystemFiltersSection } from './filter-sections';
-import { DesignSystemNavigationRail } from './navigation-rail';
 import { DesignSystemOverviewSection } from './overview-section';
+import { DesignSystemThemeChips } from './primitives';
 import type { DesignSystemPageState } from './state';
-
-const PAGE_ROOT_CLASS_NAME =
-  'mx-auto flex w-full max-w-[1560px] flex-col gap-6 px-4 py-6 sm:px-6 xl:px-8';
-
-const CONTENT_GRID_CLASS_NAME = 'grid gap-6 xl:grid-cols-[220px_minmax(0,1fr)]';
+import './components.css';
 
 export function DesignSystemAppShell(props: {
   locale: AppLocale;
@@ -21,64 +17,69 @@ export function DesignSystemAppShell(props: {
   setPreviewTheme: (theme: AppTheme) => void;
   state: DesignSystemPageState;
 }) {
+  const { state, locale, previewTheme, setPreviewTheme } = props;
+  const title = translate('designSystem.page.componentsTitle', locale);
+  const reference = translate('designSystem.page.catalogInfo', locale);
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const update = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', update);
+    return () => window.removeEventListener('hashchange', update);
+  }, []);
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' });
+  }, [hash]);
+  const pageUrl = window.location.href.split('#')[0];
+  const info = hash === '#overview' || hash === '#tokens';
   return (
-    <main data-ui="design-system.page.root" className={PAGE_ROOT_CLASS_NAME}>
-      <DesignSystemFiltersSection
-        locale={props.locale}
-        previewTheme={props.previewTheme}
-        setPreviewTheme={props.setPreviewTheme}
-        state={props.state}
-      />
-
-      <div className={CONTENT_GRID_CLASS_NAME}>
-        <DesignSystemNavigationRail />
-        <div className="min-w-0 space-y-6">
-          <DesignSystemOverviewSection
-            filteredEntriesCount={props.state.filteredEntriesCount}
-            filteredVariants={props.state.filteredVariants}
-            filteredUsageContexts={props.state.filteredUsageContexts}
-            totalVariants={props.state.totalVariants}
-            totalUsageContexts={props.state.totalUsageContexts}
+    <main data-ui="design-system.page.root" className="component-browser">
+      <header className="component-bar">
+        {info ? (
+          <a href={pageUrl + '#components'} className="component-link">
+            <ArrowLeft size={16} aria-hidden />
+            {title}
+          </a>
+        ) : (
+          <h1>
+            <Boxes size={21} aria-hidden />
+            {title}
+          </h1>
+        )}
+        {info ? (
+          <div className="reference-toolbar">
+            <DesignSystemThemeChips previewTheme={previewTheme} setPreviewTheme={setPreviewTheme} />
+          </div>
+        ) : (
+          <DesignSystemFiltersSection
+            locale={locale}
+            previewTheme={previewTheme}
+            setPreviewTheme={setPreviewTheme}
+            state={state}
           />
-          <DesignSystemTokenGroupsSection />
-          <DesignSystemCatalogSections
-            locale={props.locale}
-            previewMap={props.previewMap}
-            state={props.state}
-          />
+        )}
+      </header>
+      {info ? (
+        <div className="component-stage">
+          <div className="reference-page">
+            <DesignSystemOverviewSection title={reference} locale={locale} />
+            <DesignSystemTokenGroupsSection locale={locale} theme={previewTheme} />
+          </div>
         </div>
-      </div>
+      ) : (
+        <DesignSystemCatalogExplorerSection
+          title={title}
+          pages={state.pages}
+          expandedEntryId={state.expandedEntryId}
+          locale={locale}
+          onSelectEntry={state.setExpandedEntryId}
+          previewMap={props.previewMap}
+        >
+          <a className="component-link" href={pageUrl + '#overview'}>
+            <SwatchBook size={16} aria-hidden />
+            {reference}
+          </a>
+        </DesignSystemCatalogExplorerSection>
+      )}
     </main>
-  );
-}
-
-function DesignSystemCatalogSections(props: {
-  locale: AppLocale;
-  previewMap: Map<string, ReactNode>;
-  state: DesignSystemPageState;
-}) {
-  return (
-    <>
-      <DesignSystemCatalogExplorerSection
-        sectionId="shared-catalog"
-        title={translate('designSystem.page.sharedCatalogTitle')}
-        description={translate('designSystem.page.sharedCatalogDescription')}
-        entries={props.state.sharedEntries}
-        expandedEntryId={props.state.expandedEntryId}
-        locale={props.locale}
-        onSelectEntry={props.state.setExpandedEntryId}
-        previewMap={props.previewMap}
-      />
-      <DesignSystemCatalogExplorerSection
-        sectionId="product-catalog"
-        title={translate('designSystem.page.productCatalogTitle')}
-        description={translate('designSystem.page.productCatalogDescription')}
-        entries={props.state.productEntries}
-        expandedEntryId={props.state.expandedEntryId}
-        locale={props.locale}
-        onSelectEntry={props.state.setExpandedEntryId}
-        previewMap={props.previewMap}
-      />
-    </>
   );
 }

@@ -9,6 +9,8 @@ import {
 } from '../../../../../workflows/browser-frame/local-icon';
 import { SelectField, TextField, ToggleField } from '../../../../../ui/compact-inspector-controls';
 import { translate } from '../../../../../platform/i18n';
+import { SettingsGroup } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 
 type AppearanceSettingsProps = {
   value: QuickActionAppearance;
@@ -27,6 +29,7 @@ function useUploadedQuickActionIcon(props: AppearanceSettingsProps) {
     request.current?.abort();
     request.current = null;
     setBusy(false);
+    setError(false);
   }, [props.value.faviconMode, props.value.header?.kind, props.value.header?.faviconEnabled]);
   const upload = async (file: File) => {
     request.current?.abort();
@@ -111,7 +114,7 @@ function QuickActionFaviconSettings(props: AppearanceSettingsProps) {
             />
           ) : null}
           {props.value.faviconMode === 'upload' ? (
-            <>
+            <div className="flex items-center gap-2 px-2">
               <input
                 ref={input}
                 type="file"
@@ -132,14 +135,20 @@ function QuickActionFaviconSettings(props: AppearanceSettingsProps) {
                 {translate('settings.quickActions.appearanceUploadIcon')}
               </ProductActionButton>
               {header.faviconDataUrl ? (
-                <img src={header.faviconDataUrl} width={24} height={24} alt="" />
+                <img
+                  src={header.faviconDataUrl}
+                  width={24}
+                  height={24}
+                  alt=""
+                  className="shrink-0 rounded-[4px]"
+                />
               ) : null}
-            </>
+            </div>
           ) : null}
         </>
       ) : null}
       {error ? (
-        <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
+        <p role="alert" className={settingsErrorClassName}>
           {translate('windowHeader.fileUnavailable')}
         </p>
       ) : null}
@@ -155,11 +164,13 @@ export function QuickActionHeaderSettings(props: AppearanceSettingsProps) {
     { value: 'static' as const, label: translate('settings.quickActions.appearanceStaticSource') },
   ];
   const header = props.value.header;
+  const usesPageData =
+    props.value.titleSource === 'page' ||
+    (header?.kind === 'browser' &&
+      (props.value.addressSource === 'page' ||
+        (header.faviconEnabled && props.value.faviconMode === 'page')));
   return (
     <div className="space-y-3">
-      <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
-        {translate('settings.quickActions.appearanceSourcesHint')}
-      </p>
       <WindowHeaderSettings
         header={header ?? undefined}
         onChange={(next) =>
@@ -172,8 +183,31 @@ export function QuickActionHeaderSettings(props: AppearanceSettingsProps) {
               : null,
           })
         }
+        renderGroup={(kind, children) =>
+          kind === 'appearance' ? (
+            <SettingsGroup title={translate('windowHeader.appearance')}>
+              {children}
+              {header ? (
+                <WindowHeaderScaleField
+                  value={header.scaleMode}
+                  onChange={(scaleMode) => update({ header: { ...header, scaleMode } })}
+                />
+              ) : null}
+            </SettingsGroup>
+          ) : (
+            <SettingsGroup title={translate('windowHeader.content')}>
+              {children}
+              {header?.kind === 'browser' ? <QuickActionFaviconSettings {...props} /> : null}
+              {usesPageData ? (
+                <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+                  {translate('settings.quickActions.appearanceSourcesHint')}
+                </p>
+              ) : null}
+            </SettingsGroup>
+          )
+        }
         titleField={
-          <div className="min-w-0 space-y-2">
+          <div className="sniptale-parameter-stack min-w-0">
             <SelectField
               label={translate('settings.quickActions.appearanceTitleSource')}
               value={props.value.titleSource}
@@ -193,7 +227,7 @@ export function QuickActionHeaderSettings(props: AppearanceSettingsProps) {
           </div>
         }
         addressField={
-          <div className="min-w-0 flex-1 space-y-2">
+          <div className="sniptale-parameter-stack min-w-0 flex-1">
             <SelectField
               label={translate('settings.quickActions.appearanceAddressSource')}
               value={props.value.addressSource}
@@ -210,15 +244,8 @@ export function QuickActionHeaderSettings(props: AppearanceSettingsProps) {
             ) : null}
           </div>
         }
-        faviconControls={<span />}
+        faviconControls={<></>}
       />
-      {header && (
-        <WindowHeaderScaleField
-          value={header.scaleMode}
-          onChange={(scaleMode) => update({ header: { ...header, scaleMode } })}
-        />
-      )}
-      {header?.kind === 'browser' ? <QuickActionFaviconSettings {...props} /> : null}
     </div>
   );
 }

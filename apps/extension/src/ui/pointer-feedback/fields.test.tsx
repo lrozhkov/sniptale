@@ -169,11 +169,16 @@ it('shows a narrow default rim only for optical lenses and preserves the authore
   expect(host.querySelector('[aria-label="gallery.videoReview.clickLensEdgeWidth"]')).toBeNull();
   render('optical');
   const shadow = host.querySelector<HTMLInputElement>(
-    'input[type="range"][aria-label="gallery.videoReview.clickLensShadow"]'
+    'input[type="range"][aria-label="gallery.videoReview.clickLensShadow range"]'
   );
   expect(shadow?.value).toBe('20');
   expect(shadow?.min).toBe('0');
   expect(shadow?.max).toBe('100');
+  expect(
+    host.querySelector<HTMLInputElement>(
+      'input[type="text"][aria-label="gallery.videoReview.clickLensShadow"]'
+    )?.value
+  ).toBe('20');
   expect(
     host.querySelector<HTMLInputElement>(
       'input[aria-label="gallery.videoReview.clickLensEdgeWidth"]'

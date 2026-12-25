@@ -10,7 +10,11 @@ import { CommandPressScope, useCommandPress } from '../control-language/press';
 import { ProductInput } from '../product-form-controls';
 import type { ProductSaveDialogPresetItem } from './types';
 
-function SaveDialogCommand({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+function SaveDialogCommand({
+  children,
+  chrome,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { chrome?: boolean }) {
   const adopted = useContext(CommandPressScope);
   const press = useCommandPress({ ...props, enabled: adopted });
   return (
@@ -20,6 +24,7 @@ function SaveDialogCommand({ children, ...props }: ButtonHTMLAttributes<HTMLButt
       type="button"
       data-command-press={adopted ? '' : undefined}
       data-pressing={press.pressed ? 'true' : undefined}
+      data-command-chrome={adopted && chrome ? 'true' : undefined}
     >
       {adopted ? <span className="sniptale-command-content">{children}</span> : children}
     </button>
@@ -41,7 +46,7 @@ export function ProductSaveDialogHeader({
     <div className="sniptale-modal-header">
       <div className="sniptale-save-dialog-heading">
         <div className="sniptale-save-dialog-icon-badge sniptale-save-dialog-icon">
-          <FolderOpen size={18} />
+          <FolderOpen size={16} />
         </div>
         <div>
           <h2 id="save-dialog-title" className="sniptale-modal-title">
@@ -51,6 +56,7 @@ export function ProductSaveDialogHeader({
         </div>
       </div>
       <SaveDialogCommand
+        chrome
         type="button"
         onClick={onClose}
         className="sniptale-modal-close"
@@ -92,7 +98,7 @@ export function ProductSaveDialogFilenameSection({
             disabled={disabled}
             value={filename}
             onChange={(event) => onFilenameChange(event.target.value)}
-            className="sniptale-save-dialog-input"
+            className="sniptale-save-dialog-input sniptale-field-surface"
             placeholder={filenamePlaceholder}
           />
           {filenameClearLabel && filename && !disabled ? (
@@ -145,11 +151,13 @@ export function ProductSaveDialogPresetSection({
               key={preset.id}
               type="button"
               disabled={disabled}
+              data-selected={preset.selected ? 'true' : undefined}
+              aria-pressed={preset.selected === undefined ? undefined : preset.selected}
               onClick={(event) => onChoosePreset(preset.id, event)}
               className="sniptale-save-dialog-item"
             >
               <span className="sniptale-save-dialog-item-icon">
-                <FolderOpen size={18} />
+                <FolderOpen size={16} />
               </span>
               <span className="sniptale-save-dialog-item-copy">
                 <span className="sniptale-save-dialog-item-title">{preset.title}</span>
@@ -168,21 +176,25 @@ export function ProductSaveDialogSystemFolderButton({
   systemFolderLabel,
   systemFolderHint,
   disabled,
+  selected,
   onChooseSystemFolder,
 }: {
   systemFolderLabel: ReactNode;
   systemFolderHint: ReactNode;
   disabled?: boolean;
+  selected?: boolean;
   onChooseSystemFolder: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <SaveDialogCommand
       type="button"
       disabled={disabled}
+      data-selected={selected ? 'true' : undefined}
+      aria-pressed={selected === undefined ? undefined : selected}
       onClick={onChooseSystemFolder}
       className="sniptale-save-dialog-system"
     >
-      <FolderInput size={18} className="sniptale-save-dialog-system-icon" />
+      <FolderInput size={16} className="sniptale-save-dialog-system-icon" />
       <span className="sniptale-save-dialog-system-copy">
         <span className="sniptale-save-dialog-system-label">{systemFolderLabel}</span>
         <span className="sniptale-save-dialog-system-hint">{systemFolderHint}</span>

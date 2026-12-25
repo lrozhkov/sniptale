@@ -22,7 +22,10 @@ import {
 } from './sequence-editing';
 
 const { read, decode } = vi.hoisted(() => ({ read: vi.fn(), decode: vi.fn() }));
-vi.mock('./use-sequence', () => ({ useSequenceExecution: () => ({ media: { read } }) }));
+vi.mock('./use-sequence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./use-sequence')>()),
+  useSequenceExecution: () => ({ media: { read } }),
+}));
 vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: decode }));
 vi.mock('./zoom-editor', () => ({ useReviewZoomEditor: () => ({}) }));
 vi.mock('../../platform/i18n/catalog-transport', () => ({
@@ -262,6 +265,60 @@ it('removes the selected tail of B, closes the seam and undoes the entire comman
   expect(view.invalid).not.toHaveBeenCalled();
 });
 
+it.each(['sequenceCut', 'sequenceBackground'])(
+  'applies %s to the tail and head around a vacant interval in one undo step',
+  async (action) => {
+    const view = fixture({ time: 3, selection: { kind: 'range', start: 3, end: 9 } });
+    const middle = view.current().tracks[0]!.clips[1]!;
+    await act(async () => {
+      await view.session.commitSequence({
+        kind: 'remove',
+        trackId: 'screen',
+        clipId: middle.id,
+        ripple: false,
+      });
+    });
+    const before = view.current();
+    await view.click(action);
+    expect(view.current().tracks[0]!.clips).toMatchObject([
+      { start: 0, sourceEnd: 3 },
+      { start: action === 'sequenceCut' ? 3 : 9, sourceStart: 5 },
+    ]);
+    await act(async () => {
+      await view.session.history('undo');
+    });
+    expect(view.current()).toEqual(before);
+  }
+);
+
+it('closes only the selected part of a gap on the selected track and undoes it once', async () => {
+  const view = fixture({ time: 5, selection: { kind: 'range', start: 5, end: 7 } });
+  const middle = view.current().tracks[0]!.clips[1]!;
+  await act(async () => {
+    await view.session.commitSequence({
+      kind: 'remove',
+      trackId: 'screen',
+      clipId: middle.id,
+      ripple: false,
+    });
+  });
+  const before = view.current();
+  expect(
+    view.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.sequenceBackground"]'
+    )!.disabled
+  ).toBe(true);
+  await view.click('sequenceCut');
+  expect(view.current().tracks[0]!.clips).toEqual([
+    before.tracks[0]!.clips[0],
+    { ...before.tracks[0]!.clips[1], start: 6 },
+  ]);
+  await act(async () => {
+    await view.session.history('undo');
+  });
+  expect(view.current()).toEqual(before);
+});
+
 it('clears material across two seams without moving the next clip or blocking insertion', async () => {
   const view = fixture({ time: 3, selection: { kind: 'range', start: 2, end: 9 } });
   const before = view.current();
@@ -483,4 +540,116 @@ it('navigates to a hold on the correct track and removes only the still frame', 
   expect(track().clips[0]!.holds).toEqual([]);
   expect(track().clips[0]!.sourceEnd).toBe(4);
   expect(view.invalid).not.toHaveBeenCalled();
+});
+it('previews inspector speed changes and confirms overwrite only after the user accepts', async () => {
+  const view = fixture({ time: 1 });
+  try {
+    await act(async () => {
+      view.focus().select('screen', 'a1');
+      view.focus().setSpeedSpacing('overwrite');
+    });
+    const field = view.host.querySelector<HTMLInputElement>('input[type=text]')!;
+    const step = async (deltaY: number) =>
+      act(async () => {
+        field.dispatchEvent(
+          new WheelEvent('wheel', { deltaY, altKey: true, cancelable: true, bubbles: true })
+        );
+      });
+    await act(async () => field.focus());
+    await step(-10);
+    await step(10);
+    await step(10);
+    expect(Number(field.value)).toBeLessThan(1);
+    await act(async () => field.blur());
+    expect(view.current().tracks[0]?.clips[0]?.rate).toBe(1);
+    const buttons = () =>
+      [...view.host.querySelectorAll('button')].filter(
+        (x) => x.textContent === translate('gallery.videoReview.placeOverwrite')
+      );
+    expect(buttons().length).toBeGreaterThan(0);
+    await act(async () => buttons().at(-1)!.click());
+    expect(view.current().tracks[0]?.clips[0]?.rate).toBeLessThan(1);
+    await act(async () => {
+      await view.session.history('undo');
+    });
+    expect(view.current().tracks[0]?.clips[0]?.rate).toBe(1);
+  } finally {
+    window.localStorage.clear();
+  }
+});
+
+it('shows interval time once and exposes interval actions in the inspector action tray', async () => {
+  const view = fixture({ time: 5, selection: { kind: 'range', start: 3, end: 9 } });
+  const scope = view.host.querySelector('[data-review-interval-scope]')!;
+  const speed = view.host.querySelector('[data-ui="gallery.videoReview.sequenceSpeed"]')!;
+  const rangeText = scope.querySelector('header span:last-child')!.textContent!;
+  expect(rangeText).toBeTruthy();
+  expect(speed.textContent).not.toContain(rangeText);
+
+  const tray = view.host.querySelector('[data-ui="gallery.videoReview.inspectorActionTray"]')!;
+  expect(tray).not.toBeNull();
+  expect(view.host.querySelectorAll('[data-ui="gallery.videoReview.sequenceCut"]')).toHaveLength(1);
+  const cutBtn = tray.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('gallery.videoReview.sequenceRippleCut')}"]`
+  )!;
+  const clearBtn = tray.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('gallery.videoReview.sequenceBackground')}"]`
+  )!;
+  expect(cutBtn.textContent).toContain(translate('gallery.videoReview.sequenceRippleCut'));
+  expect(clearBtn.textContent).toContain(translate('gallery.videoReview.sequenceBackground'));
+  await act(async () => cutBtn.click());
+  expect(sequenceDuration(view.current())).toBe(10);
+});
+
+it('renders CutProperties interval and actions in the action tray and cancels preview on Escape', async () => {
+  const view = fixture({ time: 5 });
+  await act(async () => {
+    await view.session.commitSequence({
+      kind: 'cut',
+      trackId: 'screen',
+      mode: 'background',
+      range: { start: 5, end: 7 },
+    });
+  });
+  const hidden = view.current().tracks[0]!.clips.find((clip) => clip.cut)!;
+  await act(async () => view.focus().select('screen', hidden.id));
+
+  expect(view.host.querySelector('[data-ui="gallery.videoReview.interval"]')).not.toBeNull();
+  const tray = view.host.querySelector('[data-ui="gallery.videoReview.inspectorActionTray"]')!;
+  expect(tray).not.toBeNull();
+  expect(
+    tray.querySelector(`button[aria-label="${translate('gallery.videoReview.sequenceRippleCut')}"]`)
+  ).not.toBeNull();
+  expect(
+    tray.querySelector(
+      `button[aria-label="${translate('gallery.videoReview.sequenceRestoreCut')}"]`
+    )
+  ).not.toBeNull();
+
+  const startLabel = translate('gallery.videoReview.rangeStart');
+  const endLabel = translate('gallery.videoReview.rangeEnd');
+  const startInput = view.host.querySelector<HTMLInputElement>(
+    `input[aria-label="${startLabel}"]`
+  )!;
+  const endInput = view.host.querySelector<HTMLInputElement>(`input[aria-label="${endLabel}"]`)!;
+  const startInc = view.host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('shared.ui.numericIncrease').replace('{field}', startLabel)}"]`
+  )!;
+  expect(startInput.value).toBe('5');
+  await act(async () => {
+    const down = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(down, 'pointerId', { value: 1 });
+    startInc.dispatchEvent(down);
+  });
+  expect(startInput.value).toBe('5.01');
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(startInput.value).toBe('5');
+  expect(view.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+
+  await act(async () => {
+    await view.editing().sequence!.recut(hidden, { start: 5, end: 8 }, 'background');
+  });
+  expect(endInput.value).toBe('8');
 });

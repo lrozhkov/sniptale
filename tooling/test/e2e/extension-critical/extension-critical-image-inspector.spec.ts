@@ -116,7 +116,10 @@ for (const variant of [
         exact: true,
       });
       const size = workspace.getByRole('slider', {
-        name: label('editor.compact.gridSize'),
+        name: label('shared.ui.numericSliderLabel').replace(
+          '{field}',
+          label('editor.compact.gridSize')
+        ),
         exact: true,
       });
       await expect(gridOff).toHaveAttribute('aria-checked', 'true');
@@ -158,7 +161,7 @@ for (const variant of [
         expect(box.y).toBeGreaterThanOrEqual(rowBox.y - 1);
         expect(box.y + box.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 1);
       }
-      expect(valueBox.x + valueBox.width).toBeLessThanOrEqual(swatchBox.x + 1);
+      expect(swatchBox.x + swatchBox.width).toBeLessThanOrEqual(valueBox.x + 1);
       const picker = ui('shared.ui.color-selector.picker');
       for (let index = 0; index < WORKSPACE_BACKGROUND_PALETTE.length; index += 1) {
         await colorTrigger.click();
@@ -204,13 +207,11 @@ for (const variant of [
       await gridOn.click();
       await expect(gridOn).toHaveAttribute('aria-checked', 'true');
       await expect(size).toBeVisible();
-      await workspace
-        .getByRole('button', { name: label('editor.compact.gridSize'), exact: true })
-        .click();
-      const sizeEditor = workspace.getByRole('spinbutton', {
+      const sizeEditor = workspace.getByRole('textbox', {
         name: label('editor.compact.gridSize'),
         exact: true,
       });
+      await sizeEditor.click();
       await sizeEditor.fill('42');
       await sizeEditor.press('Enter');
       await expect(size).toHaveValue('42');
@@ -247,19 +248,41 @@ for (const variant of [
         await color.click();
         await expect(color).toHaveAttribute('aria-pressed', 'true');
       }
+      const padding = ui('editor.frame.padding-fields');
       const group = ui('shared.linked-padding-fields');
-      const slider = ui('editor.frame.padding-slider');
-      const paddingHeader = group.locator('[data-padding-hover="all"]').first();
-      await paddingHeader.hover();
-      await expect(slider.locator('input')).toBeVisible();
+      const paddingRow = group.locator('.sniptale-parameter-row').first();
+      await paddingRow.hover();
+      await expect(ui('editor.frame.padding-slider')).toHaveCount(0);
+      await expect(padding.locator('input[type="range"]')).toHaveCount(0);
+      await expect(padding.getByRole('slider', { includeHidden: true })).toHaveCount(0);
+      await expect(paddingRow.locator('[data-stepper-placement="sides"]')).toBeVisible();
+      await group.locator('[data-padding-link="all"]').click();
+      await expect(padding.locator('input[type="range"]')).toHaveCount(0);
+      await group.locator('[data-padding-link="vertical"]').click();
+      const verticalAxis = group.locator('[data-padding-axis="vertical"]');
+      const verticalFields = verticalAxis.locator(
+        '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+      );
+      await expect(verticalFields).toHaveCount(2);
+      await verticalFields.first().hover();
+      await expect(padding.locator('input[type="range"]')).toHaveCount(0);
+      const firstBox = (await verticalFields.first().boundingBox())!;
+      const secondBox = (await verticalFields.last().boundingBox())!;
+      const axisLinkBox = (await verticalAxis
+        .locator('[data-padding-link="vertical"]')
+        .boundingBox())!;
+      const firstCenter = firstBox.y + firstBox.height / 2;
+      const secondCenter = secondBox.y + secondBox.height / 2;
+      const axisLinkCenter = axisLinkBox.y + axisLinkBox.height / 2;
+      expect(axisLinkCenter).toBeGreaterThan(firstCenter);
+      expect(axisLinkCenter).toBeLessThan(secondCenter);
+      expect(Math.abs(axisLinkCenter - (firstCenter + secondCenter) / 2)).toBeLessThanOrEqual(1.5);
       expect(
-        Math.abs((await slider.boundingBox())!.width - (await group.boundingBox())!.width)
+        Math.abs(firstBox.x + firstBox.width - (secondBox.x + secondBox.width))
       ).toBeLessThanOrEqual(1);
       await group.locator('[data-padding-link="all"]').click();
-      await expect(slider).toHaveCount(0);
-      await group.locator('[data-padding-link="all"]').click();
       await group.locator('input[type="text"]').focus();
-      await expect(slider.locator('input')).toHaveAttribute('tabindex', '0');
+      await expect(padding.locator('input[type="range"]')).toHaveCount(0);
       await expect(group.locator('[data-padding-link="all"]')).toHaveCSS('border-top-width', '0px');
       await page.screenshot({
         path: testInfo.outputPath('image-inspector-HD.png'),

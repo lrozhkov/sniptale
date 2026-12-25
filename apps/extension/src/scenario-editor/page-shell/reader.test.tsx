@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { clickGuideControl } from './test-support/guide-controls';
 import {
   loadScenarioCatalogFixture,
   prepareScenarioTranslations,
@@ -23,6 +24,7 @@ import { GuideReader } from './reader';
 
 const io = vi.hoisted(() => ({
   html: vi.fn(),
+  markdown: vi.fn(),
   load: vi.fn(),
   previous: vi.fn(),
   asset: vi.fn(),
@@ -35,6 +37,7 @@ const io = vi.hoisted(() => ({
   mount: vi.fn(),
 }));
 vi.mock('./runtime/html-export', () => ({ exportGuideHtml: io.html }));
+vi.mock('./runtime/markdown-export', () => ({ exportGuideMarkdown: io.markdown }));
 vi.mock('./runtime/resource-session', () => ({ useGuideResourceSession: () => enterSession }));
 const enterSession = async () => true;
 vi.mock('../../composition/persistence/scenario/history', () => ({
@@ -185,11 +188,11 @@ it('enters and leaves reading without reloading or saving the project', async ()
     await act(async () => root.render(<ScenarioEditorPage />));
     const loads = io.load.mock.calls.length;
     const saves = io.save.mock.calls.length;
-    await act(async () => button('Export').click());
+    await clickGuideControl('Export', host);
     expect(host.querySelector('.guide-reader')).not.toBeNull();
     await act(async () => button('Back to editing').click());
     expect(host.querySelector('.guide-reader')).toBeNull();
-    expect(document.activeElement).toBe(button('Export'));
+    expect(document.activeElement).toBe(host.querySelector('[data-primary-menu]'));
     expect(host.querySelector('article[data-selected="true"]')?.id).toBe('first');
     expect(io.load.mock.calls.length).toBe(loads);
     expect(io.save.mock.calls.length).toBe(saves);
@@ -235,9 +238,7 @@ it('keeps export activation available during a pending autosave', async () => {
       await vi.advanceTimersByTimeAsync(GUIDE_AUTOSAVE_IDLE_MS);
     });
     expect(io.save).toHaveBeenCalledOnce();
-    const exportButton = host.querySelector<HTMLButtonElement>('button[aria-label="Export"]')!;
-    expect(exportButton.disabled).toBe(false);
-    await act(async () => exportButton.click());
+    await clickGuideControl('Export', host);
     expect(host.querySelector('.guide-reader')).not.toBeNull();
     await act(async () =>
       complete?.({
@@ -250,6 +251,73 @@ it('keeps export activation available during a pending autosave', async () => {
     act(() => root.unmount());
     host.remove();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('prioritizes direct HTML and ZIP downloads and separates Print navigation with an arrow', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  io.markdown.mockReset().mockResolvedValue('saved');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const project = createGuideProject('Guide');
+  project.items = [createGuideStep('First', 'first')];
+  try {
+    await act(async () =>
+      root.render(
+        <GuideReader
+          project={project}
+          images={{}}
+          initialId="first"
+          onClose={() => {}}
+          t={createTranslator('en')}
+        />
+      )
+    );
+    const formats = host.querySelector('fieldset.guide-export-formats')!;
+    expect(formats.querySelector('legend')?.textContent).toBe('Export format');
+    const buttons = [...formats.querySelectorAll('button')];
+    expect(buttons.map((node) => node.getAttribute('aria-label') ?? node.textContent)).toEqual([
+      'Save standalone HTML',
+      'Save Markdown with images (ZIP)',
+      'Print / PDF',
+    ]);
+    const [htmlButton, zipButton, printButton] = buttons as [
+      HTMLButtonElement,
+      HTMLButtonElement,
+      HTMLButtonElement,
+    ];
+    expect(htmlButton.dataset['exportFormat']).toBe('html');
+    expect(zipButton.dataset['exportFormat']).toBe('markdown');
+    expect(printButton.dataset['exportNavigate']).toBe('print');
+    expect(
+      printButton.querySelector('svg.guide-export-action-cue')?.getAttribute('aria-hidden')
+    ).toBe('true');
+    const icons = buttons.map(
+      (node) => node.querySelector('svg.guide-export-action-icon')?.innerHTML
+    );
+    expect(new Set(icons).size).toBe(3);
+
+    // Direct ZIP download works immediately without touching reading controls.
+    await act(async () => zipButton.click());
+    expect(io.markdown).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.guide-html-export [role="status"]')?.textContent).toBe(
+      'Markdown saved'
+    );
+
+    // Print / PDF navigates to the print surface and restores focus on return.
+    await act(async () => printButton.click());
+    expect(host.querySelector('.guide-print')).not.toBeNull();
+    const backToExport = [...host.querySelectorAll('button')].find(
+      (node) => node.getAttribute('title') === 'Back to export'
+    )!;
+    await act(async () => backToExport.click());
+    expect(host.querySelector('.guide-reader')).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('button[data-export-navigate="print"]'));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

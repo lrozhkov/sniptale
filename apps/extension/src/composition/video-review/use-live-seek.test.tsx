@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { ReviewSequenceContext } from './use-sequence';
 import { createReviewLiveSeekQueue } from './use-live-seek';
 
 function deferred<T>() {
@@ -245,6 +248,60 @@ function hookFixture() {
   };
   return { state, resource };
 }
+
+it('requests the draft edge past the saved end only when live preview is enabled', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const renderer = { renderAdvisoryAtTime: vi.fn(async () => frame()), dispose: vi.fn() };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  const raster = { width: 64, height: 36 };
+  const sequence = sequenceFixture(10);
+  const montage = prepareSequenceExecution(sequence, raster, { read: vi.fn() });
+  const track = sequence.tracks[0]!;
+  const draft = {
+    trackId: track.id,
+    clip: { ...track.clips[0]!, rate: 0.5 },
+    edge: 'end' as const,
+  };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  function Harness({ enabled }: { enabled: boolean }) {
+    hook = useReviewLiveSeek(resource, state, DEFAULT_QUICK_PREVIEW_PREFERENCES, raster, false, {
+      enabled,
+      onChange: vi.fn(),
+    });
+    return <div ref={hook.host} />;
+  }
+  try {
+    for (const enabled of [false, true]) {
+      await act(async () =>
+        root.render(
+          <ReviewSequenceContext.Provider value={montage}>
+            <Harness enabled={enabled} />
+          </ReviewSequenceContext.Provider>
+        )
+      );
+      await act(async () => {
+        hook.resizePreview(10, 10, draft);
+        await settle();
+      });
+      if (!enabled) expect(renderer.renderAdvisoryAtTime).not.toHaveBeenCalled();
+      else
+        expect(renderer.renderAdvisoryAtTime).toHaveBeenCalledExactlyOnceWith(
+          20 - 1e-6,
+          expect.any(AbortSignal),
+          expect.any(Function),
+          { clipResize: draft }
+        );
+      await act(async () => hook.resizePreview(null));
+      expect(hook.visible).toBe(false);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    io.open.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('retains the accepted presentation canvas without copying pixels or rerendering the editor', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -2981,6 +3038,140 @@ it('preserves resize lease across paused map remap beyond speed and cancels on e
     await act(async () => root.unmount());
     vi.restoreAllMocks();
     io.open.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('replays a held task marker time when preview inputs become ready, but never after release', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const renderer = {
+    renderAdvisoryAtTime: vi.fn(async (_time: number) => frame()),
+    dispose: vi.fn(),
+  };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  function Harness({ width }: { width: number }) {
+    hook = useReviewLiveSeek(
+      resource,
+      state,
+      DEFAULT_QUICK_PREVIEW_PREFERENCES,
+      width ? { width, height: 36 } : null,
+      false
+    );
+    return <div ref={hook.host} />;
+  }
+  try {
+    await act(async () => root.render(<Harness width={0} />));
+    await act(async () => hook.resizePreview(1.5));
+    await act(async () => root.render(<Harness width={64} />));
+    expect(hook.host.current?.dataset['time']).toBe('1.5');
+    await act(async () => root.render(<Harness width={72} />));
+    expect(hook.host.current?.dataset['time']).toBe('1.5');
+    await act(async () => hook.resizePreview(null));
+    await act(async () => root.render(<Harness width={80} />));
+    expect(hook.visible).toBe(false);
+    expect(renderer.renderAdvisoryAtTime).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    io.open.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps the task drag canvas until the frame under the released pointer is ready', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  const dragged = frame();
+  const next = deferred<ReturnType<typeof frame>>();
+  const renderer = {
+    renderAdvisoryAtTime: vi.fn().mockResolvedValueOnce(dragged).mockReturnValue(next.promise),
+    dispose: vi.fn(),
+  };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  state.snapshot.document.edits = [];
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const seek = vi.fn();
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  function Harness() {
+    hook = useReviewLiveSeek(
+      resource,
+      state,
+      DEFAULT_QUICK_PREVIEW_PREFERENCES,
+      { width: 64, height: 36 },
+      false
+    );
+    return (
+      <>
+        <div ref={hook.host} />
+        <ReviewTimeline
+          sourceId="src-1"
+          duration={10}
+          time={0}
+          playing={false}
+          selection={{ kind: 'point', time: 0 }}
+          edits={[]}
+          annotations={[{ id: 't', text: 'Task', anchor: { kind: 'range', start: 1, end: 4 } }]}
+          markers={[]}
+          onSeek={seek}
+          onSelect={vi.fn()}
+          onPlay={vi.fn()}
+          onMarker={vi.fn()}
+          onComment={vi.fn()}
+          onMoveComment={async () => true}
+          onHoverTime={hook.hover}
+          onResizePreviewTime={hook.resizePreview}
+          onResizePreviewRelease={hook.releaseResize}
+        />
+      </>
+    );
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, gutter + 1000, 100));
+    const rail = host.querySelector<HTMLElement>('[data-review-task-rail]')!;
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(new DOMRect(gutter, 0, 1000, 24));
+    const button = rail.querySelector('button')!;
+    Object.assign(button, { setPointerCapture: vi.fn() });
+    const send = (type: string, x: number, buttons: number) =>
+      act(async () => {
+        const event = new MouseEvent(type, { bubbles: true, clientX: gutter + x, buttons });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        button.dispatchEvent(event);
+        await settle();
+      });
+    await send('pointerdown', 200, 1);
+    await send('pointermove', 400, 1);
+    expect(hook.host.current?.dataset['time']).toBe('3');
+    await send('pointerup', 400, 0);
+    await send('lostpointercapture', 400, 0);
+    expect(hook.visible).toBe(true);
+    expect(hook.host.current?.firstChild).toBe(dragged.canvas);
+    expect(dragged.release).not.toHaveBeenCalled();
+    await act(async () => {
+      next.resolve(frame());
+      await settle();
+    });
+    expect(hook.host.current?.dataset['time']).toBe('4');
+    expect(dragged.release).toHaveBeenCalledOnce();
+    expect(seek).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    io.open.mockReset();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

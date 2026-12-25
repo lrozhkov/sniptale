@@ -1,6 +1,10 @@
 import { SettingsCollectionActionTray } from './action-menu';
 import { getAdjacentMoveIntent } from './model';
-import { SettingsCollectionPrimaryActions, SettingsCollectionReorderHandle } from './row-controls';
+import {
+  SettingsDefaultChoice,
+  SettingsCollectionPrimaryActions,
+  SettingsCollectionReorderHandle,
+} from './row-controls';
 import { SettingsCollectionRowIdentity, SettingsCollectionRowMarkers } from './row-identity';
 import type {
   SettingsCollectionAction,
@@ -34,8 +38,7 @@ type RowProps = {
 };
 
 const rowClassName = [
-  'group relative flex min-h-14 items-center gap-3 border-b px-3 py-2 last:border-b-0',
-  'border-[var(--sniptale-color-border-subtle)] bg-[var(--sniptale-color-surface-panel)]',
+  'group relative flex min-h-14 items-center gap-3 rounded-[var(--sniptale-control-radius)] px-2 py-2',
   'transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none',
 ].join(' ');
 
@@ -89,21 +92,24 @@ export function SettingsCollectionRow(props: RowProps) {
           onPointerStart={props.onPointerStart}
         />
       ) : null}
+      <SettingsDefaultChoice item={props.item} onAction={props.onAction} />
       <SettingsCollectionRowIdentity item={props.item} />
       <SettingsCollectionRowMarkers item={props.item} />
-      {props.item.actions}
-      <SettingsCollectionPrimaryActions item={props.item} onAction={props.onAction} />
-      <SettingsCollectionActionTray
-        item={menuItem}
-        canMoveUp={index > 0}
-        canMoveDown={index >= 0 && index < (group?.items.length ?? 0) - 1}
-        moveUpIntent={moveUpIntent}
-        moveDownIntent={moveDownIntent}
-        onAction={props.onAction}
-        onMove={props.onMove}
-        open={props.menuOpen}
-        onOpenChange={props.onMenuOpenChange}
-      />
+      <div className="flex shrink-0 items-center gap-1 empty:hidden">
+        {props.item.actions}
+        <SettingsCollectionPrimaryActions item={props.item} onAction={props.onAction} />
+        <SettingsCollectionActionTray
+          item={menuItem}
+          canMoveUp={index > 0}
+          canMoveDown={index >= 0 && index < (group?.items.length ?? 0) - 1}
+          moveUpIntent={moveUpIntent}
+          moveDownIntent={moveDownIntent}
+          onAction={props.onAction}
+          onMove={props.onMove}
+          open={props.menuOpen}
+          onOpenChange={props.onMenuOpenChange}
+        />
+      </div>
       {props.item.footer === undefined ? null : (
         <div data-settings-collection-footer className="w-full min-w-0 basis-full">
           {props.item.footer}

@@ -30,7 +30,8 @@ export function BackgroundThumbnails(props: BackgroundThumbnailsProps) {
   const [count, setCount] = useState(props.initialCount ?? 9);
   return (
     <div
-      className="grid grid-cols-5 gap-2"
+      data-inspector-layout="collection"
+      className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,max(48px,9%)),1fr))] gap-2"
       role="group"
       aria-label={props.label}
       data-ui={props.dataUi}
@@ -55,13 +56,14 @@ export function BackgroundThumbnails(props: BackgroundThumbnailsProps) {
             aria-disabled={props.pending || props.disabled || item.disabled || false}
             onDragStart={(event) => event.preventDefault()}
             className={[
-              'relative h-8 min-w-0 cursor-pointer overflow-hidden rounded border bg-clip-padding',
+              'sniptale-background-thumbnail relative h-8 min-w-0 cursor-pointer',
+              'overflow-hidden rounded border bg-clip-padding',
               'border-[var(--sniptale-color-border-subtle)]',
-              'transition-opacity hover:opacity-80 aria-pressed:outline',
+              'motion-safe:transition-opacity hover:opacity-80',
               item.loading ? 'disabled:opacity-100' : 'disabled:opacity-40',
-              'aria-pressed:outline-1 aria-pressed:outline-offset-1',
-              'aria-pressed:outline-[var(--sniptale-color-text-secondary)] focus-visible:outline',
-              'focus-visible:outline-2 focus-visible:outline-[var(--sniptale-color-accent)]',
+              'outline-offset-1 outline-[var(--sniptale-color-accent)]',
+              'aria-pressed:outline-1 aria-pressed:border-transparent',
+              'focus-visible:outline-2 aria-pressed:focus-visible:outline-2',
             ].join(' ')}
             style={item.style}
             onClick={() => {

@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 
 import {
-  CompactColorOption,
   CompactInput,
   CompactRange,
   CompactSelect,
@@ -48,7 +47,6 @@ it('renders compact inspector inputs, ranges, selects, and color options', () =>
         onChange={() => undefined}
         options={[{ value: 'light', label: 'Light' }]}
       />
-      <CompactColorOption active style={{ backgroundColor: '#2563eb' }} />
     </div>
   );
 
@@ -77,7 +75,6 @@ it('renders compact inspector inputs, ranges, selects, and color options', () =>
   expect(markup).toContain(COMPACT_INTERACTIVE_SURFACE_MIX_STYLE);
   expect(markup).not.toContain('sniptale-select');
   expect(markup).not.toContain('sniptale-compact-select-shell');
-  expect(markup).toContain('rounded-full');
 });
 
 it('keeps compact range ratio delegated through the shared range primitive', () => {
@@ -99,15 +96,6 @@ it('keeps compact interactive vars out of dynamic arbitrary-property classes', (
   expect(markup).not.toContain('[--sniptale-field-height:40px]');
   expect(markup).not.toContain('${COMPACT_INSPECTOR_INTERACTIVE_SURFACE_MIX_VALUE}');
   expect(markup).not.toContain('shared.ui.product-select');
-});
-
-it('keeps the color option button owner on the default button type', () => {
-  const markup = renderToStaticMarkup(<CompactColorOption />);
-
-  expect(markup).toContain('type="button"');
-  expect(markup).toContain('cursor-pointer');
-  expect(markup).not.toContain('focus-visible:ring-2');
-  expect(markup).not.toContain('var(--sniptale-color-accent)_66%');
 });
 
 it('renders title-only panel headers and grouped preset lists', () => {

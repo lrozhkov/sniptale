@@ -32,7 +32,7 @@ import type { ReviewTransportPosition, ReviewTransportVisualStart } from './tran
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
-import { ReviewFeedback } from './feedback';
+import { ReviewFeedback, ReviewMoveFeedback } from './feedback';
 import { ReviewPreviewFrame } from './preview-frame';
 import { ReviewStageBinding } from './stage-binding';
 import { reviewStagePickRegions } from './stage-focus';
@@ -72,6 +72,7 @@ type ReviewPreviewScene = Pick<
   | 'clickCues'
   | 'outerFadePlan'
 > & {
+  layerClicks?: NonNullable<StageProps['clickEditing']>['layerClicks'];
   edits: NonNullable<StageProps['cutPreview']>['edits'];
   watermark: NonNullable<StageProps['watermark']>['settings'];
   webcam: NonNullable<StageProps['webcam']>['settings'] | undefined;
@@ -138,6 +139,7 @@ interface ReviewPreviewStatus {
   preparingPlayback: boolean;
   exporting: boolean;
   message: string | null;
+  messageInfo?: boolean | undefined;
   originalFeedback: Parameters<typeof ReviewFeedback>[0]['originalFeedback'];
   history?:
     | {
@@ -281,6 +283,7 @@ function ReviewPreviewContent(props: SurfaceProps) {
               fullscreen={fullscreen}
               focusInteracting={zoom.previewing}
             />
+            <ReviewMoveFeedback />
             <div
               data-ui="gallery.videoReview.previewNoticeStack"
               className="pointer-events-none absolute inset-x-0 top-0 z-40 flex max-h-full flex-col
@@ -320,6 +323,7 @@ function ReviewPreviewContent(props: SurfaceProps) {
                 </div>
               ) : null}
               <ReviewFeedback
+                info={status.messageInfo}
                 message={status.message}
                 originalFeedback={status.originalFeedback}
                 onDismiss={commands.dismissFeedback}
@@ -465,10 +469,11 @@ function ReviewPreviewStage(
       clickEditing={
         sceneEditable &&
         scene.overlaysVisible &&
-        scene.clickCues?.length &&
+        (scene.clickCues?.length || scene.layerClicks?.length) &&
         commands.selectClick &&
         commands.moveClick
           ? {
+              layerClicks: scene.layerClicks,
               selectedId:
                 overlays.selection?.kind === 'telemetry' && overlays.selection.ref.kind === 'action'
                   ? overlays.selection.ref.id

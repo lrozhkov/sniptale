@@ -2,11 +2,6 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { SearchField } from '../../../../ui/compact-inspector-controls/row-controls';
 import { translate } from '../../../../platform/i18n';
 
-const buttonClassName =
-  'min-h-8 rounded-[4px] border border-[var(--sniptale-color-border-soft)] px-2.5 text-xs ' +
-  'text-[var(--sniptale-color-text-secondary)] hover:bg-[var(--sniptale-color-surface-hover)] ' +
-  'disabled:cursor-not-allowed disabled:opacity-50';
-
 export function SettingsTransferTreeToolbar(props: {
   query: string;
   matchCount: number;
@@ -14,32 +9,30 @@ export function SettingsTransferTreeToolbar(props: {
   scopeCount: number;
   scopeSelected: boolean;
   expanded: boolean;
+  disabled?: boolean;
   onQueryChange: (query: string) => void;
   onToggleExpansion: () => void;
   onToggleScope: () => void;
 }) {
   const hasQuery = props.query.trim().length > 0;
   return (
-    <div
-      className={
-        'grid gap-2 border-b border-[var(--sniptale-color-border-soft)] ' +
-        'bg-[var(--sniptale-color-surface-panel)] p-2.5'
-      }
-    >
-      <div className="w-full min-w-0 max-w-lg">
+    <div className="flex flex-wrap items-center gap-1.5 pb-2">
+      <div className="w-full min-w-0 max-w-[300px]">
         <SearchField
           label={translate('settings.settingsTransfer.searchLabel')}
           placeholder={translate('settings.settingsTransfer.searchPlaceholder')}
           value={props.query}
+          disabled={props.disabled ?? false}
           onChange={props.onQueryChange}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center gap-1">
         <ProductActionButton
           tone="secondary"
+          compact
           type="button"
-          className={buttonClassName}
-          disabled={props.expandableCount === 0}
+          className="w-auto text-xs"
+          disabled={props.disabled || props.expandableCount === 0}
           onClick={props.onToggleExpansion}
         >
           {translate(
@@ -50,22 +43,26 @@ export function SettingsTransferTreeToolbar(props: {
         </ProductActionButton>
         <ProductActionButton
           tone="secondary"
+          compact
           type="button"
-          className={buttonClassName}
-          disabled={props.scopeCount === 0}
+          className="w-auto text-xs"
+          disabled={props.disabled || props.scopeCount === 0}
           onClick={props.onToggleScope}
         >
           {translate(resolveScopeActionKey(hasQuery, props.scopeSelected))}
         </ProductActionButton>
-        {hasQuery ? (
-          <span role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
-            {translate('settings.settingsTransfer.foundCount').replace(
-              '{count}',
-              String(props.matchCount)
-            )}
-          </span>
-        ) : null}
       </div>
+      {hasQuery ? (
+        <span
+          role="status"
+          className="w-full text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-muted)]"
+        >
+          {translate('settings.settingsTransfer.foundCount').replace(
+            '{count}',
+            String(props.matchCount)
+          )}
+        </span>
+      ) : null}
     </div>
   );
 }

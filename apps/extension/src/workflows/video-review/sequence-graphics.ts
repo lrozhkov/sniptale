@@ -1,8 +1,5 @@
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
-import {
-  reviewGraphicsAt,
-  reviewRegionMasked,
-} from '../../features/video/composition/draw/annotation-graphics';
+import { reviewGraphicsAt } from '../../features/video/composition/draw/annotation-graphics';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type {
   ReviewAnnotationEffect,
@@ -11,17 +8,9 @@ import type {
   ReviewShapeClip,
 } from '../../features/video/review/annotation-effects/types';
 import { indexSequenceOwners, projectBinding } from '../../features/video/review/montage/anchors';
-import {
-  previousInstant,
-  sequenceDuration,
-  spanSegments,
-} from '../../features/video/review/montage/clock';
-import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
-import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { previousInstant, spanSegments } from '../../features/video/review/montage/clock';
 import type { SequenceClip } from '../../features/video/review/montage/model';
 import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
-import { projectReviewFocus } from '../../features/video/review/focus-edits';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewAnnotationRenderer } from './annotation-renderer';
 import type { SequenceLayerContext, SequenceLayerSample } from './sequence-frame-types';
 
@@ -172,44 +161,6 @@ export function sequenceGraphics(sample: SequenceLayerSample, viewport: Size = s
   }
   const lane: ReviewAnnotationEffects = { enabled: true, instances, textClips, shapeClips };
   return { lane, clips: reviewGraphicsAt(lane, 0, undefined, viewport) };
-}
-
-function canvasMask(context: SequenceLayerContext) {
-  const { sequence, content } = context;
-  if (!content) return () => false;
-  const projected = projectSequenceVisuals(sequence, content);
-  const scene = excludeLayerVisuals(
-    {
-      zoomRegions: projected.zoom.regions,
-      annotationEffects: projected.annotationEffects
-        ? { lane: projected.annotationEffects }
-        : undefined,
-    },
-    sequence
-  );
-  const lane = scene.annotationEffects?.lane;
-  const segments = buildReviewTimeMap(sequenceDuration(sequence, content.audio), []);
-  const regions = projectReviewFocus(scene.zoomRegions, segments);
-  return (time: number) =>
-    reviewRegionMasked(
-      lane ? reviewGraphicsAt(lane, time, segments) : [],
-      regions,
-      time,
-      lane,
-      segments
-    );
-}
-
-const canvasMasks = new WeakMap<SequenceLayerContext, ReturnType<typeof canvasMask>>();
-
-/** Never lift pixels past a project-wide mask, even when the lift lives on a lower layer. */
-export function sequenceCanvasMasked(context: SequenceLayerContext, time: number) {
-  let blocked = canvasMasks.get(context);
-  if (!blocked) {
-    blocked = canvasMask(context);
-    canvasMasks.set(context, blocked);
-  }
-  return blocked(time);
 }
 
 type Renderer = Awaited<ReturnType<typeof createReviewAnnotationRenderer>>;

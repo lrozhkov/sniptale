@@ -1,3 +1,4 @@
+import { settingsErrorClassName } from '../../../section-surface/classes';
 import { useRef, useState } from 'react';
 import type {
   SettingsTransferCommitReport,
@@ -8,7 +9,11 @@ import type {
 } from '../../../../contracts/settings-transfer';
 import { SETTINGS_TRANSFER_MAX_BYTES } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
-import { settingsPanelClassName, useSettingsNavigationLock } from '../../../section-surface';
+import {
+  settingsCompactWorkbenchClassName,
+  settingsPanelClassName,
+  useSettingsNavigationLock,
+} from '../../../section-surface';
 import { DelayedSettingsCenteredLoadingState } from '../../../section-surface/loading-state';
 import { sendSettingsTransferOperation } from './client';
 import { ImportFilePicker, ImportReport, ImportReview } from './import-surface';
@@ -119,11 +124,12 @@ export function SettingsTransferImportFlow() {
       <ImportFilePicker
         inputRef={inputRef}
         buttonRef={pickerButtonRef}
+        compact={Boolean(inspection)}
         disabled={busy}
         onFile={inspectFile}
       />
       {busy && !inspection ? (
-        <div className="mt-4 w-full max-w-[680px]">
+        <div className={`mt-4 ${settingsCompactWorkbenchClassName}`}>
           <DelayedSettingsCenteredLoadingState />
         </div>
       ) : null}
@@ -150,7 +156,10 @@ export function SettingsTransferImportFlow() {
         />
       ) : null}
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-[var(--sniptale-color-danger)]">
+        <p
+          role="alert"
+          className={`mt-3 ${settingsCompactWorkbenchClassName} ${settingsErrorClassName}`}
+        >
           {error}
         </p>
       ) : null}

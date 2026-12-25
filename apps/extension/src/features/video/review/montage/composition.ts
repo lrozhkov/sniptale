@@ -16,6 +16,8 @@ import {
   withoutPartner,
 } from './placement';
 
+export const defaultCompositionDuration = { layout: 0.6, carousel: 1.5 } as const;
+
 export const defaultBackgroundTransition = { type: 'ease-in-out', duration: 0.3 } as const;
 
 function visualValues<T extends { id: string }>(values: readonly T[] | undefined) {
@@ -112,6 +114,14 @@ function compositionScene(value: SequenceComposition, id: string | null | undefi
 export function compositionSolo(value: SequenceComposition, scene: CompositionScene) {
   if (scene.carousel) return null;
   return scene.soloId === undefined ? value.initial.soloId : scene.soloId;
+}
+
+export function compositionAutomatic(value: SequenceComposition, scene: CompositionScene) {
+  return !!(
+    !scene.carousel &&
+    !compositionSolo(value, scene) &&
+    (scene.automatic ?? value.initial.automatic)
+  );
 }
 
 export function compositionItem(value: SequenceComposition, scene: CompositionScene, id: string) {
@@ -213,7 +223,10 @@ export function updateCompositionPosition(
               }),
             };
     }
-    next = withScene(next, key, { soloId: position.layout.kind === 'full' ? trackId : null });
+    next = withScene(next, key, {
+      automatic: false,
+      soloId: position.layout.kind === 'full' ? trackId : null,
+    });
     const members = arrangementMembers(trackId, position.layout);
     const manual = position.layout.kind === 'window';
     const base =
@@ -385,12 +398,13 @@ export function validateComposition(sequence: ReviewSequence, before?: ReviewSeq
   if (!before || before.composition === value) return;
   const previous = compositionOf(before);
   for (const track of before.tracks) {
-    if (!track.locked) continue;
+    if (!track.locked || track.webcam?.enabled) continue;
     const footprint = (input: SequenceComposition) =>
       [input.initial, ...input.points].map((scene, index) => ({
         time: input.points[index - 1]?.time,
         transition: input.points[index - 1]?.transition,
         carousel: scene.carousel,
+        automatic: compositionAutomatic(input, scene),
         excluded: !!compositionSolo(input, scene) && compositionSolo(input, scene) !== track.id,
         padding: scene.padding,
         edges: scene.edges,

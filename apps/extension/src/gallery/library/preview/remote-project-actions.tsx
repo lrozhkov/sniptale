@@ -154,9 +154,11 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
             className="gallery-preview-related"
             onClick={() => void select(project.id)}
           >
-            {prepared.tab ? <ArrowUpRight size={16} /> : null}
+            {prepared.tab ? <ArrowUpRight size={16} aria-hidden="true" /> : null}
             <span className="min-w-0 flex-1 truncate">{project.name}</span>
-            <span className="shrink-0 text-xs">{formatDate(project.updatedAt)}</span>
+            <span className="shrink-0 text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
+              {formatDate(project.updatedAt)}
+            </span>
           </ProductActionButton>
         ))}
         <ProductActionButton
@@ -170,27 +172,34 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
         >
           {translate('videoEditor.app.newProjectAction')}
         </ProductActionButton>
-        {error ? <p role="alert">{translate('gallery.videoReview.startFailed')}</p> : null}
+        {error ? (
+          <p role="alert" className="px-1 text-xs text-[var(--sniptale-color-danger)]">
+            {translate('gallery.videoReview.startFailed')}
+          </p>
+        ) : null}
       </div>
     );
   const legacy = item.remote.selection.rootKind === 'video-project';
   const separate = canOpenRemoteVideo(item) && canOpenReviewTab();
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {!menu ? (
         <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate(legacy ? 'gallery.preview.legacyMontage' : 'gallery.app.remoteHint')}
         </p>
       ) : null}
       {item.remote.conflict ? (
-        <div className="space-y-2">
-          <p className="text-xs">{translate('gallery.app.remoteConflictHint')}</p>
+        <div className="space-y-1.5">
+          <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.app.remoteConflictHint')}
+          </p>
           {(item.remote.versions ?? []).map((version, index) => (
             <ProductActionButton
               key={version.selection.operationId}
               compact
               tone="secondary"
               type="button"
+              className="gallery-preview-action"
               disabled={pending || phase === 'queued' || item.remote.unavailable}
               onClick={() => void controller.resolve(version.selection)}
             >
@@ -211,7 +220,7 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
           <ProductActionButton
             compact
             role={role}
-            className="min-w-0 flex-1"
+            className="gallery-preview-action min-w-0 flex-1"
             tone="secondary"
             type="button"
             disabled={pending || !canOpenGalleryProject(item)}
@@ -229,6 +238,7 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
               tone="secondary"
               type="button"
               role={role}
+              className="h-8 w-8 shrink-0 !p-0"
               aria-label={translate('gallery.preview.reviewNewTab')}
               title={translate('gallery.preview.reviewNewTab')}
               disabled={pending}
@@ -245,13 +255,21 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
           role={role}
           tone="secondary"
           type="button"
+          className="gallery-preview-action"
           onClick={() => void controller.cancel()}
         >
           {translate('gallery.app.remoteCancel')}
         </ProductActionButton>
       ) : null}
       {message ? (
-        <p role={error ? 'alert' : 'status'} className="text-xs">
+        <p
+          role={error ? 'alert' : 'status'}
+          className={`px-1 text-xs ${
+            error
+              ? 'text-[var(--sniptale-color-danger)]'
+              : 'text-[var(--sniptale-color-text-secondary)]'
+          }`}
+        >
           {translate(message)}
         </p>
       ) : null}

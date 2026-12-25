@@ -1,9 +1,16 @@
 const SVG = 'http://www.w3.org/2000/svg';
+const PLAY_PATH =
+  'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z';
+const PAUSE_SHAPES = [
+  ['rect', { x: '14', y: '3', width: '5', height: '18', rx: '1' }],
+  ['rect', { x: '5', y: '3', width: '5', height: '18', rx: '1' }],
+];
 const FACES = {
-  play: { fill: 'currentColor', d: 'M8 5v14l11-7z' },
-  pause: { fill: 'currentColor', d: 'M7 5h4v14H7zm6 0h4v14h-4z' },
+  play: { fill: 'currentColor', d: PLAY_PATH },
+  pause: { fill: 'currentColor', shapes: PAUSE_SHAPES },
   retry: { fill: 'none', d: 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6' },
   volume: { fill: 'none', d: 'M11 5 6 9H3v6h3l5 4V5zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14' },
+  volumeMuted: { fill: 'none', d: 'M11 5 6 9H3v6h3l5 4V5zm11 4-6 6m0-6 6 6' },
   contents: { fill: 'none', d: 'M3 4h18v16H3zM14 4v16M17 8h1M17 12h1M17 16h1' },
   previous: { fill: 'none', d: 'm15 18-6-6 6-6' },
   next: { fill: 'none', d: 'm9 18 6-6-6-6' },
@@ -17,17 +24,8 @@ const FACES = {
 
 // Lucide Play, Pause, RotateCcw and X geometry matches the surrounding editor controls.
 const NARRATION_FACES = {
-  play: {
-    fill: 'none',
-    d: 'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z',
-  },
-  pause: {
-    fill: 'none',
-    shapes: [
-      ['rect', { x: '14', y: '3', width: '5', height: '18', rx: '1' }],
-      ['rect', { x: '5', y: '3', width: '5', height: '18', rx: '1' }],
-    ],
-  },
+  play: { fill: 'none', d: PLAY_PATH },
+  pause: { fill: 'none', shapes: PAUSE_SHAPES },
   replay: { fill: 'none', d: 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5' },
   close: { fill: 'none', d: 'M18 6 6 18m0-12 12 12' },
 };
@@ -49,7 +47,7 @@ export function createTourTransport(root, labels, signal, onToggle, onSeek) {
   }
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'tour-button tour-icon-button';
+  button.className = 'tour-button tour-icon-button tour-play-button';
   button.dataset.tourPlay = '';
   button.addEventListener('click', onToggle, { signal });
   const label = document.createElement('span');
@@ -57,6 +55,11 @@ export function createTourTransport(root, labels, signal, onToggle, onSeek) {
   const time = document.createElement('span');
   time.className = 'tour-time';
   time.dataset.tourTime = '';
+  const currentTime = document.createElement('span');
+  currentTime.className = 'tour-time-current';
+  const totalTime = document.createElement('span');
+  totalTime.className = 'tour-time-total';
+  time.append(currentTime, totalTime);
   const range = document.createElement('input');
   range.type = 'range';
   range.min = '0';
@@ -64,13 +67,29 @@ export function createTourTransport(root, labels, signal, onToggle, onSeek) {
   range.className = 'tour-scrub';
   range.dataset.tourSeek = '';
   range.setAttribute('aria-label', labels.seek);
-  range.addEventListener('input', () => onSeek(Number(range.value)), { signal });
+  const rail = document.createElement('span');
+  rail.className = 'tour-rail';
+  const hint = document.createElement('span');
+  hint.className = 'tour-rail-hint';
+  hint.hidden = true;
+  hint.setAttribute('aria-hidden', 'true');
+  rail.append(range, hint);
+  const updateRail = bindSections(range, hint, signal, onSeek);
   const status = root.querySelector('[data-tour-status]');
   const playback = root.querySelector('[data-tour-playback]');
-  playback.append(button, time, range);
+  playback.append(button, time, rail);
+  let lastSurface;
+  const syncPalette = () => {
+    const surface = root.style.getPropertyValue('--tour-surface').trim();
+    if (surface === lastSurface) return;
+    lastSurface = surface;
+    root.dataset.playerTheme = (parseHexLuminance(surface) ?? 0) > 0.18 ? 'light' : 'dark';
+  };
+  syncPalette();
   signal.addEventListener('abort', () => playback.replaceChildren(), { once: true });
-  return ({ elapsed, duration, playing, state, mode }) => {
+  return ({ elapsed, duration, playing, state, mode, sections, section }) => {
     root.dataset.tourMode = mode;
+    syncPalette();
     const face = transportFace(state, playing);
     const text =
       state === 'error' || state === 'audio-error'
@@ -87,16 +106,14 @@ export function createTourTransport(root, labels, signal, onToggle, onSeek) {
     button.title = text;
     button.disabled = state === 'empty';
     button.setAttribute('aria-pressed', String(playing));
-    range.max = String(duration);
-    range.value = String(elapsed);
-    range.style.setProperty(
-      '--tour-scrub-fill',
-      `${duration > 0 ? Math.min(100, Math.max(0, (elapsed / duration) * 100)) : 0}%`
-    );
     range.disabled = state === 'empty';
-    const value = `${formatTime(elapsed)} / ${formatTime(duration)}`;
+    updateRail(sections, section, elapsed, duration);
+    const currentText = formatTime(elapsed);
+    const totalText = formatTime(duration);
+    const value = `${currentText} / ${totalText}`;
     range.setAttribute('aria-valuetext', value);
-    time.textContent = value;
+    currentTime.textContent = currentText;
+    totalTime.textContent = ` / ${totalText}`;
     status.textContent =
       state === 'blocked'
         ? (labels.audioBlocked ?? labels.play)
@@ -141,7 +158,16 @@ function formatTime(milliseconds) {
   const seconds = Math.floor(milliseconds / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
-
+function parseHexLuminance(value) {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/iu.exec(value);
+  if (!match) return null;
+  const hex = match[1].length === 3 ? match[1].replace(/./gu, '$&$&') : match[1];
+  const channels = [0, 2, 4].map((offset) => {
+    const channel = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
 /** Uses the transport icon and accessible vocabulary for explicit narration activation. */
 export function createTourNarrationButton(document, label) {
   const button = document.createElement('button');
@@ -184,6 +210,7 @@ export function createTourVolumeControls(root, labels, signal) {
   group.hidden = true;
   const mute = createTourNarrationButton(document, labels.mute ?? 'Mute');
   mute.dataset.tourMute = '';
+  mute.dataset.tourFace = 'volume';
   mute.replaceChildren(createIcon(document, FACES.volume));
   const volume = document.createElement('input');
   volume.type = 'range';
@@ -192,8 +219,18 @@ export function createTourVolumeControls(root, labels, signal) {
   volume.step = '0.01';
   volume.value = '1';
   volume.dataset.tourVolume = '';
+  volume.style.setProperty('--tour-scrub-fill', '100%');
   volume.setAttribute('aria-label', labels.volume ?? 'Volume');
   volume.title = labels.volume ?? 'Volume';
+  volume.addEventListener(
+    'input',
+    () =>
+      volume.style.setProperty(
+        '--tour-scrub-fill',
+        `${Math.round(Math.min(1, Math.max(0, Number(volume.value))) * 100)}%`
+      ),
+    { signal }
+  );
   group.append(mute, volume);
   root.querySelector('[data-tour-playback]').append(group);
   signal.addEventListener('abort', () => group.remove(), { once: true });
@@ -229,8 +266,10 @@ export function projectTourAudioControls(root, labels, snapshot) {
   }
   const volume = root.querySelector('[data-tour-volume]');
   if (volume) {
+    const audible = snapshot.muted ? 0 : snapshot.volume;
     volume.value = String(snapshot.volume);
     volume.setAttribute('aria-valuetext', `${Math.round(snapshot.volume * 100)}%`);
+    volume.style.setProperty('--tour-scrub-fill', `${Math.round(audible * 100)}%`);
   }
   const mute = root.querySelector('[data-tour-mute]');
   if (mute) {
@@ -238,6 +277,11 @@ export function projectTourAudioControls(root, labels, snapshot) {
     mute.setAttribute('aria-label', text);
     mute.title = text;
     mute.setAttribute('aria-pressed', String(snapshot.muted));
+    const face = snapshot.muted || snapshot.volume === 0 ? 'volumeMuted' : 'volume';
+    if (mute.dataset.tourFace !== face) {
+      mute.dataset.tourFace = face;
+      mute.replaceChildren(createIcon(root.ownerDocument, FACES[face]));
+    }
   }
 }
 
@@ -300,4 +344,101 @@ export function projectTourMusicControls(root, labels, snapshot) {
       : (labels.musicError ?? 'Music could not be played.')
     : '';
   feedback.title = feedback.textContent;
+}
+
+/** Keep the native range in absolute milliseconds. Freeze its viewport during pointer capture. */
+function bindSections(range, hint, signal, onSeek) {
+  const win = range.ownerDocument.defaultView ?? globalThis;
+  let bounds = [];
+  let first = 0;
+  let last = 0;
+  let dragging = false;
+  let latest;
+  const strip = range.ownerDocument.createElement('span');
+  strip.className = 'tour-rail-sections';
+  strip.setAttribute('aria-hidden', 'true');
+  range.before(strip);
+  let hovered;
+  let intervals = [];
+  function highlight(node) {
+    if (node === hovered) return;
+    hovered?.removeAttribute('data-hover');
+    node?.setAttribute('data-hover', '');
+    hovered = node;
+  }
+  const draw = (sections, section, elapsed, duration) => {
+    latest = { sections, section, elapsed, duration };
+    if (!dragging && sections !== bounds) {
+      bounds = sections;
+      first = Math.max(0, Math.min(section - 2, bounds.length - 5));
+      last = Math.min(first + 5, bounds.length);
+      const start = bounds[first] ?? 0;
+      const end = bounds[last] ?? duration;
+      range.min = String(start);
+      range.max = String(end);
+      range.dataset.sections = bounds.length ? `${first + 1}–${last}` : '';
+      intervals = bounds.slice(first, last).map((from, i) => {
+        const to = bounds[first + i + 1] ?? end;
+        const line = range.ownerDocument.createElement('span');
+        line.className = 'tour-rail-section';
+        line.style.flexGrow = String(Math.max(0, to - from));
+        return { line, from, to };
+      });
+      strip.replaceChildren(...intervals.map(({ line }) => line));
+      clear();
+    }
+    range.value = String(elapsed);
+    for (const interval of intervals) {
+      const { from, to, line } = interval;
+      const ratio = Math.max(0, Math.min(1, (elapsed - from) / Math.max(1, to - from)));
+      if (interval.fill === ratio) continue;
+      line.style.setProperty('--tour-progress', String(ratio));
+      interval.fill = ratio;
+    }
+    if (range.disabled) clear();
+  };
+  function clear() {
+    highlight(null);
+    hint.hidden = true;
+  }
+  function release() {
+    if (!dragging) return;
+    dragging = false;
+    clear();
+    if (latest) draw(latest.sections, latest.section, latest.elapsed, latest.duration);
+  }
+  range.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.button === 0 || event.button === undefined) dragging = true;
+    },
+    { signal }
+  );
+  for (const type of ['pointerup', 'pointercancel', 'blur'])
+    win.addEventListener(type, release, { signal });
+  range.addEventListener('input', () => onSeek(Number(range.value)), { signal });
+  range.addEventListener(
+    'pointermove',
+    (event) => {
+      if (range.disabled) return;
+      const rect = range.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+      const at = Number(range.min) + ratio * (Number(range.max) - Number(range.min));
+      const index = Math.max(
+        first,
+        Math.min(
+          last - 1,
+          bounds.findLastIndex((offset) => offset <= at)
+        )
+      );
+      highlight(intervals[index - first]?.line);
+      hint.style.left = `clamp(54px, ${ratio * 100}%, calc(100% - 54px))`;
+      hint.textContent = `${index + 1} / ${bounds.length} · ${formatTime(at)}`;
+      hint.hidden = false;
+    },
+    { signal, passive: true }
+  );
+  range.addEventListener('pointerleave', clear, { signal });
+  return draw;
 }

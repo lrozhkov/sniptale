@@ -1,7 +1,9 @@
+import { settingsInsetSurfaceClassName } from '../../../section-surface/classes';
 import { getVoiceInputProviderErrorKey } from '../../../../composition/voice-input/provider-error-copy';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { Skeleton } from '@sniptale/ui/skeleton';
 import { Copy, Download, MoreHorizontal, Play, RefreshCw, Square, Trash2 } from 'lucide-react';
 import type { VoiceHistoryEntry } from '@sniptale/runtime-contracts/voice-input';
 import {
@@ -12,7 +14,10 @@ import {
   type TranslationKey,
   type AppLocale,
 } from '../../../../platform/i18n';
-import { settingsCompactWorkbenchClassName } from '../../../section-surface';
+import {
+  settingsCompactWorkbenchClassName,
+  settingsEmptyStateClassName,
+} from '../../../section-surface';
 import { useVoiceHistory, type VoiceHistoryDependencies } from './use-voice-history';
 
 const statusKeys: Record<VoiceHistoryEntry['status'], TranslationKey> = {
@@ -78,17 +83,40 @@ export function VoiceInputHistoryPanel({
         </div>
       </div>
       {history.error ? (
-        <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
-          {translate('settings.voiceInput.historyError')}
-        </p>
+        <div
+          className={[
+            'flex flex-wrap items-center justify-between gap-2 rounded-[4px] border px-3 py-2 text-xs leading-4',
+            'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)]',
+            'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_6%,transparent)]',
+            'text-[var(--sniptale-color-danger)]',
+          ].join(' ')}
+        >
+          <p role="alert" className="m-0 min-w-0 flex-1">
+            {translate('settings.voiceInput.historyError')}
+          </p>
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            data-ui="settings.voice.history-refresh"
+            disabled={history.loading}
+            onClick={() => void history.refresh()}
+          >
+            <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+            {translate('settings.voiceInput.historyRefresh')}
+          </ProductActionButton>
+        </div>
       ) : null}
       {history.loading ? (
-        <p role="status" className="text-sm text-[var(--sniptale-color-text-secondary)]">
-          {translate('settings.voiceInput.historyLoading')}
-        </p>
+        <div role="status" className="space-y-3 py-2">
+          <span className="sr-only">{translate('settings.voiceInput.historyLoading')}</span>
+          <Skeleton className="h-3 w-36" />
+          <Skeleton shape="block" className="h-12 w-full rounded-[4px]" />
+          <Skeleton shape="block" className="h-12 w-full rounded-[4px]" />
+        </div>
       ) : null}
       {!history.loading && !history.error && history.entries.length === 0 ? (
-        <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
+        <p className={settingsEmptyStateClassName}>
           {translate('settings.voiceInput.historyEmpty')}
         </p>
       ) : null}
@@ -99,10 +127,7 @@ export function VoiceInputHistoryPanel({
       ) : null}
       <ul
         data-ui="settings.voice.history-scroll"
-        className={[
-          'min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain',
-          'divide-[var(--sniptale-color-border-subtle)]',
-        ].join(' ')}
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain"
       >
         {history.entries.map((entry) => (
           <HistoryEntryRow
@@ -238,7 +263,10 @@ function HistoryTranscript({ text }: { text: string }) {
         <ContentToolbarButton
           size="compact"
           tone="utility"
-          className="!absolute bottom-0 right-0 !h-6 !min-h-6 !w-6 !bg-[var(--sniptale-color-surface-panel)]"
+          className={[
+            '!absolute bottom-0 right-0 !h-6 !min-h-6 !w-6 !bg-[var(--sniptale-color-surface-panel)]',
+            'shadow-[-12px_0_12px_var(--sniptale-color-surface-panel)]',
+          ].join(' ')}
           title={translate('settings.voiceInput.historyExpand')}
           aria-expanded={expanded}
           aria-controls={id}
@@ -265,9 +293,15 @@ function HistoryDeleteConfirmation({
   onRemove(): void;
 }) {
   return (
-    <div className="space-y-2 text-sm text-[var(--sniptale-color-text-secondary)]">
-      <p>{translate('settings.voiceInput.historyDeleteConfirm')}</p>
-      <div className="flex flex-wrap gap-1">
+    <div
+      className={[
+        'space-y-2 rounded-[4px] border border-[var(--sniptale-color-border-soft)] p-2.5',
+        settingsInsetSurfaceClassName,
+        'text-xs leading-4 text-[var(--sniptale-color-text-secondary)]',
+      ].join(' ')}
+    >
+      <p className="m-0">{translate('settings.voiceInput.historyDeleteConfirm')}</p>
+      <div className="flex flex-wrap gap-2">
         <ProductActionButton
           compact
           autoFocus
@@ -313,7 +347,7 @@ function HistoryEntryRow({
   const text = entry.transcript ?? entry.rawTranscript;
   return (
     <li
-      className="space-y-2 py-3"
+      className="space-y-2 py-1.5"
       data-ui="settings.voice.history-row"
       data-entry-id={entry.entryId}
       data-status={entry.status}

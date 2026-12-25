@@ -95,7 +95,7 @@ import { SurfaceStylePresetsSettings } from './view';
 
 beforeEach(() => vi.clearAllMocks());
 
-it('renders managed markers and routes table actions through the catalog owner', () => {
+it('renders managed markers and routes table actions through the catalog owner', async () => {
   const node = document.createElement('div');
   const root = createRoot(node);
   act(() => root.render(<SurfaceStylePresetsSettings />));
@@ -135,18 +135,11 @@ it('renders managed markers and routes table actions through the catalog owner',
   act(() =>
     node
       .querySelector<HTMLButtonElement>(
-        '[data-settings-collection-item="system-surface-plain"] [aria-label="Сбросить"]'
+        '[data-settings-collection-item="system-surface-plain"] [data-ui="settings.collection.reset"]'
       )
       ?.click()
   );
   expect(resources.value.actions.onResetPreset).toHaveBeenCalledWith('system-surface-plain');
-  act(() =>
-    node
-      .querySelector<HTMLButtonElement>(
-        '[data-settings-collection-item="user-enabled"] [aria-label="Действия"]'
-      )
-      ?.click()
-  );
   act(() =>
     node
       .querySelector<HTMLButtonElement>(
@@ -165,10 +158,16 @@ it('renders managed markers and routes table actions through the catalog owner',
   act(() =>
     node
       .querySelector<HTMLButtonElement>(
-        '[data-settings-collection-item="user-surface"] [aria-label="Удалить"]'
+        '[data-settings-collection-item="user-surface"] [data-ui="settings.collection.delete"]'
       )
       ?.click()
   );
+  expect(resources.value.actions.onDelete).not.toHaveBeenCalled();
+  const confirmDelete = [
+    ...node.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  ].find((button) => button.textContent?.trim() === 'Удалить');
+  expect(confirmDelete).toBeDefined();
+  await act(async () => confirmDelete?.click());
   expect(resources.value.actions.onDelete).toHaveBeenCalledWith('user-surface');
   const handle = node.querySelector<HTMLButtonElement>(
     '[data-settings-collection-item="user-enabled"] [aria-label="Изменить позицию"]'
@@ -187,6 +186,34 @@ it('renders managed markers and routes table actions through the catalog owner',
   act(() => node.querySelector<HTMLButtonElement>('[data-editor-save]')?.click());
   expect(resources.value.actions.onCreate).toHaveBeenCalledWith('Saved', expect.any(Object));
   act(() => root.unmount());
+});
+
+it('renders loading state, css-enabled metadata, and ignores out-of-bounds reorder', () => {
+  const originalCatalog = resources.value.catalog;
+  const originalCss = resources.value.presets[0].style.surfaceCss;
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  try {
+    resources.value.catalog = null;
+    resources.value.presets[0].style.surfaceCss = 'opacity: 0.9;';
+    act(() => root.render(<SurfaceStylePresetsSettings />));
+    expect(node.querySelector('[data-testid="settings-card-loading"]')).not.toBeNull();
+    resources.value.catalog = originalCatalog;
+    act(() => root.render(<SurfaceStylePresetsSettings />));
+    const topHandle = node.querySelector<HTMLButtonElement>(
+      '[data-settings-collection-item="system-surface-plain"] [aria-label="Изменить позицию"]'
+    );
+    act(() => topHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    act(() =>
+      topHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    );
+    act(() => topHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    expect(resources.value.actions.onReorderAll).not.toHaveBeenCalled();
+  } finally {
+    resources.value.catalog = originalCatalog;
+    resources.value.presets[0].style.surfaceCss = originalCss;
+    act(() => root.unmount());
+  }
 });
 
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({

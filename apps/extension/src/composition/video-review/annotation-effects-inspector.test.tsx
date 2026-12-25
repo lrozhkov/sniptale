@@ -99,6 +99,10 @@ function fixture(name: string) {
     changeShape: vi.fn(),
     splitShape: vi.fn(),
     copyGroup: vi.fn(),
+    canvasActive: false,
+    selectCanvas: vi.fn(),
+    updateCanvas: vi.fn(),
+    transfer: vi.fn(),
     reorderLayers: vi.fn(),
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
@@ -624,35 +628,50 @@ it.each(['Escape', 'Undo', 'pointercancel', 'blur', 'unmount', 'boundary'])(
     render(value);
     const startLabel = translate('gallery.videoReview.annotationRotation');
     const start = input(startLabel);
-    const step = (label: string, direction: string) => {
-      const button = [...host.querySelectorAll('button')].find(
-        (node) => node.getAttribute('aria-label') === `${label} ${direction}`
+    const step = (label: string, direction: 'increase' | 'decrease') => {
+      const container = input(label).closest(
+        '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+      );
+      const ariaLabel = translate(
+        direction === 'increase' ? 'shared.ui.numericIncrease' : 'shared.ui.numericDecrease'
+      ).replace('{field}', label);
+      const button = container?.querySelector<HTMLButtonElement>(
+        `button[aria-label="${ariaLabel}"]`
       );
       if (!button) throw new Error(`Missing stepper ${label}`);
       act(() => button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+      return button;
     };
     act(() => start.focus());
-    step(startLabel, ending === 'boundary' ? 'decrease' : 'increase');
-    expect(value.editor.beginGesture).toHaveBeenCalledOnce();
-    act(() => {
-      if (ending === 'unmount') root.render(null);
-      else if (ending === 'Escape' || ending === 'Undo')
-        start.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: ending === 'Escape' ? 'Escape' : 'z',
-            ctrlKey: ending === 'Undo',
-            bubbles: true,
-            cancelable: true,
-          })
-        );
-      else if (ending === 'pointercancel')
-        start.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }));
-      else window.dispatchEvent(new MouseEvent(ending === 'boundary' ? 'pointerup' : ending));
-    });
-    expect(value.editor.cancelGesture).toHaveBeenCalledOnce();
-    expect(value.editor.commitGesture).not.toHaveBeenCalled();
-    act(() => window.dispatchEvent(new MouseEvent('pointerup')));
-    if (ending === 'unmount') render(value);
+    const startButton = step(startLabel, ending === 'boundary' ? 'decrease' : 'increase');
+    if (ending === 'boundary') {
+      expect(startButton.disabled).toBe(true);
+      expect(value.editor.beginGesture).not.toHaveBeenCalled();
+      act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+      expect(value.editor.cancelGesture).not.toHaveBeenCalled();
+      expect(value.editor.commitGesture).not.toHaveBeenCalled();
+    } else {
+      expect(value.editor.beginGesture).toHaveBeenCalledOnce();
+      act(() => {
+        if (ending === 'unmount') root.render(null);
+        else if (ending === 'Escape' || ending === 'Undo')
+          start.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: ending === 'Escape' ? 'Escape' : 'z',
+              ctrlKey: ending === 'Undo',
+              bubbles: true,
+              cancelable: true,
+            })
+          );
+        else if (ending === 'pointercancel')
+          start.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }));
+        else window.dispatchEvent(new MouseEvent(ending));
+      });
+      expect(value.editor.cancelGesture).toHaveBeenCalledOnce();
+      expect(value.editor.commitGesture).not.toHaveBeenCalled();
+      act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+      if (ending === 'unmount') render(value);
+    }
     const endLabel = translate('gallery.videoReview.annotationY');
     act(() => input(endLabel).focus());
     step(endLabel, 'decrease');
@@ -1167,4 +1186,39 @@ it('hides phase tempo controls for unsupported custom templates even when reusin
   expect(host.querySelector('[data-annotation-phase-tempo="enter"]')).not.toBeNull();
   expect(host.querySelector('[data-annotation-phase-tempo="hold"]')).not.toBeNull();
   expect(host.querySelector('[data-annotation-phase-tempo="exit"]')).toBeNull();
+});
+
+it('places trackField inside Linked items and omits geometry attachment notice for canvas graphics', () => {
+  const value = fixture('title');
+  value.instance.graphicTrack = null;
+  value.editor.setGeometry({
+    ...geometry,
+    contentToViewport: [-2, 0.5, 0, 0, 2, 0, 0, 0, 1],
+    viewportToContent: [-0.5, 0.125, 0, 0, 0.5, 0, 0, 0, 1],
+  });
+  act(() =>
+    root.render(
+      <ReviewAnnotationInspector
+        trackField={<div data-test-track-field="transfer" />}
+        editor={value.editor}
+        id="selected"
+        source={value.source}
+        duration={4}
+        busy={false}
+      />
+    )
+  );
+  openSection('placement');
+  const slot = host.querySelector<HTMLElement>('[data-test-track-field="transfer"]');
+  expect(slot).not.toBeNull();
+  const linksGroup = slot!.closest('details');
+  expect(linksGroup?.querySelector('summary')?.textContent).toContain(
+    translate('gallery.videoReview.clipLinks')
+  );
+  const attachment = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+    (node) =>
+      node.getAttribute('aria-label') === translate('gallery.videoReview.annotationAttachment')
+  );
+  expect(attachment?.disabled).toBe(true);
+  expect(host.querySelector('.review-inspector-notice[role="status"]')).toBeNull();
 });

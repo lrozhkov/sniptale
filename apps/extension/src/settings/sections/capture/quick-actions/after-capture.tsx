@@ -1,3 +1,4 @@
+import { Info } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import { toast } from '@sniptale/ui/product-feedback/toast-service';
@@ -15,6 +16,8 @@ export function QuickActionsAfterCaptureGroup() {
   const storedAction: CaptureActionType = settings.captureAction ?? 'download_default';
   const captureAction = pendingAction ?? storedAction;
   const label = translate('savePresets.section.captureActionLabel');
+
+  const explanation = translate('savePresets.section.captureActionDescription');
 
   const handleCaptureActionChange = async (nextValue: CaptureActionType) => {
     if (!hasLoaded || captureAction === nextValue) return;
@@ -36,10 +39,21 @@ export function QuickActionsAfterCaptureGroup() {
     <SettingsGroup title={translate('savePresets.section.afterCaptureTitle')}>
       <SettingsControlRow
         label={label}
-        description={translate('savePresets.section.captureActionDescription')}
+        labelAccessory={
+          <span
+            role="img"
+            tabIndex={0}
+            className="inline-flex size-5 cursor-help items-center justify-center"
+            aria-label={explanation}
+            title={explanation}
+          >
+            <Info size={13} aria-hidden="true" />
+          </span>
+        }
       >
         <ProductSelect<CaptureActionType>
           aria-label={label}
+          containerClassName="settings-compact-select-shell"
           value={captureAction}
           onChange={(nextValue) => void handleCaptureActionChange(nextValue)}
           options={getCaptureActionOptions()}

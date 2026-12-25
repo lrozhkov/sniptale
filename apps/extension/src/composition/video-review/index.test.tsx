@@ -37,6 +37,7 @@ const observed: {
   state: ReturnType<typeof useReviewEditorState> | null;
   history: ComponentProps<typeof ReviewHistoryControls> | null;
   actualInspector: boolean;
+  trackMenu: boolean;
   renders: { root: number; preview: number; timeline: number };
 } = vi.hoisted(() => ({
   preview: null,
@@ -46,6 +47,7 @@ const observed: {
   state: null,
   history: null,
   actualInspector: false,
+  trackMenu: false,
   renders: { root: 0, preview: 0, timeline: 0 },
 }));
 vi.mock('./use-session', async (original) => ({
@@ -116,18 +118,30 @@ vi.mock('./inspector-binding', async (original) => {
       observed.actualInspector ? <actual.ReviewInspectorBinding {...props} /> : null,
   };
 });
-vi.mock('./timeline-binding', () => ({
-  ReviewTimelineBinding: (props: ComponentProps<typeof ReviewTimelineBinding>) => {
-    observed.renders.timeline++;
-    return (
-      <>
-        {props.navigationControls}
-        {props.historyControls}
-        {props.utilityControls}
-      </>
-    );
-  },
-}));
+vi.mock('./timeline', async (original) => {
+  const actual = await original<typeof import('./timeline')>();
+  return {
+    ...actual,
+    ReviewTimeline: (props: ComponentProps<typeof actual.ReviewTimeline>) => props.trackControls,
+  };
+});
+vi.mock('./timeline-binding', async (original) => {
+  const actual = await original<typeof import('./timeline-binding')>();
+  return {
+    ...actual,
+    ReviewTimelineBinding: (props: ComponentProps<typeof ReviewTimelineBinding>) => {
+      observed.renders.timeline++;
+      if (observed.trackMenu) return <actual.ReviewTimelineBinding {...props} />;
+      return (
+        <>
+          {props.navigationControls}
+          {props.historyControls}
+          {props.utilityControls}
+        </>
+      );
+    },
+  };
+});
 vi.mock('./timeline-chrome', async (original) => ({
   ...(await original<typeof import('./timeline-chrome')>()),
   ReviewHistoryControls: (props: ComponentProps<typeof ReviewHistoryControls>) => {
@@ -280,6 +294,7 @@ beforeEach(() => {
   };
   failRead = false;
   observed.actualInspector = false;
+  observed.trackMenu = false;
   observed.renders = { root: 0, preview: 0, timeline: 0 };
   save.mockReset();
   host = document.createElement('div');
@@ -351,26 +366,75 @@ async function dismissSettings(host: HTMLElement) {
   });
 }
 
+async function addLaneFromMenu() {
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsMore"]')!
+      .click()
+  );
+  const items = document.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.trackControlsMenu"] [role="menuitem"]'
+  );
+  const add = [...items].find(
+    (item) => item.textContent === translate('gallery.videoReview.sequenceAddTrack')
+  );
+  expect(add).toBeTruthy();
+  await act(async () => add!.click());
+}
+
 it('selects a newly created video lane and returns to it from project settings', async () => {
   setup(false, sequenceFixture(4));
   observed.actualInspector = true;
+  observed.trackMenu = true;
   await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
   const click = (key: string) =>
     act(async () =>
       host.querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`)!.click()
     );
+  const tab = (id: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-ui="gallery.videoReview.trackWorkspace"] [role="tab"][aria-controls$="-${id}"]`
+    );
   await act(async () => state().setMode('basic'));
   await act(async () => state().setMode('advanced'));
-  await click('sequenceAddTrack');
+  await addLaneFromMenu();
   const sequence = loaded.session.getSnapshot().document.sequence!;
   expect(sequence.tracks).toHaveLength(2);
   const second = sequence.tracks[1]!;
   expect(state().sequenceSelection.trackId).toBe(second.id);
+  expect(host.querySelector('[data-ui="gallery.videoReview.sequenceRemoveTrack"]')).toBeNull();
+  expect(
+    host.querySelector(`[aria-label="${translate('gallery.videoReview.sequenceTrackName')}"]`)
+  ).toBeNull();
+  expect(tab('track-timing')?.getAttribute('aria-label')).toBe(
+    translate('gallery.videoReview.trackTab')
+  );
+  await act(async () => tab('track-timing')!.click());
+  expect(tab('track-timing')?.getAttribute('aria-selected')).toBe('true');
+  const nameInput = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.sequenceTrackName')}"]`
+  )!;
+  expect(nameInput).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      nameInput,
+      'Draft lane'
+    );
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => tab('list')!.click());
+  await act(async () => tab('track-timing')!.click());
+  expect(
+    host.querySelector<HTMLInputElement>(
+      `input[aria-label="${translate('gallery.videoReview.sequenceTrackName')}"]`
+    )?.value
+  ).toBe('Draft lane');
   expect(host.querySelector('[data-ui="gallery.videoReview.projectSettings"]')).toBeNull();
   await click('previewSettings');
   expect(host.querySelector('[data-ui="gallery.videoReview.projectWorkspace"]')).not.toBeNull();
   await dismissSettings(host);
   expect(state().sequenceSelection.trackId).toBe(second.id);
+  expect(tab('track-timing')?.getAttribute('aria-selected')).toBe('true');
   await click('sequenceRemoveTrack');
   await act(async () =>
     document
@@ -392,6 +456,7 @@ it('can add a video lane after removing the last one while detached audio remain
     lane: 'voiceover',
   });
   observed.actualInspector = true;
+  observed.trackMenu = true;
   await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
   const click = (key: string) =>
     act(async () =>
@@ -399,14 +464,20 @@ it('can add a video lane after removing the last one while detached audio remain
         .querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`)!
         .click()
     );
+  const trackTab = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.trackWorkspace"] [role="tab"][aria-controls$="-track-timing"]'
+    );
   const current = () => loaded.session.getSnapshot().document.sequence!;
   const sounds = current().sounds;
   expect(sounds).toHaveLength(1);
+  await act(async () => trackTab()!.click());
   await click('sequenceRemoveTrack');
   await click('sequenceDeleteTrack');
   expect(current().tracks).toHaveLength(0);
   expect(host.querySelector('[data-ui="gallery.videoReview.sequenceRemoveTrack"]')).toBeNull();
-  await click('sequenceAddTrack');
+  expect(trackTab()).toBeNull();
+  await addLaneFromMenu();
   expect(current().tracks).toHaveLength(1);
   expect(current().sounds).toEqual(sounds);
 });
@@ -473,7 +544,11 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   expect(presentation.getAttribute('aria-pressed')).toBe('false');
   expect(observed.renders).toEqual(selected);
   expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).not.toBeNull();
-  expect(host.querySelector('[data-ui="gallery.videoReview.inspector"] header h2 svg')).toBeNull();
+  const headerIcon = host.querySelector(
+    '[data-ui="gallery.videoReview.inspector"] header h2 svg.review-inspector-header-icon'
+  );
+  expect(headerIcon).not.toBeNull();
+  expect(headerIcon?.getAttribute('aria-hidden')).toBe('true');
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -647,9 +722,9 @@ it('routes rare commands into one More menu in Basic and Advanced without perman
       [
         translate('videoEditor.app.newProjectAction'),
         translate('gallery.videoReview.save'),
+        translate('gallery.app.selectionBackup'),
         translate('gallery.videoReview.editHistoryTitle'),
         translate('gallery.keyboard.title'),
-        translate('gallery.app.selectionBackup'),
         ...(mode === 'advanced'
           ? [translate('gallery.videoReview.returnBasicMode'), translate('common.actions.close')]
           : []),

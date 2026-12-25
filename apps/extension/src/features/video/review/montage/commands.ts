@@ -1,3 +1,4 @@
+import { webcamLayoutFor, preserveWebcamItems } from './webcam';
 import {
   compositionTracks,
   removeCompositionTrack,
@@ -5,6 +6,7 @@ import {
   validateComposition,
 } from './composition';
 import { sameReviewValue } from '../history-value';
+import { MAX_QUICK_EDIT_SOURCE_STYLES } from '../advanced/source-style';
 import { createQuickEditWebcam } from '../advanced/webcam';
 import { isSequenceRate } from '../speed';
 import type { ReviewTransitionSettings } from '../types';
@@ -35,12 +37,14 @@ import {
   cutMaterial,
   retainEmptyGaps,
   deleteClip,
+  removeSelectedClips,
   divideClip,
   insertMaterial,
   placeClip,
   restoreMaterial,
   retimeTrack,
   trimClip,
+  rollTrim,
 } from './clips';
 import { clipEnd, endsAt, spanDuration, spanSegments } from './clock';
 import { editClipGroup, type RemoveClip, type MoveClip } from './clip-group';
@@ -78,10 +82,11 @@ type BindingCommand = {
 type TrackCommand =
   | BindingCommand
   | { kind: 'split'; clipId: string; time: number }
-  | { kind: 'trim'; clipId: string; edge: 'start' | 'end'; sourceTime: number }
+  | { kind: 'trim'; partnerId?: string; clipId: string; edge: 'start' | 'end'; sourceTime: number }
   | RemoveClip
   | {
       kind: 'cut';
+      sync?: readonly string[];
       range: SequenceRange;
       mode: 'ripple' | 'background';
       requested?: SequenceRange;
@@ -97,6 +102,7 @@ type TrackCommand =
       patch: Partial<Pick<SequenceHold, 'duration' | 'shiftCamera' | 'shiftAudio' | 'at'>> | null;
     }
   | { kind: 'shift'; seconds: number }
+  | { kind: 'clip-fade'; clipId: string; edge: 'start' | 'end'; seconds: number }
   | { kind: 'sync'; clipId: string; seconds: number }
   | { kind: 'hidden'; before: SequenceRange | null; after: SequenceRange | null }
   | { kind: 'decoration'; value: NonNullable<SequenceTrack['decoration']> | null }
@@ -113,6 +119,7 @@ type TrackCommand =
   | { kind: 'lock'; locked: boolean };
 
 export type SequenceCommand =
+  | import('./structure').StructureCommand
   | { kind: 'composition'; value: NonNullable<ReviewSequence['composition']> }
   | TargetCommand
   | { kind: 'replace-source'; sourceId: string; source: SequenceSource }
@@ -120,6 +127,7 @@ export type SequenceCommand =
   | {
       kind: 'speed';
       anchorEnd?: true;
+      spacing?: import('./speed-layout').SpeedSpacing;
       trackIds: readonly string[];
       range: SequenceRange;
       rate: SequenceClip['rate'];
@@ -130,6 +138,10 @@ export type SequenceCommand =
       | TrackCommand
       | {
           kind: 'insert';
+          sync?: readonly string[];
+          overwrite?: true;
+          still?: true;
+          insertRange?: SequenceRange;
           source: SequenceSource;
           time: number;
           ripple: boolean;
@@ -141,6 +153,7 @@ export type SequenceCommand =
       | { kind: 'order'; index: number }
       | { kind: 'add-track' }
       | { kind: 'rename-track'; name: string }
+      | { kind: 'webcam-layout'; value: NonNullable<SequenceTrack['webcam']> }
       | { kind: 'delete-track' }
       | { kind: 'clip-audio'; clipId: string; patch: Parameters<typeof setSequenceClipAudio>[2] }
       | { kind: 'detach'; clipId: string; lane: SequenceSound['lane'] }
@@ -250,12 +263,23 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
     case 'split':
       return divideClip(track, command.clipId, command.time, ids);
     case 'trim':
+      if (command.partnerId !== undefined) {
+        const { changed, other } = rollTrim(
+          track,
+          requireClip(track, command.clipId),
+          command.edge,
+          command.sourceTime,
+          command.partnerId,
+          ids
+        );
+        return replaceClip(replaceClip(track, changed), other);
+      }
       return replaceClip(
         track,
-        trimClip(requireClip(track, command.clipId), command.edge, command.sourceTime)
+        trimClip(requireClip(track, command.clipId), command.edge, command.sourceTime, ids)
       );
     case 'remove':
-      return deleteClip(track, requireClip(track, command.clipId), command.ripple);
+      return removeSelectedClips(track, [requireClip(track, command.clipId)], command.ripple, ids);
     case 'cut':
       return cutMaterial(
         command.cutId === undefined ? track : restoreMaterial(track, command.cutId),
@@ -267,12 +291,26 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
     case 'restore':
       return restoreMaterial(track, command.cutId);
     case 'hold':
+      if (requireClip(track, command.clipId).still) throw new RangeError('still-frame');
       if (command.hold.origin) throw new RangeError('invalid-hold-origin');
       return addHold(track, requireClip(track, command.clipId), command.hold);
     case 'update-hold':
+      if (requireClip(track, command.clipId).still) throw new RangeError('still-frame');
       return updateHold(track, command);
     case 'shift':
       return retimeTrack(track, (time) => time + command.seconds);
+    case 'clip-fade': {
+      const current = requireClip(track, command.clipId);
+      const field = command.edge === 'start' ? 'fadeIn' : 'fadeOut';
+      const seconds = command.seconds;
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > 172800)
+        throw new RangeError('invalid-clip-fade');
+      if ((current[field] ?? 0) === seconds) return track;
+      const clip = { ...current };
+      if (seconds === 0) delete clip[field];
+      else clip[field] = seconds;
+      return replaceClip(track, clip);
+    }
     case 'sync': {
       const clip: SequenceClip = {
         ...requireClip(track, command.clipId),
@@ -393,8 +431,7 @@ function insert(
     const scene =
       sequence.sources.find((source) => source.width && source.height) ?? command.source;
     const camera = createQuickEditWebcam(command.source.assetId, command.source, scene);
-    layer.position = { layout: { kind: 'window' }, placement: camera.placement };
-    layer.decoration = { mirrored: camera.mirrored, appearance: camera.appearance };
+    layer.webcam = webcamLayoutFor(camera);
   }
   return { ...sequence, sources, tracks: [...sequence.tracks, layer] };
 }
@@ -514,11 +551,12 @@ function reduce(
   ids: SequenceIds,
   lockedAudio: ReadonlySet<SequenceSound['lane']>
 ): ReviewSequence {
+  if (command.kind === 'structure') throw new RangeError('structure-requires-history');
   if (command.kind === 'composition') {
     const tracks = sequence.tracks.map((track) =>
       track.positions.length ? { ...track, positions: [] } : track
     );
-    return { ...sequence, tracks, composition: command.value };
+    return { ...sequence, tracks, composition: preserveWebcamItems(sequence, command.value) };
   }
   if (command.kind === 'target') return retargetVisual(sequence, command, ids);
   if (command.kind === 'sound')
@@ -542,7 +580,15 @@ function reduce(
       ...sequence,
       tracks: sequence.tracks.map((track) =>
         selected.has(track.id)
-          ? changeSpeed(track, command.range, command.rate, ids, sound, command.anchorEnd)
+          ? changeSpeed(
+              track,
+              command.range,
+              command.rate,
+              ids,
+              sound,
+              command.anchorEnd,
+              command.spacing
+            )
           : track
       ),
     };
@@ -550,6 +596,10 @@ function reduce(
   if (command.kind === 'add-track')
     return { ...sequence, tracks: [...sequence.tracks, videoTrack(command.trackId)] };
   const track = requireTrack(sequence, command.trackId);
+  if (command.kind === 'webcam-layout') {
+    const next = { ...editable(track), webcam: command.value };
+    return replaceTrack(sequence, next);
+  }
   if (command.kind === 'rename-track') {
     const next = { ...editable(track) };
     const name = command.name.trim();
@@ -558,6 +608,12 @@ function reduce(
     else delete next.name;
     return replaceTrack(sequence, next);
   }
+  if (
+    (command.kind === 'move' || command.kind === 'duplicate') &&
+    command.overwrite &&
+    (command.kind !== 'move' || command.closeGap || command.ripple)
+  )
+    throw new RangeError('invalid-placement');
   if (
     (command.kind === 'remove' || command.kind === 'duplicate' || command.kind === 'move') &&
     command.group
@@ -577,9 +633,12 @@ function reduce(
         throw new RangeError('invalid-reorder');
       const next = copy
         ? sequence
-        : replaceTrack(sequence, deleteClip(track, clip, !!command.closeGap));
+        : replaceTrack(sequence, deleteClip(track, clip, !!command.closeGap, ids));
       const target = editable(requireTrack(next, command.toTrackId));
-      return replaceTrack(next, placeClip(target, clip, command.time, copy, command.ripple, ids));
+      return replaceTrack(
+        next,
+        placeClip(target, clip, command.time, copy, command.ripple, ids, command.overwrite)
+      );
     }
     case 'order': {
       editable(track);
@@ -641,6 +700,7 @@ function reduce(
     case 'hold':
     case 'update-hold':
     case 'shift':
+    case 'clip-fade':
     case 'sync':
     case 'hidden':
     case 'decoration':
@@ -738,14 +798,31 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
   unique(sequence.tracks.flatMap((track) => track.clips));
   const sounds = unique(sequence.sounds);
   unique(sequence.backgrounds);
+  const followers = new Set<string>();
   const occurrences = new Map<string, string>();
   const cuts = new Set<string>();
   for (const track of sequence.tracks) {
     checkMuteLinks(track.audio, sounds);
     let previous: SequenceClip | undefined;
     for (const clip of track.clips) {
+      for (const link of clip.followers ?? []) {
+        const key = link.kind + ':' + link.itemId;
+        if (followers.has(key) || !Number.isFinite(link.at) || link.at < 0)
+          throw new RangeError('invalid-binding');
+        followers.add(key);
+      }
       const source = sources.get(clip.sourceId);
       checkSpan(clip, source);
+      if (
+        clip.still &&
+        (clip.rate !== 1 ||
+          clip.sourceStart !== 0 ||
+          clip.sourceEnd !== 0 ||
+          clip.syncOffset !== undefined ||
+          source?.hasAudio ||
+          clip.holds.some((hold) => hold.frameTime !== 0))
+      )
+        throw new RangeError('invalid-still');
       if (!source?.width || !source.height) throw new RangeError('missing-video-source');
       if (clip.audio && !source?.hasAudio) throw new RangeError('missing-audio-source');
       if (clip.syncOffset !== undefined && !(Math.abs(clip.syncOffset) <= 86400))
@@ -779,6 +856,7 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
         throw new RangeError('clip-overlap');
       previous = clip;
     }
+    if (track.styles.length > MAX_QUICK_EDIT_SOURCE_STYLES) throw new RangeError('style-limit');
     checkRanges(track.styles);
     checkRanges(track.gains);
     checkRanges(track.hidden);
@@ -834,7 +912,47 @@ export function editSequence(
   if (command.kind === 'detach' && lockedAudio.has(command.lane))
     throw new RangeError('track-locked');
   const next = reduce(sequence, command, ids, lockedAudio);
-  const tracks = next.tracks.map((track) => retainValidJoins(retainEmptyGaps(track)));
+  let tracks = next.tracks.map((track) => retainValidJoins(retainEmptyGaps(track)));
+  if (command.kind === 'move' && command.solo) {
+    const selected = new Set(command.group ?? [command.clipId]);
+    const origins = new Map(
+      sequence.tracks.flatMap((track) =>
+        track.clips.map((clip) => [clip.id, { clip, track }] as const)
+      )
+    );
+    tracks = tracks.map((track) => {
+      if (!track.clips.some((c) => selected.has(c.id) && c.bindings)) return track;
+      return {
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (!selected.has(clip.id) || !clip.bindings) return clip;
+          const origin = origins.get(clip.id)!;
+          const delta = origin.clip.start - clip.start;
+          if (!delta && origin.track.id === track.id) return clip;
+          return {
+            ...clip,
+            bindings: clip.bindings.map((binding) => {
+              if (binding.time !== 'material' || binding.kind === 'caption') return binding;
+              const updated = {
+                ...binding,
+                id: ids(),
+                timingOffset: (binding.timingOffset ?? 0) + delta,
+              };
+              if (Math.abs(updated.timingOffset) < 1e-9)
+                Reflect.deleteProperty(updated, 'timingOffset');
+              if (
+                origin.track.id !== track.id &&
+                binding.position === 'layer' &&
+                !binding.positionTrackId
+              )
+                updated.positionTrackId = origin.track.id;
+              return updated;
+            }),
+          };
+        }),
+      };
+    });
+  }
   const used = new Set(tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId)));
   for (const sound of next.sounds) used.add(sound.sourceId);
   if (next.composition)
@@ -852,6 +970,8 @@ export function editSequence(
   const result =
     command.kind === 'remove' ||
     command.kind === 'delete-track' ||
+    ((command.kind === 'move' || command.kind === 'insert') && command.overwrite) ||
+    (command.kind === 'speed' && command.spacing === 'overwrite') ||
     (command.kind === 'cut' && command.discard)
       ? parkRemovedTargets(sequence, current)
       : current;

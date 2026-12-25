@@ -39,6 +39,7 @@ interface ProductSelectMenuLayerProps {
   searchAction: ProductSelectProps['searchAction'];
   searchAriaLabel: string | undefined;
   searchEmptyLabel: string | undefined;
+  renderSearchClear: ProductSelectProps['renderSearchClear'];
   searchPlaceholder: string | undefined;
   selectState: ReturnType<typeof useProductSelectController<ProductSelectOption<string>>>;
   value: string;
@@ -57,6 +58,7 @@ interface ProductSelectShellProps {
   searchAction: ProductSelectProps['searchAction'];
   searchAriaLabel: string | undefined;
   searchEmptyLabel: string | undefined;
+  renderSearchClear: ProductSelectProps['renderSearchClear'];
   searchPlaceholder: string | undefined;
   selectState: ReturnType<typeof useProductSelectController<ProductSelectOption<string>>>;
   triggerProps: ProductSelectTriggerDomProps<string>;
@@ -204,6 +206,7 @@ function ProductSelectSearchField<T extends string = string>(props: {
   onSearchKeyDown: ProductSelectMenuProps<T>['onSearchKeyDown'];
   searchAriaLabel: string | undefined;
   searchInputRef: ProductSelectMenuProps<T>['searchInputRef'];
+  renderSearchClear: ProductSelectProps['renderSearchClear'];
   searchPlaceholder: string | undefined;
   searchQuery: string;
 }) {
@@ -236,6 +239,7 @@ function ProductSelectSearchField<T extends string = string>(props: {
         spellCheck={false}
         className="sniptale-select-search-input"
       />
+      {props.searchQuery && props.renderSearchClear?.(props.searchInputRef)}
     </div>
   );
 }
@@ -273,6 +277,7 @@ function renderSearchableMenuContent<T extends string = string>(props: ProductSe
           }}
           searchAriaLabel={props.searchAriaLabel}
           searchInputRef={props.searchInputRef}
+          renderSearchClear={props.renderSearchClear}
           searchPlaceholder={props.searchPlaceholder}
           searchQuery={props.searchQuery}
         />
@@ -386,6 +391,7 @@ function ProductSelectMenuLayer(props: ProductSelectMenuLayerProps) {
       searchAriaLabel={props.searchAriaLabel}
       searchEmptyLabel={props.searchEmptyLabel}
       searchInputRef={props.selectState.overlay.searchInputRef}
+      renderSearchClear={props.renderSearchClear}
       searchPlaceholder={props.searchPlaceholder}
       searchQuery={props.selectState.state.searchQuery}
       value={props.value}
@@ -424,6 +430,7 @@ function useProductSelectShellProps(
     restoreFocusOnSelect,
     searchAriaLabel,
     searchEmptyLabel,
+    renderSearchClear,
     searchPlaceholder,
     controlSize = 'md',
     value,
@@ -469,6 +476,7 @@ function useProductSelectShellProps(
         'Search options'
       : searchAriaLabel,
     searchEmptyLabel,
+    renderSearchClear,
     searchPlaceholder,
     selectState: {
       ...selectState,
@@ -515,6 +523,7 @@ function ProductSelectShell(props: ProductSelectShellProps) {
         searchAction={props.searchAction}
         searchAriaLabel={props.searchAriaLabel}
         searchEmptyLabel={props.searchEmptyLabel}
+        renderSearchClear={props.renderSearchClear}
         searchPlaceholder={props.searchPlaceholder}
         selectState={props.selectState}
         value={props.value}

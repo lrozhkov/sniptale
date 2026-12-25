@@ -1,3 +1,4 @@
+import { useSequenceValue } from './use-sequence';
 import type { SequenceAudioControls } from './use-sequence-audio';
 import { ReviewAudioContext, type ReviewAudioAsset } from './review-resources';
 import { heldVoiceoverDisplay } from '../../features/video/review/held-audio-edit';
@@ -86,7 +87,8 @@ export function useReviewAudio(args: ReviewAudioArgs) {
       return;
     if (args.selectedId === undefined) setLocalSelectedId(id);
   };
-  const [assets, setAssets] = useReviewAudioAssets(args.audio);
+  const [publishedAudio, setPublishedAudio] = useState<string>();
+  const [assets, setAssets] = useReviewAudioAssets(args.audio, publishedAudio);
   const selected = (['voiceover', 'music'] as const)
     .flatMap((lane) => args.audio[lane].map((clip) => ({ lane, clip })))
     .find((item) => item.clip.id === selectedId);
@@ -107,6 +109,8 @@ export function useReviewAudio(args: ReviewAudioArgs) {
     ...original,
     ...(args.sequenceAudio ? { sequenceAudio: args.sequenceAudio } : {}),
     assets,
+    publishedAudio,
+    onPublished: setPublishedAudio,
     selectedId,
     setSelectedId: setSelected,
     selected: selected
@@ -366,28 +370,29 @@ function updateOriginalAudio(
 }
 
 /** Resolves library metadata independently of selection and timeline mutations. */
-export function useReviewAudioAssets(audio?: QuickEditAudioState) {
+export function useReviewAudioAssets(audio?: QuickEditAudioState, publishedAudio?: string) {
   const connection = useContext(ReviewAudioContext);
   const [assets, setAssets] = useState<ReadonlyMap<string, ReviewAudioAsset>>(new Map());
+  const missing = useSequenceValue(
+    [
+      ...new Set(
+        [...(audio?.voiceover ?? []), ...(audio?.music ?? [])].map((clip) => clip.assetId)
+      ),
+    ].filter((id) => !assets.has(id))
+  );
   useEffect(() => {
-    if (
-      !audio ||
-      !connection ||
-      ![...audio.voiceover, ...audio.music].some((clip) => !assets.has(clip.assetId))
-    )
-      return;
+    if (!connection || !missing.length) return;
     let active = true;
     void connection
       .assets()
       .then((items) => {
-        if (active && items.some(([id]) => !assets.has(id)))
-          setAssets((current) => new Map([...current, ...items]));
+        if (active && items.length) setAssets((current) => new Map([...items, ...current]));
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [audio, assets, connection]);
+  }, [missing, connection, publishedAudio]);
   useEffect(() => {
     let active = true;
     if (connection) {
@@ -542,13 +547,18 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
       setOriginalFeedback(null);
       return true;
     },
-    patchOriginal: (id: string, patch: Partial<{ start: number; end: number; volume: number }>) => {
+    patchOriginal: (
+      id: string,
+      patch: Partial<{ start: number; end: number; volume: number }>,
+      clear?: () => void
+    ) => {
       if (originalViews.some((item) => item.id === id && item.origin !== 'manual')) {
         changeMute(id, patch);
+        clear?.();
         return;
       }
       const old = originalRanges.find((range) => range.id === id);
-      if (!old) return;
+      if (!old) return clear?.();
       const next = { ...old, ...patch };
       if (
         !Number.isFinite(next.volume) ||
@@ -562,8 +572,9 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
           id
         )
       )
-        return;
-      if (args.sequenceAudio) return args.sequenceAudio.gain(next);
+        return clear?.();
+      if (args.sequenceAudio) return args.sequenceAudio.gain(next, undefined, clear);
+      clear?.();
       updateOriginalRanges(
         originalRanges
           .map((range) => (range.id === id ? next : range))

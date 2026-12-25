@@ -36,6 +36,7 @@ export function useAudioLibraryAudition() {
     url: '',
     auditioned: new Map<string, Awaited<ReturnType<typeof readLibraryAudioBindingSource>>>(),
   });
+  const getPreviewAudio = useCallback(() => lifetime.current.audio, []);
   const stop = useCallback(() => {
     const owner = lifetime.current;
     owner.generation += 1;
@@ -88,6 +89,7 @@ export function useAudioLibraryAudition() {
     stop,
     audition,
     playback,
+    getPreviewAudio,
     clear: () => lifetime.current.auditioned.clear(),
     capture(selection: AudioLibrarySelectionValue): AudioLibrarySelectionValue {
       if (selection.kind !== 'library') return selection;

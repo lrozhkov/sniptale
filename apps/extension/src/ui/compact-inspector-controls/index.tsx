@@ -6,19 +6,8 @@ export {
   COMPACT_INSPECTOR_INTERACTIVE_CONTROL_VISIBLE_CLASS_NAME,
   resolveCompactInspectorInteractiveControlStyle,
 } from './interactive-control-style';
-export {
-  CompactColorOption,
-  CompactInput,
-  CompactRange,
-  CompactSelect,
-  CompactTextarea,
-} from './primitives';
-export type {
-  CompactColorOptionProps,
-  CompactSelectOption,
-  CompactSelectProps,
-  CompactTextareaProps,
-} from './primitives';
+export { CompactInput, CompactRange, CompactSelect, CompactTextarea } from './primitives';
+export type { CompactSelectOption, CompactSelectProps, CompactTextareaProps } from './primitives';
 export { CollapsibleSection, InspectorPanel, PanelHeader, PanelSection } from './layout';
 export type {
   CollapsibleSectionProps,
@@ -32,7 +21,14 @@ export type { NumericRowProps, NumericValueFieldProps } from './numeric';
 export { MiniScrubber } from './scrubber';
 export type { MiniScrubberProps } from './scrubber';
 export { ToggleGrid } from './toggle-grid';
-export { CheckboxField, ColorField, SegmentedRow, SelectField, ToggleField } from './controls';
+export {
+  CheckboxField,
+  ColorField,
+  CompactStateButton,
+  SegmentedRow,
+  SelectField,
+  ToggleField,
+} from './controls';
 export { OptionRow, SearchField, StatusRow } from './row-controls';
 export { TextareaField } from './textarea-field';
 export { TextField } from './text-field';

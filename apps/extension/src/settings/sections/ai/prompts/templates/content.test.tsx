@@ -178,26 +178,23 @@ function verifyTemplateRowActionsAndDialogs() {
         `button[aria-label="${translate('settings.collection.actions.disable')}"]`
       )
       ?.click();
-    container
-      ?.querySelectorAll<HTMLButtonElement>(
-        `button[aria-label="${translate('settings.collection.actions.menu')}"]`
-      )[0]
-      ?.click();
-    container
-      ?.querySelector<HTMLButtonElement>(
-        `button[aria-label="${translate('templates.section.restoreAction')}"]`
+  });
+  const commands = container?.querySelectorAll<HTMLButtonElement>('[aria-haspopup="menu"]');
+  for (const [index, command] of ['reset', 'delete'].entries()) {
+    act(() => commands?.[index]?.click());
+    const item = container?.querySelector<HTMLButtonElement>(
+      `[data-ui="settings.collection.${command}"]`
+    );
+    expect(item?.textContent).toBe(
+      translate(
+        command === 'reset'
+          ? 'templates.section.restoreAction'
+          : 'settings.collection.actions.delete'
       )
-      ?.click();
-    container
-      ?.querySelectorAll<HTMLButtonElement>(
-        `button[aria-label="${translate('settings.collection.actions.menu')}"]`
-      )[1]
-      ?.click();
-    container
-      ?.querySelector<HTMLButtonElement>(
-        `button[aria-label="${translate('settings.collection.actions.delete')}"]`
-      )
-      ?.click();
+    );
+    act(() => item?.click());
+  }
+  act(() => {
     container?.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
       if (button.textContent === translate('common.actions.delete')) {
         button.click();
@@ -279,8 +276,29 @@ function verifyOnlyMutatingTemplateRowIsBusy() {
   ).toBe(false);
 }
 
+function verifyTemplatesLoadErrorShowsAlertInsteadOfEmptyState() {
+  renderSection({
+    status: {
+      isLoading: false,
+      isMutating: false,
+      mutatingTemplateId: null,
+      submitError: 'Failed to load templates',
+    },
+    templates: [],
+  });
+
+  expect(container?.querySelector('[role="alert"]')?.textContent).toContain(
+    'Failed to load templates'
+  );
+  expect(container?.textContent).not.toContain(translate('templates.section.emptyTitle'));
+}
+
 function runTemplatesSectionContentSuite() {
   it('renders the empty templates state and opens the add flow', verifyEmptyStateAndAddAction);
+  it(
+    'renders a collection error alert instead of empty state when loading fails',
+    verifyTemplatesLoadErrorShowsAlertInsteadOfEmptyState
+  );
   it('delays the card loading placeholder while templates load', verifyTemplatesLoadingStateDelay);
   it(
     'keeps template rows mounted while a mutation is saving',

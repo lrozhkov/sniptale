@@ -4,6 +4,7 @@ import { editSequence } from '../../features/video/review/montage/commands';
 import { effectiveSequence } from '../../features/video/review/montage/output';
 import {
   sequenceBasicRange,
+  sequenceGapAt,
   sequenceCutMarks,
   sequenceCutRange,
   sequenceEditRange,
@@ -31,21 +32,49 @@ const [first, middle, last] = track.clips;
 const point = (time: number) => ({ kind: 'point' as const, time });
 const range = (start: number, end: number) => ({ kind: 'range' as const, start, end });
 
+it('selects a bounded gap including empty time before the first displayed clip', () => {
+  const lane = { ...track, clips: [first!, last!] };
+  expect(sequenceGapAt(lane, 7.25)).toEqual({ start: 6, end: 10 });
+  expect(sequenceGapAt({ ...lane, gaps: [{ start: 6, end: 10 }] }, 6)).toEqual({
+    start: 6,
+    end: 10,
+  });
+  expect(sequenceGapAt(lane, 10)).toBeUndefined();
+  expect(sequenceGapAt(track, 7)).toBeUndefined();
+  expect(sequenceGapAt({ ...lane, clips: [last!] }, 7)).toEqual({ start: 0, end: 10 });
+  expect(sequenceGapAt({ ...lane, clips: [first!] }, 7)).toBeUndefined();
+});
+
 it('requires a selected range and keeps its complete extent across a seam', () => {
   for (const kind of ['cut', 'background', 'speed'] as const) {
     expect(sequenceEditRange(kind, track, 16, point(5.5))).toBeUndefined();
     expect(sequenceEditRange(kind, track, 16, point(6))).toBeUndefined();
     expect(sequenceEditRange(kind, track, 16, range(6, 6))).toBeUndefined();
     expect(sequenceEditRange(kind, track, 16, range(9.95, 10))).toEqual({ start: 9.95, end: 10 });
-    expect(sequenceEditRange(kind, track, 16, range(9.951, 10))).toBeUndefined();
+    const short = sequenceEditRange(kind, track, 16, range(9.951, 10));
+    if (kind === 'speed') expect(short).toBeUndefined();
+    else expect(short).toEqual({ start: 9.951, end: 10 });
   }
   expect(sequenceEditRange('cut', track, 16, point(16))).toBeUndefined();
   expect(sequenceEditRange('cut', track, 16, range(5, 11))).toEqual({ start: 5, end: 11 });
-  expect(sequenceEditRange('cut', track, 16, range(5, 17))).toBeUndefined();
+  expect(sequenceEditRange('cut', track, 16, range(5, 17))).toEqual({ start: 5, end: 16 });
   expect(sequenceEditRange('cut', { ...track, locked: true }, 16, range(1, 2))).toBeUndefined();
   const gap = { ...track, clips: [first!, last!] };
   expect(sequenceEditRange('speed', gap, 16, point(7))).toBeUndefined();
-  expect(sequenceEditRange('cut', gap, 16, range(5, 11))).toBeUndefined();
+  for (const kind of ['cut', 'background'] as const) {
+    expect(sequenceEditRange(kind, gap, 16, range(5, 11))).toEqual({ start: 5, end: 11 });
+    expect(sequenceEditRange(kind, gap, 16, range(5, 9))).toEqual({
+      start: 5,
+      end: kind === 'cut' ? 9 : 6,
+    });
+    expect(sequenceEditRange(kind, gap, 16, range(7, 11))).toEqual({
+      start: kind === 'cut' ? 7 : 10,
+      end: 11,
+    });
+    expect(sequenceEditRange(kind, gap, 16, range(6, 10))).toEqual(
+      kind === 'cut' ? { start: 6, end: 10 } : undefined
+    );
+  }
   expect(
     sequenceSpeedPieces(gap, range(5, 11), 2).map(({ before, after }) => [before, after])
   ).toEqual([
@@ -124,6 +153,72 @@ it('restores a cross-file cut as one mark and never hides an existing ripple bou
     expect(marks[0]!.duration).toBe(6);
     expect(sequenceCutRange(edited, marks[0]!.first.cut!.id)).toEqual({ start: 5, end: 11 });
     expect(() => sequenceCutRange(edited, 'missing')).toThrow('missing-cut');
-    expect(sequenceEditRange('cut', edited, 16, range(4, 6))).toBeUndefined();
+    expect(sequenceEditRange('cut', edited, 16, range(4, 6))).toEqual({
+      start: 4,
+      end: mode === 'ripple' ? 6 : 5,
+    });
+    for (const action of ['ripple', 'background'] as const) {
+      const selection = range(4, mode === 'ripple' ? 6 : 12);
+      const project = { ...inserted, tracks: [edited] };
+      const result = editSequence(
+        project,
+        { kind: 'cut', trackId: 'screen', mode: action, range: selection, discard: true },
+        ids
+      );
+      const hidden = result.tracks[0]!.clips.filter((clip) => clip.cut);
+      expect(hidden.map((clip) => clip.id)).toEqual(
+        edited.clips.filter((clip) => clip.cut).map((clip) => clip.id)
+      );
+      expect(result.tracks[0]!.clips.filter((clip) => !clip.cut)).toMatchObject([
+        { sourceEnd: 4 },
+        { sourceStart: 8 },
+      ]);
+      const restored = editSequence(
+        result,
+        { kind: 'restore', trackId: 'screen', cutId: hidden[0]!.cut!.id },
+        ids
+      );
+      expect(restored.tracks[0]!.clips.some((clip) => clip.cut)).toBe(false);
+    }
   }
+});
+
+it.each(['ripple', 'background'] as const)(
+  'discards two partial clips around a gap with %s',
+  (mode) => {
+    const cleared = editSequence(
+      inserted,
+      { kind: 'cut', trackId: 'screen', mode: 'background', discard: true, range: range(6, 10) },
+      ids
+    );
+    const result = editSequence(
+      cleared,
+      { kind: 'cut', trackId: 'screen', mode, discard: true, range: range(5, 11) },
+      ids
+    );
+    expect(result.tracks[0]!.clips).toMatchObject([
+      { start: 0, sourceEnd: 5 },
+      { start: mode === 'ripple' ? 5 : 11, sourceStart: 7 },
+    ]);
+    expect(result.tracks[0]!.gaps).toEqual(mode === 'ripple' ? undefined : [{ start: 5, end: 11 }]);
+  }
+);
+
+it.each([
+  [6, 10, 6],
+  [7, 9, 8],
+  [5, 8, 7],
+  [8, 11, 8],
+])('collapses only %s to %s in and around a stored gap', (start, end, landing) => {
+  const cleared = editSequence(
+    inserted,
+    { kind: 'cut', trackId: 'screen', mode: 'background', discard: true, range: range(6, 10) },
+    ids
+  );
+  const result = editSequence(
+    cleared,
+    { kind: 'cut', trackId: 'screen', mode: 'ripple', discard: true, range: range(start, end) },
+    ids
+  );
+  expect(result.tracks[0]!.clips.at(-1)!.start).toBe(landing);
 });

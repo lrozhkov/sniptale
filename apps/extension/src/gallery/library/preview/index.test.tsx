@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, useEffect } from 'react';
+import { act, useEffect, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -71,7 +71,9 @@ vi.mock('./media', () => ({
 
 vi.mock('./sidebar-sections', () => ({
   PreviewReadFailure: () => null,
-  PreviewActions: (props: Pick<PreviewPanelProps, 'trashMode' | 'onRestoreTrash'>) =>
+  PreviewActions: (
+    props: Pick<PreviewPanelProps, 'trashMode' | 'onRestoreTrash'> & { children?: ReactNode }
+  ) =>
     props.trashMode ? (
       <section data-ui="preview.actions">
         <button
@@ -81,12 +83,14 @@ vi.mock('./sidebar-sections', () => ({
         >
           Restore
         </button>
+        {props.children}
       </section>
     ) : (
       <div data-ui="preview.actions">
         <button type="button" data-ui="gallery.videoReview.enter">
           Edit
         </button>
+        {props.children}
       </div>
     ),
   PreviewMetadataCards: (props: Pick<PreviewPanelProps, 'item'>) => (
@@ -195,7 +199,7 @@ it('renders preview shell, updates the filename, and forwards close actions', ()
   render(props);
 
   expect(container?.textContent).not.toContain('gallery.preview.inspector');
-  expect(container?.textContent).toContain('gallery.preview.folderScreenshot');
+  expect(container?.textContent).toContain('gallery.preview.kindImage');
   expect(container?.textContent).toContain('31 Mar 2026');
   expect(container?.querySelector('[data-ui="preview.promotion"]')).toBeNull();
 
@@ -303,17 +307,17 @@ it('renders unsafe source urls as inert text instead of links', () => {
 });
 
 it.each([
-  [createMediaItem({ kind: 'screenshot' }), 'folderScreenshot', 'image'],
-  [createMediaItem({ kind: 'image' }), 'folderScreenshot', 'image'],
-  [createMediaItem({ kind: 'recording' }), 'folderRecording', 'video'],
-  [createMediaItem({ kind: 'video' }), 'folderRecording', 'video'],
-  [createMediaItem({ kind: 'export' }), 'folderRecording', 'video'],
+  [createMediaItem({ kind: 'screenshot' }), 'kindImage', 'image'],
+  [createMediaItem({ kind: 'image' }), 'kindImage', 'image'],
+  [createMediaItem({ kind: 'recording' }), 'kindVideo', 'video'],
+  [createMediaItem({ kind: 'video' }), 'kindVideo', 'video'],
+  [createMediaItem({ kind: 'export' }), 'kindVideo', 'video'],
   [createMediaItem({ kind: 'audio' }), 'kindAudio', 'audio-lines'],
-  [createMediaItem({ kind: 'web-archive' }), 'folderWebSnapshot', 'archive'],
-  [createScenarioItem(), 'folderScenario', 'book-open'],
-  [createScenarioExportItem(), 'folderExport', 'file-text'],
-  [createVideoProjectItem(), 'folderVideoProject', 'clapperboard'],
-] as const)('shows the sidebar category and icon for %j', (item, label, icon) => {
+  [createMediaItem({ kind: 'web-archive' }), 'kindWebSnapshot', 'earth'],
+  [createScenarioItem(), 'kindScenarioProject', 'book-open'],
+  [createScenarioExportItem(), 'kindScenarioExport', 'file-text'],
+  [createVideoProjectItem(), 'kindVideoProject', 'clapperboard'],
+] as const)('shows the material type and category icon for %j', (item, label, icon) => {
   render(createProps({ item }));
   const heading = container?.querySelector('[data-ui="gallery.preview.inspectorHeader"] h2');
   expect(heading?.textContent).toBe(`gallery.preview.${label}`);
@@ -724,7 +728,7 @@ it('edits the file stem while retaining its extension outside the editor', () =>
   expect(input.value).toBe('preview');
   expect(
     container!.querySelector('[data-ui="gallery.preview.filenameExtension"]')?.textContent
-  ).toBe('.png');
+  ).toBe('png');
   act(() => setInputValue(input, 'renamed'));
   expect(props.onFilenameChange).toHaveBeenLastCalledWith('renamed.png');
   render({ ...props, filenameDraft: '' });
@@ -732,7 +736,7 @@ it('edits the file stem while retaining its extension outside the editor', () =>
   expect(props.onFilenameChange).toHaveBeenLastCalledWith('preview.png');
 });
 
-it('closes a focused whitespace-only file stem without saving its extension alone', () => {
+it('cancels a whitespace-only file stem without closing the preview', () => {
   let draft = 'preview.png';
   const onClose = vi.fn(() => draft);
   render(
@@ -748,8 +752,9 @@ it('closes a focused whitespace-only file stem without saving its extension alon
   input.focus();
   setInputValue(input, '   ');
   act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  expect(document.activeElement).toBe(input);
-  expect(onClose).toHaveReturnedWith('');
+  expect(document.activeElement).not.toBe(input);
+  expect(draft).toBe('preview.png');
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it.each(['?managed', '?theme=dark'])('preserves standalone navigation for %s', (search) => {
@@ -788,4 +793,114 @@ it('protects unsaved Gallery metadata while a nested review is open', () => {
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it('keeps reset in the rename slot for all editable names without moving inspector actions', async () => {
+  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+  const quick = createQuickEditProjectGalleryItem({
+    aggregateId: 'source',
+    name: 'Saved edit',
+    createdAt: 1,
+    updatedAt: 1,
+    revision: 4,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    source: null,
+    unavailableReason: null,
+  });
+  const button = (key: string) =>
+    container!.querySelector<HTMLButtonElement>(
+      `[data-ui="gallery.preview.inspectorHeader"] button[aria-label="gallery.preview.${key}"]`
+    );
+  for (const item of [createMediaItem(), createScenarioExportItem({ format: 'html' }), quick]) {
+    const onResetChanges = vi.fn();
+    const props = createProps({ item, onResetChanges });
+    render(props);
+    expect(button('renameItem')).toBeTruthy();
+    render({ ...props, hasChanges: true });
+    expect(button('renameItem')).toBeNull();
+    act(() => button('resetChanges')!.click());
+    expect(onResetChanges).toHaveBeenCalledOnce();
+    render(props);
+    expect(button('resetChanges')).toBeNull();
+  }
+});
+
+it('focuses the preview, traps Tab and preserves focus on navigation', () => {
+  const props = createProps({ item: createMediaItem({ id: 'asset-1' }) });
+  render(props);
+  const dialog = container?.querySelector<HTMLElement>('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  expect(document.activeElement).toBe(dialog);
+
+  act(() => present!({ requestRevision: 0, url: 'blob:preview', outcome: 'presented' }));
+  const first = container?.querySelector<HTMLInputElement>('input');
+  const close = container?.querySelector<HTMLButtonElement>(
+    'button[aria-label="common.actions.close"]'
+  );
+  expect(first).not.toBeNull();
+  expect(close).not.toBeNull();
+
+  const tabFromDialog = new KeyboardEvent('keydown', {
+    key: 'Tab',
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => dialog?.dispatchEvent(tabFromDialog));
+  expect(tabFromDialog.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(first);
+
+  const reverseFromFirst = new KeyboardEvent('keydown', {
+    key: 'Tab',
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => first?.dispatchEvent(reverseFromFirst));
+  expect(reverseFromFirst.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(close);
+
+  const forwardFromLast = new KeyboardEvent('keydown', {
+    key: 'Tab',
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => close?.dispatchEvent(forwardFromLast));
+  expect(forwardFromLast.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(first);
+
+  act(() => dialog?.focus());
+  const reverseFromDialog = new KeyboardEvent('keydown', {
+    key: 'Tab',
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => dialog?.dispatchEvent(reverseFromDialog));
+  expect(reverseFromDialog.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(close);
+
+  render({ ...props, item: createMediaItem({ id: 'asset-2', filename: 'next.png' }) });
+  expect(document.activeElement).toBe(close);
+});
+
+it('keeps window commands mounted and calls the latest handlers after navigating', () => {
+  const first = createProps({ item: createMediaItem({ id: 'first' }) });
+  render(first);
+  const buttons = () =>
+    container!.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.preview.windowControls"] button'
+    );
+  const original = buttons();
+  const next = createProps({ item: createMediaItem({ id: 'next' }) });
+  render(next);
+  expect(buttons()[0]).toBe(original[0]);
+  expect(buttons()[1]).toBe(original[1]);
+  act(() => {
+    original[0]!.click();
+    original[1]!.click();
+  });
+  expect(first.onInspectorToggle).not.toHaveBeenCalled();
+  expect(first.onClose).not.toHaveBeenCalled();
+  expect(next.onInspectorToggle).toHaveBeenCalledOnce();
+  expect(next.onClose).toHaveBeenCalledOnce();
 });

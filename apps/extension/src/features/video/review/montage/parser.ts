@@ -1,6 +1,6 @@
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
+import { parseWindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 import { z } from 'zod';
 import { parseSourceImageFilterStack } from '../../../image-filters/contract';
 import { MAX_AUDIO_FADE_SECONDS } from '../../audio/fades';
@@ -109,7 +109,7 @@ const sources = z
   .refine(distinct);
 
 const background = stored(parseBackgroundSettings, true);
-const header = stored(parseWindowHeader);
+const header = stored(parseWindowHeaderPresentation);
 const filters = stored(parseSourceImageFilterStack);
 const appearance = z.strictObject({
   background,
@@ -128,6 +128,7 @@ const fade = time.max(MAX_AUDIO_FADE_SECONDS);
 function intervals(start: z.ZodNumber) {
   const range = { start, end: time.positive() };
   const style = z.strictObject({
+    binding: z.enum(['timeline', 'recording']).exactOptional(),
     ...range,
     id,
     ...phase,
@@ -203,6 +204,7 @@ const placement = z
   })
   .refine((box) => box.x + box.width <= 1 + 1e-9 && box.y + box.height <= 1 + 1e-9);
 const position = {
+  cameraHidden: z.boolean().exactOptional(),
   layout: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.enum(['window', 'full']) }),
     z.strictObject({ kind: z.literal('pair'), partnerId: id }),
@@ -315,6 +317,7 @@ const bindings = z
       time: z.enum(['material', 'project']),
       position: z.enum(['layer', 'canvas']),
       positionTrackId: id.exactOptional(),
+      timingOffset: z.number().min(-172800).max(172800).exactOptional(),
     })
   )
   .min(1)
@@ -326,6 +329,19 @@ const clips = z
       .strictObject({
         ...span,
         occurrenceId: id,
+        followers: z
+          .array(
+            z.strictObject({
+              kind: z.enum(['music', 'voiceover', 'sound', 'caption']),
+              itemId: id,
+              at: time,
+            })
+          )
+          .min(1)
+          .exactOptional(),
+        still: z.literal(true).exactOptional(),
+        fadeIn: time.positive().max(172800).exactOptional(),
+        fadeOut: time.positive().max(172800).exactOptional(),
         cut: cut.exactOptional(),
         appearance: override.exactOptional(),
         bindings,
@@ -334,6 +350,8 @@ const clips = z
           .strictObject({
             offset: offset.exactOptional(),
             volume: volume.exactOptional(),
+            fadeIn: fade.exactOptional(),
+            fadeOut: fade.exactOptional(),
             speedMode,
             muted: z.boolean().exactOptional(),
             detached: z.boolean().exactOptional(),
@@ -352,6 +370,8 @@ const sounds = z
       .strictObject({
         ...span,
         lane: z.enum(['voiceover', 'music']),
+        fadeIn: fade.exactOptional(),
+        fadeOut: fade.exactOptional(),
         speedMode,
         offset,
         audioAdvance: time.exactOptional(),
@@ -372,7 +392,18 @@ const joins = z.array(
     })
     .refine((value) => value.leftId !== value.rightId)
 );
+const webcamLayout = z
+  .strictObject({ enabled: z.boolean(), position: basePosition, positions, decoration })
+  .refine((value) =>
+    [value.position, ...value.positions].every(
+      (p) => p.layout.kind === 'full' || p.layout.kind === 'window'
+    )
+  );
+export function isWebcamLayout(value: unknown) {
+  return webcamLayout.safeParse(value).success;
+}
 const properties = {
+  webcam: webcamLayout.exactOptional(),
   name: id.refine((value) => !/[\r\n]/.test(value)).exactOptional(),
   id,
   locked: z.boolean(),
@@ -396,6 +427,7 @@ const tracks = z
   .refine(distinct);
 const percent = z.number().min(0).max(100);
 const scene = {
+  automatic: z.boolean().exactOptional(),
   carousel: z
     .strictObject({
       mode: z.enum(['strip', 'fan', 'orbit']),
@@ -500,7 +532,39 @@ export function isSequenceComposition(value: unknown) {
   return composition.safeParse(value).success;
 }
 
+const structure = z.strictObject({
+  scenes: z
+    .array(
+      z.strictObject({
+        id,
+        start: time,
+        end: time,
+        title: z.string().max(160),
+        excluded: z.boolean(),
+        chapter: z.boolean(),
+      })
+    )
+    .max(5000)
+    .refine(distinct)
+    .refine((items) =>
+      items.every((item, i) => item.end > item.start && (!i || items[i - 1]!.end <= item.start))
+    ),
+  markers: z
+    .array(
+      z.strictObject({
+        id,
+        time,
+        title: z.string().max(160),
+        color: z.enum(['blue', 'teal', 'gold', 'rose', 'violet']),
+        chapter: z.boolean(),
+        clipId: id.exactOptional(),
+      })
+    )
+    .max(20000)
+    .refine(distinct),
+});
 const sequence = z.strictObject({
+  structure: structure.exactOptional(),
   composition: composition.exactOptional(),
   sources,
   tracks,
@@ -552,6 +616,7 @@ const update = z
 
 const change = z
   .strictObject({
+    structure: replacement(z.array(structure).max(1)).exactOptional(),
     composition: replacement(z.array(composition).max(1)).exactOptional(),
     unplaced: replacement(unplaced).exactOptional(),
     sources: replacement(sources),
@@ -569,6 +634,7 @@ const change = z
         !entry.removed.length &&
         !entry.added.length &&
         !!(
+          entry.structure ||
           entry.composition ||
           entry.sources ||
           entry.sounds ||

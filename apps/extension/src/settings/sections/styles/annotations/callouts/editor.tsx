@@ -10,7 +10,10 @@ export function CalloutPresetEditor({
 }) {
   const sourcePreset =
     controller.editor.preset ??
-    controller.catalog?.presets.find((preset) => preset.id === controller.catalog?.defaultPresetId);
+    controller.catalog?.presets.find(
+      (preset) => preset.id === controller.catalog?.defaultPresetId
+    ) ??
+    controller.catalog?.presets[0];
   if (!sourcePreset) return null;
   const source: CalloutPreset = controller.editor.preset
     ? sourcePreset

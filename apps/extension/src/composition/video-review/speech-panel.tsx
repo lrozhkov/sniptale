@@ -236,7 +236,9 @@ function RecognitionRelatedText(props: {
   const [limit, setLimit] = useState(50);
   return (
     <div className="space-y-1">
-      <p className="text-xs">{translate('gallery.videoReview.recognitionRelatedText')}</p>
+      <p className="review-text-form-note">
+        {translate('gallery.videoReview.recognitionRelatedText')}
+      </p>
       {props.fragments.slice(0, limit).map((fragment) => (
         <ReviewButton
           key={fragment.id}
@@ -301,6 +303,19 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
     recognition.multimodal ? 'audio-instructions' : 'audio',
   ]);
   const disabled = recognition.running || recognition.selectionPending || !!consenting;
+  const hasModels = (recognition.catalogs?.transcription.models.length ?? 0) > 0;
+  const loadingModels = !recognition.catalogs && !recognition.configurationFailed;
+  const catalogEmpty = !!recognition.catalogs && !hasModels;
+  const showModelSelector =
+    loadingModels ||
+    hasModels ||
+    (!recognition.configurationFailed && !recognition.modelUnavailable);
+  const showModelReload =
+    !loadingModels &&
+    (catalogEmpty ||
+      recognition.configurationFailed ||
+      recognition.modelUnavailable ||
+      recognition.error === 'model');
   const modelError = recognition.configurationFailed
     ? 'aiModal.modelCatalogFailed'
     : recognition.selectionFailed
@@ -314,14 +329,17 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
       ? 'gallery.videoReview.recognitionStart'
       : 'gallery.videoReview.recognitionSaveStart'
   );
+  const reloadLabel = translate('gallery.videoReview.speechReloadModels');
   return (
     <div className="space-y-2">
       <fieldset disabled={disabled} className="min-w-0 sniptale-parameter-stack">
         {access.speechSource?.selector}
-        <SpeechTranscriptionModelField
-          speech={recognition}
-          onOpenModels={recognition.reloadModels}
-        />
+        {showModelSelector && (
+          <SpeechTranscriptionModelField
+            speech={recognition}
+            onOpenModels={recognition.reloadModels}
+          />
+        )}
         {modelError && (
           <p
             role="alert"
@@ -340,6 +358,20 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
             ) : null}
             {translate(modelError)}
           </p>
+        )}
+        {showModelReload && (
+          <div className="review-text-form-status">
+            <ReviewButton
+              label={reloadLabel}
+              className="review-text-footer-command"
+              onClick={() => {
+                recognition.clearError();
+                void recognition.reloadModels();
+              }}
+            >
+              {reloadLabel}
+            </ReviewButton>
+          </div>
         )}
         {!recognition.multimodal && (
           <SelectField
@@ -369,10 +401,11 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
             label={translate('gallery.videoReview.recognitionSelection')}
           />
         )}
-        <div className="review-recognition-commands">
+        <div className="review-text-form-actions">
           <ReviewButton
+            primary
             label={label}
-            className={buttonClass}
+            className="review-text-footer-command"
             disabled={
               !model ||
               !provider ||
@@ -388,26 +421,16 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
           >
             {label}
           </ReviewButton>
-          {!recognition.catalogs?.transcription.models.length ||
-          recognition.configurationFailed ||
-          recognition.modelUnavailable ||
-          recognition.error === 'model' ? (
-            <ReviewButton
-              label={translate('gallery.videoReview.speechReloadModels')}
-              className={buttonClass}
-              onClick={() => {
-                recognition.clearError();
-                void recognition.reloadModels();
-              }}
-            >
-              {translate('gallery.videoReview.speechReloadModels')}
-            </ReviewButton>
-          ) : null}
         </div>
       </fieldset>
       {consenting && provider && (
-        <div className="space-y-2 rounded border border-[var(--sniptale-color-border-soft)] p-2 text-xs">
-          <p>
+        <div
+          className={
+            'sniptale-parameter-stack min-w-0 rounded-[var(--sniptale-radius-sm)] ' +
+            'border border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-input)] p-2'
+          }
+        >
+          <p className="review-text-form-note !px-0 font-medium text-[var(--sniptale-color-text-primary)]">
             {translate(
               recognition.multimodal
                 ? 'gallery.videoReview.speechConsentAudioInstructions'
@@ -415,15 +438,27 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
             ).replace('{provider}', provider.name)}{' '}
             · {model?.displayName}
           </p>
-          <p>{translate(scope.label)}</p>
+          <p className="review-text-form-note !px-0">{translate(scope.label)}</p>
           {!recognition.snapshot.autosaveEnabled && (
-            <p>{translate('gallery.videoReview.textVoiceSaveDisclosure')}</p>
+            <p className="review-text-form-note !px-0">
+              {translate('gallery.videoReview.textVoiceSaveDisclosure')}
+            </p>
           )}
-          <p>{translate('gallery.videoReview.recognitionHistoryDisclosure')}</p>
-          <div className="review-recognition-commands">
+          <p className="review-text-form-note !px-0">
+            {translate('gallery.videoReview.recognitionHistoryDisclosure')}
+          </p>
+          <div className="review-text-form-actions !mx-0">
             <ReviewButton
+              label={translate('common.actions.cancel')}
+              className="review-text-footer-command"
+              onClick={() => setConsenting(null)}
+            >
+              {translate('common.actions.cancel')}
+            </ReviewButton>
+            <ReviewButton
+              primary
               label={translate('gallery.videoReview.speechConsentContinue')}
-              className={buttonClass}
+              className="review-text-footer-command"
               disabled={
                 consenting !== provider.id ||
                 recognition.running ||
@@ -438,13 +473,6 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
               }}
             >
               {translate('gallery.videoReview.speechConsentContinue')}
-            </ReviewButton>
-            <ReviewButton
-              label={translate('common.actions.cancel')}
-              className={buttonClass}
-              onClick={() => setConsenting(null)}
-            >
-              {translate('common.actions.cancel')}
             </ReviewButton>
           </div>
         </div>
@@ -464,7 +492,7 @@ function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
         </p>
       )}
       {recognition.running && (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
+        <div role="status" className="review-text-form-status">
           <LoaderCircle size={14} className="animate-spin" />
           {translate('gallery.videoReview.textVoiceWaiting').replace(
             '{seconds}',
@@ -476,7 +504,7 @@ function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
           {!recognition.applying && (
             <ReviewButton
               label={translate('common.actions.cancel')}
-              className={buttonClass}
+              className="review-text-footer-command"
               onClick={recognition.cancel}
             >
               {translate('common.actions.cancel')}
@@ -540,10 +568,12 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
       data-ui="gallery.videoReview.recognitionResult"
     >
       {editor.document.fragments.some((fragment) => fragment.alignment !== 'word') && (
-        <p className="text-xs">{translate('gallery.videoReview.recognitionApproximate')}</p>
+        <p className="review-text-form-note">
+          {translate('gallery.videoReview.recognitionApproximate')}
+        </p>
       )}
       {!editor.document.fragments.length && (
-        <p role="status" className="text-xs">
+        <p role="status" className="review-text-form-note">
           {translate('gallery.videoReview.recognitionEmpty')}
         </p>
       )}
@@ -597,44 +627,51 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
         />
       )}
       {recognition.mode === 'replace' && (
-        <p className="text-xs">{translate('gallery.videoReview.recognitionReplaceHint')}</p>
+        <p className="review-text-form-note">
+          {translate('gallery.videoReview.recognitionReplaceHint')}
+        </p>
       )}
       {proposal.receipt && !recognition.accepted && (
-        <p className="text-xs">{translate('gallery.videoReview.recognitionReceiptHint')}</p>
+        <p className="review-text-form-note">
+          {translate('gallery.videoReview.recognitionReceiptHint')}
+        </p>
       )}
       {recognition.accepted ? (
         <div className="space-y-1">
-          <p role="status" className="text-xs">
+          <p role="status" className="review-text-form-note">
             {translate('gallery.videoReview.recognitionAdded')}
           </p>
           {access.onEnableAdvanced && (
-            <ReviewButton
-              label={translate('gallery.videoReview.advancedEditing')}
-              className={buttonClass}
-              disabled={recognition.running}
-              onClick={() => access.beforeAction(() => access.onEnableAdvanced?.())}
-            >
-              {translate('gallery.videoReview.advancedEditing')}
-            </ReviewButton>
+            <div className="review-text-form-status">
+              <ReviewButton
+                label={translate('gallery.videoReview.advancedEditing')}
+                className="review-text-footer-command"
+                disabled={recognition.running}
+                onClick={() => access.beforeAction(() => access.onEnableAdvanced?.())}
+              >
+                {translate('gallery.videoReview.advancedEditing')}
+              </ReviewButton>
+            </div>
           )}
         </div>
       ) : (
-        <div className="review-recognition-commands">
-          <ReviewButton
-            label={applyLabel}
-            className={buttonClass}
-            disabled={recognition.running || !editor.document.fragments.length}
-            onClick={recognition.apply}
-          >
-            {applyLabel}
-          </ReviewButton>
+        <div className="review-text-form-actions">
           <ReviewButton
             label={translate('gallery.videoReview.recognitionDiscard')}
-            className={buttonClass}
+            className="review-text-footer-command"
             disabled={busy}
             onClick={recognition.discard}
           >
             {translate('gallery.videoReview.recognitionDiscard')}
+          </ReviewButton>
+          <ReviewButton
+            primary
+            label={applyLabel}
+            className="review-text-footer-command"
+            disabled={recognition.running || !editor.document.fragments.length}
+            onClick={recognition.apply}
+          >
+            {applyLabel}
           </ReviewButton>
         </div>
       )}

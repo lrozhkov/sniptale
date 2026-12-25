@@ -21,6 +21,8 @@ const {
     },
     id: 'controller',
     state: {
+      storage: { isBusy: false },
+      preview: { session: { item: null } },
       filters: {
         search: '',
         sortMode: 'newest',
@@ -108,6 +110,16 @@ describe('GalleryApp', () => {
       throw new Error('Expected hotkey args');
     }
 
+    act(() => {
+      const dialog = document.createElement('dialog');
+      dialog.open = true;
+      document.body.append(dialog);
+      hotkeyArgs.onOpen();
+      dialog.remove();
+    });
+    expect(commandPalettePropsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false })
+    );
     act(() => {
       hotkeyArgs.onOpen();
     });

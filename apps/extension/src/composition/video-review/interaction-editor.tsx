@@ -1,3 +1,4 @@
+import { ClipOwnerField } from './clip-owner-field';
 import { reviewInsertionRange } from './range-placement';
 import {
   reviewCommandInsertion,
@@ -534,6 +535,26 @@ function restoreFocusAfterKeyboardDraftCancel(origin: Element | null) {
   inspectorButton?.focus({ preventScroll: true });
 }
 
+export function useAddInteraction(
+  editor: ReviewInteractionEditor,
+  family: ReviewInteractionFamily | undefined,
+  onAdded: () => void,
+  range?: Extract<ReviewAnchor, { kind: 'range' }>
+) {
+  const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
+  if (!family) return undefined;
+  return () => {
+    if (family === 'keyboard') {
+      editor.startKeyboardDraft(range, () => {
+        multiSelection?.clear();
+        onAdded();
+      });
+    } else {
+      editor.add(family, range, undefined, onAdded);
+    }
+  };
+}
+
 export function ReviewInteractionAdd({
   editor,
   family,
@@ -545,36 +566,23 @@ export function ReviewInteractionAdd({
   range?: Extract<ReviewAnchor, { kind: 'range' }> | undefined;
   onAdded(): void;
 }) {
-  const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
-  if (family === 'keyboard')
-    return (
-      <ReviewButton
-        trackTool
-        data-ui="gallery.videoReview.addKeyPress"
-        label={translate('gallery.videoReview.addKeyPress')}
-        className={reviewIconButtonClassName}
-        disabled={!editor.insertionRange(range)}
-        toolbarLabel={translate('gallery.videoReview.addKeyPress')}
-        onClick={() =>
-          editor.startKeyboardDraft(range, () => {
-            multiSelection?.clear();
-            onAdded();
-          })
-        }
-      >
-        <Keyboard size={16} aria-hidden="true" />
-      </ReviewButton>
-    );
+  const add = useAddInteraction(editor, family, onAdded, range);
+  const keyboard = family === 'keyboard';
+  const label = translate(
+    keyboard ? 'gallery.videoReview.addKeyPress' : 'gallery.videoReview.addMousePress'
+  );
+  const Icon = keyboard ? Keyboard : Mouse;
   return (
     <ReviewButton
       trackTool
-      label={translate('gallery.videoReview.addMousePress')}
+      data-ui={keyboard ? 'gallery.videoReview.addKeyPress' : undefined}
+      label={label}
       className={reviewIconButtonClassName}
       disabled={!editor.insertionRange(range)}
-      toolbarLabel={translate('gallery.videoReview.addMousePress')}
-      onClick={() => editor.add(family, range, undefined, onAdded)}
+      toolbarLabel={label}
+      onClick={() => add?.()}
     >
-      <Mouse size={16} aria-hidden="true" />
+      <Icon size={16} aria-hidden="true" />
     </ReviewButton>
   );
 }
@@ -622,6 +630,11 @@ export function ReviewInteractionProperties({
         max={100}
         step={1}
         unit="%"
+        enterBehavior="blur"
+        rangePresentation="field"
+        scrubMin={0}
+        scrubMax={100}
+        scrubStep={1}
         onChange={(v) => editor.changePress(p.id, { [key]: v / 100 })}
       />
     ) : null;
@@ -644,6 +657,7 @@ export function ReviewInteractionProperties({
     />
   ) : p ? (
     <>
+      <ClipOwnerField kind="press" itemId={p.id} />
       {p.family === 'keyboard' ? (
         <ReviewKeyboardChord
           key={p.id}
@@ -654,6 +668,7 @@ export function ReviewInteractionProperties({
       ) : (
         <>
           <SegmentedRow
+            columns={3}
             ariaLabel={translate('gallery.videoReview.historyButton')}
             label={translate('gallery.videoReview.historyButton')}
             value={String(p.button)}
@@ -693,19 +708,19 @@ export function ReviewInteractionProperties({
               <>
                 <ReviewButton
                   selectionAction="duplicate"
-                  className={reviewTextButtonClassName}
+                  className={`${reviewTextButtonClassName} !w-full justify-start`}
                   label={translate('gallery.videoReview.createCopy')}
                   disabled={!!draft}
                   onClick={() => {
                     if (!draft) editor.copy(marker);
                   }}
                 >
-                  <Copy size={14} />
+                  <Copy size={14} aria-hidden="true" />
                   {translate('gallery.videoReview.createCopy')}
                 </ReviewButton>
                 <ReviewButton
                   selectionAction="delete"
-                  className={`${reviewTextButtonClassName} ${reviewDeleteButtonClassName}`}
+                  className={`${reviewDeleteButtonClassName} !w-full justify-start`}
                   label={translate('common.actions.delete')}
                   onClick={(event) => {
                     if (!draft) {
@@ -718,7 +733,7 @@ export function ReviewInteractionProperties({
                     if (focused) restoreFocusAfterKeyboardDraftCancel(origin);
                   }}
                 >
-                  <Trash2 size={14} />
+                  <Trash2 size={14} aria-hidden="true" />
                   {translate('common.actions.delete')}
                 </ReviewButton>
               </>

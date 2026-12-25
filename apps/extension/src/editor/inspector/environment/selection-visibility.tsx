@@ -30,6 +30,7 @@ export function SelectionVisibilitySetting() {
   return (
     <div
       data-ui="editor.workspace.selection-visibility"
+      aria-busy={pending}
       className="sniptale-parameter-stack"
       title={translate('editor.compact.hideSelectionWhileDraggingHint')}
     >

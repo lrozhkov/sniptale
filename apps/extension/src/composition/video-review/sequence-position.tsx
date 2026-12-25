@@ -1,5 +1,6 @@
+import { webcamTrack, screenSequence } from '../../features/video/review/montage/webcam';
 import { DiamondPlus } from 'lucide-react';
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useRef, useLayoutEffect, useMemo, useState } from 'react';
 import type {
   CompositionPoint,
   SequenceComposition,
@@ -10,6 +11,7 @@ import type {
 import {
   compositionOf,
   compositionTrack,
+  defaultCompositionDuration,
   updateCompositionPosition,
   validateComposition,
 } from '../../features/video/review/montage/composition';
@@ -18,7 +20,7 @@ import { ReviewButton, reviewIconButtonClassName } from './controls';
 import type { Controls } from './use-sequence-controls';
 import { createTrackProjection } from './track-projection';
 import { planeTimeFromBounds } from './timeline-drag';
-import { reviewTrackMetrics } from './track-row';
+import { reviewTrackMetrics } from './track-metrics';
 import { ReviewWebcamPositionMarker } from './webcam-position-marker';
 
 export function trackName(controls: Controls, id: string) {
@@ -26,8 +28,10 @@ export function trackName(controls: Controls, id: string) {
   if (slot >= 0)
     return translate('gallery.videoReview.fragmentSlot').replace('{number}', String(slot + 1));
   const number = controls.sequence.tracks.findIndex((entry) => entry.id === id) + 1;
+  const track = controls.sequence.tracks[number - 1];
+  if (!track?.name && track?.webcam?.enabled) return translate('gallery.videoReview.webcam');
   return (
-    controls.sequence.tracks[number - 1]?.name ??
+    track?.name ??
     translate('gallery.videoReview.sequenceTrack').replace('{number}', String(number))
   );
 }
@@ -81,37 +85,51 @@ export function compositionKeyTime(
   // Choose only within free intervals. Round their edges inward to whole milliseconds.
   let start = 0;
   let best: number | undefined;
-  for (let i = 0; i <= others.length; i++) {
-    const neighbor = others[i];
+  const considerInterval = (intervalEnd: number) => {
     const left = Math.ceil(start * 1000 - 1e-7);
-    const right = Math.floor((neighbor ? Math.min(end, neighbor.time - gap) : end) * 1000 + 1e-7);
+    const right = Math.floor(intervalEnd * 1000 + 1e-7);
     if (left <= right) {
       const candidate = Math.max(left, Math.min(right, Math.round(target * 1000))) / 1000;
       if (duplicate && candidate > key.time) return candidate;
       if (best === undefined || Math.abs(candidate - target) < Math.abs(best - target))
         best = candidate;
     }
-    if (neighbor) start = neighbor.time + gap;
+    return undefined;
+  };
+  for (const neighbor of others) {
+    const chosen = considerInterval(Math.min(end, neighbor.time - gap));
+    if (chosen !== undefined) return chosen;
+    start = neighbor.time + gap;
   }
-  return best;
+  return considerInterval(end) ?? best;
 }
 
 export function duplicatePositionAction(
   controls: Controls,
   composition: SequenceComposition,
-  point: CompositionPoint
+  point: CompositionPoint | SequencePositionKey
 ) {
   const track = controls.track;
   if (
     !track ||
     controls.blocked ||
-    controls.compositionLocked ||
     controls.positionLanding ||
-    controls.sequence.tracks.some((entry) => entry.locked)
+    track.locked ||
+    (!track.webcam?.enabled &&
+      (controls.compositionLocked ||
+        controls.sequence.tracks.some((entry) => entry.locked && !entry.webcam?.enabled)))
   )
     return;
+  const role = track.webcam?.enabled ? track.webcam : undefined;
   const duplicateTime = (scale: number) =>
-    compositionKeyTime(composition.points, controls.duration, point, point.time + 1, scale, true);
+    compositionKeyTime(
+      role?.positions ?? composition.points,
+      controls.duration,
+      point,
+      point.time + 1,
+      scale,
+      true
+    );
   const fallback = duplicateTime(0);
   if (fallback === undefined) return;
   return () => {
@@ -120,11 +138,20 @@ export function duplicatePositionAction(
       ? (duplicateTime((controls.display?.duration ?? controls.duration) / width) ?? fallback)
       : fallback;
     const copy = { ...structuredClone(point), id: crypto.randomUUID(), time };
-    const points = [...composition.points, copy].sort((a, b) => a.time - b.time);
-    controls.apply({ kind: 'composition', value: { ...composition, points } }, () => {
+    const select = () => {
       controls.focus.select(track.id, undefined, undefined, copy.id);
       controls.seek(time);
-    });
+    };
+    if ('items' in copy) {
+      const points = [...composition.points, copy].sort((a, b) => a.time - b.time);
+      controls.apply({ kind: 'composition', value: { ...composition, points } }, select);
+    } else if (role) {
+      const positions = [...role.positions, copy].sort((a, b) => a.time - b.time);
+      controls.apply(
+        { kind: 'webcam-layout', trackId: track.id, value: { ...role, positions } },
+        select
+      );
+    }
   };
 }
 
@@ -132,6 +159,11 @@ export function duplicatePositionAction(
 export function usePositionCommands({ controls, track }: Target, keepFocus = false) {
   const [problem, setProblem] = useState('');
   const trackId = track.id;
+  const camera = track.webcam?.enabled ? track.webcam : undefined;
+  const sequence = useMemo(
+    () => (camera ? controls.sequence : screenSequence(controls.sequence)),
+    [camera, controls.sequence]
+  );
   const point = track.positions.find((entry) => entry.id === controls.focus.positionId);
   function open(entry?: SequencePositionKey) {
     setProblem('');
@@ -148,7 +180,7 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
     if (controls.blocked || controls.compositionLocked || track.locked || controls.positionLanding)
       return false;
     try {
-      validateComposition({ ...controls.sequence, composition: next }, controls.sequence);
+      validateComposition({ ...sequence, composition: next }, sequence);
     } catch {
       setProblem(translate('gallery.videoReview.sequencePositionBlocked'));
       return false;
@@ -169,12 +201,42 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
     );
     return true;
   }
-  const composition = compositionOf(controls.sequence);
+  const composition = compositionOf(sequence);
+  function saveCamera(
+    value: NonNullable<SequenceTrack['webcam']>,
+    key?: { id: string; time: number },
+    positionTimes?: ReadonlyMap<string, number>
+  ) {
+    if (controls.blocked || track.locked || controls.positionLanding) return false;
+    controls.apply(
+      { kind: 'webcam-layout', trackId, value },
+      () => {
+        controls.selectTrack();
+        controls.focus.select(trackId, undefined, undefined, key?.id ?? null);
+        controls.openItem?.();
+        if (key && key.time !== point?.time) controls.seek(key.time);
+      },
+      positionTimes ? { positionTimes } : undefined
+    );
+    return true;
+  }
   function change(value: SequencePosition | SequencePositionKey | null, chooseLayout = false) {
     if (!value && !point) return false;
+    if (camera) {
+      if (!value)
+        return saveCamera({
+          ...camera,
+          positions: camera.positions.filter((p) => p.id !== point?.id),
+        });
+      if (!('id' in value)) return saveCamera({ ...camera, position: value });
+      const positions = [...camera.positions.filter((p) => p.id !== value.id), value].sort(
+        (a, b) => a.time - b.time
+      );
+      return saveCamera({ ...camera, positions }, value);
+    }
     try {
       const next = value
-        ? updateCompositionPosition(controls.sequence, trackId, value, chooseLayout)
+        ? updateCompositionPosition(sequence, trackId, value, chooseLayout)
         : { ...composition, points: composition.points.filter((item) => item.id !== point!.id) };
       return save(next, value && 'id' in value ? value : undefined);
     } catch {
@@ -183,6 +245,19 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
     }
   }
   function move(id: string, requested: number) {
+    if (camera) {
+      const key = camera.positions.find((entry) => entry.id === id);
+      if (!key) return null;
+      const time = compositionKeyTime(camera.positions, controls.duration, key, requested);
+      if (time === undefined || time === key.time) return null;
+      const times = new Map([[id, time]]);
+      const swap = camera.positions.find((entry) => entry.time === time);
+      if (swap) times.set(swap.id, key.time);
+      const positions = camera.positions
+        .map((entry) => (times.has(entry.id) ? { ...entry, time: times.get(entry.id)! } : entry))
+        .sort((a, b) => a.time - b.time);
+      return saveCamera({ ...camera, positions }, { id, time }, times) ? time : null;
+    }
     const key = composition.points.find((entry) => entry.id === id);
     if (!key) return null;
     const time = compositionKeyTime(composition.points, controls.duration, key, requested);
@@ -206,7 +281,13 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
       ...source,
       time,
       id: crypto.randomUUID(),
-      transition: { type: 'ease-in-out', duration: scene.carousel?.ids.length ? 0.8 : 0.3 },
+      transition: {
+        type: 'ease-in-out',
+        duration:
+          !camera && scene.carousel?.ids.length
+            ? defaultCompositionDuration.carousel
+            : defaultCompositionDuration.layout,
+      },
     });
   }
   return {
@@ -244,7 +325,8 @@ export function ReviewSequencePositionLane({
     [controls.display, duration]
   );
   const selected = controls.track?.id === track.id ? controls.focus.positionId : undefined;
-  const lane = controls.positionLane;
+  const cameraLane = useRef<HTMLDivElement | null>(null);
+  const lane = track.webcam?.enabled ? cameraLane : controls.positionLane;
   useLayoutEffect(() => {
     if (selected !== undefined)
       lane.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -281,7 +363,7 @@ export function ReviewSequencePositionLane({
             key={key.id}
             camera={camera}
             trackId={track.id}
-            locked={!!controls.compositionLocked || track.locked}
+            locked={(!track.webcam?.enabled && !!controls.compositionLocked) || track.locked}
             cameraDuration={duration}
             display={display}
             selected={key.id === selected}
@@ -324,15 +406,20 @@ export function ReviewSequencePositionButton({
 }) {
   const current = controls.track;
   if (!current) return null;
-  const owner = compositionTrack(compositionOf(controls.sequence), current);
+  const owner = current.webcam?.enabled
+    ? webcamTrack(current)
+    : compositionTrack(compositionOf(screenSequence(controls.sequence)), current);
   return <AddPosition controls={controls} track={owner} blocked={blocked || current.locked} />;
 }
 
 function AddPosition({ controls, track, blocked }: Target & { blocked: boolean }) {
   const commands = usePositionCommands({ controls, track });
   const label =
-    translate('gallery.videoReview.sequenceAddPoint') +
-    (controls.track?.id === track.id ? '' : ' · ' + trackName(controls, track.id));
+    translate(
+      track.webcam?.enabled
+        ? 'gallery.videoReview.webcamAddPosition'
+        : 'gallery.videoReview.sequenceAddPoint'
+    ) + (controls.track?.id === track.id ? '' : ' · ' + trackName(controls, track.id));
   return (
     <ReviewButton
       trackTool
@@ -344,7 +431,7 @@ function AddPosition({ controls, track, blocked }: Target & { blocked: boolean }
         blocked ||
         track.locked ||
         controls.blocked ||
-        controls.compositionLocked ||
+        (!track.webcam?.enabled && controls.compositionLocked) ||
         controls.time >= controls.duration
       }
       onClick={commands.add}

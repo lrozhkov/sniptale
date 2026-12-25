@@ -22,6 +22,10 @@ vi.mock('../../../../composition/persistence/library-lifecycle/maintenance-log',
 }));
 
 import { EventsLogsSection } from './index';
+import {
+  SettingsSectionHeader,
+  SettingsSectionHeaderActionsProvider,
+} from '../../../section-surface';
 let container: HTMLDivElement;
 let root: Root;
 let changed: () => void;
@@ -61,7 +65,12 @@ function button(label: string) {
 }
 async function open() {
   await act(async () => {
-    root.render(<EventsLogsSection />);
+    root.render(
+      <SettingsSectionHeaderActionsProvider>
+        <SettingsSectionHeader kicker={translate('settings.eventsLogs.title')} description="" />
+        <EventsLogsSection />
+      </SettingsSectionHeaderActionsProvider>
+    );
   });
 }
 it('loads on mount, filters messages and exports JSONL; unsubscribes on unmount', async () => {

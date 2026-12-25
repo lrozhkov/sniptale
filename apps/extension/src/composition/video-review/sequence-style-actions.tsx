@@ -1,3 +1,4 @@
+import { sameSequenceLayout } from './use-sequence';
 import { useContext, useState } from 'react';
 import { SplitSquareHorizontal, SquareDashed } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -7,7 +8,6 @@ import {
   ProductModalFooter,
   ProductModalHeader,
 } from '@sniptale/ui/product-modal';
-import { sameReviewValue } from '../../features/video/review/history-value';
 import { translate } from '../../platform/i18n';
 import { formatPreciseTime } from '../library-preview/time-format';
 import type { ReviewCommandContext } from './command-context';
@@ -15,6 +15,17 @@ import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { SequenceControlsContext } from './sequence-controls';
 
 type Section = { start: number; end: number };
+
+function replaceSection(
+  style: Section,
+  range: Section | null | undefined,
+  time: number | null | undefined
+): Section | null {
+  const start = Math.max(style.start, range?.start ?? time ?? style.start);
+  const end = Math.min(style.end, range?.end ?? style.end);
+  return start < end && (start > style.start || end < style.end) ? { start, end } : null;
+}
+
 export function SequenceStyleActions({
   id,
   select,
@@ -37,6 +48,7 @@ export function SequenceStyleActions({
   const replace = translate('gallery.videoReview.sequenceReplaceStyle');
   const blocked = disabled || controls.blocked || track.locked;
   const inside = (time: number) => style.start < time && time < style.end;
+  const section = replaceSection(style, controls.range, controls.time);
   const close = () => {
     const anchor = dialog?.anchor;
     const editor = anchor?.closest<HTMLElement>('[data-ui="gallery.videoReview.dialog"]');
@@ -59,34 +71,32 @@ export function SequenceStyleActions({
       context.playbackRange?.result ??
       context.playbackRange ??
       (context.timelineSelection.kind === 'range' ? context.timelineSelection : null);
-    const start = Math.max(style.start, range?.start ?? context.position.resultTime ?? style.start);
-    const end = Math.min(style.end, range?.end ?? style.end);
-    if (start < end && (start > style.start || end < style.end))
-      setDialog({ context, section: { start, end }, anchor });
+    const next = replaceSection(style, range, context.position.resultTime);
+    if (next) setDialog({ context, section: next, anchor });
   }
   return (
     <>
       <ReviewButton
         label={split}
         disabled={blocked || !inside(controls.time)}
-        className={reviewTextButtonClassName}
+        className={`${reviewTextButtonClassName} !w-full justify-start`}
         onClick={() => {
           const time = controls.commands.capture()?.position.resultTime;
           if (time != null && inside(time))
             controls.apply({ kind: 'split-style', trackId: track.id, styleId: id, time });
         }}
       >
-        <SplitSquareHorizontal size={16} aria-hidden />
-        {split}
+        <SplitSquareHorizontal size={16} aria-hidden="true" />
+        <span>{split}</span>
       </ReviewButton>
       <ReviewButton
         label={replace}
-        disabled={blocked || (!inside(controls.time) && !controls.range)}
-        className={reviewTextButtonClassName}
+        disabled={blocked || !section}
+        className={`${reviewTextButtonClassName} !w-full justify-start`}
         onClick={(event) => open(event.currentTarget)}
       >
-        <SquareDashed size={15} aria-hidden />
-        {replace}
+        <SquareDashed size={16} aria-hidden="true" />
+        <span>{replace}</span>
       </ReviewButton>
       {dialog ? (
         <ProductModal
@@ -108,7 +118,7 @@ export function SequenceStyleActions({
             </ProductActionButton>
             <ProductActionButton
               disabled={
-                blocked || !sameReviewValue(dialog.context.document.sequence, controls.sequence)
+                blocked || !sameSequenceLayout(dialog.context.document.sequence, controls.sequence)
               }
               onClick={() => {
                 const selected = crypto.randomUUID();

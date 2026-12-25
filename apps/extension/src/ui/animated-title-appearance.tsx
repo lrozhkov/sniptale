@@ -114,218 +114,228 @@ export function ReviewAnnotationTextAppearance({
         disabled={disabled}
         onChange={(enabled) => change((item) => ({ ...item, enabled }))}
       />
-      <Details
-        label={label('gallery.videoReview.annotationTextFont')}
-        preferenceId="text-font"
-        initiallyOpen
-      >
-        <SelectField
-          className={selectClassName}
-          label={label('gallery.videoReview.annotationTextFamily')}
-          disabled={disabled}
-          value={style.family}
-          options={REVIEW_TEXT_FONT_FAMILIES.map((value) => ({
-            value,
-            label: translate(`gallery.videoReview.annotationTextTypeface_${value}`),
-          }))}
-          onChange={(family) => {
-            const { minWeight, maxWeight } = reviewTextTypefaces[family];
-            update((current) => ({
-              ...current,
-              family,
-              weight: Math.min(maxWeight, Math.max(minWeight, current.weight)),
-            }));
-          }}
-        />
-        <SelectField
-          className={selectClassName}
-          label={label('gallery.videoReview.annotationTextWeight')}
-          disabled={disabled}
-          value={String(style.weight)}
-          options={Array.from(
-            new Set([
-              ...Array.from(
-                { length: (maxWeight - minWeight) / 100 + 1 },
-                (_, index) => minWeight + index * 100
-              ),
-              style.weight,
-            ])
-          )
-            .sort((a, b) => a - b)
-            .map((weight) => ({ value: String(weight), label: String(weight) }))}
-          onChange={(value) => patch({ weight: Number(value) })}
-        />
-        {number(
-          'gallery.videoReview.annotationTextFontSize',
-          clip.fontSize,
-          textFontSize,
-          (fontSize) => change((item) => ({ ...item, fontSize }))
-        )}
-        <TextColor
-          label={label('gallery.videoReview.annotationTextColor')}
-          value={clip.color}
-          disabled={disabled}
-          onChange={(color) => change((item) => ({ ...item, color }))}
-        />
-        <SelectField
-          className={selectClassName}
-          label={label('gallery.videoReview.annotationTextAlign')}
-          disabled={disabled}
-          value={style.align}
-          options={[
-            { value: 'left', label: label('gallery.videoReview.annotationTextAlignLeft') },
-            { value: 'center', label: label('gallery.videoReview.annotationTextAlignCenter') },
-            { value: 'right', label: label('gallery.videoReview.annotationTextAlignRight') },
-          ]}
-          onChange={(align) => patch({ align })}
-        />
-        {number(
-          'gallery.videoReview.annotationTextLineHeight',
-          style.lineHeight,
-          textAppearanceRanges['lineHeight'],
-          (lineHeight) => patch({ lineHeight })
-        )}
-        {number(
-          'gallery.videoReview.annotationTextLetterSpacing',
-          style.letterSpacing,
-          textAppearanceRanges['letterSpacing'],
-          (letterSpacing) => patch({ letterSpacing })
-        )}
-      </Details>
-      <Details
-        label={label('gallery.videoReview.annotationTextBackground')}
-        preferenceId="text-background"
-        initiallyOpen={style.background.mode !== 'none'}
-      >
-        <SelectField
-          className={selectClassName}
-          label={label('gallery.videoReview.annotationTextBackgroundMode')}
-          disabled={disabled}
-          value={style.background.mode}
-          options={[
-            { value: 'none', label: label('gallery.videoReview.annotationTextBackgroundNone') },
-            { value: 'block', label: label('gallery.videoReview.annotationTextTemplate_block') },
-            { value: 'marker', label: label('gallery.videoReview.annotationTextTemplate_marker') },
-          ]}
-          onChange={(mode) => background({ mode })}
-        />
-        {style.background.mode !== 'none' && (
-          <div className={dependentClassName}>
-            <TextColor
-              label={label('gallery.videoReview.annotationTextBackgroundColor')}
-              value={style.background.color}
+      <div className="sniptale-inspector-columns">
+        <Details
+          label={label('gallery.videoReview.annotationTextFont')}
+          preferenceId="text-font"
+          initiallyOpen
+        >
+          <SelectField
+            className={selectClassName}
+            label={label('gallery.videoReview.annotationTextFamily')}
+            disabled={disabled}
+            value={style.family}
+            options={REVIEW_TEXT_FONT_FAMILIES.map((value) => ({
+              value,
+              label: translate(`gallery.videoReview.annotationTextTypeface_${value}`),
+            }))}
+            onChange={(family) => {
+              const { minWeight, maxWeight } = reviewTextTypefaces[family];
+              update((current) => ({
+                ...current,
+                family,
+                weight: Math.min(maxWeight, Math.max(minWeight, current.weight)),
+              }));
+            }}
+          />
+          <SelectField
+            className={selectClassName}
+            label={label('gallery.videoReview.annotationTextWeight')}
+            disabled={disabled}
+            value={String(style.weight)}
+            options={Array.from(
+              new Set([
+                ...Array.from(
+                  { length: (maxWeight - minWeight) / 100 + 1 },
+                  (_, index) => minWeight + index * 100
+                ),
+                style.weight,
+              ])
+            )
+              .sort((a, b) => a - b)
+              .map((weight) => ({ value: String(weight), label: String(weight) }))}
+            onChange={(value) => patch({ weight: Number(value) })}
+          />
+          {number(
+            'gallery.videoReview.annotationTextFontSize',
+            clip.fontSize,
+            textFontSize,
+            (fontSize) => change((item) => ({ ...item, fontSize }))
+          )}
+          <TextColor
+            label={label('gallery.videoReview.annotationTextColor')}
+            value={clip.color}
+            disabled={disabled}
+            onChange={(color) => change((item) => ({ ...item, color }))}
+          />
+          <SelectField
+            className={selectClassName}
+            label={label('gallery.videoReview.annotationTextAlign')}
+            disabled={disabled}
+            value={style.align}
+            options={[
+              { value: 'left', label: label('gallery.videoReview.annotationTextAlignLeft') },
+              { value: 'center', label: label('gallery.videoReview.annotationTextAlignCenter') },
+              { value: 'right', label: label('gallery.videoReview.annotationTextAlignRight') },
+            ]}
+            onChange={(align) => patch({ align })}
+          />
+          {number(
+            'gallery.videoReview.annotationTextLineHeight',
+            style.lineHeight,
+            textAppearanceRanges['lineHeight'],
+            (lineHeight) => patch({ lineHeight })
+          )}
+          {number(
+            'gallery.videoReview.annotationTextLetterSpacing',
+            style.letterSpacing,
+            textAppearanceRanges['letterSpacing'],
+            (letterSpacing) => patch({ letterSpacing })
+          )}
+        </Details>
+        <div className="sniptale-parameter-stack">
+          <Details
+            label={label('gallery.videoReview.annotationTextBackground')}
+            preferenceId="text-background"
+            initiallyOpen={style.background.mode !== 'none'}
+          >
+            <SelectField
+              className={selectClassName}
+              label={label('gallery.videoReview.annotationTextBackgroundMode')}
               disabled={disabled}
-              onChange={(color) => background({ color })}
+              value={style.background.mode}
+              options={[
+                { value: 'none', label: label('gallery.videoReview.annotationTextBackgroundNone') },
+                {
+                  value: 'block',
+                  label: label('gallery.videoReview.annotationTextTemplate_block'),
+                },
+                {
+                  value: 'marker',
+                  label: label('gallery.videoReview.annotationTextTemplate_marker'),
+                },
+              ]}
+              onChange={(mode) => background({ mode })}
             />
-            {number(
-              'gallery.videoReview.annotationTextOpacity',
-              style.background.opacity,
-              textAppearanceRanges['background.opacity'],
-              (opacity) => background({ opacity })
+            {style.background.mode !== 'none' && (
+              <div className={dependentClassName}>
+                <TextColor
+                  label={label('gallery.videoReview.annotationTextBackgroundColor')}
+                  value={style.background.color}
+                  disabled={disabled}
+                  onChange={(color) => background({ color })}
+                />
+                {number(
+                  'gallery.videoReview.annotationTextOpacity',
+                  style.background.opacity,
+                  textAppearanceRanges['background.opacity'],
+                  (opacity) => background({ opacity })
+                )}
+                {number(
+                  'gallery.videoReview.annotationTextPaddingX',
+                  style.background.paddingX,
+                  textAppearanceRanges['background.paddingX'],
+                  (paddingX) => background({ paddingX })
+                )}
+                {number(
+                  'gallery.videoReview.annotationTextPaddingY',
+                  style.background.paddingY,
+                  textAppearanceRanges['background.paddingY'],
+                  (paddingY) => background({ paddingY })
+                )}
+                {style.background.mode === 'block' &&
+                  number(
+                    'gallery.videoReview.annotationTextRadius',
+                    style.background.radius,
+                    textAppearanceRanges['background.radius'],
+                    (radius) => background({ radius })
+                  )}
+              </div>
             )}
-            {number(
-              'gallery.videoReview.annotationTextPaddingX',
-              style.background.paddingX,
-              textAppearanceRanges['background.paddingX'],
-              (paddingX) => background({ paddingX })
-            )}
-            {number(
-              'gallery.videoReview.annotationTextPaddingY',
-              style.background.paddingY,
-              textAppearanceRanges['background.paddingY'],
-              (paddingY) => background({ paddingY })
-            )}
-            {style.background.mode === 'block' &&
-              number(
-                'gallery.videoReview.annotationTextRadius',
-                style.background.radius,
-                textAppearanceRanges['background.radius'],
-                (radius) => background({ radius })
-              )}
-          </div>
-        )}
-      </Details>
-      <Details
-        label={label('gallery.videoReview.annotationTextEffects')}
-        preferenceId="text-effects"
-        initiallyOpen={style.outline.enabled || style.shadow.enabled}
-      >
-        <ToggleField
-          presentation="segments"
-          label={label('gallery.videoReview.annotationTextOutline')}
-          value={style.outline.enabled}
-          disabled={disabled}
-          onChange={(enabled) => outline({ enabled })}
-        />
-        {style.outline.enabled && (
-          <div className={dependentClassName}>
-            {number(
-              'gallery.videoReview.annotationTextOutlineWidth',
-              style.outline.width,
-              textAppearanceRanges['outline.width'],
-              (width) => outline({ width })
-            )}
-            <TextColor
-              label={label('gallery.videoReview.annotationTextOutlineColor')}
-              value={style.outline.color}
+          </Details>
+          <Details
+            label={label('gallery.videoReview.annotationTextEffects')}
+            preferenceId="text-effects"
+            initiallyOpen={style.outline.enabled || style.shadow.enabled}
+          >
+            <ToggleField
+              presentation="segments"
+              label={label('gallery.videoReview.annotationTextOutline')}
+              value={style.outline.enabled}
               disabled={disabled}
-              onChange={(color) => outline({ color })}
+              onChange={(enabled) => outline({ enabled })}
             />
-            {number(
-              'gallery.videoReview.annotationTextOutlineOpacity',
-              style.outline.opacity,
-              textAppearanceRanges['outline.opacity'],
-              (opacity) => outline({ opacity })
+            {style.outline.enabled && (
+              <div className={dependentClassName}>
+                {number(
+                  'gallery.videoReview.annotationTextOutlineWidth',
+                  style.outline.width,
+                  textAppearanceRanges['outline.width'],
+                  (width) => outline({ width })
+                )}
+                <TextColor
+                  label={label('gallery.videoReview.annotationTextOutlineColor')}
+                  value={style.outline.color}
+                  disabled={disabled}
+                  onChange={(color) => outline({ color })}
+                />
+                {number(
+                  'gallery.videoReview.annotationTextOutlineOpacity',
+                  style.outline.opacity,
+                  textAppearanceRanges['outline.opacity'],
+                  (opacity) => outline({ opacity })
+                )}
+              </div>
             )}
-          </div>
-        )}
-        <ToggleField
-          presentation="segments"
-          label={label('gallery.videoReview.annotationTextShadow')}
-          value={style.shadow.enabled}
-          disabled={disabled}
-          onChange={(enabled) => shadow({ enabled })}
-        />
-        {style.shadow.enabled && (
-          <div className={dependentClassName}>
-            {number(
-              'gallery.videoReview.annotationTextShadowOpacity',
-              style.shadow.opacity,
-              textAppearanceRanges['shadow.opacity'],
-              (opacity) => shadow({ opacity })
+            <ToggleField
+              presentation="segments"
+              label={label('gallery.videoReview.annotationTextShadow')}
+              value={style.shadow.enabled}
+              disabled={disabled}
+              onChange={(enabled) => shadow({ enabled })}
+            />
+            {style.shadow.enabled && (
+              <div className={dependentClassName}>
+                {number(
+                  'gallery.videoReview.annotationTextShadowOpacity',
+                  style.shadow.opacity,
+                  textAppearanceRanges['shadow.opacity'],
+                  (opacity) => shadow({ opacity })
+                )}
+                <Details
+                  label={label('gallery.videoReview.annotationTextShadowDetails')}
+                  preferenceId="text-shadow-details"
+                >
+                  <TextColor
+                    label={label('gallery.videoReview.annotationTextShadowColor')}
+                    value={style.shadow.color}
+                    disabled={disabled}
+                    onChange={(color) => shadow({ color })}
+                  />
+                  {number(
+                    'gallery.videoReview.annotationTextShadowBlur',
+                    style.shadow.blur,
+                    textAppearanceRanges['shadow.blur'],
+                    (blur) => shadow({ blur })
+                  )}
+                  {number(
+                    'gallery.videoReview.annotationTextShadowX',
+                    style.shadow.x,
+                    textAppearanceRanges['shadow.x'],
+                    (x) => shadow({ x })
+                  )}
+                  {number(
+                    'gallery.videoReview.annotationTextShadowY',
+                    style.shadow.y,
+                    textAppearanceRanges['shadow.y'],
+                    (y) => shadow({ y })
+                  )}
+                </Details>
+              </div>
             )}
-            <Details
-              label={label('gallery.videoReview.annotationTextShadowDetails')}
-              preferenceId="text-shadow-details"
-            >
-              <TextColor
-                label={label('gallery.videoReview.annotationTextShadowColor')}
-                value={style.shadow.color}
-                disabled={disabled}
-                onChange={(color) => shadow({ color })}
-              />
-              {number(
-                'gallery.videoReview.annotationTextShadowBlur',
-                style.shadow.blur,
-                textAppearanceRanges['shadow.blur'],
-                (blur) => shadow({ blur })
-              )}
-              {number(
-                'gallery.videoReview.annotationTextShadowX',
-                style.shadow.x,
-                textAppearanceRanges['shadow.x'],
-                (x) => shadow({ x })
-              )}
-              {number(
-                'gallery.videoReview.annotationTextShadowY',
-                style.shadow.y,
-                textAppearanceRanges['shadow.y'],
-                (y) => shadow({ y })
-              )}
-            </Details>
-          </div>
-        )}
-      </Details>
+          </Details>
+        </div>
+      </div>
     </>
   );
 }

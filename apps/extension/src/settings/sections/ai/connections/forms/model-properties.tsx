@@ -139,45 +139,57 @@ export function ModelProperties(props: {
         onOpenChange={setLimitsOpen}
         bodyClassName="space-y-2 px-2 pt-2 text-[13px] leading-[18px]"
       >
-        {(['contextWindow', 'maxOutputTokens'] as const).map((key) => {
-          const label = translate(
-            key === 'contextWindow'
-              ? 'settings.aiProviders.modelContextWindow'
-              : 'settings.aiProviders.modelMaxOutputTokens'
-          );
-          const value = props.capabilities[key];
-          return change ? (
-            <ProductField key={key} label={label}>
-              <ProductInput
-                type="number"
-                min={0}
-                step={1}
-                aria-label={label}
-                className="tabular-nums"
-                placeholder={translate('settings.aiProviders.modelSupportUnknown')}
-                value={value ?? ''}
-                onChange={(event) => {
-                  const { [key]: _previous, ...rest } = props.capabilities;
-                  const number = event.target.valueAsNumber;
-                  if (event.target.value === '') change(rest);
-                  else if (Number.isFinite(number) && number >= 0)
-                    change({ ...rest, [key]: number });
-                }}
-              />
-            </ProductField>
-          ) : (
-            <dl key={key}>
-              <div className="grid min-h-7 grid-cols-2 gap-2">
-                <dt className="text-[var(--sniptale-color-text-muted)]">{label}</dt>
-                <dd className="m-0 text-right tabular-nums">
-                  {value === undefined
-                    ? translate('settings.aiProviders.modelSupportUnknown')
-                    : formatNumber(value, undefined, getCurrentLocale())}
-                </dd>
-              </div>
-            </dl>
-          );
-        })}
+        {change ? (
+          (['contextWindow', 'maxOutputTokens'] as const).map((key) => {
+            const label = translate(
+              key === 'contextWindow'
+                ? 'settings.aiProviders.modelContextWindow'
+                : 'settings.aiProviders.modelMaxOutputTokens'
+            );
+            const value = props.capabilities[key];
+            return (
+              <ProductField key={key} label={label}>
+                <ProductInput
+                  type="number"
+                  min={0}
+                  step={1}
+                  aria-label={label}
+                  className="tabular-nums"
+                  placeholder={translate('settings.aiProviders.modelSupportUnknown')}
+                  value={value ?? ''}
+                  onChange={(event) => {
+                    const { [key]: _previous, ...rest } = props.capabilities;
+                    const number = event.target.valueAsNumber;
+                    if (event.target.value === '') change(rest);
+                    else if (Number.isFinite(number) && number >= 0)
+                      change({ ...rest, [key]: number });
+                  }}
+                />
+              </ProductField>
+            );
+          })
+        ) : (
+          <dl className="space-y-1 pb-2">
+            {(['contextWindow', 'maxOutputTokens'] as const).map((key) => {
+              const label = translate(
+                key === 'contextWindow'
+                  ? 'settings.aiProviders.modelContextWindow'
+                  : 'settings.aiProviders.modelMaxOutputTokens'
+              );
+              const value = props.capabilities[key];
+              return (
+                <div key={key} className="grid min-h-7 grid-cols-2 gap-2">
+                  <dt className="text-[var(--sniptale-color-text-muted)]">{label}</dt>
+                  <dd className="m-0 text-right tabular-nums">
+                    {value === undefined
+                      ? translate('settings.aiProviders.modelSupportUnknown')
+                      : formatNumber(value, undefined, getCurrentLocale())}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        )}
       </InspectorDisclosureView>
     </section>
   );

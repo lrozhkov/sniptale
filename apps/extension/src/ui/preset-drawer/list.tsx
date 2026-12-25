@@ -1,3 +1,4 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { useReviewPresetDrawerGrid } from './grid';
 import {
   useEffect,
@@ -8,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { ArrowLeft, Check, Filter, Star } from 'lucide-react';
+import { Check, Filter, Star } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { SearchField } from '../compact-inspector-controls';
@@ -33,6 +34,7 @@ type Props<T extends ReviewPresetOption> = {
   canApply: boolean;
   applyLabel?: string | undefined;
   backCloses?: boolean | undefined;
+  headerActions?: ReactNode;
   onChoose(value: string): void;
   onApply(value: string | null): void;
   onCancel(): void;
@@ -156,7 +158,7 @@ function PresetCard<T extends ReviewPresetOption>(props: {
 export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Props<T>) {
   const locale = useAppLocale();
   const applyLabel = props.applyLabel ?? translate('gallery.videoReview.presetDrawerApply');
-  const backLabel = props.backCloses ? translate('common.actions.cancel') : applyLabel;
+  const backLabel = translate('common.actions.cancel');
   const titleId = useId();
   const categoriesId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -217,18 +219,11 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
       onKeyDown={navigate}
     >
       <header className="review-preset-header">
-        <ContentToolbarButton
-          type="button"
-          tone="utility"
-          size="compact"
-          className="review-preset-apply"
-          aria-label={backLabel}
-          title={backLabel}
-          disabled={!props.backCloses && !props.canApply}
-          onClick={() => (props.backCloses ? props.onCancel() : props.onApply(props.draft))}
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-        </ContentToolbarButton>
+        <EditorBackButton
+          className="review-preset-back"
+          label={backLabel}
+          onBack={props.onCancel}
+        />
         <div className="min-w-0 flex-1">
           <h2 id={titleId} className="truncate text-sm font-semibold" data-popup-hint={props.title}>
             {props.title}
@@ -241,6 +236,21 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
                 .replace('{total}', total.toLocaleString(locale))
             : total.toLocaleString(locale)}
         </span>
+        {!props.backCloses && (
+          <ContentToolbarButton
+            type="button"
+            tone="utility"
+            size="compact"
+            className="review-preset-apply"
+            aria-label={applyLabel}
+            title={applyLabel}
+            disabled={!props.canApply}
+            onClick={() => props.onApply(props.draft)}
+          >
+            <Check size={16} aria-hidden="true" />
+          </ContentToolbarButton>
+        )}
+        {props.headerActions}
       </header>
       <div className="review-preset-chrome">
         <div className="review-preset-tools">

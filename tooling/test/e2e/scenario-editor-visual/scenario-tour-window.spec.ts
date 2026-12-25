@@ -1,3 +1,4 @@
+import { switchScenarioMode } from './scenario-mode';
 import { numericControl, openNumericControl } from '../support/inspector-numeric';
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -193,7 +194,7 @@ for (const [locale, theme, size] of [
     const t = createTranslator(locale);
     const issues = createPageIssueCollector(page);
     await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const player = page.locator('.tour-canvas .tour-stage-host');
     const category = (label: string) =>
@@ -319,7 +320,7 @@ for (const [locale, theme, size] of [
     reopen.searchParams.set('theme', theme);
     reopen.searchParams.set('locale', locale);
     await page.goto(reopen.toString(), { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await page.locator('.tour-slide-select').first().click();
     await category(t('scenario.editor.tourSlide')).click();
     await expect(position).toHaveValue('60');
@@ -340,7 +341,7 @@ for (const [locale, theme, size] of [
       .click();
     await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
     await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     const exported = page
@@ -395,7 +396,7 @@ for (const large of [false, true])
         'compare',
         { tourFixture: '1', performanceFixture: large ? '1' : '0' }
       );
-      await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+      await switchScenarioMode(page, 'tour');
       await page.evaluate(() => {
         const samples: Array<{
           input: number;

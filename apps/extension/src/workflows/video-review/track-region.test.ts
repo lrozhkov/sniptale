@@ -144,7 +144,7 @@ it('ends at the physical B boundary and keeps the original phase of a projected 
   expect(result.content.annotationEffects?.shapeClips?.[0]?.visualAnchor).toBeUndefined();
 });
 
-it('blocks a repeated physical frame when a separate placement is protected', async () => {
+it('tracks a repeated physical frame under another placement’s graphic', async () => {
   const { request, clip } = setup();
   const content = {
     ...request.content,
@@ -163,10 +163,8 @@ it('blocks a repeated physical frame when a separate placement is protected', as
   };
   const repeated = { ...segment, resultStart: 6, resultEnd: 8 };
   const physical = { segment, uses: [segment, repeated], authored: content };
-  await expect(trackRegion({ ...request, physical, content })).rejects.toThrow(
-    'protected-source:overlay'
-  );
-  expect(draw).not.toHaveBeenCalled();
+  await expect(trackRegion({ ...request, physical, content })).resolves.toHaveProperty('report');
+  expect(draw).toHaveBeenCalled();
 });
 it('stops at a manual key, preserves its value and limits source steps at double speed', async () => {
   const { request, clip } = setup();
@@ -195,7 +193,7 @@ it('reports the first uncertain time and never emits a guess', async () => {
   lost = 0;
   expect((await trackRegion(request)).report).toEqual({ keys: 0, through: 0, manualAt: 0 });
 });
-it('rejects holds and protection in either state before decoding', async () => {
+it('tracks through graphics in both states but rejects holds before decoding', async () => {
   const { request, clip } = setup();
   const protectedState = {
     ...request.content,
@@ -205,12 +203,13 @@ it('rejects holds and protection in either state before decoding', async () => {
       shapeClips: [clip, createReviewRectangle(0.5, 2, 1)],
     },
   };
-  await expect(trackRegion({ ...request, original: protectedState })).rejects.toThrow(
-    'protected-source:overlay'
+  await expect(trackRegion({ ...request, original: protectedState })).resolves.toHaveProperty(
+    'report'
   );
-  await expect(trackRegion({ ...request, content: protectedState })).rejects.toThrow(
-    'protected-source:overlay'
+  await expect(trackRegion({ ...request, content: protectedState })).resolves.toHaveProperty(
+    'report'
   );
+  open.mockClear();
   await expect(
     trackRegion({
       ...request,
@@ -228,7 +227,7 @@ it('checks the decoded tail past the last requested instant and disposes after c
       1
     ) as (typeof request.content.annotationEffects.shapeClips)[number]
   );
-  await expect(trackRegion({ ...request, end: 0.11 })).rejects.toThrow('protected-source:overlay');
+  await expect(trackRegion({ ...request, end: 0.11 })).resolves.toHaveProperty('report');
   request.content.annotationEffects.shapeClips.pop();
   await expect(
     trackRegion({ ...request, progress: () => controller.abort() })
@@ -260,7 +259,7 @@ it('tracks a graphic with View off and refuses before decoding with Graphics off
   expect(open).toHaveBeenCalledOnce();
 });
 
-it('protects an earlier visible lift and refuses a disabled target before decoding', async () => {
+it('accepts an earlier visible lift and refuses a disabled target before decoding', async () => {
   const { request, clip } = setup();
   const original = {
     ...request.content,
@@ -270,7 +269,8 @@ it('protects an earlier visible lift and refuses a disabled target before decodi
       shapeClips: [clip, { ...clip, id: 'other' }],
     },
   };
-  await expect(trackRegion({ ...request, original })).rejects.toThrow('protected-source:overlay');
+  await expect(trackRegion({ ...request, original })).resolves.toHaveProperty('report');
+  open.mockClear();
   await expect(trackRegion({ ...request, content: original })).rejects.toThrow(
     'invalid-live-region'
   );
@@ -340,7 +340,7 @@ it('refuses an unsafe start in either crop and rejects mismatched sample geometr
   expect(draw).not.toHaveBeenCalled();
 });
 
-it('preserves filters and masks in both states even with a valid crop', async () => {
+it('tracks through masks but preserves source filters in both states with a valid crop', async () => {
   const { request } = setup();
   const content = {
     ...request.content,
@@ -362,18 +362,11 @@ it('preserves filters and masks in both states even with a valid crop', async ()
       ],
     },
   };
-  for (const [state, cause] of [
-    [filtered, 'filter'],
-    [masked, 'mask'],
-  ] as const) {
-    await expect(trackRegion({ ...request, content, original: state })).rejects.toThrow(
-      'protected-source:' + cause
-    );
-    await expect(trackRegion({ ...request, content: state })).rejects.toThrow(
-      'protected-source:' + cause
-    );
-  }
+  for (const plan of [{ content, original: filtered }, { content: filtered }])
+    await expect(trackRegion({ ...request, ...plan })).rejects.toThrow('protected-source:filter');
   expect(open).not.toHaveBeenCalled();
+  for (const plan of [{ content, original: masked }, { content: masked }])
+    await expect(trackRegion({ ...request, ...plan })).resolves.toHaveProperty('report');
 });
 
 it('explains a hold, an imminent key and the end of a layer before decoding', () => {

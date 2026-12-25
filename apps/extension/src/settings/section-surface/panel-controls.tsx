@@ -1,7 +1,9 @@
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { GripVertical } from 'lucide-react';
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
-import { type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { translate } from '../../platform/i18n';
+import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import { ToggleField } from '../../ui/compact-inspector-controls';
 
@@ -40,11 +42,17 @@ export function SettingsSwitch({
     <CommandPressScope value={false}>
       <ProductGlassSwitch
         {...props}
+        on={checked}
         role="switch"
         aria-checked={checked}
-        on={checked}
         className={className}
         data-density={size}
+        data-state-label={translate(
+          checked ? 'shared.ui.stateChoice.shortOn' : 'shared.ui.stateChoice.shortOff'
+        )}
+        data-full-state-label={translate(
+          checked ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'
+        )}
       />
     </CommandPressScope>
   );
@@ -61,6 +69,7 @@ export function SettingsStateChoice(props: {
   disabled?: boolean | undefined;
   hideLabel?: boolean | undefined;
   hint?: ReactNode;
+  labelAccessory?: ReactNode;
   indented?: boolean | undefined;
   label: string;
   onChange: (value: boolean) => void;
@@ -74,6 +83,7 @@ export function SettingsStateChoice(props: {
     >
       <ToggleField
         presentation="segments"
+        labelAccessory={props.labelAccessory}
         label={props.label}
         value={props.value}
         disabled={props.disabled}
@@ -92,6 +102,7 @@ export function SettingsControlRow(props: {
   description?: ReactNode;
   indented?: boolean | undefined;
   label: ReactNode;
+  labelAccessory?: ReactNode;
   valueClassName?: string;
 }) {
   const control = (
@@ -109,7 +120,9 @@ export function SettingsControlRow(props: {
       className={['w-full max-w-[560px] min-w-0', props.className ?? ''].filter(Boolean).join(' ')}
     >
       {typeof props.label === 'string' ? (
-        <InspectorParameterRow label={props.label}>{control}</InspectorParameterRow>
+        <InspectorParameterRow label={props.label} labelAccessory={props.labelAccessory}>
+          {control}
+        </InspectorParameterRow>
       ) : (
         <div className="sniptale-parameter-row" data-layout="inline">
           <span className="sniptale-parameter-name">{props.label}</span>
@@ -128,33 +141,40 @@ export function SettingsGroup(props: {
   children: ReactNode;
   className?: string;
   description?: ReactNode;
-  title?: ReactNode;
+  title?: string | undefined;
 }) {
+  const [open, setOpen] = useState(true);
+  const description = props.description ? (
+    <p className="text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
+      {props.description}
+    </p>
+  ) : null;
   return (
     <section
       data-ui="settings.group"
-      className={[settingsPanelClassName, 'space-y-2.5', props.className ?? '']
-        .filter(Boolean)
-        .join(' ')}
+      className={[settingsPanelClassName, props.className].filter(Boolean).join(' ')}
     >
-      {props.title || props.description || props.actions ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2">
-          <div className="min-w-0 space-y-0.5">
-            {props.title ? (
-              <h2 className="text-[14px] leading-5 font-medium text-[var(--sniptale-color-text-primary)]">
-                {props.title}
-              </h2>
-            ) : null}
-            {props.description ? (
-              <p className="text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
-                {props.description}
-              </p>
-            ) : null}
-          </div>
-          {props.actions ? <div className="shrink-0">{props.actions}</div> : null}
+      {props.title ? (
+        <InspectorDisclosureView
+          dataUi="settings.group.disclosure"
+          label={props.title}
+          level="section"
+          actions={props.actions}
+          open={open}
+          onOpenChange={setOpen}
+          animated
+          bodyClassName="sniptale-parameter-stack"
+        >
+          {description}
+          {props.children}
+        </InspectorDisclosureView>
+      ) : (
+        <div className="sniptale-panel-section sniptale-parameter-stack">
+          {description}
+          {props.actions}
+          {props.children}
         </div>
-      ) : null}
-      <div className="sniptale-parameter-stack">{props.children}</div>
+      )}
     </section>
   );
 }

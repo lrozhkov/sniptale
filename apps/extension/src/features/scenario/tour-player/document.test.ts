@@ -420,11 +420,11 @@ it.each(['caption-top', 'caption-bottom'] as const)(
     const resize = dom.window.document.createEvent('Event');
     resize.initEvent('resize', false, false);
     dom.window.dispatchEvent(resize);
-    expect(hint.style.width).toBe('588px');
-    expect(hint.style.left).toBe('10px');
+    expect(hint.style.width).toBe('608px');
+    expect(hint.style.left).toBe('0px');
     expect(
       Number.parseFloat(presentation === 'caption-top' ? hint.style.top : hint.style.bottom)
-    ).toBe(144.625);
+    ).toBe(139);
     dom.close();
   }
 );

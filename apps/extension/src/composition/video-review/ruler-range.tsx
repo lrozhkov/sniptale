@@ -6,6 +6,7 @@ import {
   type PointerEvent,
   type KeyboardEvent,
 } from 'react';
+import { useFrameStep } from './use-frame-step';
 import { translate } from '../../platform/i18n';
 import { formatPreciseTime } from '../library-preview/time-format';
 import { createReviewPlaybackRange, type ReviewPlaybackRange } from './playback-range';
@@ -215,7 +216,14 @@ class RulerGestureSession {
     this.draft = value;
     this.publish(createReviewPlaybackRange(value.anchor, value.target, options.duration));
   }
-  keyDown(event: KeyboardEvent<HTMLDivElement>) {
+  step(time: number) {
+    const options = this.read();
+    if (options.busy || this.pending) return;
+    const target = Math.max(0, Math.min(options.duration, time));
+    if (target === options.time && target !== time) return;
+    this.admit(() => this.read().onSeek(target, false));
+  }
+  keyDown(event: KeyboardEvent<HTMLDivElement>, start: ReturnType<typeof useFrameStep>) {
     const options = this.read();
     if (options.busy || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === 'Enter') {
@@ -230,14 +238,13 @@ class RulerGestureSession {
       this.extendKeyboard(direction);
       return;
     }
+    if (event.key.startsWith('Arrow')) {
+      if (!event.repeat) this.cancel();
+      start(event);
+      return;
+    }
     this.cancel();
-    const time =
-      event.key === 'Home'
-        ? options.navigation.start
-        : event.key === 'End'
-          ? options.navigation.end
-          : options.time + direction * 0.1;
-    this.admit(() => this.read().onSeek(Math.max(0, Math.min(this.read().duration, time)), false));
+    this.step(event.key === 'Home' ? options.navigation.start : options.navigation.end);
   }
 }
 
@@ -249,6 +256,14 @@ export function useReviewRulerRange(options: RulerOptions) {
   const session = useRef<RulerGestureSession | null>(null);
   session.current ??= new RulerGestureSession(() => latest.current, setDraft);
   const owner = session.current;
+  const origin = useRef(options.time);
+  const start = useFrameStep((direction, elapsed) => {
+    owner.step(origin.current + direction * elapsed);
+  }, !!options.busy);
+  const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!event.repeat) origin.current = latest.current.time;
+    owner.keyDown(event, start);
+  };
   useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || !owner.active) return;
@@ -280,7 +295,7 @@ export function useReviewRulerRange(options: RulerOptions) {
     onPointerCancel: () => owner.cancel(),
     onLostPointerCapture: () => owner.lostPointer(),
     onBlur: () => owner.cancel(),
-    onKeyDown: (event) => owner.keyDown(event),
+    onKeyDown: keyDown,
     onKeyUp: (event) => {
       if (event.key === 'Shift') owner.finishKeyboard(event);
     },

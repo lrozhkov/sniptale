@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
 import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
@@ -235,10 +234,7 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
 
   const renderTokenBar = () => (
     <div
-      className={[
-        'flex shrink-0 flex-wrap items-center gap-1.5 px-4 py-2',
-        'border-b border-solid border-[var(--sniptale-color-border-soft)]',
-      ].join(' ')}
+      className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 py-2"
       role="group"
       aria-label={insertTargetLabel}
       data-ui="settings.filename-rules.tokens"
@@ -281,7 +277,7 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
         : translate('settings.filenameRules.standard')
       : hasCustomValue
         ? translate('settings.filenameRules.custom')
-        : translate('settings.filenameRules.inherited');
+        : null;
     const isActive = activeField === key;
 
     return (
@@ -291,8 +287,7 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
         data-field={key}
         data-active={isActive ? 'true' : undefined}
         className={[
-          'space-y-1.5 border-b border-solid border-[var(--sniptale-color-border-soft)]',
-          'py-2.5 pl-2.5 first:pt-0 last:border-b-0 last:pb-0 border-l-2',
+          'space-y-1.5 py-1.5 pl-2.5 border-l-2',
           isActive ? 'border-l-[var(--sniptale-color-border-strong)]' : 'border-l-transparent',
         ].join(' ')}
       >
@@ -304,9 +299,11 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
             >
               {labelText}
             </span>
-            <span className={`${settingsNeutralBadgeClassName} !px-1.5 !py-0 text-[11px]`}>
-              {sourceBadge}
-            </span>
+            {sourceBadge ? (
+              <span className={`${settingsNeutralBadgeClassName} !px-1.5 !py-0 text-[11px]`}>
+                {sourceBadge}
+              </span>
+            ) : null}
           </div>
           {hasAnyInput ? (
             <ProductActionButton
@@ -334,7 +331,6 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
                   ? 'border-[var(--sniptale-color-danger)]'
                   : 'border-[var(--sniptale-color-field-border)]',
                 disabled ? '' : 'hover:bg-[var(--sniptale-color-field-hover)]',
-                hasAnyInput && !disabled ? 'pr-7' : '',
               ]
                 .filter(Boolean)
                 .join(' ')}
@@ -361,22 +357,6 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
                 onChange={(nextValue) => updateField(key, nextValue)}
                 onSubmitRequest={() => formRef.current?.requestSubmit()}
               />
-              {hasAnyInput && !disabled ? (
-                <button
-                  type="button"
-                  className="sniptale-field-clear"
-                  aria-label={translate('shared.ui.clearField').replace('{field}', labelText)}
-                  title={translate('shared.ui.clearField').replace('{field}', labelText)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    updateField(key, '');
-                    pendingSelectionRef.current = { field: key, caret: 0 };
-                    inputsRef.current[key]?.focus();
-                  }}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              ) : null}
             </div>
             {invalid ? (
               <p
@@ -425,7 +405,7 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
       {({ requestClose }) => (
         <form ref={formRef} onSubmit={handleSubmit} className="contents">
           {renderTokenBar()}
-          <ProductModalBody compact className="space-y-4">
+          <ProductModalBody compact className="space-y-3">
             {isCorruptedSaved && !touched ? (
               <p
                 role="alert"
@@ -437,11 +417,11 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
 
             <div>{renderRuleRow('template')}</div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <h3 className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]">
                 {overridesHeading}
               </h3>
-              <div>{FILENAME_CATEGORIES.map(renderRuleRow)}</div>
+              <div className="space-y-1.5">{FILENAME_CATEGORIES.map(renderRuleRow)}</div>
             </div>
 
             <p className="text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
@@ -460,9 +440,11 @@ export function FilenameRulesEditorDialog(props: FilenameRulesEditorDialogProps)
               >
                 {translate('settings.filenameRules.reset')}
               </ProductActionButton>
-              <p role="status" className={`text-xs ${statusToneClassName}`}>
-                {translate(`settings.filenameRules.${effectiveStatus}`)}
-              </p>
+              {effectiveStatus !== 'saved' ? (
+                <p role="status" className={`text-xs ${statusToneClassName}`}>
+                  {translate(`settings.filenameRules.${effectiveStatus}`)}
+                </p>
+              ) : null}
             </div>
             <div className="flex items-center gap-2">
               <ProductActionButton

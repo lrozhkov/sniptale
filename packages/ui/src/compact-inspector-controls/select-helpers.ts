@@ -27,18 +27,27 @@ export function getSelectedIndex<T extends string>(
   return options.findIndex((option) => option.value === value);
 }
 
-export function resolveCompactSelectMenuStyle(anchor: HTMLElement): CSSProperties {
-  const rect = anchor.getBoundingClientRect();
-  // Opt-in settings containers own horizontal space; the control still owns vertical placement.
-  const bounds = anchor.closest<HTMLElement>('[data-compact-select-menu-bounds]');
+export function resolveParameterMenuLeft(bounds: HTMLElement | null, rect: DOMRect) {
   const label =
     bounds?.dataset['compactSelectMenuBounds'] === 'parameter'
       ? bounds.querySelector<HTMLElement>(':scope > [data-compact-select-menu-label]')
       : null;
-  const labelLeft = Math.min(label?.getBoundingClientRect().left ?? rect.left, rect.left);
-  const horizontal = label
-    ? { left: labelLeft, width: rect.right - labelLeft }
-    : (bounds?.getBoundingClientRect() ?? rect);
+  const box = label?.getBoundingClientRect();
+  // A display:none label has a zero rect at the viewport origin.
+  return box && box.width > 0 ? Math.min(box.left, rect.left) : undefined;
+}
+
+export function resolveCompactSelectMenuStyle(anchor: HTMLElement): CSSProperties {
+  const rect = anchor.getBoundingClientRect();
+  // Opt-in settings containers own horizontal space; the control still owns vertical placement.
+  const bounds = anchor.closest<HTMLElement>('[data-compact-select-menu-bounds]');
+  const labelLeft = resolveParameterMenuLeft(bounds, rect);
+  const horizontal =
+    labelLeft !== undefined
+      ? { left: labelLeft, width: rect.right - labelLeft }
+      : bounds && bounds.dataset['compactSelectMenuBounds'] !== 'parameter'
+        ? bounds.getBoundingClientRect()
+        : rect;
   const gap = 5;
   const viewportPadding = 8;
   const viewportWidth = window.innerWidth || rect.right + viewportPadding;

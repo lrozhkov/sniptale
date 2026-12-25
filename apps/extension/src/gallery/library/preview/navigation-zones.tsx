@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
@@ -12,12 +13,32 @@ export function PreviewNavigationZone({
 }) {
   const previous = direction === 'previous';
   const disabled = previous ? !navigation.hasPrevious : !navigation.hasNext;
+  return (
+    <NavigationButton
+      previous={previous}
+      disabled={disabled}
+      onNavigate={previous ? navigation.onPrevious : navigation.onNext}
+    />
+  );
+}
+
+const NavigationButton = memo(function NavigationButton({
+  previous,
+  disabled,
+  onNavigate,
+}: {
+  previous: boolean;
+  disabled: boolean;
+  onNavigate: () => void;
+}) {
+  const direction = previous ? 'previous' : 'next';
+  const label = translate(previous ? 'gallery.preview.previous' : 'gallery.preview.next');
 
   const press = useCommandPress({
     disabled,
     onClick: (event) => {
       if (event.detail > 0) event.currentTarget.blur();
-      (previous ? navigation.onPrevious : navigation.onNext)();
+      onNavigate();
     },
   });
 
@@ -25,38 +46,24 @@ export function PreviewNavigationZone({
     <button
       type="button"
       data-ui={`gallery.preview.navigationZone.${direction}`}
-      aria-label={translate(previous ? 'gallery.preview.previous' : 'gallery.preview.next')}
-      title={translate(previous ? 'gallery.preview.previous' : 'gallery.preview.next')}
+      aria-label={label}
+      title={label}
       disabled={disabled}
       {...press.props}
       data-command-press=""
       data-pressing={press.pressed ? 'true' : undefined}
-      className={`gallery-preview-navigation-${direction} group relative flex h-full w-8 shrink-0
-        cursor-pointer items-center justify-center
-        bg-transparent text-[var(--sniptale-color-text-secondary)] transition-colors
-        hover:text-[var(--sniptale-color-text-primary)]
-        focus-visible:z-30 focus-visible:outline-none focus-visible:ring-2
-        focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-focus-ring)]
-        disabled:cursor-default disabled:hover:bg-transparent
-        disabled:hover:text-[var(--sniptale-color-text-secondary)]`}
+      className={`gallery-preview-navigation-zone gallery-preview-navigation-${direction}
+        relative z-10 row-start-2 flex self-stretch shrink-0 cursor-pointer items-center justify-center
+        border-0 bg-transparent p-0 focus-visible:z-30 focus-visible:outline-none
+        disabled:cursor-default`}
     >
-      <span className="sniptale-command-content">
+      <span className="gallery-preview-navigation-button">
         {previous ? (
-          <ChevronLeft
-            aria-hidden="true"
-            className="h-5 w-5 opacity-0 transition-opacity group-hover:opacity-100
-            group-focus-visible:opacity-100 group-disabled:opacity-0
-            [@media(hover:none)]:opacity-60"
-          />
+          <ChevronLeft aria-hidden="true" size={26} strokeWidth={1.8} />
         ) : (
-          <ChevronRight
-            aria-hidden="true"
-            className="h-5 w-5 opacity-0 transition-opacity group-hover:opacity-100
-            group-focus-visible:opacity-100 group-disabled:opacity-0
-            [@media(hover:none)]:opacity-60"
-          />
+          <ChevronRight aria-hidden="true" size={26} strokeWidth={1.8} />
         )}
       </span>
     </button>
   );
-}
+});

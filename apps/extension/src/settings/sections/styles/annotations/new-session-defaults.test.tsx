@@ -46,6 +46,19 @@ it('preserves control appearance while saving without admitting another mutation
     }
     expect(onEnabledChange).not.toHaveBeenCalled();
     expect(props.onTemplateSourceChange).not.toHaveBeenCalled();
+
+    await act(async () =>
+      root.render(
+        <AnnotationNewSessionDefaults
+          {...props}
+          defaults={{ enabled: false, templateSource: 'frame-default' }}
+        />
+      )
+    );
+    const disabledSourceRow = host
+      .querySelector(`[role="group"][aria-label="${copy.sourceLabel}"]`)
+      ?.closest<HTMLElement>('[data-ui="settings.control-row"]');
+    expect(disabledSourceRow?.className).not.toContain('[&_button:disabled]:!opacity-100');
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -86,10 +99,35 @@ it('exposes current defaults and routes both controls through explicit actions',
   const sourceGroup = host.querySelector<HTMLElement>(
     `[role="group"][aria-label="${copy.sourceLabel}"]`
   );
-  const forced = [...(sourceGroup?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
-    (option) => option.textContent === copy.primaryTemplate
+  const sourceRow = sourceGroup?.closest<HTMLElement>('[data-ui="settings.control-row"]');
+  expect(sourceRow?.dataset['indented']).toBe('true');
+  expect(host.textContent).toContain(copy.enabledDescription);
+  expect(host.textContent).toContain(copy.sourceDescription);
+  const disabledForced = [
+    ...(sourceGroup?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+  ].find((option) => option.textContent === copy.primaryTemplate);
+  expect(disabledForced?.disabled).toBe(true);
+  act(() => disabledForced?.click());
+  expect(onTemplateSourceChange).not.toHaveBeenCalled();
+
+  await act(async () =>
+    root.render(
+      <AnnotationNewSessionDefaults
+        copy={copy}
+        defaults={{ enabled: true, templateSource: 'frame-default' }}
+        disabled={false}
+        onEnabledChange={onEnabledChange}
+        onTemplateSourceChange={onTemplateSourceChange}
+      />
+    )
   );
-  act(() => forced?.click());
+  const enabledForced = [
+    ...(host
+      .querySelector<HTMLElement>(`[role="group"][aria-label="${copy.sourceLabel}"]`)
+      ?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+  ].find((option) => option.textContent === copy.primaryTemplate);
+  expect(enabledForced?.disabled).toBe(false);
+  act(() => enabledForced?.click());
   expect(onTemplateSourceChange).toHaveBeenCalledWith('forced');
 
   await act(async () => root.unmount());

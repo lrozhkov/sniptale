@@ -1,17 +1,22 @@
 import { canEditVideo, canOpenReview, canOpenRemoteVideo } from '../../library/review-target';
 import {
   Archive,
-  Boxes,
+  ArrowDownWideNarrow,
   Download,
-  Eye,
+  ArrowUpRight,
   FileStack,
   FolderArchive,
-  Image,
-  Library,
+  Copy,
+  X,
+  FileDown,
   RefreshCw,
-  Search,
+  CalendarArrowDown,
+  CalendarArrowUp,
+  ArrowDownAZ,
+  ArrowUpAZ,
+  History,
   Trash2,
-  Upload,
+  ArchiveRestore,
 } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import {
@@ -25,16 +30,16 @@ import { SIDEBAR_FOLDERS } from '../../library/constants';
 import { isGalleryFolderAvailable } from '../../library/sidebar/folder-visibility';
 import type { GalleryCommandPaletteController, SortMode } from '../../state/types';
 import type { UseGalleryAppActionsResult } from '../../library/actions/useGalleryAppActions.types';
-import { FOLDER_LABELS, getKindIcon, isImageKind } from '../../library/ui';
+import { FOLDER_LABELS, getGalleryFolderIcon, isImageKind } from '../../library/ui';
 import { isGalleryMediaItem } from '../../library/items';
 
-const sortModeIcons: Record<SortMode, typeof Search> = {
-  newest: Search,
-  oldest: Search,
-  'name-asc': Search,
-  'name-desc': Search,
-  'size-desc': Boxes,
-  'recently-modified': Search,
+const sortModeIcons: Record<SortMode, typeof History> = {
+  newest: CalendarArrowDown,
+  oldest: CalendarArrowUp,
+  'name-asc': ArrowDownAZ,
+  'name-desc': ArrowUpAZ,
+  'size-desc': ArrowDownWideNarrow,
+  'recently-modified': History,
 };
 
 function buildGalleryFolderFilterActions(
@@ -47,7 +52,8 @@ function buildGalleryFolderFilterActions(
   return SIDEBAR_FOLDERS.filter(
     (folder) => !countsKnown || isGalleryFolderAvailable(counts, folder)
   ).map((folder) => {
-    const icon = folder === 'all' ? commandPaletteIcon(Library) : buildGalleryFolderIcon(folder);
+    const Icon = getGalleryFolderIcon(folder);
+    const icon = <Icon className="size-4" aria-hidden="true" />;
 
     return createCommandPaletteToggleAction({
       id: `gallery-filter-folder-${folder}`,
@@ -58,15 +64,6 @@ function buildGalleryFolderFilterActions(
       onSelect: () => controller.actions.filters.setFolderFilter(folder),
     });
   });
-}
-
-function buildGalleryFolderIcon(folder: Exclude<(typeof SIDEBAR_FOLDERS)[number], 'all'>) {
-  if (folder === 'scenario' || folder === 'web-snapshot') {
-    return commandPaletteIcon(FileStack);
-  }
-
-  const Icon = getKindIcon(folder === 'image-project' ? 'image' : folder);
-  return commandPaletteIcon(Icon);
 }
 
 function buildGallerySortActions(
@@ -134,7 +131,7 @@ function buildGalleryPrimaryActions(
       id: 'gallery-import-backup',
       title: translate('gallery.app.importBackup'),
       section: translate('shared.ui.commandPaletteActionsSection'),
-      icon: commandPaletteIcon(Upload),
+      icon: commandPaletteIcon(ArchiveRestore),
       onSelect: () => controller.refs.importInputRef.current?.click(),
     }),
   ];
@@ -152,7 +149,7 @@ function buildGallerySelectionActions(
       id: 'gallery-selection-clear',
       title: translate('gallery.app.clearSelection'),
       section: translate('shared.ui.commandPaletteActionsSection'),
-      icon: commandPaletteIcon(Trash2),
+      icon: commandPaletteIcon(X),
       disabled: !hasSelection,
       disabledReason: !hasSelection ? disabledReason : undefined,
       onSelect: () => controller.actions.selection.setSelectedIds(new Set()),
@@ -257,7 +254,7 @@ function buildGalleryPreviewMediaActions({
       id: 'gallery-preview-download-original',
       title: translate('gallery.preview.downloadOriginal'),
       section: translate('shared.ui.commandPaletteActionsSection'),
-      icon: commandPaletteIcon(Download),
+      icon: commandPaletteIcon(FileDown),
       disabled: !hasEditedImageContent,
       disabledReason: !hasEditedImageContent ? disabledReason : undefined,
       onSelect: async () => {
@@ -268,7 +265,7 @@ function buildGalleryPreviewMediaActions({
       id: 'gallery-preview-copy',
       title: translate('gallery.preview.copy'),
       section: translate('shared.ui.commandPaletteActionsSection'),
-      icon: commandPaletteIcon(Image),
+      icon: commandPaletteIcon(Copy),
       disabled: !previewItem,
       disabledReason: !previewItem ? disabledReason : undefined,
       onSelect: async () => {
@@ -311,7 +308,7 @@ function buildGalleryPreviewNavigationActions({
       id: 'gallery-preview-open-editor',
       title: translate('gallery.preview.openInEditor'),
       section: translate('shared.ui.commandPaletteActionsSection'),
-      icon: commandPaletteIcon(Eye),
+      icon: commandPaletteIcon(ArrowUpRight),
       disabled: !previewItem || projectUnavailable,
       disabledReason: !previewItem || projectUnavailable ? disabledReason : undefined,
       onSelect: () => {

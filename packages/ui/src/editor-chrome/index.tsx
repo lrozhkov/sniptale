@@ -1,6 +1,6 @@
 import React, { useContext } from 'react';
 import { CommandPressScope, useCommandPress } from '../control-language/press';
-import { BookOpen } from 'lucide-react';
+import { ArrowLeft, BookOpen } from 'lucide-react';
 import { AnnotatableImageToolbar } from '../annotatable-image-surface';
 import { DISABLED_EDITOR_ICON_HOVER_CLASS_NAME } from './styles.constants';
 
@@ -8,11 +8,13 @@ function joinClassNames(...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(' ');
 }
 
-const EDITOR_FIELD_BORDER_CLASS_NAME = 'border-[color:var(--sniptale-color-border-soft)]';
+const EDITOR_FIELD_BORDER_CLASS_NAME = 'border-[color:var(--sniptale-control-edge)]';
 const EDITOR_ICON_BUTTON_BASE_CLASS_NAME = [
   'inline-flex shrink-0 items-center justify-center border outline-none',
+  'font-[family-name:var(--sniptale-font-interface)]',
   'cursor-pointer',
   'transition-[background-color,border-color,color,opacity,transform,translate] duration-150',
+  'focus-visible:border-[color:var(--sniptale-control-focus-edge)]',
   'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2',
   'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]',
   'data-[focus-restoration=pointer]:focus-visible:outline-none',
@@ -23,17 +25,17 @@ const EDITOR_ICON_BUTTON_IDLE_CLASS_NAME = [
   'text-[var(--sniptale-color-text-secondary)] active:translate-y-px',
 ].join(' ');
 const EDITOR_ICON_BUTTON_DEFAULT_TONE_CLASS_NAME = [
-  'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_84%,transparent)]',
+  'hover:border-[color:var(--sniptale-control-edge)]',
   'hover:text-[var(--sniptale-color-text-primary)]',
 ].join(' ');
 const EDITOR_ICON_BUTTON_DANGER_TONE_CLASS_NAME = [
-  'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_22%,var(--sniptale-color-border-soft)_78%)]',
+  'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_22%,var(--sniptale-control-edge)_78%)]',
   'hover:text-[var(--sniptale-color-danger)]',
 ].join(' ');
 const EDITOR_ICON_BUTTON_ACTIVE_CLASS_NAME = [
-  'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_34%,var(--sniptale-color-border-soft)_66%)]',
+  'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_34%,var(--sniptale-control-edge)_66%)]',
   'text-[var(--sniptale-color-accent)]',
-  'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_42%,var(--sniptale-color-border-soft)_58%)]',
+  'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_42%,var(--sniptale-control-edge)_58%)]',
   'hover:text-[var(--sniptale-color-accent-emphasis)]',
 ].join(' ');
 export const EDITOR_TOOLBAR_SECTION_CLASS_NAME =
@@ -114,7 +116,7 @@ export function EditorDivider({
     <div
       className={joinClassNames(
         vertical ? 'h-full w-px min-h-4' : 'h-px w-full',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_68%,transparent)]',
+        'bg-[color:color-mix(in_srgb,var(--sniptale-control-edge)_80%,transparent)]',
         className
       )}
     />
@@ -129,7 +131,10 @@ export const EditorIconButton = React.forwardRef<
     onMouseDown?: React.MouseEventHandler<HTMLButtonElement>;
     children: React.ReactNode;
     active?: boolean;
-    variant?: 'tool' | 'utility' | 'property';
+    variant?: 'tool' | 'utility' | 'property' | 'back';
+    density?: 'compact';
+    'aria-label'?: string;
+    'aria-busy'?: React.AriaAttributes['aria-busy'];
     danger?: boolean;
     disabled?: boolean;
     className?: string;
@@ -144,6 +149,9 @@ export const EditorIconButton = React.forwardRef<
     children,
     active,
     variant = 'tool',
+    density,
+    'aria-label': ariaLabel,
+    'aria-busy': ariaBusy,
     danger,
     disabled,
     className,
@@ -156,7 +164,8 @@ export const EditorIconButton = React.forwardRef<
   const press = useCommandPress({ enabled: scoped, disabled, onClick });
   const buttonClassName = getEditorIconButtonClassName({
     scoped,
-    property: variant === 'property',
+    compact: density === 'compact',
+    property: variant === 'property' || variant === 'back',
     ...(active === undefined ? {} : { active }),
     ...(className === undefined ? {} : { className }),
     ...(danger === undefined ? {} : { danger }),
@@ -168,7 +177,8 @@ export const EditorIconButton = React.forwardRef<
       ref={ref}
       type="button"
       title={title}
-      aria-label={title}
+      aria-label={ariaLabel ?? title}
+      aria-busy={ariaBusy}
       aria-pressed={ariaPressed}
       onMouseDown={onMouseDown}
       {...press.props}
@@ -189,6 +199,7 @@ export const EditorIconButton = React.forwardRef<
 
 function getEditorIconButtonClassName(props: {
   scoped?: boolean;
+  compact?: boolean;
   property?: boolean;
   active?: boolean;
   className?: string;
@@ -197,7 +208,12 @@ function getEditorIconButtonClassName(props: {
 }) {
   return joinClassNames(
     EDITOR_ICON_BUTTON_BASE_CLASS_NAME,
-    props.scoped ? 'h-8 w-8 rounded-[4px]' : 'h-9 w-9 rounded-[8px]',
+    'rounded-[var(--sniptale-control-radius)]',
+    props.compact
+      ? 'size-[26px]'
+      : props.scoped
+        ? 'h-[var(--sniptale-control-height)] w-[var(--sniptale-control-height)]'
+        : 'h-9 w-9',
     props.active ? '' : EDITOR_ICON_BUTTON_IDLE_CLASS_NAME,
     props.property
       ? [
@@ -217,13 +233,39 @@ function getEditorIconButtonClassName(props: {
       [
         'cursor-default opacity-55',
         DISABLED_EDITOR_ICON_HOVER_CLASS_NAME,
-        'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_88%,transparent)]',
+        'hover:border-[color:var(--sniptale-control-edge)]',
         'hover:text-[var(--sniptale-color-text-secondary)]',
         'active:translate-y-0',
       ].join(' '),
     props.className
   );
 }
+
+export const EditorBackButton = React.forwardRef<
+  HTMLButtonElement,
+  {
+    label: string;
+    onBack(): void;
+    disabled?: boolean;
+    showLabel?: boolean;
+    className?: string;
+    'data-ui'?: string;
+  }
+>(function EditorBackButton({ label, onBack, showLabel, className, ...props }, ref) {
+  return (
+    <EditorIconButton
+      {...props}
+      ref={ref}
+      title={label}
+      onClick={onBack}
+      variant="back"
+      className={joinClassNames('h-8!', showLabel ? 'w-auto! gap-2 px-2' : 'w-8!', className)}
+    >
+      <ArrowLeft size={16} aria-hidden="true" />
+      {showLabel ? label : null}
+    </EditorIconButton>
+  );
+});
 
 export function ValueBadge({
   children,
@@ -239,10 +281,10 @@ export function ValueBadge({
       title={title}
       className={joinClassNames(
         [
-          'inline-flex items-center rounded-md border',
-          'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_58%,transparent)]',
+          'inline-flex items-center rounded-[var(--sniptale-control-radius)] border',
+          'bg-[var(--sniptale-color-field)]',
           EDITOR_FIELD_BORDER_CLASS_NAME,
-          'px-2 py-1 text-xs',
+          'px-2 py-1 [font:var(--sniptale-control-value-font)] tabular-nums',
           'text-[var(--sniptale-color-text-secondary)]',
         ].join(' '),
         className

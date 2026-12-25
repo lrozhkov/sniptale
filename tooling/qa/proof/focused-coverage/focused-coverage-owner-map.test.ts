@@ -257,7 +257,7 @@ it('maps each moved extension UI entrypoint to its app-root smoke proof', async 
 
   expect(
     module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/design-system/previews/glass-select/design-system.tsx'
+      'apps/extension/src/design-system/previews/popup-shell/select/design-system.tsx'
     )
   ).toEqual(['apps/extension/src/design-system/previews/support/builders.test.tsx']);
   expect(

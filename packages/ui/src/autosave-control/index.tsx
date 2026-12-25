@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { CloudAlert, CloudCheck, CloudOff, CloudSync, X } from 'lucide-react';
+import { Check, CloudAlert, CloudCheck, CloudOff, CloudSync, X } from 'lucide-react';
 import { ContentToolbarButton } from '../content-toolbar';
 import { useGlassSelectOverlay } from '../glass-select/overlay-state';
 import { ContentPopoverAdapter } from '../content-popover-adapter';
@@ -228,7 +228,11 @@ function AutosaveSwitch({ props }: { props: AutosaveControlProps }) {
   return (
     <label
       className={[
-        'flex cursor-pointer items-center justify-between gap-3 rounded px-1 py-1',
+        'relative flex cursor-pointer items-center justify-between gap-3 px-2 py-1',
+        'min-h-[var(--sniptale-control-height,32px)] rounded-[var(--sniptale-control-radius)]',
+        'hover:bg-[var(--sniptale-color-surface-hover)]',
+        'has-[:focus-visible]:outline has-[:focus-visible]:outline-2',
+        'has-[:focus-visible]:outline-[var(--sniptale-color-focus-ring)]',
         'text-xs text-[var(--sniptale-color-text-primary)]',
       ].join(' ')}
     >
@@ -244,17 +248,12 @@ function AutosaveSwitch({ props }: { props: AutosaveControlProps }) {
       <span
         aria-hidden="true"
         className={[
-          'relative h-7 w-10 shrink-0 border-0 bg-transparent',
-          'peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2',
-          'peer-focus-visible:outline-[var(--sniptale-color-focus-ring)]',
-          'before:absolute before:inset-x-3 before:top-[13px] before:h-0.5 before:rounded-sm',
-          'before:bg-[var(--sniptale-color-text-dim)] peer-checked:before:bg-[var(--sniptale-color-accent)]',
-          'after:absolute after:left-1 after:top-1.5 after:size-4 after:rounded-full after:border',
-          'after:border-[var(--sniptale-color-text-muted)] after:bg-[var(--sniptale-color-toggle-thumb)]',
-          'after:transition-transform after:duration-100 peer-checked:after:translate-x-4',
-          'motion-reduce:after:transition-none',
+          'flex size-5 shrink-0 items-center justify-center text-[var(--sniptale-color-accent)]',
+          'opacity-0 peer-checked:opacity-100 motion-safe:transition-opacity',
         ].join(' ')}
-      />
+      >
+        <Check size={15} />
+      </span>
     </label>
   );
 }

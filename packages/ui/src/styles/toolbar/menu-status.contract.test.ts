@@ -11,6 +11,10 @@ describe('toolbar-menu-status contract', () => {
   it('keeps timer and viewport status badge styling on the status owner', () => {
     expect(toolbarMenuStatusStylesheet).toContain('.sniptale-timer-badge,');
     expect(toolbarMenuStatusStylesheet).toContain('.sniptale-viewport-badge {');
+    expect(toolbarMenuStatusStylesheet).toContain(
+      'calc(var(--sniptale-toolbar-button-size, var(--sniptale-control-height)) - 2px)'
+    );
+    expect(toolbarMenuStatusStylesheet).toContain('font-family: var(--sniptale-font-interface);');
   });
 
   it('does not keep transient wrappers or countdown ownership inline', () => {

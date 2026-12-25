@@ -34,6 +34,29 @@ interface ReviewCursorOverlayProps {
   onSelect?(id: string, time: number): void;
 }
 
+type CursorPathInput = Pick<
+  ReviewCursorOverlayProps,
+  'path' | 'selectedKeyId' | 'time' | 'recordedKey'
+>;
+
+/** The stage only reserves input when the selected or current segment has controls. */
+export function reviewCursorPathSegment({
+  path,
+  selectedKeyId,
+  time,
+  recordedKey,
+}: CursorPathInput) {
+  const segment =
+    path.segments.find((item) => item.keys.some((key) => key.id === selectedKeyId)) ??
+    path.segments.find(
+      (item) => recordedKey && recordedKey.id === selectedKeyId && item.id === recordedKey.segmentId
+    ) ??
+    path.segments.find((item) => time >= item.start && time <= item.end);
+  return segment && (segment.keys.length || recordedKey?.segmentId === segment.id)
+    ? segment
+    : undefined;
+}
+
 export function ReviewCursorPathOverlay(input: ReviewCursorOverlayProps) {
   const base = useMemo(() => {
     const key = input.recordedKey;
@@ -56,9 +79,7 @@ export function ReviewCursorPathOverlay(input: ReviewCursorOverlayProps) {
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
   const path = draft?.path ?? props.path;
-  const segment =
-    path.segments.find((item) => item.keys.some((key) => key.id === props.selectedKeyId)) ??
-    path.segments.find((item) => props.time >= item.start && props.time <= item.end);
+  const segment = reviewCursorPathSegment({ ...props, path });
   if (!segment) return null;
   const selectedId = draft?.selectedId ?? props.selectedKeyId;
   const selectedIndex = segment.keys.findIndex((key) => key.id === selectedId);
@@ -107,7 +128,7 @@ export function ReviewCursorPathOverlay(input: ReviewCursorOverlayProps) {
       <polyline
         points={curve}
         fill="none"
-        stroke="var(--sniptale-color-accent)"
+        stroke="var(--sniptale-color-canvas-selection)"
         strokeWidth="2"
         vectorEffect="non-scaling-stroke"
       />
@@ -117,13 +138,9 @@ export function ReviewCursorPathOverlay(input: ReviewCursorOverlayProps) {
             cx={key.x * props.width}
             cy={key.y * props.height}
             r={handleRadius * (key.id === selected.id ? 1 : 0.7)}
-            fill="color-mix(in srgb, var(--sniptale-color-accent) 25%, transparent)"
-            stroke={
-              key.id === selected.id
-                ? 'var(--sniptale-color-accent)'
-                : 'var(--sniptale-color-text-secondary)'
-            }
-            strokeWidth={key.id === selected.id ? 3 : 1.5}
+            fill="#fff"
+            stroke="var(--sniptale-color-canvas-selection)"
+            strokeWidth={key.id === selected.id ? 2 : 1.25}
             vectorEffect="non-scaling-stroke"
             aria-pressed={key.id === selected.id}
             data-cursor-focus-key={key.id}
@@ -139,7 +156,7 @@ export function ReviewCursorPathOverlay(input: ReviewCursorOverlayProps) {
               cx={key.x * props.width}
               cy={key.y * props.height}
               r={handleRadius * 0.25}
-              fill="var(--sniptale-color-accent)"
+              fill="var(--sniptale-color-canvas-selection)"
             />
           ) : null}
         </g>
@@ -230,8 +247,8 @@ function ReviewCursorTangents({
               width={handleRadius * 0.8}
               height={handleRadius * 0.8}
               rx={handleRadius * 0.15}
-              fill="color-mix(in srgb, var(--sniptale-color-accent) 25%, transparent)"
-              stroke="var(--sniptale-color-accent)"
+              fill="#fff"
+              stroke="var(--sniptale-color-canvas-selection)"
               strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"
             />

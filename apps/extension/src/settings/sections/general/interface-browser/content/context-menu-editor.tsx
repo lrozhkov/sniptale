@@ -1,5 +1,7 @@
 import { RotateCcw } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { settingsEmptyStateClassName } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import './context-menu-editor.css';
 import { useContextMenuTreeDrop } from './context-menu-tree-drop';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -226,20 +228,29 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
     const settingsFailed = state.contextMenuSettingsStatus === 'failed';
     const failed = catalogFailed || settingsFailed;
     return (
-      <div className="py-4 text-sm" role={failed ? 'alert' : 'status'}>
-        {t(
-          catalogFailed
-            ? 'settings.appearance.contextMenuCatalogFailed'
-            : settingsFailed
-              ? 'settings.appearance.contextMenuSettingsFailed'
-              : 'settings.appearance.contextMenuCatalogLoading'
-        )}
+      <div
+        className={`${settingsEmptyStateClassName} flex flex-wrap items-center justify-center gap-3 text-[13px] ${
+          failed
+            ? 'text-[var(--sniptale-color-danger)]'
+            : 'text-[var(--sniptale-color-text-secondary)]'
+        }`}
+        role={failed ? 'alert' : 'status'}
+      >
+        <span>
+          {t(
+            catalogFailed
+              ? 'settings.appearance.contextMenuCatalogFailed'
+              : settingsFailed
+                ? 'settings.appearance.contextMenuSettingsFailed'
+                : 'settings.appearance.contextMenuCatalogLoading'
+          )}
+        </span>
         {failed ? (
           <ProductActionButton
             compact
             tone="secondary"
             type="button"
-            className={`${buttonClass} ml-3`}
+            className={buttonClass}
             onClick={catalogFailed ? state.retryContextMenuCatalog : state.retryContextMenuSettings}
           >
             {t('settings.appearance.contextMenuCatalogRetry')}
@@ -248,11 +259,56 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
       </div>
     );
   }
+  const undoButton = (
+    <ProductActionButton
+      compact
+      tone="secondary"
+      type="button"
+      className={buttonClass}
+      onClick={undoLastAction}
+    >
+      {t('settings.appearance.contextMenuUndoReturn')}
+    </ProductActionButton>
+  );
   return (
     <div
       className="context-menu-editor min-w-0 space-y-3 pb-2 text-[var(--sniptale-color-text-primary)]"
       aria-busy={status === 'editing' || status === 'saving'}
     >
+      {canUndo && undoKind === 'restore' ? (
+        <div
+          className={[
+            'flex flex-wrap items-center justify-between gap-2 rounded-[var(--sniptale-control-radius)]',
+            'bg-[var(--sniptale-color-surface-input)] px-3 py-2 text-[13px]',
+          ].join(' ')}
+          role="status"
+        >
+          <span>{t('settings.appearance.contextMenuRestored')}</span>
+          {undoButton}
+        </div>
+      ) : null}
+      {!parseContextMenuTree(tree) ? (
+        <p role="alert" className={settingsErrorClassName}>
+          {t('settings.appearance.contextMenuInvalidName')}
+        </p>
+      ) : null}
+      {status === 'failed' ? (
+        <div
+          role="alert"
+          className={`${settingsErrorClassName} flex flex-wrap items-center justify-between gap-2`}
+        >
+          <span>{t('settings.appearance.contextMenuSaveFailed')}</span>
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            className={buttonClass}
+            onClick={() => void save()}
+          >
+            {t('settings.appearance.contextMenuRetrySave')}
+          </ProductActionButton>
+        </div>
+      ) : null}
       <div
         ref={drag.rootRef}
         className={[
@@ -291,51 +347,10 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
           />
         </div>
       </div>
-      {canUndo ? (
-        <div className="flex items-center gap-3 text-sm" role="status">
-          <span>
-            {t(
-              undoKind === 'restore'
-                ? 'settings.appearance.contextMenuRestored'
-                : 'settings.appearance.contextMenuReturned'
-            )}
-          </span>
-          <ProductActionButton
-            compact
-            tone="secondary"
-            type="button"
-            className={buttonClass}
-            onClick={undoLastAction}
-          >
-            {t('settings.appearance.contextMenuUndoReturn')}
-          </ProductActionButton>
-        </div>
-      ) : null}
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
-      {!parseContextMenuTree(tree) ? (
-        <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
-          {t('settings.appearance.contextMenuInvalidName')}
-        </p>
-      ) : null}
-      {status === 'failed' ? (
-        <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
-          {t('settings.appearance.contextMenuSaveFailed')}
-        </p>
-      ) : null}
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {status === 'failed' ? (
-          <ProductActionButton
-            compact
-            tone="secondary"
-            type="button"
-            className={buttonClass}
-            onClick={() => void save()}
-          >
-            {t('settings.appearance.contextMenuRetrySave')}
-          </ProductActionButton>
-        ) : null}
         <ProductActionButton
           compact
           tone="secondary"
@@ -347,6 +362,7 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
           <RotateCcw aria-hidden="true" size={14} />
           {t('settings.appearance.contextMenuRestore')}
         </ProductActionButton>
+        {canUndo && undoKind === 'remove' ? undoButton : null}
       </div>
     </div>
   );

@@ -1,5 +1,3 @@
-import { useContext } from 'react';
-import { CommandPressScope } from '../control-language/press';
 import { ProductModal, ProductModalBody, ProductModalFooter } from '../product-modal';
 import {
   ProductSaveDialogFilenameSection,
@@ -47,6 +45,9 @@ function ProductSaveDialogContent(props: ProductSaveDialogProps) {
         systemFolderLabel={props.systemFolderLabel}
         systemFolderHint={props.systemFolderHint}
         disabled={Boolean(props.disabled)}
+        {...(props.systemFolderSelected === undefined
+          ? {}
+          : { selected: props.systemFolderSelected })}
         onChooseSystemFolder={props.onChooseSystemFolder}
       />
     </ProductModalBody>
@@ -90,18 +91,24 @@ export function ProductSaveDialog({
   presetsEmptyState,
   systemFolderLabel,
   systemFolderHint,
+  systemFolderSelected,
   onChoosePreset,
   onChooseSystemFolder,
   onClose,
   footer,
 }: ProductSaveDialogProps) {
-  const adopted = useContext(CommandPressScope);
   return (
     <ProductModal
       onClose={onClose}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       role="dialog"
       labelledBy="save-dialog-title"
-      dialogClassName={`sniptale-save-dialog${adopted ? ' sniptale-save-dialog-adopted' : ''}`}
+      dialogClassName="sniptale-save-dialog"
     >
       <ProductSaveDialogSurface
         title={title}
@@ -117,6 +124,7 @@ export function ProductSaveDialog({
         presetsEmptyState={presetsEmptyState}
         systemFolderLabel={systemFolderLabel}
         systemFolderHint={systemFolderHint}
+        {...(systemFolderSelected === undefined ? {} : { systemFolderSelected })}
         onChoosePreset={onChoosePreset}
         onChooseSystemFolder={onChooseSystemFolder}
         onClose={onClose}

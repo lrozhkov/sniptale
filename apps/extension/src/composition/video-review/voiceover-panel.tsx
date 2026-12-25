@@ -69,7 +69,11 @@ export function ReviewVoiceoverRecording(props: {
     onRetained?: () => void
   ): Promise<void>;
 }) {
-  const durationLimit = useRecordingDurationLimit();
+  const availableDuration =
+    props.maximumDuration !== undefined && Number.isFinite(props.maximumDuration)
+      ? props.maximumDuration
+      : undefined;
+  const durationLimit = useRecordingDurationLimit(availableDuration);
   useStandaloneNavigationBlock(props.isOpen);
   const [playVideo, setPlayVideo] = useState(true);
   const session = useAudioRecordingDialogSession({
@@ -177,7 +181,11 @@ export function ReviewVoiceoverRecording(props: {
             </span>
           </header>
           {trim ? (
-            <VoiceoverTakeReview session={session} durationLimit={durationLimit} />
+            <VoiceoverTakeReview
+              session={session}
+              durationLimit={durationLimit}
+              {...(availableDuration !== undefined ? { maximum: availableDuration } : {})}
+            />
           ) : (
             <>
               <VoiceoverCaptureOptions
@@ -186,6 +194,7 @@ export function ReviewVoiceoverRecording(props: {
                 playVideo={playVideo}
                 onPlayVideo={setPlayVideo}
                 durationLimit={durationLimit}
+                {...(availableDuration !== undefined ? { maximum: availableDuration } : {})}
               />
               <VoiceoverTransport
                 session={session}
@@ -331,11 +340,13 @@ export function VoiceoverTransport(props: {
 export function VoiceoverTakeReview({
   session,
   durationLimit,
+  maximum,
   saveLabel,
   drawerFooter,
 }: {
   session: RecordingSession;
   durationLimit: ReturnType<typeof useRecordingDurationLimit>;
+  maximum?: number;
   saveLabel?: string;
   drawerFooter?: boolean | undefined;
 }) {
@@ -345,6 +356,7 @@ export function VoiceoverTakeReview({
       {durationLimit.invalid ? (
         <RecordingDurationLimit
           value={durationLimit}
+          {...(maximum !== undefined ? { maximum } : {})}
           disabled={session.isSaving || session.starting}
         />
       ) : null}

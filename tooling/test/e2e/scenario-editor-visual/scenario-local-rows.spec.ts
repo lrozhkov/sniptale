@@ -1,4 +1,4 @@
-import { stateOption } from './scenario-editor-visual.helpers';
+import { openScenarioOutput, stateOption } from './scenario-editor-visual.helpers';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
@@ -86,14 +86,14 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('status').first()).toHaveText('Saved');
     await page.goto(reopen.toString());
     await expect(step.locator('.guide-block-row')).toHaveCount(2);
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     const reader = page.locator('.guide-reader article#text-only');
     await expect(reader.locator('.guide-block-row')).toHaveCount(2);
     await expect(reader.locator(`[data-block-id="${ids[0]}"]`)).toHaveAttribute('data-width', '50');
     await page.getByRole('button', { name: 'Print / PDF', exact: true }).click();
     await expect(page.locator('.guide-print article#text-only .guide-block-row')).toHaveCount(2);
     await page.goto(reopen.toString());
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.evaluate(() => {
       const chunks: Uint8Array[] = [];
       Object.defineProperty(window, 'showSaveFilePicker', {

@@ -778,6 +778,15 @@ function openCursorSettings(host: HTMLElement) {
     host.querySelector('[data-ui="gallery.videoReview.cameraControl"]')
   )
     return;
+  const motionTab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-motion"]');
+  if (motionTab) {
+    act(() => motionTab.click());
+    if (
+      host.querySelector('[data-ui="camera.composition"]') ||
+      host.querySelector('[data-ui="gallery.videoReview.cameraControl"]')
+    )
+      return;
+  }
   const summary =
     host.querySelector<HTMLElement>('[data-camera-group="motion"] summary') ??
     [...host.querySelectorAll<HTMLElement>('[data-ui="focus.camera"] summary')].find((element) => {
@@ -836,6 +845,13 @@ it('admits 3D from a visible native cursor observation after excluding a Cut', a
     await act(async () => {});
     const composition = view.host.querySelector('[data-ui="camera.composition"]');
     expect(composition?.closest('fieldset')?.disabled).toBe(false);
+  });
+  // The mini preview is mounted on the framing tab, not on the motion tab.
+  act(() =>
+    view.host.querySelector<HTMLButtonElement>('[role="tab"][id$="-framing-tab"]')!.click()
+  );
+  await vi.waitFor(async () => {
+    await act(async () => {});
     expect(
       archive.mini.mock.lastCall?.[0].focus?.regions.some((region) => region.cursorFocus)
     ).toBe(true);

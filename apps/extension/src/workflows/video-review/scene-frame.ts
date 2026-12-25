@@ -90,7 +90,11 @@ export function drawReviewSceneFrame(
     /** Borrow the renderer-owned immutable source plane without releasing it. */
     windowRaster?: ReviewWindowRaster | undefined;
     motionBlur?: readonly { camera: QuickEditCameraTransform; alpha: number }[] | undefined;
-    drawOverlays?: ((raster: ReviewWindowRaster | null) => void) | undefined;
+    /** Playback graphics that share the plane transform and exposure. */
+    projectOverlaysWithPlane?: boolean;
+    drawOverlays?:
+      | ((raster: ReviewWindowRaster | null, plane?: CanvasRenderingContext2D) => void)
+      | undefined;
   }
 ) {
   if (args.sourceFilters && hasSourceImageFilters(args.sourceFilters)) {
@@ -144,8 +148,9 @@ function drawReviewSourceSceneFrame(
     }
     try {
       const sourceRaster = args.exportSampling ? null : raster;
-      if (args.layout.spatial) drawSpatialScene(context, args, sourceRaster);
-      else drawReviewSceneExposure(context, args, sourceRaster);
+      if (args.layout.spatial) {
+        if (drawSpatialScene(context, args, sourceRaster)) return;
+      } else drawReviewSceneExposure(context, args, sourceRaster);
       args.drawOverlays?.(raster);
     } finally {
       if (transform && !args.layout.spatial) context.restore();
@@ -267,6 +272,7 @@ function drawSpatialScene(
     working && passes.length === 1 && passes[0]!.alpha === 1
       ? null
       : renderer.surface('exposure', args.canvas.width, args.canvas.height);
+  let projected = false;
   const fullSourceRect = reviewSpatialSourceRect({
     output: args.canvas,
     window: baseWindow,
@@ -325,6 +331,21 @@ function drawSpatialScene(
         },
         windowRaster
       );
+      // A sharp overlay must stay separate when the body has depth blur or multiple exposures.
+      const pose = pass.camera?.spatial ?? spatial;
+      if (
+        !exposure &&
+        args.projectOverlaysWithPlane &&
+        args.drawOverlays &&
+        !pose.focus.some((f) => f.weight * f.settings.strength > 0)
+      ) {
+        // Preserve the overlay's viewport clip when the body includes a shadow margin.
+        plane.context.beginPath();
+        plane.context.rect(0, 0, args.canvas.width, args.canvas.height);
+        plane.context.clip();
+        args.drawOverlays(windowRaster, plane.context);
+        projected = true;
+      }
     } finally {
       plane.context.restore();
     }
@@ -374,6 +395,7 @@ function drawSpatialScene(
       comments: args.comments.filter((c) => c.attachment === 'viewport'),
     });
   }
+  return projected;
 }
 
 function drawReviewSceneExposure(

@@ -4,6 +4,7 @@
   display: flex;
   justify-content: center;
   align-items: stretch;
+  position: relative;
   padding: 8px;
 }
 .tour-export-frame iframe {
@@ -16,13 +17,16 @@
 }
 .tour-export-frame[data-viewport='mobile'] iframe {
   max-width: 360px;
+  border: 1px solid var(--sniptale-color-border-soft);
 }
 .tour-export-progress {
   align-self: center;
   margin: auto;
   max-width: 36em;
   text-align: center;
+  font: 400 13px / 20px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-secondary);
+  overflow-wrap: anywhere;
 }
 .tour-export-idle {
   flex: 1;
@@ -30,30 +34,48 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 16px;
+  gap: 12px;
   padding: 24px;
   text-align: center;
+}
+.tour-export-idle > svg {
+  color: var(--sniptale-color-text-secondary);
 }
 .tour-export-idle > p {
   margin: 0;
   max-width: 36em;
-  line-height: 1.5;
+  font: 400 13px / 20px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-secondary);
-}
-.tour-export-field {
-  display: grid;
-  gap: 4px;
-  font: 500 13px / 18px var(--sniptale-font-interface);
+  overflow-wrap: anywhere;
 }
 .tour-export-notes {
-  padding-block: 12px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
+  padding: 8px 0 0;
 }
 .tour-export-notes p {
   margin: 0;
   color: var(--sniptale-color-text-secondary);
-  font: 400 14px / 20px var(--sniptale-font-interface);
+  font: 400 12px / 16px var(--sniptale-font-interface);
+  overflow-wrap: anywhere;
 }
 .tour-export-notes p + p {
-  margin-top: 12px;
+  margin-top: 8px;
+}
+
+.tour-export
+  .tour-export-choice[data-layout='stacked']
+  > .sniptale-parameter-name[aria-hidden='true'] {
+  display: none;
+}
+.tour-export-frame > p:is([role='status'], [role='alert']) {
+  position: absolute;
+  inset: 50% 12px auto;
+  transform: translateY(-50%);
+  margin: 0;
+  text-align: center;
+  font: 400 13px / 20px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.tour-export-frame > p[role='alert'] {
+  color: var(--sniptale-color-danger);
 }

@@ -33,15 +33,15 @@ export function TourMusicSettings({
   const music = tour.backgroundMusic ?? null;
   const resources = getTourAudioResources(tour);
   const resource = resources.find((entry) => entry.assetId === music?.assetId);
+  const musicName = resource?.name || t('scenario.editor.tourMusic');
   const change = (backgroundMusic: TourDocument['backgroundMusic']) =>
     onChange({ ...tour, backgroundMusic });
   return (
     <GuideInspectorGroup id="document:music" icon={Music2} title={t('scenario.editor.tourMusic')}>
       {music && (
         <div className="tour-audio-binding">
-          <span className="guide-resource-name" title={resource?.name}>
-            {resource?.name || t('scenario.editor.tourMusic')}
-          </span>
+          <Music2 size={14} aria-hidden="true" />
+          <span title={musicName}>{musicName}</span>
           <ScenarioInspectorActionButton
             tone="danger"
             layout="icon"
@@ -49,7 +49,7 @@ export function TourMusicSettings({
             disabled={disabled}
             onClick={() => change(null)}
           >
-            <Unlink size={15} />
+            <Unlink size={15} aria-hidden="true" />
           </ScenarioInspectorActionButton>
         </div>
       )}
@@ -67,6 +67,8 @@ export function TourMusicSettings({
         catalog={{
           resources,
           disabled,
+          selectedAssetId: music?.assetId ?? null,
+          parentTitle: t('scenario.editor.tourMusic'),
           onChoose: (entry) => {
             const identity = { assetId: entry.assetId, duration: entry.duration };
             return change(music ? { ...music, ...identity } : createTourBackgroundMusic(identity));

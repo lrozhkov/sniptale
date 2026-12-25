@@ -93,30 +93,3 @@ export function labelAperture(box: LabelBox, plane: Size): Rect {
     height,
   };
 }
-
-export interface FlatSource {
-  plane: Size;
-  source: Size;
-  video: Rect;
-}
-
-/** Admit only a known flat source mapping with clear space for edge filtering on both planes. */
-export function clearOfLabel(frame: Partial<LiveValues>, label: LabelBox, mapping: FlatSource) {
-  const { plane, source, video } = mapping;
-  const sample = liveSourceRect(frame, source);
-  if (!sample || !(video.width > 0 && video.height > 0 && plane.width > 0 && plane.height > 0))
-    return false;
-  const box = labelAperture(label, plane);
-  const x = video.x + sample.x * video.width;
-  const y = video.y + sample.y * video.height;
-  const w = sample.width * video.width;
-  const h = sample.height * video.height;
-  const marginX = Math.max(8, plane.width * 0.02, (4 * video.width) / source.width);
-  const marginY = Math.max(8, plane.height * 0.02, (4 * video.height) / source.height);
-  return (
-    x + w + marginX < box.x ||
-    box.x + box.width + marginX < x ||
-    y + h + marginY < box.y ||
-    box.y + box.height + marginY < y
-  );
-}

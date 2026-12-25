@@ -52,6 +52,7 @@ function useCommandPaletteSelectionHandlers(args: {
 }
 
 export function CommandPalette({
+  autoFocus = true,
   isOpen,
   actionError,
   actions,
@@ -62,7 +63,7 @@ export function CommandPalette({
   dataUi = 'shared.ui.command-palette',
 }: CommandPaletteProps) {
   const titleId = useId();
-  const controller = useCommandPaletteController(actions, isOpen, storageKey);
+  const controller = useCommandPaletteController(actions, isOpen, storageKey, autoFocus);
   const localizedGroups = localizeCommandPaletteGroups(controller.groups);
   const handleSelectAction = useCommandPaletteSelectAction({
     storageKey,

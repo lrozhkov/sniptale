@@ -19,11 +19,9 @@ export function GalleryCommandPalette({
   onClose,
   onRefresh,
 }: GalleryCommandPaletteProps) {
-  const paletteActions: CommandPaletteAction[] = buildGalleryCommandPaletteActions(
-    controller,
-    actions,
-    onRefresh
-  );
+  const paletteActions: CommandPaletteAction[] = isOpen
+    ? buildGalleryCommandPaletteActions(controller, actions, onRefresh)
+    : [];
 
   return (
     <CommandPalette

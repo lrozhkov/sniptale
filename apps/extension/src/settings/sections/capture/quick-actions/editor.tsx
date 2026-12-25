@@ -22,6 +22,8 @@ import {
 import { type QuickActionsSectionState } from './controller';
 import { SettingsEditorDialog } from '../../../section-surface';
 
+type QuickActionsEditorSectionId = 'action' | 'capture' | 'header' | 'background' | 'information';
+
 function resolveQuickActionsEditorTitle(isExisting: boolean) {
   return isExisting
     ? translate('settings.quickActions.editTitle')
@@ -29,15 +31,25 @@ function resolveQuickActionsEditorTitle(isExisting: boolean) {
 }
 
 function QuickActionsEditorBody(props: {
+  activeSectionRequest?: { id: QuickActionsEditorSectionId; token: number } | undefined;
+  nameFocusToken: number;
+  nameInvalid: boolean;
   state: QuickActionsSectionState;
   viewportPresets: ViewportPreset[] | undefined;
 }) {
   const appearance = props.state.editForm?.appearance ?? createQuickActionAppearance();
   const onChange = (value: typeof appearance) => props.state.updateFormField('appearance', value);
   return (
-    <ProductModalBody compact className="sniptale-settings-form !space-y-0 !p-0">
+    <ProductModalBody
+      compact
+      className="sniptale-settings-form flex flex-col overflow-hidden !space-y-0 !p-0"
+    >
       <CategorizedInspector
+        {...(props.activeSectionRequest === undefined
+          ? {}
+          : { activeSectionRequest: props.activeSectionRequest })}
         initialSection="action"
+        scrollLayout="content"
         showSectionHeading
         singleTabStop
         ariaLabel={translate('settings.quickActions.appearanceNavigation')}
@@ -72,27 +84,35 @@ function QuickActionsEditorBody(props: {
             return <QuickActionBackgroundSettings value={appearance} onChange={onChange} />;
           if (section === 'information')
             return <QuickActionInformationSettings value={appearance} onChange={onChange} />;
+          if (section === 'action') {
+            return (
+              <div className="sniptale-parameter-stack">
+                <QuickActionsEditorIdentityFields
+                  state={props.state}
+                  nameInvalid={props.nameInvalid}
+                  nameFocusToken={props.nameFocusToken}
+                />
+                <QuickActionsEditorPrimaryOutputField state={props.state} />
+                <QuickActionsEditorToggleRow
+                  state={props.state}
+                  includeExitAfterCapture={props.state.editForm?.screenshotMode !== 'desktop'}
+                />
+              </div>
+            );
+          }
+          const showAdvancedOutput = props.state.editForm?.afterCapture !== 'copy';
           return (
             <div className="space-y-3">
-              {section === 'action' ? (
-                <>
-                  <QuickActionsEditorIdentityFields state={props.state} />
-                  <QuickActionsEditorPrimaryOutputField state={props.state} />
-                  <QuickActionsEditorToggleRow
-                    state={props.state}
-                    includeExitAfterCapture={props.state.editForm?.screenshotMode !== 'desktop'}
-                  />
-                </>
-              ) : (
-                <>
-                  <QuickActionsEditorPrimaryCaptureFields state={props.state} />
-                  <QuickActionsEditorSecondaryCaptureFields
-                    state={props.state}
-                    viewportPresets={props.viewportPresets}
-                  />
-                  <QuickActionsEditorAdvancedOutputFields state={props.state} />
-                </>
-              )}
+              <div className="sniptale-parameter-stack">
+                <QuickActionsEditorPrimaryCaptureFields state={props.state} />
+                <QuickActionsEditorSecondaryCaptureFields
+                  state={props.state}
+                  viewportPresets={props.viewportPresets}
+                />
+              </div>
+              {showAdvancedOutput ? (
+                <QuickActionsEditorAdvancedOutputFields state={props.state} />
+              ) : null}
             </div>
           );
         }}
@@ -108,8 +128,20 @@ function QuickActionsEditorDialog(props: {
   const { state, viewportPresets } = props;
   const editForm = state.editForm!;
   const [initialSnapshot] = useState(() => JSON.stringify(editForm));
+  const [sectionRequest, setSectionRequest] = useState<
+    { id: QuickActionsEditorSectionId; token: number } | undefined
+  >(undefined);
+  const [nameValidationAttempt, setNameValidationAttempt] = useState(0);
   const hasUnsavedChanges = JSON.stringify(editForm) !== initialSnapshot;
+  const nameInvalid = nameValidationAttempt > 0 && !editForm.name.trim();
   const isExisting = state.actions.some((action) => action.id === state.editingId);
+  const handleSave = () => {
+    if (!editForm.name.trim()) {
+      setNameValidationAttempt((current) => current + 1);
+      setSectionRequest((current) => ({ id: 'action', token: (current?.token ?? 0) + 1 }));
+    }
+    void state.handleSaveEdit();
+  };
 
   return (
     <SettingsEditorDialog
@@ -118,12 +150,18 @@ function QuickActionsEditorDialog(props: {
       onClose={state.handleCancelEdit}
       closeDisabled={state.isLoading}
       hasUnsavedChanges={hasUnsavedChanges}
-      width="540px"
+      width="560px"
     >
       {({ requestClose }) => (
         <>
-          <QuickActionsEditorBody state={state} viewportPresets={viewportPresets} />
-          <QuickActionsEditorFooter state={state} onCancel={requestClose} />
+          <QuickActionsEditorBody
+            activeSectionRequest={sectionRequest}
+            nameFocusToken={nameValidationAttempt}
+            nameInvalid={nameInvalid}
+            state={state}
+            viewportPresets={viewportPresets}
+          />
+          <QuickActionsEditorFooter state={state} onCancel={requestClose} onSave={handleSave} />
         </>
       )}
     </SettingsEditorDialog>
@@ -152,6 +190,7 @@ export function QuickActionsEditor(props: {
 function QuickActionsEditorFooter(props: {
   state: QuickActionsSectionState;
   onCancel: () => void;
+  onSave: () => void;
 }) {
   return (
     <ProductModalFooter compact>
@@ -168,7 +207,7 @@ function QuickActionsEditorFooter(props: {
         type="button"
         compact
         disabled={props.state.isLoading}
-        onClick={props.state.handleSaveEdit}
+        onClick={props.onSave}
         tone="primary"
       >
         {translate('common.actions.save')}

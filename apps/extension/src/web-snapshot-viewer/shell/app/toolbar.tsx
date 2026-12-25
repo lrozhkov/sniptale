@@ -3,6 +3,7 @@ import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-languag
 import {
   Download,
   FileDown,
+  FileCode2,
   Link2,
   Link2Off,
   LoaderCircle,
@@ -19,7 +20,8 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 
 const toolbarButtonClassName = [
-  'inline-flex h-8 min-h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[4px]',
+  'inline-flex h-8 min-h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5',
+  'rounded-[var(--sniptale-control-radius)]',
   'text-[13px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)] transition-colors',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
   'disabled:cursor-wait disabled:opacity-60',
@@ -60,7 +62,7 @@ function HtmlExportAction(props: { loaded: LoadedWebSnapshotPackage; locale: App
         {state === 'pending' ? (
           <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
         ) : (
-          <FileDown aria-hidden="true" size={16} />
+          <FileCode2 aria-hidden="true" size={16} />
         )}
         <span>HTML</span>
       </ProductActionButton>
@@ -96,7 +98,8 @@ function ViewerToolbarActions(props: {
 
   return (
     <div
-      className="flex max-w-full shrink-0 flex-wrap items-center gap-2"
+      className="flex max-w-full shrink-0 flex-wrap items-center gap-1
+        rounded-[var(--sniptale-control-radius)] bg-[var(--sniptale-color-surface-canvas)] p-0.5"
       role="group"
       aria-label={translate('webSnapshotViewer.app.exportActions', props.locale)}
     >
@@ -183,10 +186,11 @@ export function SnapshotViewerToolbar(props: {
   return (
     <header
       data-ui="web-snapshot-viewer.toolbar"
-      className="flex min-h-[52px] w-full min-w-0 max-w-full shrink-0 flex-wrap items-center gap-x-4 gap-y-2
+      className="flex min-h-[52px] w-full min-w-0 max-w-full shrink-0 flex-wrap items-center gap-x-3 gap-y-2
+        bg-[var(--sniptale-color-surface-panel)]
         border-b border-[var(--sniptale-color-border-soft)] px-4 py-2"
     >
-      <div className="min-w-0 basis-64 flex-1">
+      <div className="min-w-0 flex-[1_1_15rem]">
         <div
           className="select-text truncate text-[14px] leading-5
             font-[var(--sniptale-font-weight-interface-heading)]
@@ -253,7 +257,7 @@ export function CollapsedToolbarButton(props: { locale: AppLocale; onExpand: () 
   const label = translate('webSnapshotViewer.app.expandToolbar', props.locale);
   return (
     <div
-      className="fixed right-6 top-3 z-20 rounded-[4px] border
+      className="fixed right-6 top-3 z-20 rounded-[var(--sniptale-control-radius)] border
       border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)] shadow-md"
     >
       <ContentToolbarButton

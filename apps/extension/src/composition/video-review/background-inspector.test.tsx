@@ -144,18 +144,16 @@ it('uses exact shadow text and keeps its draft separate until confirmation', asy
       />
     )
   );
-  act(() =>
-    host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="gallery.videoReview.backgroundShadow"]'
-      )!
-      .click()
-  );
   const field = host.querySelector<HTMLInputElement>(
-    'input[role="spinbutton"][aria-label="gallery.videoReview.backgroundShadow"]'
+    'input[type="text"][aria-label="gallery.videoReview.backgroundShadow"]'
   )!;
   expect(field.closest('[data-stepper-placement="sides"]')).toBeNull();
-  expect(host.querySelector('input[type="range"]')).toBeNull();
+  expect(field.closest('[data-ui="shared.ui.compact-inspector.numeric-dial"]')).not.toBeNull();
+  expect(
+    host.querySelector(
+      'input[type="range"][aria-label="gallery.videoReview.backgroundShadow range"]'
+    )
+  ).not.toBeNull();
   act(() => {
     field.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '50');
@@ -271,22 +269,26 @@ it('uses exact steppers for padding and radius and previews shadow on the scale'
     )
   );
   const shadow = host.querySelector<HTMLInputElement>(
-    'input[type="range"][aria-label="gallery.videoReview.backgroundShadow"]'
+    'input[type="range"][aria-label="gallery.videoReview.backgroundShadow range"]'
   )!;
   expect(shadow.closest('[data-stepper-placement="sides"]')).toBeNull();
+  const padding = host.querySelector<HTMLInputElement>(
+    'input[type="text"][aria-label="gallery.videoReview.backgroundPadding"]'
+  )!;
+  const cornerRadius = host.querySelector<HTMLInputElement>(
+    'input[type="text"][aria-label="gallery.videoReview.backgroundCornerRadius"]'
+  )!;
   await act(async () => {
-    host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="gallery.videoReview.backgroundPadding increase"]'
-      )!
+    padding
+      .closest('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')!
+      .querySelector<HTMLButtonElement>('button[aria-label="shared.ui.numericIncrease"]')!
       .click();
   });
   expect(change).toHaveBeenLastCalledWith({ layout: { ...layout, padding: layout.padding + 1 } });
   await act(async () => {
-    host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="gallery.videoReview.backgroundCornerRadius increase"]'
-      )!
+    cornerRadius
+      .closest('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')!
+      .querySelector<HTMLButtonElement>('button[aria-label="shared.ui.numericIncrease"]')!
       .click();
   });
   expect(change).toHaveBeenLastCalledWith({
@@ -306,9 +308,6 @@ it('uses exact steppers for padding and radius and previews shadow on the scale'
   expect(change).toHaveBeenCalledExactlyOnceWith({
     layout: { ...layout, shadow: { intensity: 40, color: '#475569ff' } },
   });
-  const padding = host.querySelector<HTMLInputElement>(
-    'input[type="text"][aria-label="gallery.videoReview.backgroundPadding"]'
-  )!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(padding, '512');
     padding.dispatchEvent(new Event('input', { bubbles: true }));
@@ -509,6 +508,72 @@ it('adapts background motion choices while retaining speed and intensity', async
   );
   expect(change).toHaveBeenLastCalledWith({ motion: { mode: 'drift', speed: 37, intensity: 82 } });
   expect(change).toHaveBeenCalledTimes(3);
+});
+
+it('collapses background motion by default for solid fills and opens it for gradient fills', async () => {
+  const change = vi.fn();
+  const findMotionDetails = () =>
+    [
+      ...host.querySelectorAll<HTMLDetailsElement>(
+        'details[data-ui="gallery.videoReview.disclosure"]'
+      ),
+    ].find((details) =>
+      details.querySelector('summary')?.textContent?.includes('editor.scene.backgroundMotion')
+    );
+
+  await act(async () =>
+    root.render(
+      <ReviewBackgroundInspector
+        background={{ enabled: true, type: 'solid', color: '#000000ff', layout }}
+        onChange={change}
+      />
+    )
+  );
+  const solidDetails = findMotionDetails()!;
+  expect(solidDetails).not.toBeUndefined();
+  expect(solidDetails.open).toBe(false);
+  await act(async () => {
+    solidDetails.open = true;
+    solidDetails.dispatchEvent(new Event('toggle'));
+  });
+  expect(solidDetails.open).toBe(true);
+  expect(solidDetails.textContent).toContain('editor.scene.backgroundMotionSolidHint');
+
+  await act(async () =>
+    root.render(
+      <ReviewBackgroundInspector
+        background={{
+          enabled: true,
+          type: 'gradient',
+          gradient: {
+            type: 'linear',
+            angle: 90,
+            stops: [
+              { id: 'a', color: '#111318ff', position: 0, midpoint: 0.5 },
+              { id: 'b', color: '#2b2f3aff', position: 1, midpoint: 0.5 },
+            ],
+            interpolation: 'srgb',
+            repeat: { enabled: false, span: 1 },
+          },
+          layout,
+          motion: { mode: 'drift', speed: 40, intensity: 60 },
+        }}
+        onChange={change}
+      />
+    )
+  );
+  const gradientDetails = findMotionDetails()!;
+  expect(gradientDetails).not.toBeUndefined();
+  expect(gradientDetails.open).toBe(true);
+  expect(
+    gradientDetails.querySelector('[aria-label="editor.scene.backgroundMotion"]')
+  ).not.toBeNull();
+  expect(
+    gradientDetails.querySelector('input[aria-label="editor.scene.backgroundMotionSpeed"]')
+  ).not.toBeNull();
+  expect(
+    gradientDetails.querySelector('input[aria-label="editor.scene.backgroundMotionIntensity"]')
+  ).not.toBeNull();
 });
 
 function mockChoiceWidth() {

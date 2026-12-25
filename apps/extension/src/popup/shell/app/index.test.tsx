@@ -78,6 +78,7 @@ beforeEach(() => {
   mocks.activeTab.url = null;
   mocks.activeTab.videoByMode.TAB.supported = true;
   mocks.coordinator.mockReset();
+  mocks.messageHandlers.mockClear();
   mocks.loadRoute.mockReset();
   mocks.preload.mockReset();
   mocks.saveLastPage.mockReset();
@@ -157,6 +158,7 @@ it('records which side the menu ring is entered from', async () => {
   await select('menu');
   expect(indicator?.dataset['entrySide']).toBe('right');
   expect(container.querySelector('nav')?.dataset['menuEntry']).toBe('right');
+  expect(mocks.messageHandlers).toHaveBeenCalledOnce();
   expect(
     container.querySelector<HTMLButtonElement>('button[data-page="menu"]')?.dataset['entrySide']
   ).toBe('right');
@@ -242,7 +244,7 @@ it('does not open a command palette from the popup shortcut', async () => {
 });
 
 it('keeps the committed route when a cold target fails to load', async () => {
-  const Home = () => <div data-testid="home-route" />;
+  const Home = vi.fn(() => <div data-testid="home-route" />);
   const Video = () => <div data-testid="video-route" />;
   mocks.coordinator.mockResolvedValue({ page: 'screenshots' });
   mocks.loadRoute
@@ -254,11 +256,13 @@ it('keeps the committed route when a cold target fails to load', async () => {
   await vi.waitFor(() =>
     expect(container.querySelector('[data-testid="home-route"]')).not.toBeNull()
   );
+  const renders = Home.mock.calls.length;
   const video = container.querySelectorAll<HTMLButtonElement>('button')[1]!;
   await act(async () => video.click());
   await vi.waitFor(() => expect(video.getAttribute('aria-busy')).toBeNull());
   expect(container.querySelector('[data-testid="home-route"]')).not.toBeNull();
   expect(container.querySelector('[data-ui="popup.app.route-error"]')).not.toBeNull();
+  expect(Home).toHaveBeenCalledTimes(renders);
   expect(mocks.saveLastPage).not.toHaveBeenCalled();
   await act(async () =>
     container.querySelector<HTMLButtonElement>('[data-ui="popup.app.route-error"] button')?.click()

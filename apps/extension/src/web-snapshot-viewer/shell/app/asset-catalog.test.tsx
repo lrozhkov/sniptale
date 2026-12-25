@@ -77,7 +77,7 @@ it('groups attachments by media family and format and downloads verified origina
   expect(container.textContent).toContain('SVG (1)');
   expect(container.textContent).toContain('PNG (1)');
   expect(container.textContent).toContain('Fonts (1)');
-  expect(container.textContent).toContain('WOFF2 (1)');
+  expect(container.querySelectorAll('h3')[1]?.textContent).toContain('WOFF2');
   expect(container.querySelector<HTMLImageElement>('img[alt="diagram.svg"]')?.src).toBe(
     'blob:sanitized-svg-preview'
   );

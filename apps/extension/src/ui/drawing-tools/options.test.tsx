@@ -40,12 +40,13 @@ describe('shared drawing option controls', () => {
     for (const value of [2, 4, 8, 16]) expect(markup).toContain(`>${value}</span>`);
   });
 
-  it('shows three icon-only blur previews with distinct strengths and named hints', () => {
+  it('shows three numbered blur previews with distinct strengths and named hints', () => {
     const markup = renderToStaticMarkup(
       <DrawingBlurStrengthOptions value={20} onChange={vi.fn()} />
     );
 
     expect(markup.match(/data-ui="drawing-blur-preview"/g)).toHaveLength(3);
+    for (const value of [2, 6, 20]) expect(markup).toContain(`>${value}</span>`);
     expect(markup).toContain('filter:blur(0.35px)');
     expect(markup).toContain('filter:blur(1.2px)');
     expect(markup).toContain('filter:blur(2.6px)');
@@ -54,7 +55,6 @@ describe('shared drawing option controls', () => {
     expect(markup).toContain('2px');
     expect(markup).toContain('6px');
     expect(markup).toContain('20px');
-    expect(markup.replace(/<[^>]*>/g, '')).toBe('');
   });
   it.each([false, true])('preserves text previews and color order with scope=%s', (scoped) => {
     const markup = renderToStaticMarkup(
@@ -77,9 +77,9 @@ describe('shared drawing option controls', () => {
     );
     expect(markup).toContain('font-family:');
     expect(markup).toContain('>Aa</span>');
-    expect(markup).toContain('font-size:13px');
+    expect(markup).toContain('font-size:9px');
+    expect(markup).toContain('font-size:11px');
     expect(markup).toContain('font-size:14px');
-    expect(markup).toContain('font-size:15.5px');
     const color = markup.indexOf('shared.ui.color-selector');
     expect(markup.lastIndexOf('content.toolbar.drawing-options.text.size-')).toBeLessThan(color);
     expect(markup.lastIndexOf('content.toolbar.drawing-options.text.font-')).toBeLessThan(color);

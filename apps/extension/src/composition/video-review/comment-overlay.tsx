@@ -64,7 +64,7 @@ function OverlayCommentBubble(props: {
               ? { top: `calc(100% + ${CANVAS_COMMENT_BUBBLE.gap}px)` }
               : { bottom: `calc(100% + ${CANVAS_COMMENT_BUBBLE.gap}px)` }),
             ...(props.selected
-              ? { outline: '2px solid var(--sniptale-color-accent)', outlineOffset: 1 }
+              ? { outline: '1.25px solid var(--sniptale-color-canvas-selection)', outlineOffset: 1 }
               : {}),
           }}
         >

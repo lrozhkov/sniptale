@@ -1,3 +1,5 @@
+import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import { settingsModalClassName } from '../classes';
 import { useMemo, useState } from 'react';
 
 import { translate } from '../../../platform/i18n';
@@ -47,5 +49,26 @@ export function SettingsCollection(props: SettingsCollectionProps) {
         }
       />
     </section>
+  );
+}
+
+export function SettingsCollectionDeleteDialog(props: {
+  name: string | undefined;
+  isLoading: boolean;
+  onCancel: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  return (
+    <ProductConfirmDialog
+      isOpen={props.name !== undefined}
+      isLoading={props.isLoading}
+      dialogClassName={settingsModalClassName}
+      title={translate('settings.collection.deleteTitle')}
+      message={props.name ?? ''}
+      confirmText={translate('common.actions.delete')}
+      cancelText={translate('common.actions.cancel')}
+      onCancel={props.onCancel}
+      onConfirm={props.onConfirm}
+    />
   );
 }

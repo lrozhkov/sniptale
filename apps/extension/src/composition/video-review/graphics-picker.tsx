@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Eye } from 'lucide-react';
 import { ContentPopoverAdapter } from '@sniptale/ui/content-popover-adapter';
 import { translate } from '../../platform/i18n';
-import { reviewTimeLabel } from './controls';
+import { ReviewButton, reviewIconButtonClassName, reviewTimeLabel } from './controls';
 
 export type GraphicsPoint = {
   anchor: HTMLElement;
@@ -59,6 +59,12 @@ function usePickerPosition(point: GraphicsPoint, close: () => void) {
   return position;
 }
 
+const graphicsSoloButtonClassName = [
+  reviewIconButtonClassName,
+  'shrink-0 !px-[0px] enabled:hover:!bg-[var(--sniptale-color-surface-hover)]',
+  'aria-pressed:!bg-[color-mix(in_srgb,var(--sniptale-color-accent)_14%,var(--sniptale-color-surface-panel))]',
+].join(' ');
+
 /** The popup owns the temporary preview. No project visibility command is issued. */
 export function GraphicsPicker(props: {
   point: GraphicsPoint;
@@ -96,8 +102,9 @@ export function GraphicsPicker(props: {
   const above = y > window.innerHeight / 2;
   const heading = translate('gallery.videoReview.graphicsAtTime');
   const button =
-    'rounded hover:bg-[var(--sniptale-color-surface-hover)] ' +
-    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-current';
+    'rounded-[var(--sniptale-editor-radius,6px)] hover:bg-[var(--sniptale-color-surface-hover)] ' +
+    'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 ' +
+    'focus-visible:outline-[var(--sniptale-color-accent)]';
   return (
     <ContentPopoverAdapter
       isOpen
@@ -105,8 +112,9 @@ export function GraphicsPicker(props: {
       portalTarget={anchor.closest('dialog') ?? document.body}
       popoverRef={surface}
       dataUi="gallery.videoReview.graphicsPicker"
-      className="sniptale-content-popover--compact sniptale-parameter-menu
-        !rounded-[var(--sniptale-radius-sm)] !bg-[var(--sniptale-color-surface-panel)]"
+      className="sniptale-compact-workspace sniptale-content-popover--compact sniptale-parameter-menu
+        !rounded-[var(--sniptale-editor-radius-lg,8px)] !border !border-[var(--sniptale-color-border-soft)]
+        !bg-[var(--sniptale-color-surface-panel)] !p-1"
       style={{
         position: 'fixed',
         width,
@@ -119,8 +127,10 @@ export function GraphicsPicker(props: {
       <div
         role="dialog"
         aria-label={heading}
-        className="overflow-y-auto p-1"
-        style={{ maxHeight: Math.min(320, (above ? y : window.innerHeight - y) - 26) }}
+        className="overflow-y-auto"
+        style={{
+          maxHeight: Math.max(120, Math.min(320, (above ? y : window.innerHeight - y) - 26)),
+        }}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -129,55 +139,85 @@ export function GraphicsPicker(props: {
             e.preventDefault();
             props.onClose();
             anchor.focus({ preventScroll: true });
+            return;
+          }
+          if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+            const selects = Array.from(
+              e.currentTarget.querySelectorAll<HTMLButtonElement>('[data-graphics-select]')
+            );
+            const currentIndex = selects.findIndex(
+              (btn) =>
+                btn === document.activeElement ||
+                btn.parentElement?.contains(document.activeElement)
+            );
+            if (!selects.length) return;
+            e.preventDefault();
+            const nextIndex =
+              e.key === 'Home'
+                ? 0
+                : e.key === 'End'
+                  ? selects.length - 1
+                  : e.key === 'ArrowDown'
+                    ? (currentIndex + 1 + selects.length) % selects.length
+                    : (currentIndex - 1 + selects.length) % selects.length;
+            selects[nextIndex]?.focus({ preventScroll: true });
           }
         }}
       >
-        <div className="flex items-center justify-between px-2 py-1 text-[13px] font-semibold">
+        <div
+          className={[
+            'mb-1 flex items-center justify-between gap-2 border-b',
+            'border-[var(--sniptale-color-border-soft)] px-2 pb-1.5 pt-1',
+            'text-[13px] font-semibold text-[var(--sniptale-color-text-primary)]',
+          ].join(' ')}
+        >
           {heading}
-          <span className="tabular-nums">{reviewTimeLabel(time)}</span>
+          <span className="text-xs font-normal tabular-nums text-[var(--sniptale-color-text-secondary)]">
+            {reviewTimeLabel(time)}
+          </span>
         </div>
-        {props.rows.map((row) => (
-          <div
-            key={row.id}
-            className={
-              'flex items-center gap-1 rounded ' +
-              (active === row.id ? 'bg-[var(--sniptale-color-surface-hover)]' : '')
-            }
-          >
-            <button
-              type="button"
-              className={button + ' min-w-0 flex-1 px-2 py-1 text-left'}
-              onClick={() => {
-                props.onClose();
-                props.onSelect(row.id);
-              }}
+        <div className="flex flex-col gap-0.5">
+          {props.rows.map((row) => (
+            <div
+              key={row.id}
+              className={
+                'flex items-center gap-1 rounded-[var(--sniptale-editor-radius,6px)] ' +
+                (active === row.id
+                  ? 'bg-[color-mix(in_srgb,var(--sniptale-color-accent)_12%,var(--sniptale-color-surface-panel))]'
+                  : '')
+              }
             >
-              <span className="block truncate text-[13px]">{row.label}</span>
-              <span className="block text-[11px] tabular-nums opacity-75">
-                {!row.enabled && translate('gallery.videoReview.itemDisabled') + ' · '}
-                {reviewTimeLabel(row.start)} – {reviewTimeLabel(row.end)}
-              </span>
-            </button>
-            {row.enabled && (
               <button
                 type="button"
-                aria-pressed={active === row.id}
-                title={translate('gallery.videoReview.graphicsSolo')}
-                aria-label={translate('gallery.videoReview.graphicsSolo') + ' · ' + row.label}
-                className={
-                  button + ' shrink-0 p-2 aria-pressed:bg-[var(--sniptale-color-surface-hover)]'
-                }
-                onClick={() => setSolo(active === row.id ? null : row.id)}
+                data-graphics-select=""
+                className={button + ' min-h-8 min-w-0 flex-1 px-2 py-1 text-left'}
+                onClick={() => {
+                  props.onClose();
+                  props.onSelect(row.id);
+                }}
               >
-                <Eye
-                  size={16}
-                  aria-hidden
-                  className={active === row.id ? 'opacity-100' : 'opacity-60'}
-                />
+                <span className="block truncate text-[13px] leading-[18px] text-[var(--sniptale-color-text-primary)]">
+                  {row.label}
+                </span>
+                <span className="block text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]">
+                  {!row.enabled && translate('gallery.videoReview.itemDisabled') + ' · '}
+                  {reviewTimeLabel(row.start)} – {reviewTimeLabel(row.end)}
+                </span>
               </button>
-            )}
-          </div>
-        ))}
+              {row.enabled && (
+                <ReviewButton
+                  aria-pressed={active === row.id}
+                  title={translate('gallery.videoReview.graphicsSolo')}
+                  label={translate('gallery.videoReview.graphicsSolo') + ' · ' + row.label}
+                  className={graphicsSoloButtonClassName}
+                  onClick={() => setSolo(active === row.id ? null : row.id)}
+                >
+                  <Eye size={16} aria-hidden />
+                </ReviewButton>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
     </ContentPopoverAdapter>
   );

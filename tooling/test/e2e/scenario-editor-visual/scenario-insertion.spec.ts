@@ -414,3 +414,51 @@ test('guide insertion ignores quick pointer passes but keeps dwell and keyboard 
   await page.keyboard.press('ArrowDown');
   await expect(menu.locator('button').first()).toBeFocused();
 });
+
+for (const viewport of [
+  { width: 1280, height: 560 },
+  { width: 1920, height: 900 },
+]) {
+  test(`guide leaves space for consecutive steps at ${viewport.width}`, async ({
+    page,
+    hostOrigin,
+  }, info) => {
+    await openVisualHarness(
+      page,
+      hostOrigin,
+      viewport.width === 1280 ? 'dark' : 'light',
+      'en',
+      viewport
+    );
+    const scroll = page.locator('.guide-center-panel > .guide-document-scroll');
+    const end = scroll.locator(
+      '.guide-insertion-item[data-end="true"] .guide-insert-anchor > button'
+    );
+    const steps = scroll.locator('article');
+    await expect(steps).toHaveCount(2);
+    await page.evaluate(() => document.fonts.ready);
+    await scroll.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const area = (await scroll.boundingBox())!;
+    const last = (await steps.last().boundingBox())!;
+    expect(Math.abs(last.y + last.height - area.y - area.height / 2)).toBeLessThan(
+      area.height * 0.1
+    );
+    for (const count of [3, 4]) {
+      // Clicking in the gutter leaves text editing and enables the insertion commands.
+      await scroll.click({ position: { x: 4, y: area.height - 8 } });
+      await expect(end).toBeEnabled();
+      await expect(end).toBeInViewport({ ratio: 1 });
+      await end.press('ArrowDown');
+      await page
+        .locator('.guide-action-menu--insert')
+        .getByRole('button', { name: 'Add step', exact: true })
+        .click();
+      await expect(steps).toHaveCount(count);
+      await expect(steps.last().locator('.guide-description')).toBeFocused();
+      await expect(end).toBeInViewport({ ratio: 1 });
+    }
+    await page.screenshot({ path: info.outputPath('consecutive-steps.png'), fullPage: false });
+  });
+}

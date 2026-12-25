@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import type { ViewportPreset } from '../../../../../contracts/settings';
 import type { ViewportPresetDraft } from '../helpers';
 import { resolveViewportPresetEditorTitle } from './helpers';
@@ -36,7 +36,6 @@ function createViewportPresetEditorFooterProps(args: {
   isDisabled: boolean;
   label: string;
   onClose: () => void;
-  onSubmit: (event: FormEvent) => Promise<void>;
   preset?: ViewportPreset;
 }) {
   return {
@@ -44,7 +43,6 @@ function createViewportPresetEditorFooterProps(args: {
     isSaving: args.isSaving,
     label: args.label,
     onClose: args.onClose,
-    onSubmit: args.onSubmit,
     ...(args.preset === undefined ? {} : { preset: args.preset }),
   };
 }
@@ -53,6 +51,7 @@ function renderViewportPresetEditorBody(args: {
   isOpen: boolean;
   onClose: () => void;
   preset?: ViewportPreset;
+  saveFailed: boolean;
   state: ReturnType<typeof useViewportPresetEditorState>;
 }) {
   return (
@@ -66,12 +65,13 @@ function renderViewportPresetEditorBody(args: {
       title={resolveViewportPresetEditorTitle(args.preset)}
     >
       {({ requestClose }) => (
-        <>
+        <form onSubmit={args.state.handlers.handleSubmit} className="contents">
           <ViewportPresetEditorContent
             height={args.state.form.height}
             isDisabled={args.state.status.isDisabled}
+            isSystemPreset={args.preset?.kind === 'system'}
             label={args.state.form.label}
-            onSubmit={args.state.handlers.handleSubmit}
+            saveFailed={args.saveFailed}
             setHeight={args.state.form.setHeight}
             setLabel={args.state.form.setLabel}
             setWidth={args.state.form.setWidth}
@@ -83,11 +83,10 @@ function renderViewportPresetEditorBody(args: {
               isSaving: args.state.status.isSaving,
               label: args.state.form.label,
               onClose: requestClose,
-              onSubmit: args.state.handlers.handleSubmit,
               ...(args.preset === undefined ? {} : { preset: args.preset }),
             })}
           />
-        </>
+        </form>
       )}
     </SettingsEditorDialog>
   );
@@ -100,15 +99,33 @@ export function ViewportPresetEditor({
   preset,
   isLoading = false,
 }: ViewportPresetEditorProps) {
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  const handleSave = async (draft: ViewportPresetDraft) => {
+    setSaveFailed(false);
+    try {
+      await onSave(draft);
+    } catch (error) {
+      setSaveFailed(true);
+      throw error;
+    }
+  };
+
   const state = useViewportPresetEditorState(
     createViewportPresetEditorStateArgs(
       preset === undefined
-        ? { isLoading, isOpen, onClose, onSave }
-        : { isLoading, isOpen, onClose, onSave, preset }
+        ? { isLoading, isOpen, onClose, onSave: handleSave }
+        : { isLoading, isOpen, onClose, onSave: handleSave, preset }
     )
   );
 
+  useEffect(() => {
+    setSaveFailed(false);
+  }, [isOpen, preset, state.form.label, state.form.width, state.form.height]);
+
   return renderViewportPresetEditorBody(
-    preset === undefined ? { isOpen, onClose, state } : { isOpen, onClose, preset, state }
+    preset === undefined
+      ? { isOpen, onClose, saveFailed, state }
+      : { isOpen, onClose, preset, saveFailed, state }
   );
 }

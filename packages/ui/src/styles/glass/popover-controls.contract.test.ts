@@ -13,15 +13,27 @@ describe('glass.popover-controls contract', () => {
     expect(glassPopoverControlsStylesheet).toContain('.sniptale-glass-chip {');
     expect(glassPopoverControlsStylesheet).toContain('.sniptale-glass-option-grid {');
     expect(glassPopoverControlsStylesheet).toContain('.sniptale-glass-preset-item {');
+    expect(glassPopoverControlsStylesheet).toContain('background: var(--sniptale-color-field);');
+    expect(glassPopoverControlsStylesheet).toContain(
+      'border: 1px solid var(--sniptale-control-edge);'
+    );
+    expect(glassPopoverControlsStylesheet).toContain(
+      'border-radius: var(--sniptale-control-radius);'
+    );
+    expect(glassPopoverControlsStylesheet).toContain('min-height: var(--sniptale-control-height);');
+    expect(glassPopoverControlsStylesheet).toContain(
+      'font-family: var(--sniptale-font-interface);'
+    );
+    expect(glassPopoverControlsStylesheet).toContain('.sniptale-glass-icon-button:focus-visible,');
   });
 
   it('keeps active accent treatment on the shared controls owner', () => {
     expect(glassPopoverControlsStylesheet).toContain('.sniptale-glass-icon-button--active,');
     expect(glassPopoverControlsStylesheet).toMatch(
-      /\.sniptale-glass-icon-button--active,[\s\S]*?background:\s*transparent;[\s\S]*?box-shadow:\s*none;/
+      /\.sniptale-glass-icon-button--active,[\s\S]*?border-color:\s*var\(--sniptale-control-focus-edge\);[\s\S]*?background:\s*transparent;[\s\S]*?box-shadow:\s*none;/
     );
     expect(glassPopoverControlsStylesheet).toMatch(
-      /\.sniptale-glass-icon-button--active:hover,[\s\S]*?var\(--sniptale-color-accent\) 72%[\s\S]*?color:\s*var\(--sniptale-color-accent-emphasis\);[\s\S]*?background:\s*transparent;/
+      /\.sniptale-glass-icon-button--active:hover,[\s\S]*?border-color:\s*var\(--sniptale-color-accent\);[\s\S]*?color:\s*var\(--sniptale-color-accent-emphasis\);[\s\S]*?background:\s*transparent;/
     );
   });
 

@@ -91,9 +91,44 @@ it('keeps a single group directly available without an empty category rail', asy
   try {
     await act(async () => root.render(<Probe presentation="sections" single />));
     expect(host.querySelector('nav')).toBeNull();
+    expect(host.querySelector('.guide-inspector-single')).not.toBeNull();
+    expect(host.querySelector('.guide-inspector-columns')).toBeNull();
     expect(host.querySelector('textarea')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('splits multiple groups into two independent columns in All without remounting inputs', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Probe presentation="all" />));
+    const columns = host.querySelectorAll('.guide-inspector-columns > .guide-inspector-column');
+    expect(columns).toHaveLength(2);
+    expect(columns[0]?.querySelector('section[aria-label="Text"]')).not.toBeNull();
+    expect(columns[1]?.querySelector('section[aria-label="Other"]')).not.toBeNull();
+    const draft = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        draft,
+        'Edited'
+      );
+      draft.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const otherTrigger = columns[1]!.querySelector<HTMLButtonElement>(
+      '.guide-inspector-disclosure'
+    )!;
+    await act(async () => otherTrigger.click());
+    expect(otherTrigger.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('textarea')).toBe(draft);
+    expect(draft.value).toBe('Edited');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

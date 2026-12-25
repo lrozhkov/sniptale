@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   remember: vi.fn(),
   remembered: null as AIScenarioSelection | null,
   catalogFailed: false,
+  emptyCatalog: false,
 }));
 vi.mock('../../workflows/video-review/recognition', () => ({
   prepareReviewRecognition: mocks.prepare,
@@ -69,6 +70,23 @@ vi.mock('../../workflows/ai-settings/query', () => ({
   rememberAIScenarioModelSelection: mocks.remember,
   requestAIScenarioModelSelection: async () => {
     if (mocks.catalogFailed) throw new Error('catalog unavailable');
+    if (mocks.emptyCatalog) {
+      return {
+        models: [],
+        providers: [],
+        scenario: 'gallery-transcription',
+        remembered: mocks.remembered,
+        resolution: mocks.remembered
+          ? {
+              status: 'unavailable',
+              modelId: null,
+              previousSelection: mocks.remembered,
+              reason: 'model-unavailable',
+            }
+          : { status: 'empty', modelId: null, previousSelection: null, reason: null },
+        globalSystemPrompt: '',
+      };
+    }
     return {
       models: [
         {
@@ -158,6 +176,7 @@ beforeEach(() => {
   mocks.destination = 'a';
   mocks.remembered = null;
   mocks.catalogFailed = false;
+  mocks.emptyCatalog = false;
   mocks.remember.mockResolvedValue(undefined);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
@@ -748,4 +767,117 @@ it('retains remembered unavailable model name and refresh across rejected replac
   expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
   expect(selector.value).toBe('model');
   expect(button(startLabel).disabled).toBe(false);
+});
+
+it('hides the redundant empty selector on initial catalog failure and places retry next to the alert', async () => {
+  mocks.catalogFailed = true;
+  await mount();
+  const reloadLabel = translate('gallery.videoReview.speechReloadModels');
+  const startLabel = translate('gallery.videoReview.recognitionStart');
+  const grouping = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('gallery.videoReview.recognitionGrouping')}"]`
+  )!;
+  expect(host.querySelector('select[aria-label="configured model"]')).toBeNull();
+  const alerts = host.querySelectorAll<HTMLElement>('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  const alert = alerts[0]!;
+  expect(alert.textContent).toContain(translate('aiModal.modelCatalogFailed'));
+  const reload = button(reloadLabel);
+  const start = button(startLabel);
+  expect(reload.disabled).toBe(false);
+  expect(reload.getAttribute('data-command-primary')).toBeNull();
+  expect(start.disabled).toBe(true);
+  expect(start.getAttribute('data-command-primary')).toBe('true');
+  expect(Boolean(alert.compareDocumentPosition(reload) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+    true
+  );
+  expect(Boolean(reload.compareDocumentPosition(grouping) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+    true
+  );
+
+  mocks.catalogFailed = false;
+  await click(reloadLabel);
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(
+    host.querySelector<HTMLSelectElement>('select[aria-label="configured model"]')?.value
+  ).toBe('model');
+  expect(host.querySelector(`button[aria-label="${reloadLabel}"]`)).toBeNull();
+  expect(button(startLabel).disabled).toBe(false);
+});
+
+it('shows one empty model state with an adjacent refresh button when no models are configured', async () => {
+  mocks.emptyCatalog = true;
+  await mount();
+  const reloadLabel = translate('gallery.videoReview.speechReloadModels');
+  const startLabel = translate('gallery.videoReview.recognitionStart');
+  const selector = host.querySelector<HTMLSelectElement>('select[aria-label="configured model"]')!;
+  const grouping = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('gallery.videoReview.recognitionGrouping')}"]`
+  )!;
+  expect(selector).not.toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  const reload = button(reloadLabel);
+  expect(reload.disabled).toBe(false);
+  expect(Boolean(selector.compareDocumentPosition(reload) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+    true
+  );
+  expect(Boolean(reload.compareDocumentPosition(grouping) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+    true
+  );
+  expect(button(startLabel).disabled).toBe(true);
+});
+
+it('preserves the current model and recognition access when model refresh fails', async () => {
+  await mount();
+  const reloadLabel = translate('gallery.videoReview.speechReloadModels');
+  const startLabel = translate('gallery.videoReview.recognitionStart');
+  const selector = host.querySelector<HTMLSelectElement>('select[aria-label="configured model"]')!;
+  expect(selector.value).toBe('model');
+
+  mocks.catalogFailed = true;
+  await act(async () => {
+    selector.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  expect(
+    host.querySelector<HTMLSelectElement>('select[aria-label="configured model"]')?.value
+  ).toBe('model');
+  const alerts = host.querySelectorAll<HTMLElement>('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).toContain(translate('aiModal.modelCatalogFailed'));
+  const reload = button(reloadLabel);
+  const grouping = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('gallery.videoReview.recognitionGrouping')}"]`
+  )!;
+  expect(reload.disabled).toBe(false);
+  expect(
+    Boolean(alerts[0]!.compareDocumentPosition(reload) & Node.DOCUMENT_POSITION_FOLLOWING)
+  ).toBe(true);
+  expect(Boolean(reload.compareDocumentPosition(grouping) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+    true
+  );
+  expect(button(startLabel).disabled).toBe(false);
+});
+
+it('uses primary hierarchy for main actions and secondary for cancel or discard', async () => {
+  await mount();
+  const start = button(translate('gallery.videoReview.recognitionStart'));
+  expect(start.getAttribute('data-command-primary')).toBe('true');
+
+  await click(translate('gallery.videoReview.recognitionStart'));
+  expect(
+    button(translate('gallery.videoReview.speechConsentContinue')).getAttribute(
+      'data-command-primary'
+    )
+  ).toBe('true');
+  expect(
+    button(translate('common.actions.cancel')).getAttribute('data-command-primary')
+  ).toBeNull();
+
+  await click(translate('gallery.videoReview.speechConsentContinue'));
+  expect(
+    button(translate('gallery.videoReview.recognitionApply')).getAttribute('data-command-primary')
+  ).toBe('true');
+  expect(
+    button(translate('gallery.videoReview.recognitionDiscard')).getAttribute('data-command-primary')
+  ).toBeNull();
 });

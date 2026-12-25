@@ -28,12 +28,19 @@ vi.mock('../../application/controller-context', async (importOriginal) => ({
 
 vi.mock('../../chrome/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../chrome/ui')>()),
-  EditorIconButton: (props: React.ButtonHTMLAttributes<HTMLButtonElement> & { title: string }) => (
+  EditorIconButton: (
+    props: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+      title: string;
+      variant?: string;
+      danger?: boolean;
+    }
+  ) => (
     <button
       type="button"
       title={props.title}
       disabled={props.disabled}
-      data-danger={String(Boolean((props as { danger?: boolean }).danger))}
+      data-danger={String(Boolean(props.danger))}
+      data-variant={props.variant ?? 'tool'}
       onClick={props.onClick}
     >
       {props.title}
@@ -118,6 +125,9 @@ describe('LayerSelectionActions layout', () => {
     );
     expect(groups[1]?.querySelectorAll('button')[1]?.getAttribute('title')).toBe(
       'editor.toolbar.groupLayers'
+    );
+    expect(getButtons().every((button) => button.getAttribute('data-variant') === 'utility')).toBe(
+      true
     );
   });
 });

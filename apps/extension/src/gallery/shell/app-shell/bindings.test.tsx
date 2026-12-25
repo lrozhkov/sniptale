@@ -59,7 +59,7 @@ type TestLayoutProps = {
   onPendingExportClose: () => void;
   onPendingImportClose: () => void;
   onPendingMediaImportClose: () => void;
-  onMediaImportConfirm: (strategy: 'skip' | 'duplicate') => void;
+  onMediaImportConfirm: (strategy: 'skip' | 'duplicate') => Promise<void>;
   onPreviewClose: () => void;
   onPreviewInspectorToggle: () => void;
   onPreviewBackup: (item: unknown) => Promise<void>;
@@ -211,7 +211,7 @@ it('maps gallery actions into layout props and handles primary callbacks', () =>
     void layoutProps.onBackupExportInspect({ scope: 'all' });
     layoutProps.onPendingImportClose();
     layoutProps.onPendingMediaImportClose();
-    layoutProps.onMediaImportConfirm('skip');
+    expect(layoutProps.onMediaImportConfirm('skip')).toBeInstanceOf(Promise);
     layoutProps.onImport('replace');
     layoutProps.onPreviewInspectorToggle();
     layoutProps.onPreviewClose();

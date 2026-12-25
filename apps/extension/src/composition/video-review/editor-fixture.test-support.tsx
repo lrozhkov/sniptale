@@ -409,6 +409,15 @@ export function createEditorFixture(
       await act(async () => close.click());
       return;
     }
+    if (key === 'exportSection') {
+      await act(async () => button('moreActions').click());
+      const item = document
+        .querySelector('[data-ui="gallery.videoReview.openExport"]')
+        ?.closest<HTMLButtonElement>('[role="menuitem"]');
+      if (!item) throw new Error('Missing export menu action');
+      await act(async () => item.click());
+      return;
+    }
     if (
       key === 'exportVideo' &&
       !host.querySelector('button[aria-label="gallery.videoReview.exportVideo"]')
@@ -423,20 +432,13 @@ export function createEditorFixture(
     );
     if (command && menuTrigger?.getAttribute('aria-expanded') !== 'true')
       await act(async () => menuTrigger?.click());
-    if (
-      key === 'addComment' &&
-      !host.querySelector('[aria-label="gallery.videoReview.addComment"]')
-    ) {
-      const surface = host.querySelector<HTMLElement>(
-        '[data-ui="gallery.videoReview.previewFrame"]'
-      )!;
-      surface.tabIndex = -1;
-      surface.focus();
-      await act(async () =>
-        window.dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true })
-        )
-      );
+    if (key === 'addComment') {
+      // The timeline shortcut opens a marker. These scenarios exercise the inspector composer.
+      const selector = '[data-ui="gallery.videoReview.feedAddComment"]';
+      if (!host.querySelector(selector)) await click('comments');
+      const add = host.querySelector<HTMLButtonElement>(selector);
+      if (!add) throw new Error('Missing inspector note action');
+      await act(async () => add.click());
       return;
     }
     if (

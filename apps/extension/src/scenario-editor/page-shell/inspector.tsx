@@ -52,6 +52,48 @@ export function InspectorCategorizedContent({
   );
 }
 
+export type GuideInspectorColumnItem = {
+  id: string;
+  content: ReactNode;
+};
+
+/**
+ * Keeps whole inspector groups in two independent columns at wide body widths
+ * without changing DOM structure or remounting fields across resize thresholds.
+ */
+export function GuideInspectorColumns({
+  items,
+  secondColumnFrom,
+}: {
+  items: readonly GuideInspectorColumnItem[];
+  secondColumnFrom?: string | undefined;
+}) {
+  if (items.length <= 1) {
+    return (
+      <div className="guide-inspector-single">
+        {items.map(({ id, content }) => (
+          <div key={id} className="guide-inspector-section">
+            {content}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const preferred = secondColumnFrom ? items.findIndex((item) => item.id === secondColumnFrom) : -1;
+  const boundary = preferred > 0 ? preferred : Math.ceil(items.length / 2);
+  const renderItem = ({ id, content }: GuideInspectorColumnItem) => (
+    <div key={id} className="guide-inspector-section">
+      {content}
+    </div>
+  );
+  return (
+    <div className="guide-inspector-columns" data-ui="scenario-editor.inspector-columns">
+      <div className="guide-inspector-column">{items.slice(0, boundary).map(renderItem)}</div>
+      <div className="guide-inspector-column">{items.slice(boundary).map(renderItem)}</div>
+    </div>
+  );
+}
+
 /** Consistent section hierarchy for document, step and block properties. */
 export function GuideInspectorGroup({
   title,
@@ -80,7 +122,14 @@ export function GuideInspectorGroup({
   const [expanded, setExpanded] = useInspectorDisclosure(id, true);
   const bodyId = useId();
   return (
-    <section className="guide-inspector-group" data-level={level} aria-label={headingTitle}>
+    <section
+      className={
+        categorized ? 'guide-inspector-group' : 'guide-inspector-group sniptale-disclosure-shell'
+      }
+      data-level={level}
+      data-open={categorized ? undefined : !canCollapse || expanded}
+      aria-label={headingTitle}
+    >
       {!categorized && (
         <div className="guide-inspector-group-heading">
           <Heading>
@@ -108,8 +157,8 @@ export function GuideInspectorGroup({
       )}
       <div
         id={bodyId}
-        className="guide-inspector-group-body sniptale-parameter-stack"
-        data-compact-select-menu-bounds=""
+        className="guide-inspector-group-body sniptale-disclosure-body sniptale-parameter-stack"
+        data-compact-select-menu-bounds="parameter"
         hidden={canCollapse && !categorized && !expanded}
       >
         <InspectorSectionHeadingContext.Provider value={null}>

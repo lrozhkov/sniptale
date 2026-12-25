@@ -2,7 +2,8 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useReviewMusicImport, reviewMusicPlacement } from './music-import';
+import { useReviewMusicImport, reviewMusicPlacement, type AudioAction } from './music-import';
+import type { MediaLibraryItem } from '../persistence/media-library/contracts';
 import {
   createQuickEditAdvancedContent,
   createQuickEditAdvancedState,
@@ -67,6 +68,8 @@ let audioNodes: Array<{
   play: ReturnType<typeof vi.fn>;
   load: ReturnType<typeof vi.fn>;
   removeAttribute: ReturnType<typeof vi.fn>;
+  onended?: (() => void) | null;
+  onerror?: (() => void) | null;
 }>;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -173,6 +176,8 @@ beforeEach(() => {
       play = vi.fn(async () => undefined);
       load = vi.fn();
       removeAttribute = vi.fn();
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
       constructor() {
         audioNodes.push(this);
       }
@@ -508,4 +513,110 @@ it('keeps ordinary imports in result time and checks collisions against fill-pro
     await expect(api.drawer!.onSelect('song')).rejects.toThrow('musicNoSpace');
   });
   expect(content.audio.music).toHaveLength(1);
+});
+
+it('uploads library and file selections via session.uploadAudio and notifies onPublished', async () => {
+  const onPublished = vi.fn();
+  const seen: AudioAction[] = [];
+  const uploadAudio = vi.fn(async (input: AudioAction) => {
+    seen.push(input);
+    input.assertCurrent();
+    if (input.libraryId) {
+      content = {
+        ...content,
+        audio: {
+          ...content.audio,
+          music: [
+            ...content.audio.music,
+            { ...importedAudioClip('project-asset:remote', 4, input.at, 10), id: input.clipId },
+          ],
+        },
+      };
+    }
+    return 1;
+  });
+  state = {
+    ...state,
+    session: { ...state.session, uploadAudio },
+    audio: { ...state.audio, onPublished },
+  };
+
+  await open('music');
+  await act(async () => api.drawer!.onSelect('song'));
+  expect(state.flushAdvanced).toHaveBeenCalledTimes(1);
+  expect(uploadAudio).toHaveBeenCalledTimes(1);
+  expect(seen[0]).toMatchObject({ kind: 'audio', lane: 'music', libraryId: 'song', drawer: true });
+  expect(onPublished).toHaveBeenCalledWith('project-asset:remote');
+  expect(selected).toHaveBeenCalledWith(
+    seen[0]!.clipId,
+    'music',
+    expect.objectContaining({ position: expect.objectContaining({ resultTime: 2 }) })
+  );
+  expect(api.drawer).toBeNull();
+
+  const file = new File(['audio'], 'take.wav', { type: 'audio/wav' });
+  await open('voiceover');
+  await act(async () => api.drawer!.onUpload(file));
+  expect(uploadAudio).toHaveBeenCalledTimes(2);
+  expect(seen[1]).toMatchObject({ kind: 'audio', lane: 'voiceover', file, drawer: true });
+  expect(seen[1]!.libraryId).toBeUndefined();
+  expect(onPublished).toHaveBeenCalledTimes(1);
+  expect(selected).toHaveBeenCalledWith(
+    seen[1]!.clipId,
+    'voiceover',
+    expect.objectContaining({ position: expect.objectContaining({ resultTime: 2 }) })
+  );
+  expect(api.drawer).toBeNull();
+});
+
+it('exposes active preview audio, clears on end or error, and reports restrictions', async () => {
+  await open('music');
+  expect(api.drawer!.getPreviewAudio()).toBeNull();
+  const item = (partial: Pick<MediaLibraryItem, 'mimeType' | 'size'> & { duration?: number }) =>
+    partial as unknown as MediaLibraryItem;
+  expect(api.drawer!.unavailable(item({ mimeType: 'text/plain', size: 10 }))).toBe(
+    'gallery.videoReview.musicUnsupported'
+  );
+  expect(api.drawer!.unavailable(item({ mimeType: 'audio/wav', size: 64 * 1024 * 1024 + 1 }))).toBe(
+    'gallery.videoReview.musicTooLarge'
+  );
+  expect(api.drawer!.unavailable(item({ mimeType: 'audio/wav', size: 1024, duration: 3601 }))).toBe(
+    'gallery.videoReview.musicTooLong'
+  );
+  expect(
+    api.drawer!.unavailable(item({ mimeType: 'audio/wav', size: 1024, duration: 10 }))
+  ).toBeNull();
+
+  await act(async () => api.drawer!.onPreview('song'));
+  expect(api.drawer!.getPreviewAudio()).toBe(audioNodes[0]);
+  expect(api.drawer!.playingId).toBe('song');
+  act(() => audioNodes[0]!.onended?.());
+  expect(api.drawer!.playingId).toBeNull();
+  expect(api.drawer!.getPreviewAudio()).toBeNull();
+
+  await act(async () => api.drawer!.onPreview('broken'));
+  expect(api.drawer!.getPreviewAudio()).toBe(audioNodes[1]);
+  act(() => audioNodes[1]!.onerror?.());
+  expect(api.drawer!.playingId).toBeNull();
+  expect(api.drawer!.getPreviewAudio()).toBeNull();
+  expect(api.drawer!.error).toBe('gallery.videoReview.musicFailed');
+
+  io.read.mockResolvedValueOnce({
+    file: new File(['x'], 'bad.txt', { type: 'text/plain' }),
+    filename: 'bad.txt',
+    entry: { id: 'bad' },
+  });
+  await act(async () => {
+    await expect(api.drawer!.onPreview('bad')).rejects.toThrow();
+  });
+  expect(api.drawer!.error).toBe('gallery.videoReview.musicUnsupported');
+
+  io.publish.mockRejectedValueOnce(new Error('publish failed'));
+  await act(async () => {
+    await expect(api.drawer!.onSelect('song')).rejects.toThrow('publish failed');
+  });
+  await act(async () => {
+    await expect(api.drawer!.onSelect('other')).rejects.toThrow('musicRetryPrevious');
+  });
+  expect(api.drawer!.error).toBe('gallery.videoReview.musicRetryPrevious');
 });

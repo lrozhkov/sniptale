@@ -1,5 +1,7 @@
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
+  SettingsGroup,
   SettingsSubpageTabs,
   settingsPanelClassName,
   settingsSectionClassName,
@@ -14,12 +16,6 @@ import { SettingsSecretProtectionParticipantSummary } from '../../../../secret-p
 
 type AiConnectionsView = 'integrations' | 'chrome-ai';
 
-const loadErrorBannerClassName = [
-  'flex flex-wrap items-center justify-between gap-3 rounded-md border',
-  'border-[var(--sniptale-color-danger)]/30 bg-[var(--sniptale-color-danger)]/5',
-  'px-3 py-2.5 text-sm',
-].join(' ');
-
 function resolveView(view: string | undefined): AiConnectionsView {
   return view === 'chrome-ai' ? view : 'integrations';
 }
@@ -30,8 +26,11 @@ function AIProvidersLoadErrorBanner(props: {
   onRetry: () => Promise<void>;
 }) {
   return (
-    <div role="alert" className={loadErrorBannerClassName}>
-      <span className="text-[var(--sniptale-color-danger)]">{props.error}</span>
+    <div
+      role="alert"
+      className={`${settingsErrorClassName} flex flex-wrap items-center justify-between gap-3`}
+    >
+      <span>{props.error}</span>
       <ProductActionButton
         compact
         tone="secondary"
@@ -72,11 +71,6 @@ export function AIProvidersSectionContent(props: {
       )}
       {activeView === 'integrations' ? (
         <div className="space-y-5">
-          <div className={settingsPanelClassName}>
-            <div className="-mx-2">
-              <SettingsSecretProtectionParticipantSummary participant="ai" />
-            </div>
-          </div>
           {state.loadError ? (
             <AIProvidersLoadErrorBanner
               error={state.loadError}
@@ -94,6 +88,9 @@ export function AIProvidersSectionContent(props: {
               </div>
             </>
           ) : null}
+          <SettingsGroup>
+            <SettingsSecretProtectionParticipantSummary participant="ai" />
+          </SettingsGroup>
         </div>
       ) : null}
       {activeView === 'chrome-ai' ? <AIProvidersChromeAiCard state={state} /> : null}

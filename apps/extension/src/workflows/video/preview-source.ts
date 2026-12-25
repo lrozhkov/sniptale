@@ -15,6 +15,8 @@ export interface PreviewSourceDemand {
   readonly url: string;
   /** Stable read position for an independently advancing placement of this physical asset. */
   readonly cursor?: string;
+  /** Accelerated playback may prepare one more sample during composition. */
+  readonly readAhead?: boolean;
   readonly time: number;
   readonly rangeStart?: number;
   readonly rangeEnd?: number;
@@ -33,6 +35,23 @@ export interface PreviewSourceDemand {
 /** An immutable drawable and its actual presentation interval, in seconds. */
 export interface PreviewSourceBinding {
   readonly source: VideoCompositionFrameSource;
+  /** A finished playback raster or a stack of native frames held by this lease. */
+  readonly playback?:
+    | 'raster'
+    | {
+        size: { width: number; height: number };
+        mask?: { key: string; paint(ctx: CanvasRenderingContext2D): void };
+        planes: readonly {
+          source: VideoCompositionFrameSource;
+          rect: { x: number; y: number; width: number; height: number };
+          opacity: number;
+          blend: 'over' | 'add';
+          inverse?: import('../../features/video/composition/motion/spatial-geometry').QuickEditHomography;
+          clip?: { rect: { x: number; y: number; width: number; height: number }; radius: number };
+
+          orientation?: { rotation: 0; flip: boolean };
+        }[];
+      };
   readonly timestamp: number;
   readonly nextTimestamp: number;
   readonly target: number;
@@ -55,6 +74,7 @@ export interface PreviewSourceLease {
 
 /** A presentation-ordered stream with a verified terminal timestamp. */
 export interface PreviewSourceStream {
+  readonly opaque?: boolean;
   readonly end: number;
   /** Verified container timestamp grid; absent only in injected presentation streams. */
   readonly timeResolution?: number;
@@ -79,6 +99,8 @@ export interface PreviewSourceAcquireOptions {
 
 /** Source storage outlives individual requests and retires only removed physical URLs. */
 export interface PreviewSourceProvider {
+  /** Only report confirmed opacity for the currently open physical stream. */
+  isOpaque?(url: string): boolean;
   /** Fill independent upcoming read positions without queuing an ordinary frame behind them. */
   prefetch?(
     demands: readonly PreviewSourceDemand[],
@@ -116,6 +138,7 @@ type SourceState = {
   asset: SourceAsset;
   cursor: string | undefined;
   iterator?: AsyncIterableIterator<VideoSample>;
+  ahead?: Promise<void>;
   ring: SampleEntry[];
   eof: boolean;
   retired: boolean;
@@ -231,7 +254,10 @@ async function openPreviewSource(
       dispose();
       return null;
     }
-    const end = await track.computeDuration();
+    const [end, transparent] = await Promise.all([
+      track.computeDuration(),
+      track.canBeTransparent?.().catch(() => undefined),
+    ]);
     const timeResolution = await track.getTimeResolution();
     signal.throwIfAborted();
     if (!Number.isFinite(timeResolution) || timeResolution <= 0) throw unavailable();
@@ -250,6 +276,7 @@ async function openPreviewSource(
       playbackTrack === track ? 'native' : 'configured-native'
     );
     return {
+      opaque: transparent === false,
       end,
       timeResolution,
       ...(leadingSampleTime === undefined ? {} : { leadingSampleTime }),
@@ -527,6 +554,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       if (this.active?.demands.some(inUse) || this.pending?.demands.some(inUse)) continue;
       const existing = this.sources.get(demand.url)?.positions.get(demand.cursor);
       if (
+        existing?.ahead ||
         existing?.preparing ||
         (!existing &&
           this.placements.size >= EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries)
@@ -594,6 +622,10 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         this.pending = request;
       } else this.start(request);
     });
+  }
+
+  isOpaque(url: string) {
+    return this.sources.get(url)?.stream?.opaque === true;
   }
 
   retainSources(urls: ReadonlySet<string>): void {
@@ -716,8 +748,26 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     return position;
   }
 
-  private async requiredPosition(demand: PreviewSourceDemand, signal: AbortSignal) {
+  private async requiredPosition(
+    demand: PreviewSourceDemand,
+    signal: AbortSignal,
+    discontinuity: boolean
+  ) {
     const state = this.source(demand);
+    if (state.ahead) {
+      // A seek must never wait for speculation on the old clock.
+      if (
+        discontinuity ||
+        (!demand.readAhead && demand.endpoint !== 'retained-end') ||
+        demand.time < (state.ring[0]?.sample.timestamp ?? 0) ||
+        demand.time > (state.ring.at(-1)?.sample.timestamp ?? 0) + 0.25
+      )
+        return this.source(demand, state);
+      await state.ahead;
+      signal.throwIfAborted();
+      if (this.disposed) throw aborted();
+      if (state.retired) return this.source(demand);
+    }
     const warm = state.preparing;
     if (!warm) {
       this.forgetInterest(state);
@@ -821,7 +871,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       this.bytes + bytes > limits.maxDecodedRasterBytes ||
       this.entries.size >= limits.maxDecodedRasterEntries
     ) {
-      if (position.preparing) throw new EffectRuntimeResourceError();
+      if (position.preparing || position.ahead) throw new EffectRuntimeResourceError();
       const unused = [...this.entries].find(
         (entry) =>
           entry.retained &&
@@ -891,6 +941,35 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     if (!state.asset.stream) throw aborted();
     state.eof = false;
     state.iterator = state.asset.stream.samples(target, state.asset.stream.end);
+  }
+
+  private advanceDuringPaint(state: SourceState, demand: PreviewSourceDemand) {
+    const last = state.ring.at(-1);
+    const previous = state.ring.at(-2);
+    if (
+      !demand.readAhead ||
+      state.retired ||
+      state.ahead ||
+      !state.iterator ||
+      state.eof ||
+      !last ||
+      !previous ||
+      last.sample.timestamp >= (demand.rangeEnd ?? Infinity) ||
+      previous.sample.timestamp > demand.time + ROUNDING_SECONDS
+    )
+      return;
+    const limits = EFFECT_RUNTIME_RESOURCE_LIMITS;
+    if (
+      this.bytes + last.bytes * 2 > limits.maxDecodedRasterBytes ||
+      this.entries.size + 2 > limits.maxDecodedRasterEntries
+    )
+      return;
+    // Use the ordinary bounded ring and iterator. The current lease already owns its samples.
+    state.ahead = this.advance(state)
+      .catch(() => this.discard(state, true))
+      .finally(() => {
+        delete state.ahead;
+      });
   }
 
   private async advance(state: SourceState): Promise<void> {
@@ -1199,7 +1278,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       }
       const readPosition = async (group: readonly PreviewSourceDemand[]) => {
         for (const demand of group) {
-          const state = await this.requiredPosition(demand, request.signal);
+          const state = await this.requiredPosition(demand, request.signal, request.discontinuity);
           const entry = await this.readDemand(
             state,
             demand,
@@ -1251,6 +1330,11 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         return null;
       }
       if (request.outputTime !== undefined) this.retireDeparted(request.outputTime, used);
+      for (const demand of readers.keys()) {
+        if (!demand.readAhead) continue;
+        const state = this.sources.get(demand.url)?.positions.get(demand.cursor);
+        if (state && used.has(state)) this.advanceDuringPaint(state, demand);
+      }
       const ordered = new Map(sorted.map(({ id }) => [id, bindings.get(id)!]));
       return Object.freeze({ bindings: ordered, release });
     } catch (error) {

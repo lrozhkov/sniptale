@@ -6,7 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { CollapsibleSection, CompactSelect } from './index';
+import { CollapsibleSection, CompactSelect, InspectorPanel, PanelSection } from './index';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -32,13 +32,26 @@ it('toggles collapsible sections through the compact header button', () => {
   const onOpenChange = vi.fn();
 
   render(
-    <CollapsibleSection label="Shadow" defaultOpen={false} onOpenChange={onOpenChange}>
-      Shadow controls
-    </CollapsibleSection>
+    <InspectorPanel>
+      <PanelSection label="Stroke" value="8 px">
+        <CollapsibleSection
+          label="Shadow"
+          value="On"
+          defaultOpen={false}
+          onOpenChange={onOpenChange}
+        >
+          Shadow controls
+        </CollapsibleSection>
+      </PanelSection>
+    </InspectorPanel>
   );
 
   const button = container!.querySelector<HTMLButtonElement>('button[aria-expanded]');
   expect(button!.getAttribute('aria-expanded')).toBe('false');
+  expect(button!.className).toContain('min-h-[var(--sniptale-control-height)]');
+  expect(button!.className).toContain('rounded-[var(--sniptale-control-radius)]');
+  expect(container!.innerHTML).toContain('rounded-[var(--sniptale-radius-lg)]');
+  expect(container!.innerHTML).toContain('rounded-[var(--sniptale-radius-md)]');
 
   act(() => {
     button!.click();

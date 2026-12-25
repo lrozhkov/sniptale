@@ -1,3 +1,4 @@
+import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
@@ -129,6 +130,8 @@ export function ReviewWebcamHiddenMarker(props: {
   });
   const metrics = reviewTrackMetrics(props.compact);
   const visible = preview ?? range;
+  const resizing = preview ? drag.current : null;
+  useReviewResizeBoundary(resizing, resizing ? visible[resizing.edge] : null, range, visible);
   return (
     <div
       data-ui="gallery.videoReview.webcamHiddenMarker"

@@ -36,6 +36,90 @@ describe('observability log sanitization', () => {
     expect(sanitized).not.toContain('\u0000');
   });
 
+  it('replaces short repository roots only on path boundaries', () => {
+    const sanitized = sanitizeLogText(
+      '/work/apps/extension/src/workflows/session.test.ts and apps/extension/src/workflows/session.test.ts',
+      { repositoryRoot: '/work' }
+    );
+
+    expect(sanitized).toBe(
+      '<repo>/apps/extension/src/workflows/session.test.ts and apps/extension/src/workflows/session.test.ts'
+    );
+  });
+
+  it('redacts checkout paths in prose and attached compiler arguments', () => {
+    const repositoryRoot = '/mnt/team/private-repo';
+    const log =
+      `Working directory ${repositoryRoot}. CFLAGS=-I${repositoryRoot}/src ` +
+      `-isystem${repositoryRoot}/include ${repositoryRoot}.backup`;
+
+    expect(sanitizeLogText(log, { repositoryRoot })).toBe(
+      'Working directory <repo>. CFLAGS=-I<repo>/src -isystem<repo>/include /mnt/team/private-repo.backup'
+    );
+  });
+
+  it('preserves sibling and relative paths that resemble checkout paths', () => {
+    const log =
+      '/work./src /work.Δ/src /work.~1~/src src/lib-I/work/file.ts .github/workflows/build=-I/work/check.yml';
+    expect(sanitizeLogText(log, { repositoryRoot: '/work' })).toBe(log);
+  });
+
+  it('keeps the checkout-relative location when the root contains a registered value', () => {
+    const repositoryRoot = '/mnt/team/qa-user/private-repo';
+    expect(
+      sanitizeLogText(`${repositoryRoot}/file.ts`, {
+        repositoryRoot,
+        sensitiveValues: ['qa-user'],
+      })
+    ).toBe('<repo>/file.ts');
+  });
+
+  it('redacts registered values that contain a checkout path', () => {
+    const repositoryRoot = '/mnt/team/private-repo';
+    const subject = `Private subject at ${repositoryRoot}.`;
+    const log = `[main 1234567] ${subject}\nAuthorization: Bearer private-bearer`;
+
+    expect(sanitizeLogText(log, { repositoryRoot, sensitiveValues: [subject, 'Bearer'] })).toBe(
+      '[main 1234567] <redacted>\nAuthorization: <redacted>'
+    );
+  });
+
+  it('redacts a registered value that crosses the checkout boundary', () => {
+    expect(
+      sanitizeLogText('/mnt/team/private-repo/file.ts', {
+        repositoryRoot: '/mnt/team/private-repo',
+        sensitiveValues: ['private-repo/file'],
+      })
+    ).toBe('<redacted>.ts');
+  });
+
+  it('keeps the checkout-relative location when the root resembles a secret assignment', () => {
+    const repositoryRoot = '/mnt/team/token=work,private-project';
+    expect(sanitizeLogText(`${repositoryRoot}/file.ts`, { repositoryRoot })).toBe('<repo>/file.ts');
+  });
+
+  it('redacts compiler output paths and paths in quoted prose', () => {
+    expect(
+      sanitizeLogText('gcc -o/work/a.out -B/work/bin. Error: "Unable to open /work."', {
+        repositoryRoot: '/work',
+      })
+    ).toBe('gcc -o<repo>/a.out -B<repo>/bin. Error: "Unable to open <repo>."');
+  });
+
+  it('keeps surrounding JSON when a quoted secret contains a header', () => {
+    expect(
+      sanitizeLogText('{"cookie":"Cookie: session=synthetic","file":"src/file.ts"} Cookie: hidden')
+    ).toBe('{"cookie":"<redacted>","file":"src/file.ts"} Cookie: <redacted>');
+  });
+
+  it('redacts a private home filename after a structured value delimiter', () => {
+    expect(
+      sanitizeLogText('token=/home/alice/cache,private-file.pem', {
+        repositoryRoot: '/work/checkout',
+      })
+    ).toBe('token=<redacted>');
+  });
+
   it('keeps the sanitized end of bounded failure output', () => {
     const tail = sanitizeBoundedConsoleTail(
       `private-prefix\n${'x'.repeat(200)}\nAssertionError: expected true`,

@@ -6,7 +6,7 @@ import {
   MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   anchorReviewVisualSource,
   projectReviewVisualAnchor,
-  reviewVisualAnchorDuration,
+  focusAnchorDuration,
 } from './visual-anchor';
 import { projectReviewVisualRange, retimeReviewResultRange } from './timeline-placement';
 import {
@@ -293,7 +293,7 @@ export function projectReviewFocusGroups(
         const clock = {
           offset: slice.offset,
           rate: slice.rate,
-          duration: reviewVisualAnchorDuration(visualAnchor),
+          duration: focusAnchorDuration(region),
           enter: region.enter,
           exit: region.exit,
         };

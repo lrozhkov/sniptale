@@ -1,3 +1,4 @@
+import { switchScenarioMode } from './scenario-mode';
 import { expect, type Locator } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
@@ -102,7 +103,15 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       .locator('.guide-page-header')
       .getByRole('button', { name: 'Оформление', exact: true })
       .click();
-    await expect(panel.locator('h2')).toHaveText('Весь сценарий');
+    const rows = panel.locator(
+      '.guide-default-appearance .guide-html-fields .sniptale-parameter-row'
+    );
+    const edges = await rows.evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect().right)
+    );
+    expect(edges.length).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThanOrEqual(1);
+    await expect(panel.locator('h2')).toHaveText('Всё руководство');
     await expect(
       panel.locator('.guide-default-appearance .guide-inspector-group').first()
     ).toHaveCSS('border-top-width', '0px');
@@ -174,12 +183,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       await page.keyboard.press('Space');
       await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
       await expect(panel.locator('.guide-inspector-group-body').first()).toBeVisible();
-      await page
-        .getByRole('button', {
-          name: locale === 'ru' ? 'Интерактивный тур' : 'Interactive tour',
-          exact: true,
-        })
-        .click();
+      await switchScenarioMode(page, 'tour');
       const tourPanel = page.locator('#guide-inspector-panel');
       await tourPanel
         .getByRole('navigation')
@@ -297,9 +301,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         'compare',
         { tourFixture: '1' }
       );
-      await page
-        .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-        .click();
+      await switchScenarioMode(page, 'tour');
       await page
         .locator('#guide-library-panel')
         .getByRole('button', { name: ru ? 'Навигационный слайд' : 'Navigation slide', exact: true })
@@ -311,12 +313,12 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         .locator('.guide-project-name input')
         .evaluate((node) => getComputedStyle(node).borderRadius);
       expect.soft(await title.evaluate((node) => getComputedStyle(node).borderRadius)).toBe(radius);
-      await expect(title).toHaveCSS('height', '36px');
-      await expect(title).toHaveCSS('font-size', '12px');
-      const leftTab = page.locator('.guide-left-navigation [aria-selected="true"]');
-      await expect.soft(leftTab).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+      await expect(title).toHaveCSS('height', '32px');
+      await expect(title).toHaveCSS('font-size', '13px');
+      const leftHeading = page.locator('#guide-library-panel .guide-inspector-heading h2');
+      await expect.soft(leftHeading).toHaveText(ru ? 'Слайды' : 'Slides');
       await expect
-        .soft(leftTab)
+        .soft(leftHeading)
         .toHaveCSS('color', await panel.evaluate((node) => getComputedStyle(node).color));
       await title.fill('Navigation title');
       const controls = title.locator('..').locator('.guide-voice-control');
@@ -486,17 +488,19 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       await expect
         .soft(panel.locator('.guide-inspector-group-heading h3').first())
         .toHaveCSS('font-weight', '600');
-      const separators = await panel.locator('.guide-inspector-section').evaluateAll((sections) =>
-        sections.slice(1).map((section) => {
-          const group = section.querySelector('.guide-inspector-group')!;
-          return (
-            parseFloat(getComputedStyle(section).borderTopWidth) +
-            parseFloat(getComputedStyle(group).borderTopWidth)
-          );
-        })
+      const groups = panel.locator('.guide-inspector-section .guide-inspector-group[data-open]');
+      expect(await groups.count()).toBeGreaterThan(1);
+      const surfaces = await groups.evaluateAll((sections) =>
+        sections.map((group) => ({
+          line: getComputedStyle(group).borderTopWidth,
+          fill: getComputedStyle(group).backgroundColor,
+          expanded: group.getAttribute('data-open') === 'true',
+        }))
       );
-      expect(separators.length).toBeGreaterThan(0);
-      expect(separators.every((width) => width === 1)).toBe(true);
+      expect(surfaces.every(({ line }) => line === '0px')).toBe(true);
+      expect(surfaces.some(({ expanded, fill }) => expanded && fill !== 'rgba(0, 0, 0, 0)')).toBe(
+        true
+      );
       await info.attach(`navigation-feedback-${locale}-${theme}`, {
         body: await panel.screenshot(),
         contentType: 'image/png',
@@ -579,9 +583,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         }),
         contentType: 'image/png',
       });
-      await page
-        .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-        .click();
+      await switchScenarioMode(page, 'tour');
       await page
         .locator('.guide-page-header')
         .getByRole('button', { name: ru ? 'Оформление' : 'Appearance', exact: true })
@@ -725,12 +727,7 @@ for (const locale of ['ru', 'en'] as const) {
           fullPage: false,
         });
       }
-      await page
-        .getByRole('button', {
-          name: locale === 'ru' ? 'Интерактивный тур' : 'Interactive tour',
-          exact: true,
-        })
-        .click();
+      await switchScenarioMode(page, 'tour');
       await page
         .locator('#guide-library-panel')
         .getByRole('button', {
@@ -824,9 +821,7 @@ for (const [locale, theme] of [
     await figure.locator('img').click();
     for (const representation of ['guide', 'tour']) {
       if (representation === 'tour') {
-        await page
-          .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-          .click();
+        await switchScenarioMode(page, 'tour');
       }
       const actions = representation === 'tour' ? page.locator('.tour-header-controls') : panel;
       const edit = actions.getByRole('button', {
@@ -903,7 +898,7 @@ for (const [locale, theme] of [
       'compare',
       { tourFixture: '1', projectId }
     );
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
       panel.getByRole('navigation').getByRole('tab', { name, exact: true });
@@ -919,7 +914,11 @@ for (const [locale, theme] of [
         await page.keyboard.press('Enter');
         await expect(button).toHaveAttribute('aria-selected', 'true');
         expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-        await expect(panel.locator('.guide-inspector-disclosure')).toHaveCount(0);
+        await expect(
+          panel.locator(
+            '.guide-inspector-group[data-level="section"] > .guide-inspector-group-heading .guide-inspector-disclosure'
+          )
+        ).toHaveCount(0);
         if (
           label === 'image-slide' &&
           (await button.getAttribute('aria-label')) === t('scenario.editor.tourObjects')
@@ -1132,7 +1131,7 @@ for (const [locale, theme] of [
         projectId,
       }
     );
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await page.locator('.tour-slide-select').first().click();
     await expect(category(t('scenario.editor.tourNarration'))).toHaveCount(0);
     await expect(panel.locator('.tour-audio-binding')).toHaveCount(0);
@@ -1239,7 +1238,7 @@ async function checkTourObjectActions(panel: Locator, t: ReturnType<typeof creat
   expect.soft(geometry.inset).toBeGreaterThanOrEqual(0);
   expect.soft(geometry.left).toBeGreaterThanOrEqual(0);
   expect.soft(geometry.right).toBeGreaterThanOrEqual(0);
-  expect.soft(geometry.height).toBe(28);
+  expect.soft(geometry.height).toBe(32);
   await back.hover();
   await back.focus();
   await back.page().keyboard.press('Tab');
@@ -1270,16 +1269,34 @@ async function checkTourObjectActions(panel: Locator, t: ReturnType<typeof creat
     .toBe(true);
   const remove = panel.getByRole('button', { name: t('common.actions.delete'), exact: true });
   await remove.scrollIntoViewIfNeeded();
-  const separator = await remove.evaluate((node) => {
+  await panel.page().mouse.move(0, 0);
+  const separation = await remove.evaluate((node) => {
     const group = node.parentElement!;
-    const style = getComputedStyle(group);
+    const previous = group.previousElementSibling!;
     return {
-      border: parseFloat(style.borderTopWidth),
-      padding: parseFloat(style.paddingTop),
-      color: style.borderTopColor,
+      border: getComputedStyle(group).borderTopWidth,
+      gap: node.getBoundingClientRect().top - previous.getBoundingClientRect().bottom,
+      color: getComputedStyle(node).color,
     };
   });
-  expect.soft(separator.border).toBeGreaterThanOrEqual(1);
-  expect.soft(separator.padding).toBeGreaterThanOrEqual(8);
-  expect.soft(separator.color).not.toBe('rgba(0, 0, 0, 0)');
+  expect(separation.border).toBe('0px');
+  expect(separation.gap).toBeGreaterThanOrEqual(8);
+  // Probe the same rendered action in its locked state without starting a project conflict.
+  await expect(remove).toBeEnabled();
+  await remove.evaluate((node: HTMLButtonElement) => {
+    node.disabled = true;
+  });
+  try {
+    await remove.hover();
+    await remove.evaluate(async (node) => {
+      await Promise.all(node.getAnimations().map((effect) => effect.finished));
+    });
+    await expect(remove).toHaveCSS('color', separation.color);
+  } finally {
+    await remove.evaluate((node: HTMLButtonElement) => {
+      node.disabled = false;
+    });
+  }
+  await remove.hover();
+  await expect(remove).not.toHaveCSS('color', separation.color);
 }

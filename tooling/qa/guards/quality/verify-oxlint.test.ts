@@ -5,14 +5,18 @@ import { expect, it, vi } from 'vitest';
 
 it('keeps oxlint scoped to JS-like files and skips empty scopes', async () => {
   const module = await import('./verify-oxlint.mjs');
+  const { isIgnoredRelativePath } = await import('../../analysis/repository/shared-paths.mjs');
 
   expect(
     module.collectOxlintFiles([
       'tooling/qa/guards/quality/verify-oxlint.mjs',
       'docs/readme.md',
       '.tmp/generated.ts',
+      'tooling/design-reference/.generated/pickers.js',
     ])
   ).toEqual(['tooling/qa/guards/quality/verify-oxlint.mjs']);
+  expect(isIgnoredRelativePath('tooling/design-reference/.generated/pickers.js')).toBe(true);
+  expect(isIgnoredRelativePath('apps/extension/src/.generated/probe.ts')).toBe(false);
   expect(module.runOxlint({ files: [] }).step).toEqual(
     expect.objectContaining({
       label: 'Oxlint',

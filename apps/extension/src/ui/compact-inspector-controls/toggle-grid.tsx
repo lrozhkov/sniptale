@@ -4,7 +4,7 @@ import { cx } from './shared';
 
 const TOGGLE_GRID_TEXT_CLASS_NAME = [
   'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap',
-  'text-[11px] font-semibold leading-none',
+  'font-[family-name:var(--sniptale-font-interface)] text-[12px] font-medium leading-none',
 ].join(' ');
 
 export function ToggleGrid(props: {
@@ -27,6 +27,9 @@ export function ToggleGrid(props: {
       role="group"
       aria-label={props.ariaLabel}
       className={cx('grid gap-1.5', resolveCompactGridClassName(columns))}
+      style={
+        props.showLabelsWithIcons ? { gridTemplateColumns: `repeat(${columns}, auto)` } : undefined
+      }
     >
       {props.options.map((option) => (
         <ToggleGridOption
@@ -62,20 +65,21 @@ function ToggleGridOption({
       title={option.label}
       onClick={option.onToggle}
       className={cx(
-        'flex h-10 min-w-0 items-center justify-center rounded-[9px] border px-2 transition',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_72%,transparent)]',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_62%,transparent)]',
+        'flex min-h-[var(--sniptale-control-height)] min-w-0 items-center justify-center',
+        'rounded-[var(--sniptale-control-radius)] border px-2 transition',
+        'border-[color:var(--sniptale-control-edge)]',
+        'bg-[color:var(--sniptale-color-field)]',
         'text-[color:var(--sniptale-color-text-secondary)]',
-        'hover:border-[color:var(--sniptale-color-border-strong)]',
+        'hover:border-[color:var(--sniptale-control-focus-edge)]',
+        'hover:bg-[color:var(--sniptale-color-field-hover)]',
+        'hover:text-[color:var(--sniptale-color-text-primary)]',
         option.active &&
           [
-            'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_55%,var(--sniptale-color-border-soft)_45%)]',
-            'bg-transparent text-[color:var(--sniptale-color-accent)]',
-            'hover:border-[color:color-mix(' +
-              'in_srgb,var(--sniptale-color-accent)_72%,var(--sniptale-color-border-soft)_28%)]',
-            'hover:bg-transparent hover:text-[color:var(--sniptale-color-accent-emphasis)]',
+            'border-[color:var(--sniptale-control-focus-edge)]',
+            'bg-[color:var(--sniptale-color-surface-hover)]',
+            'text-[color:var(--sniptale-color-text-primary)]',
           ].join(' '),
-        showLabelWithIcon && 'gap-1',
+        showLabelWithIcon && 'gap-1.5',
         className
       )}
     >
@@ -91,7 +95,7 @@ function ToggleGridIcon({ children }: { children: React.ReactNode }) {
   return (
     <span
       aria-hidden="true"
-      className="flex shrink-0 items-center justify-center [&_svg]:!h-[17px] [&_svg]:!w-[17px]"
+      className="flex shrink-0 items-center justify-center [&_svg]:!h-4 [&_svg]:!w-4"
     >
       {children}
     </span>

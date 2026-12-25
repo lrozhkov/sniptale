@@ -48,9 +48,12 @@ type StorageDraftsContentProps = {
   policy: LocalStoragePolicy;
   policyLoaded: boolean;
   retryTrashPolicy(): void;
+  retryUsage?: () => void | Promise<void>;
   trashPolicyFeedback: TrashPolicyFeedback;
   updatePolicy(patch: Partial<LocalStoragePolicy>): Promise<void>;
   usage: StorageUsageState | null;
+  usageLoadFailed?: boolean;
+  usageLoading?: boolean;
   view: 'drafts' | 'storage';
 };
 
@@ -74,7 +77,6 @@ export function StorageDraftsContent(props: StorageDraftsContentProps) {
             tone="secondary"
             type="button"
             disabled={props.busy}
-            title={translate('settings.storageDrafts.resetDefaults')}
             onClick={props.onResetRequest}
           >
             <RotateCcw aria-hidden="true" size={14} />
@@ -112,6 +114,7 @@ function NewItemsSection(
         <SettingsControlRow key={key} label={label}>
           <ProductSelect<LocalStorageDestination>
             aria-label={label}
+            containerClassName="settings-compact-select-shell"
             disabled={props.busy}
             value={value}
             options={destinationOptions}
@@ -227,6 +230,7 @@ function RetentionRow(props: {
     <SettingsControlRow label={props.label} {...(props.indented ? { indented: true } : {})}>
       <ProductSelect<string>
         aria-label={props.label}
+        containerClassName="settings-compact-select-shell"
         disabled={props.disabled}
         value={String(props.value)}
         options={retentionOptions}
@@ -239,7 +243,13 @@ function RetentionRow(props: {
 function StorageUsageSection(
   props: Pick<
     StorageDraftsContentProps,
-    'busy' | 'localDataStatus' | 'onDeleteLocalDataRequest' | 'usage'
+    | 'busy'
+    | 'localDataStatus'
+    | 'onDeleteLocalDataRequest'
+    | 'retryUsage'
+    | 'usage'
+    | 'usageLoadFailed'
+    | 'usageLoading'
   >
 ) {
   const statusColor =
@@ -251,8 +261,26 @@ function StorageUsageSection(
       <div className="px-2">
         {props.usage ? (
           <UsageGrid usage={props.usage} />
+        ) : props.usageLoadFailed ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 text-sm text-[var(--sniptale-color-danger)]"
+          >
+            <span>{translate('settings.storageDrafts.error')}</span>
+            {props.retryUsage ? (
+              <ProductActionButton
+                compact
+                tone="secondary"
+                type="button"
+                disabled={Boolean(props.usageLoading)}
+                onClick={() => void props.retryUsage?.()}
+              >
+                {translate('settings.storageDrafts.retry')}
+              </ProductActionButton>
+            ) : null}
+          </div>
         ) : (
-          <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
+          <p role="status" className="text-sm text-[var(--sniptale-color-text-secondary)]">
             {translate('settings.storageDrafts.loading')}
           </p>
         )}

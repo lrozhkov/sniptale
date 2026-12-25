@@ -1,3 +1,4 @@
+import { includedDocument } from '../../features/video/review/montage/scene-edit';
 import { layerContent } from '../../features/video/review/montage/layer-content';
 import {
   canvasEvents,
@@ -425,12 +426,16 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const snapshot = structuredClone(args.snapshot);
   const workspace = snapshot.workspace;
   signal.throwIfAborted();
-  const authored = replayReviewHistory(
+  const originalDocument = replayReviewHistory(
     workspace.history,
     workspace.cursor,
     workspace.source,
     reviewDocumentBaseline(workspace)
   );
+  const authored =
+    args.selection || workspace.advanced.ui.mode !== 'advanced'
+      ? originalDocument
+      : includedDocument(originalDocument);
   // Content flows through history ops; ui chrome stays with the whole-state record.
   const sequence =
     authored.sequence && effectiveSequence(authored.sequence, workspace.advanced.ui.mode);
@@ -1210,12 +1215,12 @@ export function reviewExportPresentations(
   const segments = buildReviewTimeMap(duration, edits);
   return {
     keyCues: scheduleReviewKeys(
-      canvasEvents(eventSequence, markers),
+      canvasEvents(eventSequence, markers, advanced.interactionTimeline),
       advanced.keyAnimations ?? [],
       segments
     ),
     clickCues: scheduleReviewClicks(
-      canvasEvents(eventSequence, markers),
+      canvasEvents(eventSequence, markers, advanced.interactionTimeline),
       advanced.clickAnimations ?? [],
       segments
     ),

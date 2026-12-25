@@ -1,3 +1,5 @@
+import { perspectiveFields, perspectiveScale } from '@sniptale/runtime-contracts/video/spatial';
+import { defaultVirtualCamera } from '../../features/video/project/motion/virtual-camera';
 import { hasCursorComposition } from '../../features/video/project/motion/spatial';
 import { ReviewPreviewRendererContext } from './use-preview-preferences';
 import { zoomPreviewGpuProjection, type ZoomPreviewGpuInput } from './zoom-preview-gpu';
@@ -32,11 +34,15 @@ import { ReviewSpotlightPreview } from './spotlight-preview';
 import {
   useCallback,
   useContext,
+  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type Dispatch,
+  type KeyboardEvent,
+  type PointerEvent,
   type RefObject,
   type SetStateAction,
 } from 'react';
@@ -162,6 +168,16 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
   const imageFailed = prepared.value ? surface.imageFailed : false;
   const positionInteractive = prepared.value ? surface.positionInteractive : false;
   const spatialToolsInteractive = prepared.value ? surface.spatialToolsInteractive : false;
+  const is3dUnavailable = activeProps.region.effect === '3d' && previewStatus === 'unavailable';
+  const schematicInteractive =
+    is3dUnavailable &&
+    !activeProps.disabled &&
+    !activeProps.playback &&
+    !activeProps.cursorFollowing &&
+    !(hasCursorComposition(activeProps.region.cursorComposition) && !activeProps.selectedKeyId) &&
+    activeProps.spatialEdit?.enabled !== false &&
+    !activeProps.spatialEdit?.region.dormant &&
+    Boolean(activeProps.spatialEdit);
   return (
     <section
       data-ui="gallery.videoReview.zoomPreview"
@@ -172,18 +188,35 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
       className="space-y-2"
     >
       {prepared.value || !prepared.failed ? (
-        <ZoomPreviewNavigation
+        is3dUnavailable && (!activeProps.spatialEdit || activeProps.cursorFollowing) ? (
+          <PreviewCameraFollowStatus
+            {...(prepared.value?.admission ?? EMPTY_ADMISSION)}
+            nominalScale={activeProps.region.transform.scale}
+          />
+        ) : (
+          <ZoomPreviewNavigation
+            region={activeProps.region}
+            selectedKeyId={activeProps.selectedKeyId}
+            cursorFollowing={activeProps.cursorFollowing}
+            edit={activeProps.spatialEdit}
+            controls={controls}
+            interactive={is3dUnavailable ? schematicInteractive : spatialToolsInteractive}
+            admission={prepared.value?.admission ?? EMPTY_ADMISSION}
+          />
+        )
+      ) : null}
+      {is3dUnavailable ? (
+        <SpatialTiltSchematic
           region={activeProps.region}
-          selectedKeyId={activeProps.selectedKeyId}
-          cursorFollowing={activeProps.cursorFollowing}
           edit={activeProps.spatialEdit}
-          controls={controls}
-          interactive={spatialToolsInteractive}
-          admission={prepared.value?.admission ?? EMPTY_ADMISSION}
+          axis={controls.axis}
+          interactive={schematicInteractive}
+          onPreview={activeProps.onPreview}
         />
       ) : null}
       <div
         ref={bounds}
+        hidden={is3dUnavailable}
         {...previewInteractionHandlers(
           positionInteractive && controls.tool === 'position',
           activeProps.sourceTime,
@@ -219,6 +252,7 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
       <ZoomPreviewFeedback
         status={previewStatus}
         imageFailed={imageFailed}
+        hideUnavailableNotice={is3dUnavailable}
         onRetry={() => {
           if (props.media?.failed) {
             props.media.retry();
@@ -229,6 +263,193 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
         }}
       />
     </section>
+  );
+}
+
+function clampTiltAngle(value: number, axis: 'rotateX' | 'rotateY'): number {
+  const limits = perspectiveFields[axis];
+  return Math.min(limits.max, Math.max(limits.min, value));
+}
+
+/** Compact interactive 3D tilt schematic used when no source frame is available. */
+function SpatialTiltSchematic(props: {
+  region: QuickEditZoomRegion;
+  edit: ZoomPreviewProps['spatialEdit'];
+  axis: SpatialAxis;
+  interactive: boolean;
+  onPreview: ZoomPreviewProps['onPreview'];
+}) {
+  const committed =
+    props.edit?.region.perspective ?? props.region.perspective ?? DEFAULT_QUICK_EDIT_PERSPECTIVE;
+  const shown = props.region.perspective ?? committed;
+  const [draft, setDraft] = useState<{ rotateX: number; rotateY: number } | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    baseX: number;
+    baseY: number;
+    nextX: number;
+    nextY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const { onPreview } = props;
+  const cancelDrag = useCallback(() => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDraft(null);
+    onPreview?.(null);
+  }, [onPreview]);
+
+  const cancelCurrentDrag = useEffectEvent(cancelDrag);
+  const dragging = draft !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    if (!props.interactive) {
+      cancelCurrentDrag();
+      return;
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && dragRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelCurrentDrag();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [dragging, props.interactive]);
+
+  const rotateX = draft?.rotateX ?? shown.rotateX;
+  const rotateY = draft?.rotateY ?? shown.rotateY;
+  const rotateZ = shown.rotateZ;
+  const strengthPercent =
+    (shown.strength ?? DEFAULT_QUICK_EDIT_PERSPECTIVE.strength) * 100 * perspectiveScale;
+  const fov = shown.camera?.fov ?? defaultVirtualCamera().fov;
+  const fovScale = Math.min(
+    1.25,
+    Math.max(0.5, Math.tan((53.1 * Math.PI) / 360) / Math.tan((fov * Math.PI) / 360))
+  );
+  const label = translate('gallery.videoReview.spatialDragTilt');
+
+  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    if (!props.interactive || event.button !== 0) return;
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      baseX: committed.rotateX,
+      baseY: committed.rotateY,
+      nextX: committed.rotateX,
+      nextY: committed.rotateY,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const nextX =
+      props.axis === 'y'
+        ? drag.baseX
+        : clampTiltAngle(Math.round(drag.baseX + (drag.startY - event.clientY)), 'rotateX');
+    const nextY =
+      props.axis === 'x'
+        ? drag.baseY
+        : clampTiltAngle(Math.round(drag.baseY + (event.clientX - drag.startX)), 'rotateY');
+    if (nextX === drag.nextX && nextY === drag.nextY) return;
+    drag.nextX = nextX;
+    drag.nextY = nextY;
+    drag.moved = true;
+    setDraft({ rotateX: nextX, rotateY: nextY });
+    props.onPreview?.({
+      perspective: { ...committed, enabled: true, rotateX: nextX, rotateY: nextY },
+    });
+  };
+
+  const handlePointerUp = (event: PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setDraft(null);
+    props.onPreview?.(null);
+    if (drag.moved && props.edit) {
+      props.edit.onCommit(props.edit.revision, {
+        perspective: { ...committed, enabled: true, rotateX: drag.nextX, rotateY: drag.nextY },
+      });
+    }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
+    if (!props.interactive || !props.edit) return;
+    const step = event.shiftKey ? 5 : 1;
+    let nextX = committed.rotateX;
+    let nextY = committed.rotateY;
+    if (event.key === 'ArrowUp' && props.axis !== 'y') {
+      nextX = clampTiltAngle(committed.rotateX + step, 'rotateX');
+    } else if (event.key === 'ArrowDown' && props.axis !== 'y') {
+      nextX = clampTiltAngle(committed.rotateX - step, 'rotateX');
+    } else if (event.key === 'ArrowRight' && props.axis !== 'x') {
+      nextY = clampTiltAngle(committed.rotateY + step, 'rotateY');
+    } else if (event.key === 'ArrowLeft' && props.axis !== 'x') {
+      nextY = clampTiltAngle(committed.rotateY - step, 'rotateY');
+    } else {
+      return;
+    }
+    event.preventDefault();
+    if (nextX !== committed.rotateX || nextY !== committed.rotateY) {
+      props.edit.onCommit(props.edit.revision, {
+        perspective: { ...committed, enabled: true, rotateX: nextX, rotateY: nextY },
+      });
+    }
+  };
+
+  return (
+    <svg
+      className="review-spatial-schematic"
+      viewBox="0 0 184 72"
+      data-ui="gallery.videoReview.spatialTiltSchematic"
+      data-drag={props.interactive ? 'tilt' : undefined}
+      role={props.interactive ? 'application' : undefined}
+      tabIndex={props.interactive ? 0 : undefined}
+      aria-label={props.interactive ? label : undefined}
+      aria-hidden={props.interactive ? undefined : true}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={cancelDrag}
+      onLostPointerCapture={cancelDrag}
+      onKeyDown={handleKeyDown}
+    >
+      {props.interactive ? <title>{label}</title> : null}
+      <g
+        style={{
+          transformOrigin: 'center',
+          transform: [
+            `perspective(${6300 / Math.max(1, strengthPercent)}px)`,
+            `scale(${fovScale})`,
+            `rotateZ(${rotateZ}deg)`,
+            `rotateX(${rotateX}deg)`,
+            `rotateY(${rotateY}deg)`,
+          ].join(' '),
+        }}
+      >
+        <rect
+          x="48"
+          y="12"
+          width="88"
+          height="48"
+          rx="3"
+          fill="var(--review-spatial-schematic-fill)"
+          stroke="currentColor"
+          strokeWidth="2"
+        />
+        <path d="M48 36H136M92 12V60" stroke="currentColor" strokeDasharray="3 3" />
+      </g>
+    </svg>
   );
 }
 
@@ -939,12 +1160,20 @@ function previewInteractionHandlers(
 function ZoomPreviewFeedback(props: {
   status: ReturnType<typeof useZoomPreviewFrame>['status'];
   imageFailed: boolean;
+  hideUnavailableNotice?: boolean | undefined;
   onRetry(): void;
 }) {
   return (
     <>
       {props.status === 'unavailable' ? (
-        <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
+        <p
+          role="status"
+          className={
+            props.hideUnavailableNotice
+              ? 'sr-only'
+              : 'text-xs text-[var(--sniptale-color-text-muted)]'
+          }
+        >
           {translate('gallery.videoReview.zoomPreviewUnavailable')}
         </p>
       ) : null}

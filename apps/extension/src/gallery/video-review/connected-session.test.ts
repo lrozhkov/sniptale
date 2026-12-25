@@ -32,6 +32,7 @@ it('keeps the authoritative history on conflict and lets the client retry after 
     events.capture()
   )!;
   const submit = vi.fn().mockRejectedValueOnce(Error('conflict'));
+  const video = vi.fn().mockResolvedValue('ready');
   const client = connectedReview(
     {
       projectId: 'recording:r',
@@ -41,11 +42,18 @@ it('keeps the authoritative history on conflict and lets the client retry after 
     },
     submit,
     vi.fn(),
-    vi.fn().mockResolvedValue('ready'),
+    video,
     vi.fn().mockResolvedValue({ previews: [] })
   );
   const local = client.resource.session;
   try {
+    video.mockResolvedValueOnce('data:image/png;base64,YQ==');
+    const cover = await local.readProjectCover!();
+    expect(cover?.type).toBe('image/png');
+    expect(cover?.size).toBe(1);
+    expect(video).toHaveBeenLastCalledWith('first', view.version, { kind: 'project-cover' });
+    video.mockResolvedValueOnce('data:text/html;base64,YQ==');
+    expect(await local.readProjectCover!()).toBeUndefined();
     const subscriber = vi.fn();
     const unsubscribe = local.subscribe(subscriber);
     expect(client.version()).toBe(view.version);
@@ -78,6 +86,9 @@ it('keeps the authoritative history on conflict and lets the client retry after 
     unsubscribe();
     await expect(local.drainAutosave()).rejects.toThrow('conflict');
     expect(local.getSnapshot().error).toBe('conflict');
+    video.mockClear();
+    expect(await local.readProjectCover!()).toBeUndefined();
+    expect(video).not.toHaveBeenCalled();
     expect(session.getSnapshot().error).toBeNull();
     await expect(client.resource.video!.call({ kind: 'video-status' })).rejects.toThrow('conflict');
     await expect(
@@ -98,6 +109,9 @@ it('keeps the authoritative history on conflict and lets the client retry after 
   } finally {
     events.unsubscribe();
     await local.dispose();
+    video.mockClear();
+    expect(await local.readProjectCover!()).toBeUndefined();
+    expect(video).not.toHaveBeenCalled();
     await session.dispose();
     vi.unstubAllGlobals();
   }

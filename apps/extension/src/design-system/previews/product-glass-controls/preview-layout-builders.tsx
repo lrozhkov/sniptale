@@ -1,71 +1,67 @@
-import { Check, MoreVertical } from 'lucide-react';
-import type { getProductPreviewCopy } from '../support/product';
+import { useState } from 'react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
+import type { AppLocale } from '../../../platform/i18n';
+import { localizePreviewCopy } from '../support/copy';
 import { DesignSystemFloatingPreviewFrame, designSystemPreview } from '../support/provider';
 import {
   ProductGlassArrowGrid,
   ProductGlassChip,
-  ProductGlassChipIcon,
-  ProductGlassColorField,
-  ProductGlassColorRow,
   ProductGlassDimMarker,
   ProductGlassIconButton,
   ProductGlassMiniButton,
-  ProductGlassOptionGrid,
   ProductGlassRow,
-  ProductGlassSectionLabel,
   ProductGlassThreeColumnGrid,
 } from '@sniptale/ui/product-glass-controls/controls';
-import { CompactColorSelector } from '../../../ui/color-selector';
 
-type ProductPreviewCopy = ReturnType<typeof getProductPreviewCopy>;
+function ArrowGridPreview({ locale }: { locale: AppLocale }) {
+  const [direction, setDirection] = useState<'up' | 'left' | 'right' | 'down'>('right');
+  const upLabel = localizePreviewCopy(locale, ['Сместить вверх', 'Offset up']);
+  const leftLabel = localizePreviewCopy(locale, ['Сместить влево', 'Offset left']);
+  const rightLabel = localizePreviewCopy(locale, ['Сместить вправо', 'Offset right']);
+  const downLabel = localizePreviewCopy(locale, ['Сместить вниз', 'Offset down']);
 
-function buildOptionGridPreview(copy: ProductPreviewCopy) {
-  return designSystemPreview(
-    'product.ui.glass-controls',
-    'option-grid',
-    <DesignSystemFloatingPreviewFrame minHeight={136}>
-      <div className="max-w-[320px]">
-        <ProductGlassSectionLabel>{copy.documentation}</ProductGlassSectionLabel>
-        <ProductGlassOptionGrid>
-          <ProductGlassChip stacked active>
-            <ProductGlassChipIcon>
-              <Check className="h-4 w-4" />
-            </ProductGlassChipIcon>
-            <span>{copy.defaultLabel}</span>
-          </ProductGlassChip>
-          <ProductGlassChip stacked>
-            <ProductGlassChipIcon>
-              <MoreVertical className="h-4 w-4" />
-            </ProductGlassChipIcon>
-            <span>{copy.active}</span>
-          </ProductGlassChip>
-        </ProductGlassOptionGrid>
-      </div>
-    </DesignSystemFloatingPreviewFrame>
-  );
-}
-
-function buildArrowGridPreview(copy: ProductPreviewCopy) {
-  return designSystemPreview(
-    'product.ui.glass-controls',
-    'arrow-grid',
+  return (
     <DesignSystemFloatingPreviewFrame minHeight={148}>
       <ProductGlassArrowGrid>
         <span />
-        <ProductGlassIconButton aria-label={copy.more}>
-          <Check className="h-4 w-4" />
+        <ProductGlassIconButton
+          active={direction === 'up'}
+          aria-pressed={direction === 'up'}
+          aria-label={upLabel}
+          title={upLabel}
+          onClick={() => setDirection('up')}
+        >
+          <ArrowUp className="h-4 w-4" />
         </ProductGlassIconButton>
         <span />
-        <ProductGlassIconButton aria-label={copy.less}>
-          <Check className="h-4 w-4" />
+        <ProductGlassIconButton
+          active={direction === 'left'}
+          aria-pressed={direction === 'left'}
+          aria-label={leftLabel}
+          title={leftLabel}
+          onClick={() => setDirection('left')}
+        >
+          <ArrowLeft className="h-4 w-4" />
         </ProductGlassIconButton>
         <ProductGlassDimMarker style={{ fontSize: 12 }}>±</ProductGlassDimMarker>
-        <ProductGlassIconButton active aria-label={copy.active}>
-          <Check className="h-4 w-4" />
+        <ProductGlassIconButton
+          active={direction === 'right'}
+          aria-pressed={direction === 'right'}
+          aria-label={rightLabel}
+          title={rightLabel}
+          onClick={() => setDirection('right')}
+        >
+          <ArrowRight className="h-4 w-4" />
         </ProductGlassIconButton>
         <span />
-        <ProductGlassIconButton aria-label={copy.defaultLabel}>
-          <Check className="h-4 w-4" />
+        <ProductGlassIconButton
+          active={direction === 'down'}
+          aria-pressed={direction === 'down'}
+          aria-label={downLabel}
+          title={downLabel}
+          onClick={() => setDirection('down')}
+        >
+          <ArrowDown className="h-4 w-4" />
         </ProductGlassIconButton>
         <span />
       </ProductGlassArrowGrid>
@@ -73,61 +69,48 @@ function buildArrowGridPreview(copy: ProductPreviewCopy) {
   );
 }
 
-function buildControlRowPreview(copy: ProductPreviewCopy) {
-  return designSystemPreview(
-    'product.ui.glass-controls',
-    'row',
+function ControlRowPreview({ locale }: { locale: AppLocale }) {
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const labels = [
+    localizePreviewCopy(locale, ['Малый', 'Small']),
+    localizePreviewCopy(locale, ['Средний', 'Medium']),
+    localizePreviewCopy(locale, ['Крупный', 'Large']),
+  ];
+  const decreaseLabel = localizePreviewCopy(locale, ['Уменьшить размер', 'Decrease size']);
+  const increaseLabel = localizePreviewCopy(locale, ['Увеличить размер', 'Increase size']);
+
+  return (
     <DesignSystemFloatingPreviewFrame minHeight={124}>
       <ProductGlassRow spread className="w-full max-w-[320px]">
         <ProductGlassThreeColumnGrid>
-          <ProductGlassChip active>{copy.active}</ProductGlassChip>
-          <ProductGlassChip>{copy.defaultLabel}</ProductGlassChip>
-          <ProductGlassChip>{copy.more}</ProductGlassChip>
+          {labels.map((label, index) => (
+            <ProductGlassChip
+              key={label}
+              active={selectedIndex === index}
+              aria-pressed={selectedIndex === index}
+              onClick={() => setSelectedIndex(index)}
+            >
+              {label}
+            </ProductGlassChip>
+          ))}
         </ProductGlassThreeColumnGrid>
         <ProductGlassRow>
-          <ProductGlassMiniButton aria-label={copy.less}>-</ProductGlassMiniButton>
-          <ProductGlassMiniButton aria-label={copy.more}>+</ProductGlassMiniButton>
+          <ProductGlassMiniButton
+            aria-label={decreaseLabel}
+            title={decreaseLabel}
+            onClick={() => setSelectedIndex((prev) => Math.max(0, prev - 1))}
+          >
+            -
+          </ProductGlassMiniButton>
+          <ProductGlassMiniButton
+            aria-label={increaseLabel}
+            title={increaseLabel}
+            onClick={() => setSelectedIndex((prev) => Math.min(labels.length - 1, prev + 1))}
+          >
+            +
+          </ProductGlassMiniButton>
         </ProductGlassRow>
       </ProductGlassRow>
-    </DesignSystemFloatingPreviewFrame>
-  );
-}
-
-function buildColorRowPreview(copy: ProductPreviewCopy) {
-  return designSystemPreview(
-    'product.ui.glass-controls',
-    'color-row',
-    <DesignSystemFloatingPreviewFrame minHeight={176}>
-      <ProductGlassColorRow className="w-full max-w-[360px]">
-        <ProductGlassColorField
-          label={copy.active}
-          value="#0080ff"
-          colors={['#0080ff', '#22c55e', '#ef4444']}
-          pickerTrigger={
-            <CompactColorSelector
-              label={copy.active}
-              title={copy.active}
-              value="#0080ff"
-              pickerOnly
-              onChange={() => undefined}
-            />
-          }
-        />
-        <ProductGlassColorField
-          label={copy.defaultLabel}
-          value="#111827"
-          colors={['#111827', '#f59e0b', '#a855f7']}
-          pickerTrigger={
-            <CompactColorSelector
-              label={copy.defaultLabel}
-              title={copy.defaultLabel}
-              value="#111827"
-              pickerOnly
-              onChange={() => undefined}
-            />
-          }
-        />
-      </ProductGlassColorRow>
     </DesignSystemFloatingPreviewFrame>
   );
 }
@@ -145,10 +128,19 @@ function buildDimMarkerPreview() {
   );
 }
 
-export function buildGridLayoutPreviews(copy: ProductPreviewCopy) {
-  return [buildOptionGridPreview(copy), buildArrowGridPreview(copy)];
+export function buildGridLayoutPreviews(locale: AppLocale) {
+  return [
+    designSystemPreview(
+      'product.ui.glass-controls',
+      'arrow-grid',
+      <ArrowGridPreview locale={locale} />
+    ),
+  ];
 }
 
-export function buildRowLayoutPreviews(copy: ProductPreviewCopy) {
-  return [buildControlRowPreview(copy), buildColorRowPreview(copy), buildDimMarkerPreview()];
+export function buildRowLayoutPreviews(locale: AppLocale) {
+  return [
+    designSystemPreview('product.ui.glass-controls', 'row', <ControlRowPreview locale={locale} />),
+    buildDimMarkerPreview(),
+  ];
 }

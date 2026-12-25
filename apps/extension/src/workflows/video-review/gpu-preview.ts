@@ -129,11 +129,18 @@ import {
 } from './cut-transition-frames';
 import type { reviewCutTransitionAt } from '../../features/video/review/cuts';
 
+export interface ReviewGpuPlaybackGroup {
+  primary: VideoFrame;
+  group: GpuPreviewGroup;
+  mask?: { key: string; paint(ctx: CanvasRenderingContext2D): void };
+}
+
 interface ReviewGpuRenderInput {
   scene: PreviewScene;
   dimensions: Dimensions;
   geometry: ReviewPresentedGeometry;
   frame: VideoFrame;
+  playbackGroup?: ReviewGpuPlaybackGroup;
   exportEnhancer?: ExportEnhancer | undefined;
   freezeSampleIdentity?: object | undefined;
   sourceSample?: Pick<ReviewTransitionSample, 'timestamp' | 'draw'> | undefined;
@@ -1618,7 +1625,6 @@ export function createReviewGpuPreview(args: {
         image: currentImage,
         resultTime: geometry.resultTime,
         omitAnnotationText: deferStyleViewportAnnotations || finalAnnotationText.length > 0,
-        flatSample: !input.transition && !styleTransition && !input.cameraOverride && !splitScreen,
         primitives,
         cameraOverride: input.cameraOverride,
         fps: input.fps,
@@ -2359,7 +2365,23 @@ export function createReviewGpuPreview(args: {
           }),
         };
       } else {
-        let source = input.frame;
+        let source: VideoFrame | GpuPreviewGroup = input.playbackGroup?.group ?? input.frame;
+        if (input.playbackGroup?.mask) {
+          const { group, mask } = input.playbackGroup;
+          const role = 'preview-gpu-stack-mask';
+          const material = primitives.material(role, mask.key, group.output, mask.paint);
+          const alphaMask = {
+            source: material.source,
+            rect: { x: 0, y: 0, ...group.logical },
+            ...(material.revision ? { cache: { key: role, revision: material.revision } } : {}),
+          };
+          source = {
+            ...group,
+            layers: group.layers.map((plane, i) =>
+              i === group.layers.length - 1 ? { ...plane, alphaMask } : plane
+            ),
+          };
+        }
         let sourceTime = input.sourceTime;
         let orientation = input.orientation;
         let selectedSample: Pick<ReviewTransitionSample, 'timestamp' | 'draw'> = moving;

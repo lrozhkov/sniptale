@@ -374,7 +374,8 @@ it('suppresses native audio download affordances in Trash', () => {
     />
   );
   const audio = container?.querySelector('audio');
-  expect(audio?.controls).toBe(true);
+  expect(audio?.controls).toBe(false);
+  expect(container?.querySelector('[data-ui="gallery.audio.transport"]')).not.toBeNull();
   expect(audio?.getAttribute('controlslist')).toBe('nodownload');
   const contextMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
   act(() => audio?.dispatchEvent(contextMenu));
@@ -565,10 +566,13 @@ it('wires interactive preview actions and tag editing handlers', async () => {
   expect(browserTabs.create).toHaveBeenCalledExactlyOnceWith({
     url: 'https://example.test/editor',
   });
-  expect(onResetChanges).toHaveBeenCalledTimes(1);
+  // Reset belongs to the filename slot, exercised through the mounted preview in index.test.tsx.
+  expect(onResetChanges).not.toHaveBeenCalled();
   expect(onDownload).toHaveBeenCalledTimes(1);
   expect(onCopy).toHaveBeenCalledTimes(1);
-  expect(onDelete).toHaveBeenCalledTimes(1);
+  expect(onDelete).toHaveBeenCalledTimes(2);
+  expect(onDelete).toHaveBeenNthCalledWith(1, expect.objectContaining({ intent: 'trash' }));
+  expect(onDelete).toHaveBeenNthCalledWith(2, expect.objectContaining({ intent: 'permanent' }));
 });
 
 it('offers gallery quick review only for a video media item with an available source', () => {

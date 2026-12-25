@@ -148,7 +148,9 @@ it.each(['fan', 'orbit'] as const)(
       rotation.frameAt(time).layers.find((layer) => layer.trackId === 'b')!;
     const center = (time: number) => lead(time).placement.x + lead(time).placement.width / 2;
     expect(center(1.25)).toBeGreaterThan(0.5);
-    expect(center(1.8)).toBeCloseTo(0.5, 6);
+    expect(center(1.8)).toBeGreaterThan(center(1.9));
+    expect(center(1.9)).toBeGreaterThan(center(2));
+    expect(center(2)).toBeCloseTo(0.5, 6);
     expect(lead(1.8).placement.width).toBeLessThan(lead(2).placement.width);
     expect(Math.abs(lead(1.8).card!.y)).toBeGreaterThan(0);
     for (const time of [1.01, 1.49, 1.51, 1.85, 1.3, 2]) {

@@ -23,8 +23,8 @@
   );
   --inspector-numeric-icon-size: var(--reference-inspector-icon-size, 14px);
   --inspector-numeric-icon-stroke: var(--reference-inspector-icon-stroke, 1.4px);
-  --inspector-numeric-control-height: var(--control-height, 32px);
-  --inspector-numeric-radius: var(--radius, 4px);
+  --inspector-numeric-control-height: var(--sniptale-control-height, var(--control-height, 32px));
+  --inspector-numeric-radius: var(--sniptale-control-radius, var(--radius, 4px));
   --inspector-numeric-text: var(--text, var(--sniptale-color-text-primary));
   --inspector-numeric-secondary: var(--secondary, var(--sniptale-color-text-secondary));
   --inspector-numeric-panel: var(--panel, var(--sniptale-color-surface-panel));
@@ -68,10 +68,6 @@
   .compound-field > .radius-value:focus,
   .numeric-editor input:focus {
     outline: 0 solid transparent;
-  }
-  .numeric-editor input::selection {
-    background: var(--sniptale-color-border-strong);
-    color: var(--inspector-numeric-text);
   }
   .field-action {
     flex: 0 0 var(--inspector-numeric-action-width);
@@ -247,21 +243,18 @@
   flex: 1;
   align-items: center;
   min-width: 0;
-  min-height: 32px;
+  min-height: var(--sniptale-control-height);
   gap: 4px;
   padding-inline: 8px;
-  border: 1px solid var(--sniptale-color-field-border);
-  border-radius: 4px;
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-control-radius);
   background: var(--sniptale-color-field);
-  font: var(--sniptale-font-weight-interface, 400) 13px / 18px var(--sniptale-font-interface);
+  font: var(--sniptale-control-value-font);
   cursor: text;
 }
 .sniptale-numeric-entry:hover,
 .sniptale-numeric-entry:focus-within {
-  background: var(--sniptale-color-field-hover);
-}
-.sniptale-numeric-entry:focus-within {
-  border-color: var(--sniptale-color-field-focus);
+  border-color: var(--sniptale-control-focus-edge);
 }
 .sniptale-numeric-entry > :is(input, span) {
   font: inherit;
@@ -271,27 +264,31 @@
   flex: none;
   color: var(--sniptale-color-text-secondary);
 }
-.sniptale-numeric-entry > input::selection {
-  background: var(--sniptale-color-border-strong);
-  color: var(--sniptale-color-text-primary);
+
+.sniptale-framed-stepper[data-stepper-density='compact'] {
+  --sniptale-stepper-button-width: 24px;
+}
+
+[data-stepper-density='paired'] .sniptale-framed-stepper,
+.sniptale-framed-stepper[data-stepper-density='paired'] {
+  --sniptale-stepper-button-width: 20px;
 }
 
 .sniptale-framed-stepper[data-stepper-placement='sides'] {
   position: relative;
   min-inline-size: 0;
-  height: 32px;
-  padding-inline: 30px;
-  border: 1px solid var(--sniptale-color-field-border);
-  border-radius: 4px;
+  height: var(--sniptale-control-height);
+  padding-inline: var(--sniptale-stepper-button-width, calc(var(--sniptale-control-height) - 2px));
+  border: 1px solid var(--sniptale-control-edge);
+  border-radius: var(--sniptale-control-radius);
   background: var(--sniptale-color-field);
 }
 
-.sniptale-framed-stepper[data-stepper-placement='sides']:hover {
-  background: var(--sniptale-color-field-hover);
-}
-
-.sniptale-framed-stepper[data-stepper-placement='sides']:focus-within {
-  border-color: var(--sniptale-color-field-focus);
+.sniptale-framed-stepper[data-stepper-placement='sides']:has(input:enabled):is(
+    :hover,
+    :focus-within
+  ) {
+  border-color: var(--sniptale-control-focus-edge);
 }
 
 .sniptale-framed-stepper[data-stepper-placement='sides'] .sniptale-numeric-entry {
@@ -301,17 +298,19 @@
   align-items: center;
   gap: 3px;
   min-width: 0;
-  min-height: 30px;
+  min-height: calc(var(--sniptale-control-height) - 2px);
   padding-inline: 2px;
   border-color: transparent;
+  border-radius: var(--sniptale-control-inner-radius);
   background: transparent;
-  font: var(--font-control-weight, 400) var(--font-control-size, 13px) /
-    var(--font-control-line, 18px) var(--font-ui, var(--sniptale-font-interface));
+  font: var(--sniptale-control-value-font);
   cursor: text;
 }
 
-.sniptale-framed-stepper .sniptale-numeric-entry > :is(input, span) {
-  font: inherit;
+.sniptale-numeric-entry > .sniptale-numeric-unit {
+  font: var(--sniptale-control-value-font);
+  font-size: var(--sniptale-control-unit-size);
+  line-height: 18px;
 }
 
 .sniptale-framed-stepper [data-placement='sides'] {
@@ -328,8 +327,10 @@
   text-align: center;
 }
 
-.sniptale-framed-stepper .sniptale-numeric-entry > input:enabled {
-  cursor: text;
+.sniptale-framed-stepper[data-stepper-placement='sides']
+  .sniptale-numeric-entry:has(> input:enabled:not(:focus)),
+.sniptale-framed-stepper .sniptale-numeric-entry > input:enabled:not(:focus) {
+  cursor: ew-resize;
 }
 
 .sniptale-framed-stepper [data-placement='sides'] > button {
@@ -337,10 +338,11 @@
   inset-block-start: 0;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: var(--sniptale-stepper-button-width, calc(var(--sniptale-control-height) - 2px));
+  height: 100%;
   pointer-events: auto;
   cursor: pointer;
+  transition: color var(--sniptale-control-hover-duration) ease;
 }
 
 .sniptale-framed-stepper [data-placement='sides'] > button:first-child {
@@ -357,6 +359,45 @@
   stroke-width: 1.4;
 }
 
+.sniptale-framed-stepper [data-placement='sides'] > button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.sniptale-numeric-value[data-density='compact'],
+.sniptale-compact-workspace .sniptale-numeric-value[data-density='compact'] {
+  --sniptale-control-height: 28px;
+  --sniptale-parameter-control-height: 28px;
+  --sniptale-stepper-button-width: 20px;
+  height: var(--sniptale-control-height);
+  min-height: var(--sniptale-control-height);
+  margin-inline-start: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+.sniptale-compact-workspace .sniptale-numeric-value[data-density='compact'] {
+  width: 100%;
+}
+
+.sniptale-framed-stepper[data-density='compact'][data-stepper-placement='sides']
+  .sniptale-numeric-entry {
+  min-height: calc(var(--sniptale-control-height) - 2px);
+  padding-inline: 2px;
+  gap: 2px;
+}
+
+.sniptale-framed-stepper[data-density='compact'] [data-placement='sides'] > button,
+.sniptale-framed-stepper[data-density='compact'] [data-placement='sides'] > button:hover {
+  background: transparent;
+}
+
+.sniptale-framed-stepper[data-density='compact'][data-stepper-placement='sides']:has(
+    > .sniptale-numeric-entry > input:focus
+  ) {
+  border-color: var(--sniptale-color-accent, var(--sniptale-control-focus-edge));
+}
+
 @layer utilities {
   .sniptale-inspector-numeric .compound-field button.field-action[data-command-press] {
     --sniptale-control-icon-stroke: var(--inspector-numeric-icon-stroke);
@@ -367,5 +408,212 @@
     button.field-action[data-command-press]:focus-visible {
     outline: 1px solid var(--inspector-numeric-field-focus) !important;
     outline-offset: -2px;
+  }
+}
+
+.sniptale-compact-workspace .sniptale-parameter-row:has(.sniptale-numeric-dial) {
+  --sniptale-parameter-label-share: min(42%, max(0px, calc(100% - 164px)));
+}
+
+.sniptale-numeric-dial {
+  --dial-entry-bg: var(--sniptale-color-surface-panel);
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: var(--sniptale-control-height);
+  min-height: var(--sniptale-control-height);
+  padding: 3px 3px 3px 9px;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+:is(.sniptale-disclosure, .sniptale-disclosure-shell, .sniptale-panel-section)
+  .sniptale-numeric-dial {
+  --dial-entry-bg: var(--sniptale-color-surface-input);
+}
+
+.sniptale-numeric-dial * {
+  box-sizing: border-box;
+}
+
+.sniptale-numeric-dial:not([data-disabled='true']):is(:hover, :focus-within) {
+  border-color: var(--sniptale-control-focus-edge);
+}
+
+.sniptale-numeric-dial[data-invalid='true'] {
+  border-color: var(--sniptale-color-danger);
+}
+
+.sniptale-numeric-dial[data-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sniptale-numeric-dial-range {
+  --dial-track-bg: linear-gradient(
+    90deg,
+    var(--sniptale-color-accent) var(--dial-pct, 0%),
+    var(--sniptale-color-field-border) var(--dial-pct, 0%)
+  );
+  --dial-thumb-transition: transform 160ms ease, box-shadow 160ms ease;
+  --dial-thumb-border: 2px solid var(--sniptale-color-accent);
+  --dial-thumb-halo: 0 0 0 4px var(--sniptale-control-tint);
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: ew-resize;
+}
+
+.sniptale-numeric-dial-range:disabled {
+  cursor: not-allowed;
+}
+
+.sniptale-numeric-dial-range:focus-visible {
+  outline: 2px solid var(--sniptale-color-accent);
+  outline-offset: 2px;
+  border-radius: var(--sniptale-control-inner-radius);
+}
+
+.sniptale-numeric-dial-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 99px;
+  background: var(--dial-track-bg);
+}
+
+.sniptale-numeric-dial-range::-moz-range-track {
+  height: 3px;
+  border-radius: 99px;
+  background: var(--dial-track-bg);
+}
+
+.sniptale-numeric-dial-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border: var(--dial-thumb-border);
+  border-radius: 50%;
+  background: var(--sniptale-color-surface-panel);
+  transition: var(--dial-thumb-transition);
+}
+
+.sniptale-numeric-dial-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: var(--dial-thumb-border);
+  border-radius: 50%;
+  background: var(--sniptale-color-surface-panel);
+  transition: var(--dial-thumb-transition);
+}
+
+.sniptale-numeric-dial-range:enabled:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: var(--dial-thumb-halo);
+}
+
+.sniptale-numeric-dial-range:enabled:is(:hover, :focus-visible)::-moz-range-thumb {
+  transform: scale(1.12);
+  box-shadow: var(--dial-thumb-halo);
+}
+
+.sniptale-numeric-dial > .sniptale-numeric-dial-field.sniptale-numeric-value {
+  width: auto;
+  min-width: 0;
+  height: 24px;
+  min-height: 24px;
+  margin-inline-start: 0;
+  flex: none;
+  opacity: 1;
+}
+
+.sniptale-numeric-dial .sniptale-numeric-dial-field > .sniptale-numeric-entry {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--sniptale-control-inner-radius);
+  background: var(--dial-entry-bg);
+  font: var(--sniptale-control-value-font);
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.sniptale-numeric-dial:not([data-disabled='true'])
+  .sniptale-numeric-dial-field
+  > .sniptale-numeric-entry:hover {
+  border-color: var(--sniptale-color-field-border);
+}
+
+.sniptale-numeric-dial:not([data-disabled='true'])
+  .sniptale-numeric-dial-field
+  > .sniptale-numeric-entry:focus-within {
+  border-color: var(--sniptale-color-accent);
+  background: var(--dial-entry-bg);
+  box-shadow: 0 0 0 2px var(--sniptale-control-tint);
+}
+
+.sniptale-numeric-dial .sniptale-numeric-dial-field > .sniptale-numeric-entry > input {
+  field-sizing: fixed;
+  flex: none;
+  width: 5.5ch;
+  height: 18px;
+  min-width: 28px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  color: var(--sniptale-color-text-primary);
+  text-align: right;
+  outline: none;
+  box-shadow: none;
+}
+
+.sniptale-compact-workspace
+  .sniptale-numeric-dial
+  .sniptale-numeric-dial-field:not(.sniptale-framed-stepper)
+  .sniptale-numeric-entry
+  > input:focus {
+  min-width: 28px;
+  padding-inline-start: 0;
+}
+
+.sniptale-numeric-dial
+  .sniptale-numeric-dial-field
+  > .sniptale-numeric-entry
+  > .sniptale-numeric-unit {
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-numeric-dial,
+  .sniptale-numeric-dial .sniptale-numeric-dial-field > .sniptale-numeric-entry {
+    transition: none;
+  }
+
+  .sniptale-numeric-dial-range::-webkit-slider-thumb {
+    transition: none;
+    transform: none !important;
+  }
+
+  .sniptale-numeric-dial-range::-moz-range-thumb {
+    transition: none;
+    transform: none !important;
   }
 }

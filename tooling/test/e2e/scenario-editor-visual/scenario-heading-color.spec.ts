@@ -8,6 +8,7 @@ import {
 } from '../extension-critical.helpers';
 import { translate } from '../support/catalog-fixture';
 import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { switchScenarioMode } from './scenario-mode';
 const check = expect.configure({ soft: true, timeout: 1000 });
 
 for (const theme of ['light', 'dark'] as const) {
@@ -31,20 +32,7 @@ for (const theme of ['light', 'dark'] as const) {
         'secondary'
       );
       await page.screenshot({ path: info.outputPath('inspector-utilities.png'), fullPage: false });
-      const mode = page.locator('.tour-representation-switch [aria-pressed="true"]');
-      await page.mouse.move(700, 100);
-      await check(mode).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-      await check(mode).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await check(mode.locator(':scope > .sniptale-command-content > span')).toHaveCSS(
-        'font-size',
-        '13px'
-      );
-      await check(mode.locator('svg')).toHaveCSS(
-        'color',
-        await mode.evaluate((node) => getComputedStyle(node).color)
-      );
-      await mode.hover();
-      await check(mode).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(page.locator('.tour-representation-switch')).toHaveCount(0);
       await panel
         .getByRole('navigation')
         .getByRole('tab', { name: ru ? 'Оформление' : 'Appearance', exact: true })
@@ -139,9 +127,7 @@ for (const theme of ['light', 'dark'] as const) {
         return next.getBoundingClientRect().top - node.getBoundingClientRect().bottom;
       });
       check(spacing).toBeGreaterThanOrEqual(12);
-      await page
-        .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-        .click();
+      await switchScenarioMode(page, 'tour');
       const all = panel.getByRole('button', {
         name: ru ? 'Показать все настройки' : 'Show all settings',
         exact: true,

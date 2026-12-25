@@ -439,7 +439,14 @@ export function createGalleryGridMetrics(args: {
     );
     const startRow = Math.max(0, Math.min(firstVisibleRow, totalRows - 1) - GRID_OVERSCAN_ROWS);
     const endRow = Math.min(totalRows, lastVisibleRow + GRID_OVERSCAN_ROWS);
-    if (previous?.startRow === startRow && previousEnd === endRow) return previous;
+    // Retain a row on both sides when crossing a boundary or reversing a drag.
+    if (
+      previous &&
+      previous.startRow <= Math.max(0, firstVisibleRow - 1) &&
+      previousEnd >= Math.min(totalRows, lastVisibleRow + 1) &&
+      previousEnd - previous.startRow <= endRow - startRow + GRID_OVERSCAN_ROWS
+    )
+      return previous;
     previousEnd = endRow;
     previous = {
       columnCount,

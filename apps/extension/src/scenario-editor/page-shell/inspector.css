@@ -23,33 +23,43 @@
 }
 .guide-inspector-group {
   min-width: 0;
-  padding-block-end: 12px;
 }
-.guide-inspector-group + .guide-inspector-group {
-  padding-block-start: 12px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
+.guide-inspector-group.sniptale-disclosure-shell {
+  border-radius: var(--sniptale-control-radius);
 }
-.guide-panel-scroll > .guide-inspector-group:first-child,
-.guide-inspector-section > .guide-inspector-group:first-child,
-.guide-default-appearance .guide-style-fields > .guide-inspector-group:first-child {
-  padding-top: 0;
-  border-top: none;
+.guide-inspector-group + .guide-inspector-group,
+.guide-inspector-section + .guide-inspector-section,
+.guide-default-appearance > * + * {
+  margin-block-start: 8px;
 }
-.guide-inspector-categorized .guide-inspector-group {
-  padding-block: 0;
-  border-top: none;
+.guide-inspector-group.sniptale-disclosure-shell .guide-inspector-group.sniptale-disclosure-shell {
+  background: transparent;
 }
-.guide-inspector-categorized .guide-inspector-group + .guide-inspector-group {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
+.guide-inspector-group[data-open='false']:has(
+    > .guide-inspector-group-heading .sniptale-disclosure-trigger:hover
+  ) {
+  background: var(--sniptale-disclosure-fill);
+}
+.guide-inspector-group.sniptale-disclosure-shell {
+  transition: background-color var(--sniptale-control-hover-duration, 120ms) ease;
+}
+.guide-inspector-group-heading .sniptale-disclosure-trigger {
+  width: 100%;
+  transition: color var(--sniptale-control-hover-duration, 120ms) ease;
+}
+.guide-inspector-group-heading .sniptale-disclosure-trigger:hover > svg {
+  color: inherit;
+}
+.guide-inspector-group.sniptale-disclosure-shell
+  .guide-inspector-group
+  > .guide-inspector-group-body {
+  padding: var(--sniptale-control-gap, 6px) 0 0;
 }
 .guide-inspector-group-heading {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 24px;
-  margin-bottom: 8px;
   color: var(--sniptale-color-text-primary);
 }
 .guide-inspector-group-heading > svg {
@@ -59,13 +69,13 @@
   flex: 1;
   margin: 0;
   min-width: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: var(--sniptale-font-weight-interface-heading);
   line-height: 20px;
 }
 .guide-inspector-group-body {
   display: grid;
-  gap: 4px;
+  gap: var(--sniptale-control-gap);
   min-width: 0;
 }
 .guide-inspector-panel .scenario-inspector-action:not([data-inspector-icon]) {
@@ -115,26 +125,22 @@
 }
 .guide-inspector-panel .guide-image-description small {
   color: var(--sniptale-color-text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
 }
 .guide-inspector-panel .guide-inspector-hint {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--sniptale-color-text-secondary);
 }
 .guide-inspector-bulk {
   display: grid;
   gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
 }
 .guide-inspector-panel .guide-appearance-heading {
   min-height: 32px;
   margin-block: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
 }
 .guide-inspector-panel .guide-appearance-heading h3 {
   font: var(--sniptale-font-weight-interface-heading) 14px / 20px var(--sniptale-font-sans);
@@ -175,8 +181,6 @@
 }
 .guide-inspector-reset {
   margin-top: 4px;
-  padding-top: 12px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
 }
 .guide-inspector-reset button {
   max-width: 100%;
@@ -237,17 +241,9 @@
   flex: none;
   color: var(--sniptale-color-text-muted);
 }
-:is(.guide-inspector-panel, .guide-export-inspector) .sniptale-disclosure-trigger:hover,
-:is(.guide-inspector-panel, .guide-export-inspector) .sniptale-disclosure > summary:hover {
-  background: var(--sniptale-color-surface-hover);
-  color: var(--sniptale-color-text-primary-strong);
-}
 .guide-inspector-panel > .guide-panel-scroll {
+  container: guide-inspector-body / inline-size;
   padding: 8px 12px 12px;
-}
-.guide-inspector-panel .guide-inspector-section + .guide-inspector-section {
-  border-top: 1px solid var(--sniptale-color-border-soft);
-  padding-top: 12px;
 }
 .guide-inspector-group-body[hidden] {
   display: none;
@@ -255,19 +251,12 @@
 .guide-inspector-panel .scenario-inspector-action .sniptale-command-content > svg {
   flex: none;
 }
-.guide-inspector-panel .tour-object-add button {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  min-height: 32px;
-  padding-inline: 2px;
-  gap: 0;
-}
 .guide-inspector-static-heading {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  min-height: 34px;
+  padding-inline: 12px;
 }
 .guide-inspector-static-heading > svg {
   flex: none;
@@ -304,23 +293,10 @@
   padding-top: 8px;
 }
 .guide-inspector-panel .tour-object-destructive-actions {
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
+  margin-top: 8px;
 }
 .guide-inspector-panel .tour-object-destructive-actions > .scenario-inspector-action-danger {
   margin-top: 0;
-}
-.guide-inspector-panel .sniptale-input,
-.guide-inspector-panel .sniptale-textarea {
-  border-radius: var(--sniptale-radius-sm);
-  font-size: 13px;
-  line-height: 18px;
-}
-.guide-inspector-panel .sniptale-input {
-  height: 32px;
-  min-height: 32px;
-  padding: 6px 8px;
 }
 .guide-inspector-panel .tour-layout-setting {
   display: grid;
@@ -331,7 +307,7 @@
   cursor: pointer;
 }
 .guide-inspector-panel button:disabled {
-  cursor: not-allowed;
+  cursor: default;
 }
 @container (max-width: 300px) {
   .guide-inspector-panel .tour-layout-setting {
@@ -404,7 +380,7 @@
 }
 :is(.tour-contents-select, .tour-object-row) {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-columns: minmax(16px, auto) minmax(0, 1fr);
   align-items: start;
   gap: 6px;
   min-width: 0;
@@ -479,7 +455,7 @@
   color: var(--sniptale-color-text-secondary);
 }
 .guide-page
-  :is(.guide-inspector-panel, .guide-library-panel)
+  :is(.guide-inspector-panel, .guide-library-panel, .guide-project-materials)
   :is(.tour-contents-actions, .tour-object-item-actions, .guide-resource-actions)
   > button {
   border-color: transparent;
@@ -489,7 +465,7 @@
   transition: color 120ms ease;
 }
 .guide-page
-  :is(.guide-inspector-panel, .guide-library-panel)
+  :is(.guide-inspector-panel, .guide-library-panel, .guide-project-materials)
   :is(.tour-contents-actions, .tour-object-item-actions, .guide-resource-actions)
   > button:hover:not(:disabled) {
   border-color: transparent;
@@ -498,7 +474,7 @@
   color: var(--sniptale-color-text-primary-strong);
 }
 .guide-page
-  :is(.guide-inspector-panel, .guide-library-panel)
+  :is(.guide-inspector-panel, .guide-library-panel, .guide-project-materials)
   :is(.tour-contents-actions, .tour-object-item-actions, .guide-resource-actions)
   button.sniptale-btn-danger:hover:not(:disabled) {
   color: var(--sniptale-color-danger);
@@ -506,7 +482,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .guide-page
-    :is(.guide-inspector-panel, .guide-library-panel)
+    :is(.guide-inspector-panel, .guide-library-panel, .guide-project-materials)
     :is(.tour-contents-actions, .tour-object-item-actions, .guide-resource-actions)
     > button {
     transition: none;
@@ -537,7 +513,6 @@
 /* Appearance subgroups stay subordinate to their parent in both presentation modes. */
 .guide-inspector-panel .guide-inspector-group[data-level='group'] {
   border: 0;
-  padding-block: 0;
 }
 .guide-inspector-panel .guide-inspector-group[data-level='group'] + .guide-inspector-group {
   margin-top: 12px;
@@ -642,5 +617,136 @@
   }
   .tour-object-row:is(:hover, :focus-visible) .tour-object-row-chevron {
     translate: none;
+  }
+}
+
+/* Keep one continuous baseline under the tabs and optional reset action. */
+.guide-inspector-panel .sniptale-workspace-inspector-tabs > nav {
+  align-items: center;
+  padding-block-end: 8px;
+  margin-block-end: 8px;
+  border-block-end: 1px solid var(--sniptale-color-border-soft);
+}
+.guide-inspector-panel .sniptale-workspace-inspector-tabs > nav > [data-variant='track'] {
+  margin-bottom: 0;
+  padding-block: 0;
+  border-bottom: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-inspector-group.sniptale-disclosure-shell,
+  .guide-inspector-group-heading .sniptale-disclosure-trigger {
+    transition: none;
+  }
+}
+
+/* Two independent group columns at wide inspector body widths without remounting on resize. */
+.guide-inspector-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 8px;
+  column-gap: var(--sniptale-inspector-column-gap, 16px);
+  align-items: start;
+  min-width: 0;
+}
+.guide-inspector-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-inline-size: var(--sniptale-inspector-row-max, 468px);
+}
+.guide-inspector-single {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-inline-size: var(--sniptale-inspector-row-max, 468px);
+}
+:is(.guide-inspector-column, .guide-inspector-single)
+  > .guide-inspector-section
+  + .guide-inspector-section {
+  margin-block-start: 0;
+}
+.guide-inspector-panel .guide-inspector-categorized,
+.guide-inspector-panel .tour-object-destructive-actions,
+.guide-inspector-panel .guide-inspector-bulk,
+.guide-inspector-panel [data-ui='shared.categorized-inspector.section-heading'],
+.guide-inspector-panel .guide-appearance > .guide-numbering-fields,
+.guide-inspector-panel .sniptale-workspace-inspector-tabs .guide-inspector-section,
+.guide-inspector-panel .guide-appearance > .guide-inspector-group,
+.guide-inspector-panel
+  .guide-image-controls:not(:has(> .guide-inspector-group + .guide-inspector-group))
+  > .guide-inspector-group {
+  max-inline-size: var(--sniptale-inspector-row-max, 468px);
+}
+
+@container guide-inspector-body (min-width: 600px) {
+  .guide-inspector-panel .guide-inspector-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .guide-inspector-panel .guide-inspector-column {
+    max-inline-size: none;
+  }
+  .guide-inspector-panel
+    .guide-appearance:has(> .guide-inspector-section + .guide-inspector-section) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto minmax(0, 1fr);
+    column-gap: var(--sniptale-inspector-column-gap, 16px);
+    row-gap: 8px;
+    align-items: start;
+  }
+  .guide-inspector-panel
+    .guide-appearance:has(> .guide-inspector-section + .guide-inspector-section)
+    > .guide-inspector-section {
+    margin-block-start: 0;
+    min-width: 0;
+  }
+  .guide-inspector-panel
+    .guide-appearance:has(> .guide-inspector-section + .guide-inspector-section)
+    > .guide-inspector-section:nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .guide-inspector-panel
+    .guide-appearance:has(> .guide-inspector-section + .guide-inspector-section)
+    > .guide-inspector-section:nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .guide-inspector-panel
+    .guide-appearance:has(> .guide-inspector-section + .guide-inspector-section)
+    > .guide-inspector-section:nth-child(3) {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+  }
+  .guide-inspector-panel
+    .guide-appearance:has(> .guide-inspector-section + .guide-inspector-section)
+    .guide-appearance-heading {
+    margin-block-start: 0;
+  }
+  .guide-inspector-panel
+    .guide-image-controls:has(> .guide-inspector-group + .guide-inspector-group),
+  .guide-inspector-panel .guide-default-appearance {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--sniptale-inspector-column-gap, 16px);
+    row-gap: 8px;
+    align-items: start;
+  }
+  .guide-inspector-panel .guide-default-appearance {
+    display: grid;
+  }
+  .guide-inspector-panel
+    .guide-image-controls:has(> .guide-inspector-group + .guide-inspector-group)
+    > .guide-inspector-group
+    + .guide-inspector-group,
+  .guide-inspector-panel .guide-default-appearance > * + * {
+    margin-block-start: 0;
+  }
+  .guide-inspector-panel
+    .guide-image-controls:has(> .guide-inspector-group + .guide-inspector-group)
+    > .guide-inspector-bulk,
+  .guide-inspector-panel .guide-default-appearance > .guide-inspector-bulk {
+    grid-column: 1 / -1;
   }
 }

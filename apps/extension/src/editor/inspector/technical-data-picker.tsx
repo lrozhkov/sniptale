@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
-import { CheckboxField, SegmentedRow } from '../../ui/compact-inspector-controls';
+import { OptionRow, SegmentedRow } from '../../ui/compact-inspector-controls';
 import React, { useMemo } from 'react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
@@ -89,15 +89,13 @@ function TechnicalDataLayoutToggle(props: {
 
 function TechnicalDataOptionRow({ checked, onToggle, option }: TechnicalDataOptionRowProps) {
   return (
-    <div className={cx('min-w-0', 'text-[color:var(--sniptale-color-text-secondary)]', 'w-full')}>
-      <CheckboxField
-        shape="round"
-        dataUi={`editor.technical-data.field-${option.kind}`}
-        label={translate(option.labelKey)}
-        value={checked}
-        onChange={onToggle}
-      />
-    </div>
+    <OptionRow
+      appearance="field"
+      dataUi={`editor.technical-data.field-${option.kind}`}
+      label={translate(option.labelKey)}
+      active={checked}
+      onToggle={onToggle}
+    />
   );
 }
 

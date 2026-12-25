@@ -7,7 +7,11 @@ import type { TourSelection } from './selection';
 import { useState, type ReactNode } from 'react';
 import type { CategorizedInspectorSection } from '@sniptale/ui/categorized-inspector';
 import { WorkspaceInspectorTabs } from '../../../ui/workspace-inspector-categories';
-import { InspectorCategorizedContent, InspectorSectionHeading } from '../inspector';
+import {
+  GuideInspectorColumns,
+  InspectorCategorizedContent,
+  InspectorSectionHeading,
+} from '../inspector';
 import type { Translate } from '../../../platform/i18n';
 import { AudioLines } from 'lucide-react';
 
@@ -25,7 +29,11 @@ export function useTourInspectorSections(
   narration?: ReactNode
 ) {
   const [active, setActive] = useState<Record<string, string>>({});
-  return (context: string, sections: SettingsSection[]) => {
+  return (
+    context: string,
+    sections: SettingsSection[],
+    options?: { secondColumnFrom?: string | undefined }
+  ) => {
     if (narration)
       sections = [
         ...sections,
@@ -37,14 +45,20 @@ export function useTourInspectorSections(
           content: narration,
         },
       ];
-    if (presentation === 'all' || sections.length === 1)
-      return sections.map(({ id, content, icon, label }) => (
-        <div key={id} className="guide-inspector-section">
-          <InspectorSectionHeading title={label} icon={icon}>
-            {content}
-          </InspectorSectionHeading>
-        </div>
-      ));
+    if (presentation === 'all' || sections.length <= 1)
+      return (
+        <GuideInspectorColumns
+          items={sections.map(({ id, content, icon, label }) => ({
+            id,
+            content: (
+              <InspectorSectionHeading title={label} icon={icon}>
+                {content}
+              </InspectorSectionHeading>
+            ),
+          }))}
+          secondColumnFrom={options?.secondColumnFrom}
+        />
+      );
     return (
       <WorkspaceInspectorTabs
         sectionFamily={`tour:${context}`}

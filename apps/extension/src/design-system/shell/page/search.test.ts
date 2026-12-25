@@ -49,3 +49,26 @@ it('filters design-system entries by scope, kind, usage mode, and query text', (
     ).toBe(true);
   }
 });
+
+it('shows only active canonical examples and narrows a family by either localized name', () => {
+  const all = filterDesignSystemEntries('ru', createFilters(), '');
+  expect(
+    all.every((entry) => entry.status === 'active' && entry.previewFidelity === 'canonical')
+  ).toBe(true);
+  for (const query of ['степпер', 'stepper']) {
+    const matches = filterDesignSystemEntries('ru', createFilters(), query);
+    expect(matches[0]?.variants.map((item) => item.variantId)).toEqual(['stepper']);
+  }
+  expect(
+    filterDesignSystemEntries('en', createFilters(), 'product.ui.toolbar-menu')[0]?.variants
+  ).toHaveLength(3);
+});
+
+it('finds a page by its title without unrelated variants', () => {
+  const results = filterDesignSystemEntries('en', createFilters(), 'цвет и заливка');
+  expect(
+    results
+      .find((e) => e.componentId === 'shared.ui.compact-inspector-controls')
+      ?.variants.map((v) => v.variantId)
+  ).toEqual(['alpha', 'paint']);
+});

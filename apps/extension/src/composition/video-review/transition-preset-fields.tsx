@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { LogIn, LogOut } from 'lucide-react';
+import { Minus } from 'lucide-react';
 import { useGlTransitionCatalog } from '../gl-transition-presets/catalog';
 import {
   GL_TRANSITIONS,
@@ -18,7 +18,12 @@ import {
   sceneJoinTransitionChoices,
 } from '../../ui/gl-transition-choices';
 import { GlTransitionFields } from '../../ui/gl-transition-fields';
-import { ReviewDetails, reviewSelectFieldClassName } from './controls';
+import {
+  ReviewButton,
+  ReviewDetails,
+  reviewIconButtonClassName,
+  reviewSelectFieldClassName,
+} from './controls';
 import { ReviewPresetField } from './preset-drawer';
 import {
   ReviewMediaPresetPreview,
@@ -83,9 +88,11 @@ export function ReviewTransitionPresetField(props: {
   const glCatalog = useGlTransitionCatalog();
   const allowNone = props.allowNone ?? true;
   const current = props.value;
-  return (
+  const field = (
     <ReviewPresetField
       label={props.label}
+      emptyValue="none"
+      emptyLabel={translate('gallery.videoReview.presetDrawerChoose')}
       value={
         current?.type === 'gl'
           ? glTransitionChoiceValue(glCatalog, current.selection)
@@ -129,6 +136,25 @@ export function ReviewTransitionPresetField(props: {
         }
       }}
     />
+  );
+  if (!allowNone || !current) return field;
+  const clearLabel = translate('videoEditor.sidebar.transitionNone');
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <div className="min-w-0 flex-1">{field}</div>
+      <ReviewButton
+        label={clearLabel}
+        title={clearLabel}
+        className={[
+          reviewIconButtonClassName,
+          'shrink-0 !px-[0px] enabled:hover:!bg-[var(--sniptale-color-surface-hover)]',
+        ].join(' ')}
+        disabled={props.disabled}
+        onClick={() => props.onChange(null)}
+      >
+        <Minus size={16} aria-hidden />
+      </ReviewButton>
+    </div>
   );
 }
 
@@ -225,12 +251,7 @@ export function ReviewSourceStyleTransitionEdge(props: {
 
   return (
     <section aria-label={heading}>
-      <ReviewDetails
-        label={heading}
-        preferenceId={`sourceStyle.${edge}`}
-        icon={edge === 'enter' ? LogIn : LogOut}
-        initiallyOpen
-      >
+      <ReviewDetails label={heading} preferenceId={`sourceStyle.${edge}`} initiallyOpen>
         <fieldset
           disabled={disabled}
           className="min-w-0 sniptale-parameter-stack"
@@ -262,6 +283,8 @@ export function ReviewSourceStyleTransitionEdge(props: {
                 <NumericRow
                   appearance="plain"
                   className="w-full"
+                  enterBehavior="blur"
+                  stepperPlacement="sides"
                   label={translate('gallery.videoReview.zoomTransitionDuration')}
                   value={durationDraft}
                   min={MIN_STYLE_TRANSITION_DURATION}

@@ -1,6 +1,6 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { Download, ShieldCheck } from 'lucide-react';
-import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { Download, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import {
   SUPPORT_MEDIA_HUB_BACKUP_EXPORT_OPTIONS,
   createMediaHubBackupExportOptions,
@@ -11,20 +11,23 @@ import { formatBytes } from '../../../platform/i18n/format-bytes';
 import { GalleryModalFrame } from './frame';
 import type { BackupExportModalProps } from './types';
 
-const statClassName =
-  'border-r border-[var(--sniptale-color-border-soft)] px-3 py-1 last:border-r-0';
+const statClassName = 'min-w-0 px-3 py-1.5';
 
 const toggleClassName =
-  'flex cursor-pointer items-start gap-3 rounded-[4px] border border-[var(--sniptale-color-border-soft)] ' +
-  'bg-[var(--sniptale-color-surface-input)] px-3 py-2.5 text-left text-[13px] leading-[18px] font-medium';
+  'flex items-start gap-2.5 rounded-[var(--sniptale-control-radius)] border ' +
+  'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-input)] ' +
+  'px-3 py-2 text-left text-[13px] leading-[18px] font-medium transition-colors';
 
 function SummaryStat(props: { label: string; value: string | number }) {
   return (
     <div className={statClassName}>
-      <div className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]">
+      <div className="truncate text-[11px] leading-4 font-medium text-[var(--sniptale-color-text-secondary)]">
         {props.label}
       </div>
-      <div className="mt-1 text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]">
+      <div
+        className="mt-0.5 truncate text-[13px] leading-[18px] font-semibold tabular-nums
+        text-[var(--sniptale-color-text-primary)]"
+      >
         {props.value}
       </div>
     </div>
@@ -34,8 +37,11 @@ function SummaryStat(props: { label: string; value: string | number }) {
 function DataClassRow(props: { count: number; label: string }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <span>{props.label}</span>
-      <span className="tabular-nums text-[13px] leading-[18px] text-[var(--sniptale-color-text-primary)]">
+      <span className="min-w-0 truncate">{props.label}</span>
+      <span
+        className="shrink-0 tabular-nums text-[12px] leading-[18px] font-medium
+        text-[var(--sniptale-color-text-primary)]"
+      >
         {props.count}
       </span>
     </div>
@@ -45,22 +51,30 @@ function DataClassRow(props: { count: number; label: string }) {
 function PrivacyToggle(props: {
   checked: boolean;
   description: string;
+  disabled: boolean;
   label: string;
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className={toggleClassName}>
+    <label
+      className={`${toggleClassName} ${
+        props.disabled
+          ? 'cursor-not-allowed opacity-60'
+          : 'cursor-pointer hover:bg-[var(--sniptale-color-surface-hover)]'
+      }`}
+    >
       <input
         type="checkbox"
         checked={props.checked}
+        disabled={props.disabled}
         onChange={(event) => props.onChange(event.currentTarget.checked)}
-        className="sniptale-checkbox mt-0.5"
+        className="sniptale-checkbox mt-0.5 shrink-0"
       />
-      <span>
+      <span className="min-w-0">
         <span className="block font-medium text-[var(--sniptale-color-text-primary)]">
           {props.label}
         </span>
-        <span className="mt-1 block text-sm leading-5 font-normal text-[var(--sniptale-color-text-secondary)]">
+        <span className="mt-0.5 block text-[12px] leading-4 font-normal text-[var(--sniptale-color-text-secondary)]">
           {props.description}
         </span>
       </span>
@@ -85,7 +99,11 @@ function BackupExportSummaryGrid(props: {
       : translate('gallery.backupExportModal.scopeAll');
 
   return (
-    <div className="mt-4 grid rounded-[4px] border border-[var(--sniptale-color-border-soft)] py-2 md:grid-cols-5">
+    <div
+      className="mt-3 grid grid-cols-2 divide-y divide-[var(--sniptale-color-border-soft)]
+      rounded-[var(--sniptale-control-radius)] border border-[var(--sniptale-color-border-soft)]
+      bg-[var(--sniptale-color-surface-muted)] py-1 sm:grid-cols-5 sm:divide-x sm:divide-y-0"
+    >
       <SummaryStat
         label={translate('gallery.backupExportModal.assets')}
         value={props.summary.assetCount}
@@ -113,17 +131,20 @@ function BackupDataClassesPanel({
   summary: NonNullable<BackupExportModalProps['summary']>;
 }) {
   return (
-    <section className="mt-4 border-t border-[var(--sniptale-color-border-soft)] pt-4">
+    <section className="mt-3 border-t border-[var(--sniptale-color-border-soft)] pt-3">
       <div
-        className="flex items-center gap-2 text-[13px] leading-[18px] font-semibold
+        className="flex items-center gap-1.5 text-[12px] leading-4 font-semibold
         text-[var(--sniptale-color-text-primary)]"
       >
-        <ShieldCheck className="h-4 w-4 text-[var(--sniptale-color-success)]" />
+        <ShieldCheck
+          aria-hidden="true"
+          className="h-3.5 w-3.5 shrink-0 text-[var(--sniptale-color-success)]"
+        />
         {translate('gallery.backupExportModal.dataClassesTitle')}
       </div>
       <div
-        className="mt-3 grid gap-2 text-[13px] leading-[18px] font-medium
-        text-[var(--sniptale-color-text-secondary)] md:grid-cols-2"
+        className="mt-2 grid gap-x-6 gap-y-1 text-[12px] leading-[18px] font-medium
+        text-[var(--sniptale-color-text-secondary)] sm:grid-cols-2"
       >
         <DataClassRow
           count={summary.assetCount}
@@ -159,31 +180,36 @@ function BackupDataClassesPanel({
 }
 
 function BackupPrivacyOptionsGrid(props: {
+  disabled: boolean;
   options: MediaHubBackupExportOptions;
   onChange: (patch: Partial<MediaHubBackupExportOptions>) => void;
 }) {
   return (
-    <div className="mt-4 grid gap-2 md:grid-cols-2">
+    <div className="mt-3 grid gap-2 sm:grid-cols-2">
       <PrivacyToggle
         checked={props.options.includeDrafts}
+        disabled={props.disabled}
         label={translate('gallery.backupExportModal.includeDrafts')}
         description={translate('gallery.backupExportModal.includeDraftsDescription')}
         onChange={(includeDrafts) => props.onChange({ includeDrafts })}
       />
       <PrivacyToggle
         checked={props.options.includeTelemetry}
+        disabled={props.disabled}
         label={translate('gallery.backupExportModal.includeTelemetry')}
         description={translate('gallery.backupExportModal.includeTelemetryDescription')}
         onChange={(includeTelemetry) => props.onChange({ includeTelemetry })}
       />
       <PrivacyToggle
         checked={props.options.includeSourceMetadata}
+        disabled={props.disabled}
         label={translate('gallery.backupExportModal.includeSourceMetadata')}
         description={translate('gallery.backupExportModal.includeSourceMetadataDescription')}
         onChange={(includeSourceMetadata) => props.onChange({ includeSourceMetadata })}
       />
       <PrivacyToggle
         checked={props.options.includeWebSnapshots}
+        disabled={props.disabled}
         label={translate('gallery.backupExportModal.includeWebSnapshots')}
         description={translate('gallery.backupExportModal.includeWebSnapshotsDescription')}
         onChange={(includeWebSnapshots) => props.onChange({ includeWebSnapshots })}
@@ -193,6 +219,7 @@ function BackupPrivacyOptionsGrid(props: {
 }
 
 function BackupExportActions(props: {
+  isExporting: boolean;
   requiresPreparation: boolean;
   options: MediaHubBackupExportOptions;
   onClose: () => void;
@@ -206,11 +233,16 @@ function BackupExportActions(props: {
     props.options.includeWebSnapshots;
 
   return (
-    <div className="mt-4 flex flex-wrap justify-end gap-2">
+    <div
+      className="sticky bottom-0 z-10 -mx-4 mt-4 flex shrink-0 flex-wrap items-center justify-end gap-2
+      bg-[var(--sniptale-color-surface-panel)] px-4 py-3"
+    >
       {hasOptionalData ? (
         <ProductActionButton
           compact
           type="button"
+          className="mr-auto"
+          disabled={props.isExporting}
           onClick={() =>
             props.onOptionsChange(
               createMediaHubBackupExportOptions({
@@ -230,8 +262,18 @@ function BackupExportActions(props: {
       <ProductActionButton compact type="button" onClick={props.onClose} tone="secondary">
         {translate('common.actions.cancel')}
       </ProductActionButton>
-      <ProductActionButton compact type="button" onClick={() => props.onExport(props.options)}>
-        <Download className="h-4 w-4" />
+      <ProductActionButton
+        compact
+        type="button"
+        disabled={props.isExporting}
+        {...(props.isExporting ? { 'aria-busy': true } : {})}
+        onClick={() => props.onExport(props.options)}
+      >
+        {props.isExporting ? (
+          <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+        ) : (
+          <Download aria-hidden="true" className="h-4 w-4" />
+        )}
         {translate(
           props.requiresPreparation
             ? 'gallery.backupExportModal.downloadAndExport'
@@ -315,12 +357,15 @@ function BackupExportCompletion(props: {
         </span>
       }
       description={props.message}
-      maxWidthClassName="max-w-md"
+      maxWidth="28rem"
       labelledBy={titleId}
       onKeyDown={keepFocusInDialog}
       onClose={close}
     >
-      <div className="mt-4 flex justify-end">
+      <div
+        className="sticky bottom-0 z-10 -mx-4 mt-4 flex shrink-0 justify-end
+        bg-[var(--sniptale-color-surface-panel)] px-4 py-3"
+      >
         <ProductActionButton compact type="button" autoFocus onClick={close}>
           {translate('common.actions.close')}
         </ProductActionButton>
@@ -337,7 +382,11 @@ export function BackupExportModalContent({
   onClose,
   onExport,
   omittedRootCount,
-}: BackupExportModalProps) {
+  isExporting = false,
+}: BackupExportModalProps & { isExporting?: boolean }) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const exporting = isExporting || isSubmitting;
   const [focusReturn] = useState(() => {
     const opener = document.activeElement;
     if (
@@ -359,6 +408,18 @@ export function BackupExportModalContent({
     formatNumber(omitted, undefined, getCurrentLocale())
   );
 
+  const handleExport = async (nextOptions: MediaHubBackupExportOptions) => {
+    if (exporting || submittingRef.current) return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onExport(nextOptions);
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   if (omittedRootCount !== undefined) {
     return (
       <BackupExportCompletion
@@ -373,7 +434,7 @@ export function BackupExportModalContent({
     <GalleryModalFrame
       title={translate('gallery.backupExportModal.title')}
       description={translate('gallery.backupExportModal.description')}
-      maxWidthClassName="max-w-3xl"
+      maxWidth="42rem"
       onClose={onClose}
     >
       {currentSummary ? (
@@ -382,7 +443,8 @@ export function BackupExportModalContent({
           {omitted > 0 ? (
             <p
               role="status"
-              className="mt-3 text-sm leading-5 text-[var(--sniptale-color-text-secondary)]"
+              className="mt-2.5 rounded-[var(--sniptale-control-radius)] bg-[var(--sniptale-color-surface-muted)]
+                px-3 py-2 text-[12px] leading-[18px] text-[var(--sniptale-color-text-secondary)]"
             >
               {omittedMessage}
             </p>
@@ -390,10 +452,14 @@ export function BackupExportModalContent({
           <BackupDataClassesPanel summary={currentSummary} />
         </>
       ) : preparation ? (
-        <div className="mt-4 space-y-3 text-sm leading-5 text-[var(--sniptale-color-text-secondary)]">
+        <div
+          className="mt-3 space-y-1.5 rounded-[var(--sniptale-control-radius)] border
+          border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-muted)]
+          px-3 py-2.5 text-[12px] leading-[18px] text-[var(--sniptale-color-text-secondary)]"
+        >
           <p>
             {translate('gallery.backupExportModal.scope')}:{' '}
-            <span className="text-[var(--sniptale-color-text-primary)]">
+            <span className="font-medium text-[var(--sniptale-color-text-primary)]">
               {translate(
                 draftOptions.scope === 'selected'
                   ? 'gallery.backupExportModal.scopeSelected'
@@ -406,14 +472,16 @@ export function BackupExportModalContent({
         </div>
       ) : null}
       <BackupPrivacyOptionsGrid
+        disabled={exporting}
         options={draftOptions}
         onChange={(patch) => setDraftOptions((current) => updateOption(current, patch))}
       />
       <BackupExportActions
+        isExporting={exporting}
         requiresPreparation={currentSummary === null}
         options={draftOptions}
         onClose={onClose}
-        onExport={(nextOptions) => void onExport(nextOptions)}
+        onExport={(nextOptions) => void handleExport(nextOptions)}
         onOptionsChange={setDraftOptions}
       />
     </GalleryModalFrame>

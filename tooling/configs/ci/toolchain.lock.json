@@ -4,7 +4,7 @@
   "node": {
     "version": "24.21.0",
     "npmVersion": "12.2.1",
-    "npmLockSha256": "a7d64e7f17c9fcd7b14a397466f4220fa3a69c2960893ed0d8abf76bf35ff768",
+    "npmLockSha256": "4e0d6ff5c926681806c6405869e427574dd4d55fd15e142e86f7e73ffb1ae726",
     "image": "node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20",
     "baseDebianSnapshot": "20261008T000000Z"
   },

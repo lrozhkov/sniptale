@@ -75,7 +75,7 @@ function runtimeFixture() {
     'http-cache-semantics': '4.3.0',
     'ip-address': '10.7.4',
     minimatch: '11.0.13',
-    'postcss-selector-parser': '7.1.6',
+    'postcss-selector-parser': '7.1.8',
     semver: '7.8.6',
   };
   const packages: Record<string, unknown> = { '': { dependencies } };
@@ -222,7 +222,7 @@ it('rejects a locked dependency graph that still bundles a nested patched depend
   );
 });
 
-it('validates the actual canonical npm tree and runs real npm flows across glob, minimatch, and semver consumers', () => {
+it('validates the real npm tree and runs glob, minimatch, and semver consumers', () => {
   const canonicalRoot = [path.resolve('tooling/configs/ci/npm'), '/opt/sniptale-npm'].find(
     (candidate) => fs.existsSync(path.join(candidate, 'node_modules/npm/package.json'))
   );

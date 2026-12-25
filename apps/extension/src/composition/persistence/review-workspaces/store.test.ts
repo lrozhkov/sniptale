@@ -64,7 +64,11 @@ import {
   saveVideoWorkspaceSnapshot,
 } from './store';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
-import { deleteVideoWorkspaceProject } from './project-commands';
+import {
+  deleteVideoWorkspaceProject,
+  setVideoWorkspaceCover,
+  renameVideoWorkspaceProject,
+} from './project-commands';
 
 const id = 'recording:beta-v1-recording';
 const source = { duration: 12, width: 640, height: 360, mimeType: 'video/webm', size: 15 };
@@ -4013,4 +4017,59 @@ it('commits and replays one timeline insertion and rejects competing or delayed 
   });
   expect(undone.workspace.cursor).toBe(0);
   expect(undone.workspace.advanced.zoom.enabled).toBe(before.zoom.enabled);
+});
+
+it('keeps a project cover independent of its source and rejects stale replacements', async () => {
+  const aggregateId = 'recording:quick-project:cover';
+  const expectedSourceAssetId = betaV1Fixture.records.recordings[0]!.assetId;
+  const image = (data: string) => new Blob([data], { type: 'image/webp' });
+  const read = (key: string) =>
+    (rows.get('thumbnails')!.get(key) as { blob: Blob } | undefined)?.blob.text();
+  rows.get('thumbnails')!.set(id, {
+    assetId: id,
+    blob: image('source'),
+    createdAt: 1,
+    updatedAt: 1,
+    width: 320,
+    height: 180,
+  });
+  const opening = await readVideoWorkspaceOpening({
+    aggregateId,
+    sourceMediaId: id,
+    source,
+    expectedSourceAssetId,
+  });
+  const saved = await saveVideoWorkspaceSnapshot({
+    aggregateId,
+    expectedSourceAssetId,
+    original: opening.original!,
+    expectedRevision: opening.snapshot.workspace.revision,
+    expectedDraftRevision: null,
+    draft: null,
+    workspace: { ...opening.snapshot.workspace, history: [operation], cursor: 1 },
+  });
+  expect(await read(aggregateId)).toBe('source');
+  const revision = saved.workspace.revision;
+  harness.failure = true;
+  await expect(setVideoWorkspaceCover(aggregateId, revision, image('failed'))).rejects.toThrow();
+  harness.failure = false;
+  expect(await read(aggregateId)).toBe('source');
+  const writers = await Promise.allSettled(
+    ['chosen', 'competitor'].map((value) =>
+      setVideoWorkspaceCover(aggregateId, revision, image(value))
+    )
+  );
+  expect(writers.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+  const chosen = writers[0]!.status === 'fulfilled' ? 'chosen' : 'competitor';
+  expect(await read(aggregateId)).toBe(chosen);
+  const updated = (await readVideoWorkspace(aggregateId))!;
+  await renameVideoWorkspaceProject(aggregateId, updated.workspace.revision, 'Renamed');
+  expect(await read(aggregateId)).toBe(chosen);
+  const renamed = (await readVideoWorkspace(aggregateId))!;
+  await deleteVideoWorkspaceProject(aggregateId, renamed.workspace.revision);
+  await expect(
+    setVideoWorkspaceCover(aggregateId, renamed.workspace.revision, image('late'))
+  ).rejects.toThrow();
+  expect(await read(aggregateId)).toBeUndefined();
+  expect(await read(id)).toBe('source');
 });

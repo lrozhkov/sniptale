@@ -149,6 +149,7 @@ export function ReviewWebcamOverlay(props: {
           output={props.output}
           video={{ x: 0, y: 0, width: props.output.width, height: props.output.height }}
           label={translate('gallery.videoReview.webcamSettings')}
+          alwaysVisible={selected}
           onInteract={() => {
             if (!selected) editor.selectVisible();
           }}

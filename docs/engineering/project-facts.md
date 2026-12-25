@@ -214,8 +214,10 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/key-speed.tsx`
 - `apps/extension/src/ui/keyboard`
 - `apps/extension/src/ui/keyboard-feedback`
+- `apps/extension/src/ui/keyboard-shortcuts-dialog`
 - `apps/extension/src/ui/media-library-header.test.tsx`
 - `apps/extension/src/ui/media-library-header.tsx`
+- `apps/extension/src/ui/media-library-list.test.tsx`
 - `apps/extension/src/ui/media-library-list.tsx`
 - `apps/extension/src/ui/native-hints`
 - `apps/extension/src/ui/page-bootstrap`
@@ -252,6 +254,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/workspace-inspector-categories.test.tsx`
 - `apps/extension/src/ui/workspace-inspector-categories.tsx`
 - `apps/extension/src/ui/workspace-inspector-memory.tsx`
+- `apps/extension/src/ui/workspace-panel-dimensions.test.ts`
 - `apps/extension/src/ui/workspace-panel-dimensions.ts`
 - `apps/extension/src/ui/workspace-panel-header.css`
 - `apps/extension/src/ui/workspace-panel-header.tsx`

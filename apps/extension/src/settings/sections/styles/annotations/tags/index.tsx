@@ -16,7 +16,9 @@ import { getAnnotationTemplateTagDisplayName } from '../../../../../ui/annotatio
 export function AnnotationTemplateTagsSettings() {
   const controller = useAnnotationTemplateTagsController();
   const [editor, setEditor] = useState<AnnotationTemplateTagEditorState>(null);
-  const [deleteTagId, setDeleteTagId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
+  const [mutating, setMutating] = useState(false);
+  const isReady = !controller.isLoading && !controller.error;
   const items: readonly SettingsCollectionItem[] = controller.state.tags.map((tag) => ({
     id: tag.id,
     title: getAnnotationTemplateTagDisplayName(tag),
@@ -24,6 +26,7 @@ export function AnnotationTemplateTagsSettings() {
       '{count}',
       String(controller.usage.get(tag.id) ?? 0)
     ),
+    busy: mutating,
     isBuiltIn: tag.origin === 'system',
     capabilities: {
       delete: tag.origin !== 'system',
@@ -33,17 +36,33 @@ export function AnnotationTemplateTagsSettings() {
     actionLabels: { reset: translate('highlighter.templateTags.reset') },
   }));
   const tagsById = new Map(controller.state.tags.map((tag) => [tag.id, tag]));
+  const resetTag = async (tagId: string) => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      await controller.actions.reset(tagId);
+    } finally {
+      setMutating(false);
+    }
+  };
   const onAction = (action: SettingsCollectionAction) => {
     const tag = tagsById.get(action.itemId);
     if (!tag) return;
     if (action.type === 'edit') setEditor({ mode: 'edit', tag });
-    if (action.type === 'delete') setDeleteTagId(tag.id);
-    if (action.type === 'reset') void controller.actions.reset(tag.id);
+    if (action.type === 'delete') {
+      setDeleting({ id: tag.id, name: getAnnotationTemplateTagDisplayName(tag) });
+    }
+    if (action.type === 'reset') void resetTag(tag.id);
   };
   const deleteTag = async () => {
-    if (!deleteTagId) return;
-    const deleted = await controller.actions.delete(deleteTagId);
-    if (deleted) setDeleteTagId(null);
+    if (!deleting || mutating) return;
+    setMutating(true);
+    try {
+      const deleted = await controller.actions.delete(deleting.id);
+      if (deleted) setDeleting(null);
+    } finally {
+      setMutating(false);
+    }
   };
 
   const systemTagCount = controller.state.tags.filter((tag) => tag.origin === 'system').length;
@@ -57,26 +76,29 @@ export function AnnotationTemplateTagsSettings() {
   return (
     <section className={settingsSectionClassName} data-ui="settings.annotations.tags">
       <SettingsCollection
-        addAction={{
-          disabled: isAtLimit,
-          label: translate('highlighter.templateTags.add'),
-          onInvoke: () => setEditor({ mode: 'create' }),
-        }}
+        {...(isReady
+          ? {
+              addAction: {
+                disabled: isAtLimit || mutating,
+                label: translate('highlighter.templateTags.add'),
+                onInvoke: () => setEditor({ mode: 'create' }),
+              },
+              toolbarControls: (
+                <span
+                  role="status"
+                  className={[
+                    'text-[12px] leading-4 font-normal tabular-nums',
+                    isAtLimit
+                      ? 'text-[var(--sniptale-color-text-warning)]'
+                      : 'text-[var(--sniptale-color-text-secondary)]',
+                  ].join(' ')}
+                >
+                  {countLabel}
+                </span>
+              ),
+            }
+          : {})}
         ariaLabel={translate('highlighter.templateTags.title')}
-        toolbarControls={
-          <span
-            role="status"
-            title={countLabel}
-            className={[
-              'text-[12px] leading-4 font-normal tabular-nums',
-              isAtLimit
-                ? 'text-[var(--sniptale-color-text-warning)]'
-                : 'text-[var(--sniptale-color-text-secondary)]',
-            ].join(' ')}
-          >
-            {countLabel}
-          </span>
-        }
         emptyState={translate('highlighter.templateTags.assignmentEmpty')}
         errorState={translate('highlighter.templateTags.loadError')}
         items={items}
@@ -92,11 +114,18 @@ export function AnnotationTemplateTagsSettings() {
         cancelText={translate('common.actions.cancel')}
         confirmText={translate('highlighter.templateTags.delete')}
         dialogClassName={settingsModalClassName}
-        isOpen={deleteTagId !== null}
+        isLoading={mutating}
+        isOpen={deleting !== null}
         message={translate('highlighter.templateTags.deleteDescription')}
-        onCancel={() => setDeleteTagId(null)}
+        onCancel={() => {
+          if (!mutating) setDeleting(null);
+        }}
         onConfirm={deleteTag}
-        title={translate('highlighter.templateTags.deleteTitle')}
+        title={
+          deleting
+            ? `${translate('highlighter.templateTags.deleteTitle')} (${deleting.name})`
+            : translate('highlighter.templateTags.deleteTitle')
+        }
       />
     </section>
   );

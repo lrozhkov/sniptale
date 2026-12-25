@@ -84,9 +84,11 @@ for (const [locale, size] of [
     await openVisualHarness(page, hostOrigin, 'light', locale, size, 'compare', {
       tourFixture: '1',
     });
+    await page.locator('[data-primary-menu]').click();
     await expect(
-      page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true })
+      page.getByRole('menuitem', { name: t('scenario.editor.switchToTour'), exact: true })
     ).toBeVisible();
+    await page.keyboard.press('Escape');
     const before = await savedSource(page, true);
     const reopen = new URL(page.url());
     reopen.pathname = SCENARIO_EDITOR_VISUAL_HARNESS_PATH;

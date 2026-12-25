@@ -9,6 +9,7 @@ import {
 import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 import type { useReviewWebcamEditor } from './webcam-editor';
 import { isWebcamTransitionType, ReviewWebcamInspector } from './webcam-inspector';
+import { ReviewInspectorPresentation } from './inspector-sections';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { ReviewWebcamTrack } from './webcam-track';
 import { ReviewTimelineMagnets } from './timeline-magnets';
@@ -374,6 +375,70 @@ it('explains unavailable hide intervals and keeps hidden bounds on the timeline 
   editor.camera = undefined;
   act(render);
   expect(host.textContent).toBe('');
+});
+
+it('omits the no-op remove action at track root while preserving available track actions', () => {
+  editor.selection = { kind: 'none' };
+  render = () =>
+    root.render(
+      <ReviewWebcamInspector
+        editor={editor}
+        range={{ start: 4, end: 6 }}
+        renderSections={(sections) => (
+          <>
+            {sections.map((item) => (
+              <div key={item.id} data-section={item.id}>
+                {item.content}
+              </div>
+            ))}
+          </>
+        )}
+      />
+    );
+  act(render);
+  expect(field(label('removeEdit'))).toBeNull();
+  expect(field(label('webcamDisable'))).toBeNull();
+  click('webcamAddPosition');
+  expect(editor.addPosition).toHaveBeenCalledOnce();
+  click('webcamHideRange');
+  expect(editor.hide).toHaveBeenCalledWith({ start: 4, end: 6 });
+});
+
+it('renders webcam crop once in layout without duplicating it in appearance or all-sections mode', () => {
+  render = () => root.render(<ReviewWebcamInspector editor={editor} />);
+  act(render);
+  section('webcam-layout');
+  expect(
+    host.querySelectorAll('input[aria-label="videoEditor.sidebar.cameraCropZoom"]')
+  ).toHaveLength(1);
+  section('webcam-appearance');
+  expect(
+    host.querySelectorAll('input[aria-label="videoEditor.sidebar.cameraCropZoom"]')
+  ).toHaveLength(0);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropX')}"]`)).toHaveLength(0);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropY')}"]`)).toHaveLength(0);
+  act(() =>
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewWebcamInspector editor={editor} />
+      </ReviewInspectorPresentation>
+    )
+  );
+  expect(
+    host.querySelector(
+      '[data-section="webcam-layout"] input[aria-label="videoEditor.sidebar.cameraCropZoom"]'
+    )
+  ).not.toBeNull();
+  expect(
+    host.querySelector(
+      '[data-section="webcam-appearance"] input[aria-label="videoEditor.sidebar.cameraCropZoom"]'
+    )
+  ).toBeNull();
+  expect(
+    host.querySelectorAll('input[aria-label="videoEditor.sidebar.cameraCropZoom"]')
+  ).toHaveLength(1);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropX')}"]`)).toHaveLength(1);
+  expect(host.querySelectorAll(`input[aria-label="${label('webcamCropY')}"]`)).toHaveLength(1);
 });
 
 it('keeps camera markers on the source axis and does not create hide intervals through lane drags', () => {
@@ -1019,53 +1084,62 @@ it('snaps webcam hidden edge in display domain under freeze, clears highlight on
     act(() => node.dispatchEvent(event));
   };
 
-  // Hidden range source [3, 4] displays at [5, 6]; drag end +97px -> display 6.97, within 3px of display 7 (source 5).
-  const handle = hiddenHandle('end', 'hidden');
-  dispatch(handle, 'pointerdown', 600);
-  dispatch(handle, 'pointermove', 697);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
-  dispatch(handle, 'pointerup', 697);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+  vi.useFakeTimers();
+  try {
+    // Source [3, 4] displays at [5, 6]. A 97px drag ends 3px before display 7 (source 5).
+    const handle = hiddenHandle('end', 'hidden');
+    dispatch(handle, 'pointerdown', 600);
+    dispatch(handle, 'pointermove', 697);
+    act(() => vi.advanceTimersByTime(120));
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    dispatch(handle, 'pointerup', 697);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
 
-  // Target past neighbor (display 10 > neighbor start display 9) is rejected by bounds and never highlighted.
-  vi.mocked(editor.resizeHidden).mockClear();
-  dispatch(handle, 'pointerdown', 600);
-  dispatch(handle, 'pointermove', 997);
-  expect(clampedTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  dispatch(handle, 'pointerup', 997);
-  expect(editor.resizeHidden).not.toHaveBeenCalled();
+    // Target past neighbor (display 10 > neighbor start display 9) is rejected by bounds and never highlighted.
+    vi.mocked(editor.resizeHidden).mockClear();
+    dispatch(handle, 'pointerdown', 600);
+    dispatch(handle, 'pointermove', 997);
+    act(() => vi.advanceTimersByTime(120));
+    expect(clampedTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    dispatch(handle, 'pointerup', 997);
+    expect(editor.resizeHidden).not.toHaveBeenCalled();
 
-  // Alt bypasses snap and clears highlight.
-  dispatch(handle, 'pointerdown', 600);
-  dispatch(handle, 'pointermove', 697, true);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  dispatch(handle, 'pointerup', 697, true);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
-    start: 3,
-    end: expect.closeTo(4.97, 6),
-  });
+    // Alt bypasses snap and clears highlight.
+    dispatch(handle, 'pointerdown', 600);
+    dispatch(handle, 'pointermove', 697, true);
+    act(() => vi.advanceTimersByTime(120));
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    dispatch(handle, 'pointerup', 697, true);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
+      start: 3,
+      end: expect.closeTo(4.97, 6),
+    });
 
-  // Global toggle off disables snap and highlight without Alt, and Alt temporarily enables them.
-  vi.mocked(editor.resizeHidden).mockClear();
-  magnetEnabled = false;
-  mount();
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600);
-  dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
-    start: 3,
-    end: expect.closeTo(4.97, 6),
-  });
+    // Global toggle off disables snap and highlight without Alt, and Alt temporarily enables them.
+    vi.mocked(editor.resizeHidden).mockClear();
+    magnetEnabled = false;
+    mount();
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600);
+    dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697);
+    act(() => vi.advanceTimersByTime(120));
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
+      start: 3,
+      end: expect.closeTo(4.97, 6),
+    });
 
-  vi.mocked(editor.resizeHidden).mockClear();
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600, true);
-  dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697, true);
-  expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
-  dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697, true);
-  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+    vi.mocked(editor.resizeHidden).mockClear();
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600, true);
+    dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697, true);
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697, true);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('preserves mounted pointer capture, mismatch rejection, cancel, and commit semantics on webcam markers', () => {

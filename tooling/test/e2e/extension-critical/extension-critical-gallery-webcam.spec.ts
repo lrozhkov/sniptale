@@ -1,3 +1,5 @@
+import { readNativeReviewWorkspace } from '../support/native-review-workspace';
+import { replayReviewHistory } from '../../../../apps/extension/src/features/video/review/document';
 import { numericControl, openNumericControl } from '../support/inspector-numeric';
 import { expect, test, type Page, type TestInfo, type Locator } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
@@ -496,6 +498,89 @@ for (const variant of [
   );
 }
 
+/** In montage the camera belongs to a video lane and its Position child. */
+async function checkCameraRole(page: Page, dialog: Locator, info: TestInfo) {
+  const panel = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+  const button = (name: string) => panel.getByRole('button', { name, exact: true });
+  const tab = (name: string) => panel.getByRole('tab', { name, exact: true });
+  await expect(panel.getByRole('heading', { name: 'Webcam', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Expand track · Webcam' }).click();
+  await dialog.getByRole('button', { name: 'Position', exact: true }).click();
+  const sections = panel.locator('[data-ui="gallery.videoReview.inspectorSections"]').first();
+  const handle = dialog.getByRole('separator', { name: 'Resize inspector' });
+  const crop = panel.locator('[data-ui="gallery.videoReview.webcamCrop"]');
+  for (const full of [false, true]) {
+    if (full) await button('Expand panel to full height').click();
+    await button('Show all settings').click();
+    for (const size of [523, 524, 525]) {
+      const box = (await handle.boundingBox())!;
+      const delta = (await sections.boundingBox())!.width - size;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + delta, y);
+      await page.mouse.up();
+      await expect.poll(async () => (await sections.boundingBox())!.width).toBe(size);
+      await expect
+        .poll(() =>
+          sections.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length)
+        )
+        .toBe(size < 524 ? 1 : 2);
+      expect(await sections.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    }
+    await expect(sections.locator('[data-section]')).toHaveCount(3);
+    await button('Show settings sections').click();
+    await tab('Appearance').click();
+    for (const shape of ['Oval', 'Soft shape']) {
+      await button('Shape').click();
+      await page.getByRole('option', { name: shape, exact: true }).click();
+      await expect(button('Shape')).toContainText(shape);
+      if (shape === 'Oval') await expect(numericControl(panel, 'Roundness')).toHaveCount(0);
+    }
+    const mirror = panel
+      .getByRole('radiogroup', { name: 'Mirror' })
+      .getByRole('radio', { name: 'On' });
+    await mirror.check();
+    await expect(mirror).toBeChecked();
+    await tab('Framing').click();
+    await expect(crop.locator('canvas').first()).toBeVisible();
+    for (const [name, value] of [
+      ['Zoom in', '1.5'],
+      ['Crop X', '20'],
+    ] as const) {
+      const input = numericControl(panel, name);
+      await input.fill(value);
+      await input.press('Enter');
+      await expect(input).toHaveValue(value);
+    }
+    await page.screenshot({
+      path: info.outputPath(full ? 'camera-full.png' : 'camera-short.png'),
+      fullPage: false,
+    });
+    await tab('Position').click();
+    await expect(button('Add position here')).toBeVisible();
+  }
+  await expect
+    .poll(async () => {
+      const id = new URL(page.url()).searchParams.get('mediaId');
+      if (!id) return null;
+      const workspace = await readNativeReviewWorkspace(page, id);
+      if (!workspace?.baseline) return null;
+      const project = replayReviewHistory(
+        workspace.history,
+        workspace.cursor,
+        workspace.source,
+        workspace.baseline
+      );
+      return project.sequence?.tracks.find((row) => row.webcam?.enabled)?.webcam;
+    })
+    .toMatchObject({
+      decoration: { mirrored: true, appearance: { shape: 'soft' } },
+      position: { crop: { zoom: 1.5, panX: 0.2 } },
+    });
+}
+
 test('webcam inspector preserves controls across adaptive columns and panel heights', async ({
   page,
 }, info) => {
@@ -517,6 +602,14 @@ test('webcam inspector preserves controls across adaptive columns and panel heig
     await page.getByRole('button', { name: /: Screen$/ }).click();
     await page.locator('[data-ui="gallery.videoReview.enter"]').click();
     await button('gallery.videoReview.advancedEditing').click();
+    const cameraLane = dialog.getByRole('button', { name: 'Webcam', exact: true });
+    const cameraTrack = dialog.locator('[data-ui="gallery.videoReview.webcamTrack"]');
+    await expect(cameraLane.or(cameraTrack).first()).toBeVisible();
+    if (await cameraLane.isVisible()) {
+      await cameraLane.click();
+      await checkCameraRole(page, dialog, info);
+      return;
+    }
     await expect(dialog.locator('[data-ui="gallery.videoReview.webcamTrack"]')).toBeVisible();
     await button('gallery.videoReview.webcamSettings').click();
     const inspector = dialog.locator('[data-ui="gallery.videoReview.webcamInspector"]');

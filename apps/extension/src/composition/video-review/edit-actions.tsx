@@ -190,32 +190,41 @@ export function ReviewTimelineTools(props: {
 }
 
 function ClipRateField(props: {
+  minimum?: number | undefined;
+  onDraft?: ((rate: number | null) => void) | undefined;
   rate: number;
   label: string;
   busy: boolean;
   onCommit(value: number): void;
 }) {
   const [draft, setDraft] = useState<number | null>(null);
-  const steps = [...REVIEW_SPEED_RATES, 1].sort((a, b) => a - b);
+  const minimum = props.minimum ?? MIN_SEQUENCE_RATE;
+  const steps = [...REVIEW_SPEED_RATES, 1, minimum]
+    .filter((step) => step >= minimum)
+    .sort((a, b) => a - b);
+  function preview(value: number | null) {
+    setDraft(value);
+    props.onDraft?.(value);
+  }
   return (
     <NumericRow
       label={props.label}
       value={draft ?? props.rate}
       unit="x"
       disabled={props.busy}
-      min={MIN_SEQUENCE_RATE}
+      min={minimum}
       max={MAX_SEQUENCE_RATE}
       step={0.01}
       precision={4}
       getStepValue={(value, direction) =>
         direction < 0
-          ? (steps.findLast((item) => item < value) ?? MIN_SEQUENCE_RATE)
+          ? (steps.findLast((item) => item < value) ?? minimum)
           : (steps.find((item) => item > value) ?? MAX_SEQUENCE_RATE)
       }
-      onPreviewValue={setDraft}
-      onCancelValue={() => setDraft(null)}
+      onPreviewValue={preview}
+      onCancelValue={() => preview(null)}
       onCommitValue={(value) => {
-        setDraft(null);
+        preview(null);
         if (value !== props.rate) props.onCommit(value);
       }}
     />
@@ -224,6 +233,8 @@ function ClipRateField(props: {
 
 /** Compact speed choices shared by the timeline tool and selected-edit inspector. */
 export function ReviewSpeedOptions(props: {
+  minimum?: number | undefined;
+  onDraft?: ((rate: number | null) => void) | undefined;
   layout?: 'toolbar' | 'inspector';
   rate: number;
   audio: 'speed' | 'mute';
@@ -256,6 +267,8 @@ export function ReviewSpeedOptions(props: {
       <div className="sniptale-parameter-stack">
         {props.onExactRate ? (
           <ClipRateField
+            minimum={props.minimum}
+            onDraft={props.onDraft}
             rate={props.rate}
             label={props.rateLabel ?? translate('gallery.videoReview.speedRate')}
             busy={props.busy}
@@ -573,10 +586,12 @@ export function ReviewFragmentAction(props: {
   const hint = translate(
     preview
       ? 'gallery.videoReview.quickPreviewSelectionHint'
-      : 'gallery.videoReview.downloadSelectionHint'
+      : props.snapToKeyframes === false
+        ? 'gallery.videoReview.downloadExactSelectionHint'
+        : 'gallery.videoReview.downloadSelectionHint'
   );
   const rangeLabel = fragment
-    ? `${reviewTimeLabel(fragment.start)} – ${reviewTimeLabel(fragment.end)}. `
+    ? `${formatPreciseTime(fragment.start)} – ${formatPreciseTime(fragment.end)}`
     : '';
   const label = translate(
     preview
@@ -593,7 +608,7 @@ export function ReviewFragmentAction(props: {
           ? undefined
           : translate('gallery.videoReview.toolbarFragment')
       }
-      title={rangeLabel + hint}
+      title={rangeLabel && !props.showLabel ? `${rangeLabel}. ${hint}` : hint}
       disabled={!fragment || props.busy || audioUnavailable}
       className={props.showLabel ? exportActionButtonClassName : plain}
       onClick={(event) => {
@@ -606,7 +621,16 @@ export function ReviewFragmentAction(props: {
       }}
     >
       {preview ? <MonitorPlay size={16} aria-hidden="true" /> : <Download size={16} />}
-      {props.showLabel ? <span>{label}</span> : null}
+      {props.showLabel ? (
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span>{label}</span>
+          {rangeLabel && (
+            <span className="text-[var(--sniptale-color-text-secondary)] tabular-nums">
+              {rangeLabel}
+            </span>
+          )}
+        </span>
+      ) : null}
     </ReviewButton>
   );
 }

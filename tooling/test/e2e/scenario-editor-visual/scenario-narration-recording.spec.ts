@@ -1,3 +1,4 @@
+import { openProjectMedia, switchScenarioMode } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { launchExtensionBrowser, closeExtensionBrowser } from '../support/extension-browser-launch';
@@ -21,9 +22,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         await openVisualHarness(page, hostOrigin, theme, 'ru', viewport.size, 'compare', {
           tourFixture: '1',
         });
-        await page
-          .getByRole('button', { name: t('scenario.editor.tourMode'), exact: true })
-          .click();
+        await switchScenarioMode(page, 'tour');
         const original = page.locator('#guide-inspector-panel');
         const identity = await original.elementHandle();
         const category = (name: string) =>
@@ -96,12 +95,10 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
           .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
           .click();
         const documentTitle = await original.locator('.guide-panel-heading h2').textContent();
-        const library = page.locator('#guide-library-panel');
-        await library
-          .locator('.guide-left-navigation')
-          .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
-          .click();
-        const resourceMenu = library.locator(
+        const materials = page.locator('#guide-project-materials');
+        await openProjectMedia(page);
+        await expect(materials).toBeVisible();
+        const resourceMenu = materials.locator(
           '.tour-audio-acquisition .guide-action-menu-anchor > button'
         );
         const openResourceRecorder = async () => {
@@ -116,17 +113,25 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
           .getByRole('button', { name: t('common.actions.cancel'), exact: true })
           .click();
         await expect(original.locator('.guide-panel-heading h2')).toHaveText(documentTitle!);
+        await page.keyboard.press('Escape');
+        await expect(materials).toHaveCount(0);
+        await expect(page.locator('[data-primary-menu]')).toBeFocused();
         await original
           .locator('.guide-panel-heading')
           .getByRole('button', { name: t('scenario.editor.close'), exact: true })
           .click();
         await expect(original).toBeHidden();
+        await openProjectMedia(page);
+        await expect(materials).toBeVisible();
         await openResourceRecorder();
         await recorder
           .getByRole('button', { name: t('common.actions.cancel'), exact: true })
           .click();
         await expect(original).toBeHidden();
         await expect(resourceMenu).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(materials).toHaveCount(0);
+        await expect(page.locator('[data-primary-menu]')).toBeFocused();
       } finally {
         await closeExtensionBrowser(launched);
       }
@@ -143,7 +148,7 @@ test('narrow narration inspector retains trim and footer controls through its sc
   page.setDefaultTimeout(10_000);
   try {
     await openVisualHarness(page, hostOrigin, 'light', 'ru', size, 'compare', { tourFixture: '1' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const original = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
       original.getByRole('navigation').getByRole('tab', { name, exact: true });

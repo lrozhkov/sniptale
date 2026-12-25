@@ -3,7 +3,7 @@ import { reorderGraphicLayers } from '../../review/annotation-effects/types';
 import { createReviewRectangle } from '../../review/annotation-effects/shape';
 import { createReviewAnnotationTextClip } from '../../review/annotation-effects/text-animation';
 import { buildReviewTimeMap } from '../../review/timeline';
-import { drawReviewGraphic, reviewGraphicsAt, reviewRegionBlocked } from './annotation-graphics';
+import { drawReviewGraphic, reviewGraphicsAt } from './annotation-graphics';
 import { reviewAnnotationLayers } from './annotation-text';
 
 it('mixes native graphics and packages in plane order without drawing a shape twice', () => {
@@ -167,18 +167,6 @@ it('uses the output origin, opacity and angle, restoring canvas state on failure
   expect(methods.restore).toHaveBeenCalledTimes(2);
 });
 
-it('blocks live sampling under visible screen graphics and releases at their cut', () => {
-  const live = createReviewRectangle(0, 4, 0, true);
-  const arrow = { ...createReviewRectangle(1, 2, 1), kind: 'arrow' as const, strokeWidth: 4 };
-  const title = createReviewAnnotationTextClip('title', 'Caption', 2, 3, 3);
-  const lane = { enabled: true, instances: [], shapeClips: [live, arrow], textClips: [title] };
-  const blocked = (at: number) => reviewRegionBlocked(reviewGraphicsAt(lane, at), [], at, lane);
-  expect([0, 1, 2, 3, 4].map(blocked)).toEqual([false, true, true, false, false]);
-  expect(reviewRegionBlocked(reviewGraphicsAt({ ...lane, shapeClips: [arrow] }, 1), [], 1)).toBe(
-    false
-  );
-});
-
 it('changes draw order across graphic types without disturbing unrelated slots or timing', () => {
   const shape = createReviewRectangle(1, 3, 10);
   const other = createReviewRectangle(5, 6, 12);
@@ -194,4 +182,18 @@ it('changes draw order across graphic types without disturbing unrelated slots o
   ).toEqual(['text', 'rectangle']);
   expect(reorderGraphicLayers(moved, before, after)).toBe(moved);
   expect(reorderGraphicLayers(moved, after, [shape.id, shape.id])).toBe(moved);
+});
+
+it('samples the video even when an opaque rectangle covers the entire source', () => {
+  const lift = createReviewRectangle(0, 4, 0, true);
+  const cover = { ...createReviewRectangle(0, 4, 1), x: 0, y: 0, width: 1, height: 1, opacity: 1 };
+  const lane = { enabled: true, instances: [], shapeClips: [lift, cover] };
+  const graphics = reviewGraphicsAt(lane, 1);
+  expect(graphics).toContainEqual(
+    expect.objectContaining({
+      id: lift.id,
+      frame: expect.objectContaining({ sourceX: lift.sourceX }),
+    })
+  );
+  expect(graphics).toContainEqual(expect.objectContaining({ id: cover.id }));
 });

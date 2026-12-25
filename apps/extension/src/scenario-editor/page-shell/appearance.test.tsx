@@ -160,8 +160,17 @@ it('switches step sections and restores the section after showing all settings',
   );
 });
 
-it('keeps selected-step style groups subordinate to Appearance', async () => {
+it('keeps selected-step style groups subordinate to Appearance and frames Step layout in all mode', async () => {
   await render();
+  const stepLayout = host.querySelector<HTMLElement>('section[aria-label="Step layout"]')!;
+  expect(stepLayout).not.toBeNull();
+  expect(stepLayout.querySelector('.guide-inspector-static-heading')?.textContent).toBe(
+    'Step layout'
+  );
+  expect(stepLayout.querySelector('.guide-inspector-static-heading svg')).not.toBeNull();
+  expect(
+    host.querySelector('.guide-appearance-heading h3 .guide-inspector-static-heading svg')
+  ).not.toBeNull();
   const groups = host.querySelectorAll(
     '.guide-appearance-heading + .guide-inspector-categorized .guide-style-fields > .guide-inspector-group'
   );

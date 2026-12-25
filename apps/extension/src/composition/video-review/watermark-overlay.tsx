@@ -118,13 +118,13 @@ export function ReviewWatermarkOverlay(props: OverlayProps) {
           type="button"
           aria-label={translate('gallery.videoReview.watermark')}
           className={[
-            'pointer-events-auto absolute touch-none border-0 bg-transparent p-0 cursor-move',
+            'pointer-events-auto absolute touch-none border-0 bg-transparent p-0 cursor-grab',
             draft
-              ? 'outline-none'
+              ? 'outline outline-1 outline-[var(--sniptale-color-canvas-selection)] cursor-grabbing'
               : [
-                  'hover:outline hover:outline-1 hover:outline-[var(--sniptale-color-border-strong)]',
+                  'hover:outline hover:outline-1 hover:outline-[var(--sniptale-color-canvas-selection)]',
                   'focus-visible:outline focus-visible:outline-2',
-                  'focus-visible:outline-[var(--sniptale-color-border-strong)]',
+                  'focus-visible:outline-[var(--sniptale-color-canvas-selection)]',
                 ].join(' '),
           ].join(' ')}
           style={{

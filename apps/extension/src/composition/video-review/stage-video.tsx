@@ -241,8 +241,8 @@ export function ReviewRegionOverlay(props: {
     <div
       aria-label={translate('gallery.videoReview.selectedRegion')}
       className={`${props.drawing ? 'cursor-move' : 'pointer-events-none'}
-          absolute border-2 border-[var(--sniptale-color-accent)]
-          bg-[color:color-mix(in_srgb,var(--sniptale-color-accent)_12%,transparent)]`}
+          absolute border border-[var(--sniptale-color-canvas-selection)]
+          bg-[color:color-mix(in_srgb,var(--sniptale-color-canvas-selection)_6%,transparent)]`}
       style={{
         left: props.projected.x - props.offset.x,
         top: props.projected.y - props.offset.y,
@@ -255,17 +255,8 @@ export function ReviewRegionOverlay(props: {
             <span
               key={corner}
               data-region-corner={corner}
-              className={[
-                'absolute h-2.5 w-2.5 rounded-sm border border-[var(--sniptale-color-accent)]',
-                'bg-[var(--sniptale-color-surface-panel)]',
-              ].join(' ')}
-              style={{
-                left: corner.endsWith('w') ? -5 : undefined,
-                right: corner.endsWith('e') ? -5 : undefined,
-                top: corner.startsWith('n') ? -5 : undefined,
-                bottom: corner.startsWith('s') ? -5 : undefined,
-                cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
-              }}
+              className="review-focus-grip"
+              data-resize={corner}
             />
           ))
         : null}

@@ -4,7 +4,7 @@ import { usage, variant } from '../helpers';
 export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'product.ui.confirm-dialog',
-    labelRu: 'Confirm dialog',
+    labelRu: 'Подтверждение',
     labelEn: 'Confirm dialog',
     kind: 'feedback',
     scope: 'product-ui',
@@ -14,13 +14,13 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
       'apps/extension/src/design-system/previews/product-feedback/confirm-dialog/design-system.tsx',
       '@sniptale/ui/styles/toolbar/transient/feedback',
     ],
-    descriptionRu: 'Компактный dialog для подтверждения destructive и irreversible действий.',
+    descriptionRu: 'Компактный диалог для подтверждения опасных и необратимых действий.',
     descriptionEn: 'Compact dialog for confirming destructive and irreversible actions.',
     variants: [
       variant(
         'default',
-        'Default',
-        'Default',
+        'Подтверждение действия',
+        'Action confirmation',
         'Диалог с нейтральной отменой и основным подтверждением.',
         'Dialog with a neutral cancel action and a primary confirm action.',
         [
@@ -34,10 +34,10 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
       ),
       variant(
         'danger',
+        'Подтверждение удаления',
         'Danger confirm',
-        'Danger confirm',
-        'Подтверждающая destructive CTA внутри confirm-dialog.',
-        'Destructive confirmation CTA inside the confirm dialog.',
+        'Кнопка подтверждения опасного действия внутри диалога.',
+        'Destructive confirmation action inside the confirm dialog.',
         [
           'Использует shared danger CTA contract внутри compact confirm shell.',
           'Нужно оставлять единственной опасной CTA внутри блока.',
@@ -51,12 +51,12 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
     usageContexts: [
       usage(
         'settings.providers.confirm-dialog',
-        'Настройки > AI providers > Confirm dialog',
-        'Settings > AI providers > Confirm dialog',
+        'Настройки > Диалоги подтверждения',
+        'Settings > Confirmation dialogs',
         [
-          'apps/extension/src/settings/sections/ai/connections/surface/content.tsx',
+          'apps/extension/src/settings/sections/ai/connections/surface/modals.tsx',
           'apps/extension/src/settings/sections/capture/saving/surface/overlays.tsx',
-          'apps/extension/src/settings/sections/capture/screen-sizes/section-content/content.tsx',
+          'apps/extension/src/settings/sections/capture/screen-sizes/section-content/viewport-confirm-dialog.tsx',
           'apps/extension/src/settings/sections/ai/prompts/templates/content.tsx',
           'apps/extension/src/settings/sections/capture/quick-actions/index.tsx',
         ]
@@ -70,7 +70,7 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
   },
   {
     componentId: 'product.ui.toast',
-    labelRu: 'Toast и countdown feedback',
+    labelRu: 'Уведомления',
     labelEn: 'Toast and countdown feedback',
     kind: 'feedback',
     scope: 'product-ui',
@@ -82,16 +82,16 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
       '@sniptale/ui/styles/overlays/countdown',
     ],
     descriptionRu:
-      'Контрастный toast feedback на непрозрачной поверхности и отдельный countdown для time-based переходов.',
+      'Контрастные уведомления на непрозрачной поверхности и отдельный обратный отсчёт перед захватом.',
     descriptionEn:
-      'High-contrast toast feedback on an opaque surface and a dedicated countdown for time-based transitions.',
+      'High-contrast toast feedback on an opaque surface and a dedicated countdown for timed capture.',
     variants: [
       variant(
         'info',
+        'Информация',
         'Info',
-        'Info',
-        'Нейтральный runtime-статус с синей статусной меткой.',
-        'Neutral runtime status with a blue status marker.',
+        'Нейтральное информационное сообщение с синим статусным маркером.',
+        'Neutral status message with a blue status marker.',
         [
           'Использует `.sniptale-toast-info`.',
           'Текст остаётся нейтральным, статус передают иконка и accent rail.',
@@ -103,7 +103,7 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
       ),
       variant(
         'success',
-        'Success',
+        'Успех',
         'Success',
         'Спокойное подтверждение успешно завершённого действия.',
         'Restrained confirmation that an action completed successfully.',
@@ -118,9 +118,9 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
       ),
       variant(
         'warning',
+        'Предупреждение',
         'Warning',
-        'Warning',
-        'Предупреждение, которое требует внимания без error-семантики.',
+        'Предупреждение, которое требует внимания без статуса ошибки.',
         'A warning that needs attention without error semantics.',
         [
           'Использует `.sniptale-toast-warning`.',
@@ -133,19 +133,19 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
       ),
       variant(
         'error',
+        'Ошибка',
         'Error',
-        'Error',
-        'Ошибочный runtime feedback без агрессивной декоративности.',
-        'Runtime error feedback without aggressive decorative treatment.',
+        'Сообщение об ошибке без лишней декоративности.',
+        'Error notification without aggressive decorative treatment.',
         ['Использует `.sniptale-toast-error`.', 'Фраза должна сразу объяснять, что не удалось.'],
         ['Uses `.sniptale-toast-error`.', 'The copy should explain immediately what failed.']
       ),
       variant(
         'countdown',
+        'Обратный отсчёт',
         'Countdown',
-        'Countdown',
-        'Отдельный countdown-toast перед стартом записи.',
-        'Dedicated countdown toast before a recording starts.',
+        'Уведомление с обратным отсчётом перед захватом с задержкой.',
+        'Countdown toast before a timed capture starts.',
         [
           'Использует `.sniptale-countdown-toast` и related overlay classes.',
           'Должен оставаться в том же нейтральном surface language, что и обычные toasts.',
@@ -157,16 +157,15 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
       ),
     ],
     usageContexts: [
-      usage(
-        'content.toast.runtime',
-        'Контент > Runtime toast feedback',
-        'Content > Runtime toast feedback',
-        ['@sniptale/ui/product-feedback/toast-service']
-      ),
-      usage('content.video.countdown', 'Контент > Video countdown', 'Content > Video countdown', [
-        'apps/extension/src/content/overlay/countdown-toast/index.tsx',
-        'apps/extension/src/content/overlay/video-countdown/index.tsx',
+      usage('content.toast.runtime', 'Страница > Уведомления', 'Content > Runtime notifications', [
+        '@sniptale/ui/product-feedback/toast-service',
       ]),
+      usage(
+        'content.video.countdown',
+        'Страница > Обратный отсчёт',
+        'Content > Capture countdown',
+        ['apps/extension/src/content/overlay/countdown-toast/index.tsx']
+      ),
     ],
     status: 'active',
     previewFidelity: 'canonical',

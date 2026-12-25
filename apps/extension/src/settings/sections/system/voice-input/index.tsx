@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { translate } from '../../../../platform/i18n';
 import { SettingsGroup, settingsSectionClassName } from '../../../section-surface';
+import { settingsErrorClassName } from '../../../section-surface/classes';
 import { VoiceInputSettingsContent, VoiceInputPreferencesPanel } from './content';
 import { VoiceModelPreferences } from './model-preferences';
 import { useMicrophoneCapability } from './use-microphone-capability';
@@ -22,7 +23,11 @@ function EditorVoiceSettings() {
     <section className={settingsSectionClassName}>
       <SettingsGroup>
         <VoiceModelPreferences controller={controller} disabled={controller.preferences.saving} />
-        {controller.error && <p role="alert">{translate('settings.voiceInput.modelsError')}</p>}
+        {controller.error && (
+          <p role="alert" className={`max-w-[600px] ${settingsErrorClassName}`}>
+            {translate('settings.voiceInput.modelsError')}
+          </p>
+        )}
         {controller.preferences.enabled && (
           <>
             <VoiceInputPreferencesPanel

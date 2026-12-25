@@ -25,6 +25,26 @@ const second = apply(project, {
 });
 const trackId = 'screen';
 
+it('uses the space vacated by a move before shifting later clips for a library insert', () => {
+  const moved = apply(project, {
+    kind: 'move',
+    trackId,
+    toTrackId: trackId,
+    clipId: 'a1',
+    time: 3,
+    ripple: false,
+  });
+  const result = apply(moved, {
+    kind: 'insert',
+    trackId,
+    time: 1,
+    source: other,
+    ripple: true,
+    newTrack: false,
+  });
+  expect(result.tracks[0]!.clips.map((clip) => clip.start)).toEqual([1, 5]);
+});
+
 it('protects gain boundaries in the gap before a clip when stretching its start', () => {
   const gain = { id: 'quiet', start: 3, end: 5.5, volume: 0.25, fadeIn: 0, fadeOut: 0 };
   const quiet = apply(project, { kind: 'gain', trackId, gain });
@@ -553,4 +573,33 @@ it('manages named empty tracks', () => {
   });
   expect(filled.tracks[0]?.clips).toHaveLength(1);
   expect(apply(filled, { kind: 'delete-track', trackId }).sources).toEqual(project.sources);
+});
+
+it('preserves animation phases on both sides of a ripple and leaves a timeline style fixed', () => {
+  const track = project.tracks[0]!;
+  const styles = [
+    {
+      id: 'recording',
+      start: 1,
+      end: 7,
+      appearance: {},
+      enter: { type: 'dissolve' as const, duration: 5 },
+    },
+    { id: 'pinned', binding: 'timeline' as const, start: 8, end: 9, appearance: {} },
+  ];
+  const result = apply(
+    { ...project, tracks: [{ ...track, styles }] },
+    {
+      kind: 'cut',
+      trackId,
+      mode: 'ripple',
+      discard: true,
+      range: { start: 2, end: 4 },
+    }
+  );
+  expect(result.tracks[0]!.styles).toMatchObject([
+    { start: 1, end: 2, phaseOut: 5 },
+    { start: 2, end: 5, phaseIn: 3 },
+    styles[1]!,
+  ]);
 });

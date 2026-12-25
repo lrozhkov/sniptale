@@ -952,7 +952,9 @@ it('closes the preview only after saving the note and preserves it when saving f
     expect(onClose).toHaveBeenCalledOnce();
     expect(fixture.back).not.toHaveBeenCalled();
     expect(fixture.persistedSnapshot.draft).toBeNull();
-    expect(fixture.persistedSnapshot.workspace.history.at(-1)).toMatchObject({
+    const history = fixture.persistedSnapshot.workspace.history;
+    expect(history.filter((entry) => entry.target === 'annotation')).toHaveLength(1);
+    expect(history.at(-1)).toMatchObject({
       target: 'annotation',
       after: { text: 'Keep this note' },
     });
@@ -1038,7 +1040,7 @@ it('creates edits from recorded actions, selects their properties and recalculat
   }
 }, 30000);
 
-it('adds a note from the primary toolbar group and focuses the notes composer', async () => {
+it('focuses the shortcut task card without replacing the selected inspector', async () => {
   const fixture = createEditorFixture(integration);
   try {
     await act(async () =>
@@ -1059,14 +1061,15 @@ it('adds a note from the primary toolbar group and focuses the notes composer', 
         '[data-ui="gallery.videoReview.primaryTools"] [aria-label="gallery.videoReview.addComment"]'
       )
     ).toBeNull();
-    await fixture.click('addComment');
+    await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM' })));
     const field = fixture.host.querySelector('textarea');
     expect(field).not.toBeNull();
     expect(document.activeElement).toBe(field);
-    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')).toBeNull();
     expect(
-      fixture.host.querySelectorAll('[data-ui="gallery.videoReview.commentComposer"]')
-    ).toHaveLength(1);
+      fixture.host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')
+    ).not.toBeNull();
+    expect(field?.closest('[data-ui="gallery.videoReview.taskEditor"]')).not.toBeNull();
+    expect(fixture.host.querySelectorAll('textarea')).toHaveLength(1);
   } finally {
     await fixture.cleanup();
   }
@@ -2631,7 +2634,7 @@ it('retains timeline pointer across async speech guard for Speed and Freeze with
 
     // 7. Newer press under waiting gate supersedes the earlier held gesture without leaking stale 2.5s.
     await seekRuler(0);
-    const newerX = (1.5 / totalDuration) * 400;
+    const newerX = (0.5 / totalDuration) * 400;
     speechPending = true;
     await act(async () => {
       speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 7));
@@ -2643,6 +2646,9 @@ it('retains timeline pointer across async speech guard for Speed and Freeze with
     });
     await act(async () => {
       plane.dispatchEvent(pointerEvent('pointerup', newerX, 8));
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+    await act(async () => {
       speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 7));
       speedButton.click();
     });
@@ -3223,10 +3229,20 @@ it('projects transient cut transition preview edits into preview stage inputs in
   const container = document.createElement('div');
   const root = createRoot(container);
   let result!: ReturnType<typeof useReviewPreviewInputs>;
+  const bytes = new Blob(['asset']);
+  const readAnnotationResource = vi.fn(async () => bytes);
+  const dismissOriginalFeedback = vi.fn();
+  const setActiveSelection = vi.fn();
+  const setSelection = vi.fn();
+  const onMediaError = vi.fn();
+  const retryAssetAvailability = vi.fn();
+  const seek = vi.fn();
+  const play = vi.fn();
   const resource = {
     file: new File(['video'], 'clip.webm', { type: 'video/webm' }),
     url: 'blob:preview-cut',
     session: {
+      readAnnotationResource,
       getSnapshot: () => ({
         snapshot: { workspace: { revision: 1, effectSnapshots: [] } },
         document: { edits: [cutEdit], annotations: [], canvasComments: [] },
@@ -3244,19 +3260,19 @@ it('projects transient cut transition preview edits into preview stage inputs in
       message: null,
       setMessage: vi.fn(),
       beforeAction: (fn: () => void) => fn(),
-      play: vi.fn(),
-      setActiveSelection: vi.fn(),
-      seek: vi.fn(),
+      play,
+      setActiveSelection,
+      seek,
       keyCues: [],
       clickCues: [],
       source: { duration: 4, width: 1280, height: 720, mimeType: 'video/webm', size: 100 },
       video: { current: null },
       displayRegion: undefined,
       onTime: () => 0.9,
-      setSelection: vi.fn(),
+      setSelection,
       onMediaPlayback: vi.fn(),
       onEnded: vi.fn(),
-      onMediaError: vi.fn(),
+      onMediaError,
       recovering: false,
       readPosition: () => ({ source: { sourceTime: 0.9, mediaTime: 0.9 }, resultTime: 0.9 }),
       text: { jump: vi.fn() },
@@ -3278,7 +3294,7 @@ it('projects transient cut transition preview edits into preview stage inputs in
       },
       composer: { annotation: null, change: vi.fn() },
       snapshot: { document: { edits: [cutEdit], canvasComments: [], annotations: [] } },
-      audio: { originalFeedback: null, dismissOriginalFeedback: vi.fn() },
+      audio: { originalFeedback: null, dismissOriginalFeedback },
       webcam: {
         failed: false,
         pending: false,
@@ -3304,7 +3320,7 @@ it('projects transient cut transition preview edits into preview stage inputs in
         onResourceError: vi.fn(),
         resourceRetryGeneration: 0,
       },
-      exporter: { retryAssetAvailability: vi.fn(), index: null, renderSettings: {} },
+      exporter: { retryAssetAvailability, index: null, renderSettings: {} },
       backgroundImport: { pending: false },
       zoom: {
         selected: null,
@@ -3343,7 +3359,33 @@ it('projects transient cut transition preview edits into preview stage inputs in
       }),
     ]);
 
+    const commands = result.commands;
     act(() => root.render(<Probe mode="advanced" preview={null} />));
+    expect(result.commands).toBe(commands);
+    commands.onTime();
+    const updatePoint = setSelection.mock.lastCall![0];
+    expect(updatePoint({ kind: 'point', time: 0 })).toEqual({ kind: 'point', time: 0.9 });
+    const range = { kind: 'range', start: 0, end: 1 };
+    expect(updatePoint(range)).toBe(range);
+    commands.onError();
+    expect(onMediaError).toHaveBeenCalledOnce();
+    commands.onAssetsReady();
+    expect(retryAssetAvailability).toHaveBeenCalledOnce();
+    commands.dismissFeedback();
+    expect(dismissOriginalFeedback).toHaveBeenCalledOnce();
+    commands.select({ kind: 'none' });
+    expect(setActiveSelection).toHaveBeenCalledWith({ kind: 'none' });
+    commands.beforeAction(() => commands.seek(2, false));
+    expect(seek).toHaveBeenCalledWith(2, false);
+    commands.play();
+    expect(play).toHaveBeenCalledOnce();
+    const abort = new AbortController();
+    expect(await commands.readAsset('local', abort.signal)).toBe(bytes);
+    abort.abort();
+    await expect(commands.readAsset('local', abort.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(readAnnotationResource).toHaveBeenCalledOnce();
     expect(result.scene.edits).toEqual([
       expect.objectContaining({
         id: 'cut-preview',
@@ -4054,7 +4096,7 @@ it('does not rerender ReviewTimelineBinding on a geometry-independent annotation
 
     const stepOpacity = async () => {
       const slider = fixture.host.querySelector<HTMLInputElement>(
-        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity range"]'
       );
       expect(slider).not.toBeNull();
       await act(async () => {
@@ -4281,7 +4323,7 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     };
     const stepOpacity = async () => {
       const slider = fixture.host.querySelector<HTMLInputElement>(
-        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity range"]'
       );
       expect(slider).not.toBeNull();
       await act(async () => {
@@ -4306,7 +4348,7 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     // keydown starts the field gesture; keyup stages content and immediately drains via publishFields().
     // Arm the checkpoint admission gate before keyup so the real release hits pending: 0 -> 1 deterministically.
     const slider = fixture.host.querySelector<HTMLInputElement>(
-      '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+      '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity range"]'
     );
     expect(slider).not.toBeNull();
     await act(async () => {

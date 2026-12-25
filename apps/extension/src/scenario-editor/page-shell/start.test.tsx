@@ -107,7 +107,13 @@ it('lists compatible scenario projects and reopens one through state authority',
   await act(async () => actions()[2]?.click());
   expect(openExisting).toHaveBeenCalledWith('ready');
   await act(async () => actions()[0]?.click());
-  expect(create).toHaveBeenCalledWith('scenario.common.defaultProjectName');
+  expect(create).not.toHaveBeenCalled();
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="scenario.editor.referenceMode"]')!
+      .click()
+  );
+  expect(create).toHaveBeenCalledWith('scenario.editor.referenceMode', 'guide');
 });
 
 it('shows a retry for a missing direct link and keeps project creation available', async () => {
@@ -123,7 +129,14 @@ it('opens Gallery if the project list fails and reports a failed create', async 
   create.mockResolvedValueOnce(false);
   await render();
   await act(async () => actions()[0]?.click());
+  const tour = () =>
+    container.querySelector<HTMLButtonElement>('[aria-label="scenario.editor.tourMode"]')!;
+  await act(async () => tour().click());
   expect(container.textContent).toContain('shared.editorStart.createFailed');
+  await act(async () => actions()[0]?.click());
+  await act(async () => tour().click());
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenLastCalledWith('scenario.editor.tourMode', 'tour');
   await act(async () => actions()[1]?.click());
   expect(mocks.gallery).toHaveBeenCalledOnce();
 });

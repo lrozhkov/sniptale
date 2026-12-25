@@ -1,3 +1,5 @@
+import type { LibraryFilterItem } from '../../features/media-hub/library-filters';
+import type { GallerySavedView } from '../persistence/gallery-saved-views';
 import type { RecordingGroupMember } from '../../features/media-hub/recording-groups';
 import { translate } from '../../platform/i18n';
 import type { VideoWorkspaceSummary } from '../persistence/review-workspaces/summaries';
@@ -24,6 +26,7 @@ export function reviewPlacementLabel(item: { clips?: number; sounds?: number }) 
 }
 
 export interface StartVideo {
+  filters?: LibraryFilterItem;
   id: string;
   filename: string;
   duration?: number | null;
@@ -37,6 +40,7 @@ export interface StartVideo {
 export interface StartCatalog {
   projects: StartProject[];
   videos: StartVideo[];
+  views?: GallerySavedView[];
 }
 
 export interface StartOperation {
@@ -48,6 +52,7 @@ export interface StartOperation {
 export type OpenSavedVideo = (operation: StartOperation) => Promise<void>;
 
 export interface ReviewStartSource {
+  local?: boolean;
   list(): Promise<StartCatalog>;
   subscribe(refresh: () => void): () => void;
   thumbnail(id: string, signal: AbortSignal): Promise<Blob | undefined>;

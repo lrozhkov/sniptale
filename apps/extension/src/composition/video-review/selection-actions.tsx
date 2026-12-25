@@ -336,6 +336,7 @@ function ReviewSelectionActionSlot({
             action === 'delete' && video ? video.removeLabel : (video?.duplicateLabel ?? label)
           }
           selectionAction={action}
+          {...video?.preview?.(action === 'duplicate' ? 'duplicate' : 'remove')}
           onClick={command}
         >
           {video?.cut ? <RotateCcw size={16} aria-hidden /> : <Glyph size={16} aria-hidden />}
@@ -350,6 +351,10 @@ function ReviewSelectionActionSlot({
 }
 
 type VideoSelection = {
+  preview?: (action: 'remove' | 'duplicate') => {
+    onFocus: (e: { currentTarget: HTMLElement }) => void;
+    onPointerEnter: (e: { currentTarget: HTMLElement }) => void;
+  };
   cut: boolean;
   clipActions?: ReactNode;
   ripple?: ReactNode;

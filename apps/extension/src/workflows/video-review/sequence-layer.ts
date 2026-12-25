@@ -1,8 +1,5 @@
+import type { ReviewSpatialRenderer } from '../../features/video/composition/canvas/spatial-renderer';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
-import {
-  needsLabelIsolation,
-  reviewRegionBlocked,
-} from '../../features/video/composition/draw/annotation-graphics';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
@@ -10,6 +7,7 @@ import { quickEditMotionBlurCameras } from '../../features/video/review/advanced
 import type { QuickEditWindowHeader } from '../../features/video/review/advanced/types';
 import {
   computeQuickEditSceneLayout,
+  computeQuickEditSpatialRasterLayout,
   computeCompositionLayout,
   evaluateQuickEditCameraAtTime,
 } from '../../features/video/review/advanced/scene';
@@ -19,12 +17,7 @@ import { drawReviewSceneFrame } from './scene-frame';
 import { hasSequenceCursorOverlays, sequenceCursorOverlays } from './sequence-cursor';
 import { createSequenceEvents, sequenceEventClock } from './sequence-events';
 import type { SequenceLayerContext, SequenceLayerSample } from './sequence-frame-types';
-import {
-  createSequenceAnnotations,
-  sequenceCanvasMasked,
-  sequenceFocus,
-  sequenceGraphics,
-} from './sequence-graphics';
+import { createSequenceAnnotations, sequenceFocus, sequenceGraphics } from './sequence-graphics';
 import { createReviewSpatialSession } from './spatial-render-session';
 
 type Drawable = Pick<VideoCompositionFrameSource, 'draw'>;
@@ -37,6 +30,10 @@ type Decoration = Pick<
   windowHeader?: QuickEditWindowHeader | undefined;
   framing?: Parameters<typeof computeCompositionLayout>[1] | undefined;
   crop: (input: Drawable) => Drawable;
+  projection?: ((renderer: ReviewSpatialRenderer) => ReviewSpatialRenderer) | undefined;
+  direct?:
+    | ((layout: ReturnType<typeof computeQuickEditSceneLayout>) => CanvasRenderingContext2D)
+    | undefined;
 };
 
 function layerVisuals(sample: SequenceLayerSample) {
@@ -79,7 +76,8 @@ export function createSequenceLayers(
     filter: (paint: Paint) => void,
     paint: (source: Drawable, layout?: ReturnType<typeof computeQuickEditSceneLayout>) => void,
     fps = 30,
-    decoration?: Decoration
+    decoration?: Decoration,
+    playback = false
   ) {
     if (!prepared) return filter(paint);
     signal.throwIfAborted();
@@ -102,6 +100,23 @@ export function createSequenceLayers(
     const cursor = prepared.cursor
       ? await sequenceCursorOverlays(sample, time, context, signal, events)
       : undefined;
+    // Project-wide event settings make a plan possible on every track. Resolve
+    // the actual cues before allocating a material surface for this timestamp.
+    if (
+      playback &&
+      decoration?.framing &&
+      !decoration.windowHeader &&
+      !background.enabled &&
+      !regions.length &&
+      !layerVisuals(sample) &&
+      !cursor?.clicks.length &&
+      !cursor?.keys.length &&
+      !cursor?.cursorMotions?.length &&
+      !cursor?.recordedCursor
+    ) {
+      signal.throwIfAborted();
+      return 'plain' as const;
+    }
     const { content, ui } = context;
     const follow = regions.some((region) =>
       region.effect === '3d'
@@ -171,23 +186,7 @@ export function createSequenceLayers(
     const { lane, clips } = context.eventsOnly
       ? { lane: { enabled: true, instances: [] }, clips: [] }
       : sequenceGraphics(sample, size);
-    const live =
-      clips.some((item) => 'kind' in item && item.frame.sourceX !== undefined) &&
-      !sequenceCanvasMasked(context, time) &&
-      !reviewRegionBlocked(
-        clips,
-        regions.map((region) => ({
-          ...region,
-          start: region.start - time,
-          end: region.end - time,
-        })),
-        0,
-        lane,
-        undefined,
-        layout.spatial || regions.length || sample.appearance.sourceFilters
-          ? undefined
-          : { plane: size, source, video: layout.videoTransform }
-      );
+    const live = clips.some((item) => 'kind' in item && item.frame.sourceX !== undefined);
     const batch = lane.instances.length
       ? await annotations.acquire(
           lane.instances,
@@ -201,17 +200,52 @@ export function createSequenceLayers(
       : undefined;
     try {
       signal.throwIfAborted();
-      const raster = resources.canvas('sequence-layer', size, { alpha: true });
-      const { context: target, canvas } = raster;
+      // A single source-over paint needs no isolated layer. Keep masks and opacity
+      // outside a group whenever several independent draws contribute to its pixels.
+      const projectTogether =
+        playback &&
+        !!layout.spatial &&
+        !cursor?.clicks.length &&
+        !batch &&
+        regions.every((region) => !region.spotlight);
+      const pose = motionBlur[0]?.camera.spatial ?? layout.spatial;
+      const singlePaint = layout.spatial
+        ? projectTogether && !pose?.focus.some((f) => f.weight * f.settings.strength > 0)
+        : !batch &&
+          !cursor?.clicks.length &&
+          !cursor?.cursorMotions?.length &&
+          !cursor?.recordedCursor &&
+          !clips.length &&
+          !regions.some((region) => region.spotlight || region.border);
+      const direct =
+        playback &&
+        !background.enabled &&
+        !cursor?.keys.length &&
+        motionBlur.length <= 1 &&
+        singlePaint &&
+        decoration?.direct;
+      const raster = direct ? undefined : resources.canvas('sequence-layer', size, { alpha: true });
+      const target = direct ? direct(layout) : raster!.context;
+      const canvas = raster?.canvas ?? target.canvas;
       try {
-        target.clearRect(0, 0, size.width, size.height);
+        if (raster) target.clearRect(0, 0, size.width, size.height);
         if (layout.spatial) spatial ??= createReviewSpatialSession(reset);
-        const renderer = layout.spatial ? spatial : undefined;
+        const session = layout.spatial ? spatial : undefined;
+        // Bind quality to this draw, never to the session shared with paused frames.
+        const renderer: ReviewSpatialRenderer | undefined =
+          session && playback
+            ? {
+                surface: session.surface,
+                validateSizes: session.validateSizes,
+                dispose: session.dispose,
+                draw: (ctx, request) => session.draw(ctx, { ...request, playback: true }),
+              }
+            : session;
         filter((input) => {
           const scene = {
             layout,
             resources,
-            canvas,
+            canvas: size,
             sample: decoration?.crop(input) ?? input,
             background,
             image: decoration?.image ?? null,
@@ -227,7 +261,11 @@ export function createSequenceLayers(
           };
           drawReviewSceneFrame(target, {
             ...scene,
-            spatialRenderer: renderer,
+            spatialRenderer:
+              direct && renderer && decoration?.projection
+                ? decoration.projection(renderer)
+                : renderer,
+            spatialWorkingOutput: renderer && playback ? size : undefined,
             motionBlur: layout.spatial?.fitWindow
               ? motionBlur.map((pass) => ({
                   ...pass,
@@ -245,19 +283,32 @@ export function createSequenceLayers(
                   },
                 }))
               : motionBlur,
-            drawOverlays: (windowRaster) =>
+            projectOverlaysWithPlane: projectTogether,
+            drawOverlays: (windowRaster, plane) =>
               drawReviewSceneOverlays({
-                scene,
-                context: target,
+                projectTrackGraphics: true,
+                scene: plane
+                  ? {
+                      ...scene,
+                      layout: computeQuickEditSpatialRasterLayout(layout, background),
+                      background: { ...background, zoomBehavior: 'fixed' as const },
+                    }
+                  : scene,
+                context: plane ?? target,
                 canvas,
                 spotlightScratch: null,
                 regions,
                 windowRaster,
-                renderer,
+                renderer: plane ? undefined : renderer,
                 globalResultTime: time,
                 cameraScale: camera.scale,
                 sourceWidth: source.width,
-                clicks: cursor?.clicks,
+                clicks: context.clickPreview
+                  ? cursor?.clicks.map((cue) => {
+                      const point = cue.id && !cue.gesture && context.clickPreview?.[cue.id];
+                      return point ? { ...cue, point } : cue;
+                    })
+                  : cursor?.clicks,
                 ...(batch ? { annotationFrames: batch.entries } : {}),
                 annotationText: {
                   clips,
@@ -273,7 +324,6 @@ export function createSequenceLayers(
                           height: source.height,
                           resources,
                           time,
-                          isolateSample: needsLabelIsolation(clips, 0),
                         },
                       }
                     : {}),
@@ -283,15 +333,16 @@ export function createSequenceLayers(
           if (cursor?.keys.length) drawReviewKeys(target, cursor.keys, time, size);
         });
         signal.throwIfAborted();
-        paint(
-          { draw: (ctx, x, y, width, height) => ctx.drawImage(canvas, x, y, width, height) },
-          layout
-        );
+        if (raster)
+          paint(
+            { draw: (ctx, x, y, width, height) => ctx.drawImage(canvas, x, y, width, height) },
+            layout
+          );
       } catch (error) {
         if (layout.spatial) reset();
         throw error;
       } finally {
-        raster.release();
+        raster?.release();
       }
     } finally {
       batch?.release();

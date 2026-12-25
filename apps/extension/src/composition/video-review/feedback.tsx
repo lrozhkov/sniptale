@@ -1,8 +1,8 @@
 import { ReviewButton } from './controls';
 import type { useLoadedReview, useReviewSnapshot } from './use-session';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ArrowLeft, CircleAlert, LoaderCircle, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { ArrowLeft, CircleAlert, Info, LoaderCircle, X } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef } from 'react';
 import { translate } from '../../platform/i18n';
 import { reviewOriginalAudioFeedbackMessage } from './original-audio-feedback';
 import type { ReviewTransportFailure } from './transport';
@@ -23,10 +23,12 @@ export function reviewPlaybackFailureMessage(failure: ReviewTransportFailure) {
 /** Action feedback stays in the modal; dismissing it never changes document recovery state. */
 export function ReviewFeedback({
   message,
+  info,
   originalFeedback,
   onDismiss,
 }: {
   message: string | null;
+  info?: boolean | undefined;
   originalFeedback: Parameters<typeof reviewOriginalAudioFeedbackMessage>[0];
   onDismiss(): void;
 }) {
@@ -51,7 +53,7 @@ export function ReviewFeedback({
     <div
       ref={notice}
       data-ui="gallery.videoReview.feedback"
-      role="alert"
+      role={info ? 'status' : 'alert'}
       aria-atomic="true"
       className="pointer-events-auto flex shrink-0 items-start gap-3 border-b
         border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel-glass)] p-3
@@ -65,11 +67,19 @@ export function ReviewFeedback({
         }
       }}
     >
-      <CircleAlert
-        size={20}
-        aria-hidden="true"
-        className="mt-0.5 shrink-0 text-[var(--sniptale-color-danger)]"
-      />
+      {info ? (
+        <Info
+          size={20}
+          aria-hidden="true"
+          className="mt-0.5 shrink-0 text-[var(--sniptale-color-text-secondary)]"
+        />
+      ) : (
+        <CircleAlert
+          size={20}
+          aria-hidden="true"
+          className="mt-0.5 shrink-0 text-[var(--sniptale-color-danger)]"
+        />
+      )}
       <p className="min-w-0 flex-1 self-center">{text}</p>
       <ContentToolbarButton
         type="button"
@@ -147,6 +157,30 @@ export function ReviewLoadStatus({
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+export const MoveFeedbackContext = createContext<{
+  message: string;
+  info?: boolean;
+  dismiss: () => void;
+} | null>(null);
+export function ReviewMoveFeedback() {
+  const notice = useContext(MoveFeedbackContext);
+  if (!notice) return null;
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-3 bottom-3 z-[42] mx-auto
+                max-h-full w-fit max-w-[min(calc(100%_-_1.5rem),32rem)]
+                overflow-auto rounded-[var(--sniptale-radius-sm)]"
+    >
+      <ReviewFeedback
+        info={notice.info}
+        message={notice.message}
+        originalFeedback={null}
+        onDismiss={notice.dismiss}
+      />
     </div>
   );
 }

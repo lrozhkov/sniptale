@@ -26,6 +26,7 @@ for (const locale of ['en', 'ru'] as const) {
           return canvas.toDataURL('image/png');
         });
         await applyHarnessBootstrap(page, {
+          storage: { 'sniptale-locale-preference': locale, 'sniptale-theme-preference': 'dark' },
           editorBootstrapPayload: { dataUrl, title: 'Image preview proof' },
         });
         await page.addInitScript(

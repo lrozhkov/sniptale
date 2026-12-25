@@ -9,7 +9,8 @@ import type { InspectorDisclosureProps } from '../../ui/compact-inspector-contro
 import { ContentToolbarGroup } from '@sniptale/ui/content-toolbar';
 import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
-import { isValidElement, useContext, useLayoutEffect, useRef } from 'react';
+import { isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { formatPreciseTime } from '../library-preview/time-format';
 import {
   useOverflowHintScope,
   useOverflowTitle,
@@ -20,7 +21,7 @@ import {
   ReviewIntervalHintContext,
   reviewIntervalDuration,
 } from './interval-timing';
-import { Clock3 } from 'lucide-react';
+import { Clock3, Volume2, VolumeX } from 'lucide-react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { reviewPrimaryModifierAriaKey } from './keyboard-context';
 
@@ -29,36 +30,19 @@ import {
   getControlSecondaryButtonClassName,
 } from '@sniptale/ui/control-language';
 
-/** Timeline objects share a thin selection border, never an accent fill. */
+/** Timeline objects share one calm track-tinted surface and thin border across states. */
 export function reviewTimelineItemTone(
   selected: boolean,
   kind: 'neutral' | 'cut' | 'speed' | 'focus' | 'transition' | 'style' = 'neutral'
 ): string {
-  const border = selected
-    ? 'text-[var(--sniptale-color-text-primary)] ' +
-      '[--review-item-foreground:var(--sniptale-color-text-primary)] [--review-waveform-opacity:1] ' +
-      '[--review-label-weight:600]'
-    : 'border-[var(--sniptale-color-border-soft)] text-[var(--sniptale-color-text-secondary)]';
-  const surface = {
-    neutral: 'bg-[var(--sniptale-color-surface-hover)]',
-    cut: 'bg-[color-mix(in_srgb,var(--sniptale-color-danger)_12%,var(--sniptale-color-surface-hover))]',
-    speed:
-      'bg-[color-mix(in_srgb,var(--sniptale-color-info)_12%,var(--sniptale-color-surface-hover))]',
-    focus:
-      'bg-[color-mix(in_srgb,var(--sniptale-color-success)_10%,var(--sniptale-color-surface-hover))]',
-    transition:
-      'bg-[color-mix(in_srgb,var(--color-icon-purple)_12%,var(--sniptale-color-surface-hover))]',
-    style:
-      'bg-[color-mix(in_srgb,var(--sniptale-color-accent)_10%,var(--sniptale-color-surface-hover))]',
-  };
-  return `review-timeline-item ${selected ? 'review-timeline-item-selected ' : ''}${surface[kind]} ${border}`;
+  const tone = kind === 'neutral' ? '' : ` review-timeline-item-${kind}`;
+  return `review-timeline-item${tone}${selected ? ' review-timeline-item-selected' : ''}`;
 }
 
 /** Consistent visible grips and hit areas across editable timeline lanes. */
 export const reviewTimelineResizeHandleClassName =
-  'review-timeline-resize-handle absolute inset-y-0 z-10 flex w-3 max-w-[33%] items-center justify-center rounded ' +
-  '!cursor-ew-resize disabled:!cursor-default [&_*]:!cursor-[inherit] ' +
-  'bg-[var(--sniptale-color-surface-hover)]';
+  'review-timeline-resize-handle absolute inset-y-0 z-10 flex w-[10px] max-w-[34%] items-center justify-center ' +
+  '!cursor-ew-resize disabled:!cursor-default [&_*]:!cursor-[inherit]';
 
 const iconButtonBase =
   '!h-8 !w-8 !min-h-8 !shadow-none !border !border-solid !border-transparent ' +
@@ -237,6 +221,253 @@ export function ReviewInterval({
   );
 }
 
+const clampIntervalValue = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, value));
+
+export function ClipIntervalStrip({
+  start,
+  end,
+  totalDuration,
+  minStart = 0,
+  maxEnd,
+  minDuration = 0.01,
+  disabled,
+  onMove,
+  onTrimStart,
+  onTrimEnd,
+}: {
+  start: number;
+  end: number;
+  totalDuration: number;
+  minStart?: number | undefined;
+  maxEnd: number;
+  minDuration?: number | undefined;
+  disabled: boolean;
+  onMove?: ((time: number) => void) | undefined;
+  onTrimStart?: ((start: number) => void) | undefined;
+  onTrimEnd?: ((end: number) => void) | undefined;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    edge: 'start' | 'end';
+    originX: number;
+    width: number;
+    start: number;
+    end: number;
+    scale: number;
+    latest?: { start: number; end: number };
+    cleanup?: () => void;
+  } | null>(null);
+  const [preview, setPreview] = useState<{ start: number; end: number } | null>(null);
+  const shownStart = preview?.start ?? start;
+  const shownEnd = preview?.end ?? end;
+  const duration = Math.max(0, shownEnd - shownStart);
+  const scale = Math.max(10, totalDuration, shownEnd);
+  const fromPct = clampIntervalValue((shownStart / scale) * 100, 0, 100);
+  const toPct = clampIntervalValue((shownEnd / scale) * 100, fromPct, 100);
+  const interactive = !disabled && (!!onMove || !!onTrimStart || !!onTrimEnd);
+
+  const finishDrag = (commit: boolean) => {
+    const active = drag.current;
+    drag.current = null;
+    if (!active) return;
+    active.cleanup?.();
+    const latest = active.latest;
+    setPreview(null);
+    if (!commit || !latest) return;
+    if (active.edge === 'start' && latest.start !== active.start) {
+      if (onMove) onMove(latest.start);
+      else onTrimStart?.(latest.start);
+    }
+    if (active.edge === 'end' && latest.end !== active.end) onTrimEnd?.(latest.end);
+  };
+
+  useEffect(() => () => drag.current?.cleanup?.(), []);
+
+  const computeNext = (
+    edge: 'start' | 'end',
+    proposed: number,
+    baseStart: number,
+    baseEnd: number
+  ) => {
+    // Only intermediate steps snap to hundredths. A media boundary can fall between them.
+    const clampStep = (min: number, max: number) => {
+      if (proposed <= min) return min;
+      if (proposed >= max) return max;
+      if (proposed === (edge === 'start' ? baseStart : baseEnd)) return proposed;
+      return clampIntervalValue(Math.round(proposed * 100) / 100, min, max);
+    };
+    const minLength = Math.min(minDuration, Math.max(0.001, baseEnd - baseStart));
+    if (edge === 'start') {
+      if (onMove) {
+        const nextStart = clampStep(minStart, Math.max(minStart, totalDuration));
+        return { start: nextStart, end: nextStart + (baseEnd - baseStart) };
+      }
+      const maxStart = Math.max(minStart, baseEnd - minLength);
+      const nextStart = clampStep(minStart, maxStart);
+      return { start: nextStart, end: baseEnd };
+    }
+    const minEnd = baseStart + minLength;
+    const nextEnd = clampStep(minEnd, Math.max(minEnd, maxEnd));
+    return { start: baseStart, end: nextEnd };
+  };
+
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <div
+        className={[
+          'flex min-h-5 items-center justify-between gap-2',
+          'text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]',
+        ].join(' ')}
+      >
+        <span>{formatPreciseTime(shownStart)}</span>
+        <strong
+          className="shrink-0 font-semibold text-[var(--sniptale-color-text-primary)]"
+          title={translate('gallery.videoReview.zoomTransitionDuration')}
+        >
+          {formatNumber(duration, { maximumFractionDigits: 2 })}{' '}
+          {translate('gallery.videoReview.sequenceSeconds')}
+        </strong>
+        <span>{formatPreciseTime(shownEnd)}</span>
+      </div>
+      <div
+        ref={trackRef}
+        className="relative isolate mx-2 h-6 select-none"
+        style={{
+          backgroundImage:
+            'repeating-linear-gradient(90deg, var(--sniptale-color-border-soft) 0 1px, transparent 1px 5%)',
+          backgroundPosition: 'center',
+          backgroundSize: '100% 10px',
+          backgroundRepeat: 'no-repeat',
+        }}
+      >
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 top-2.5 bottom-2.5 rounded-full bg-[var(--sniptale-color-border-soft)]"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute top-2.5 bottom-2.5 rounded-full bg-[var(--sniptale-color-accent)]"
+          style={{ left: `${fromPct}%`, width: `${Math.max(0, toPct - fromPct)}%` }}
+        />
+        {interactive &&
+          [onMove || onTrimStart ? ('start' as const) : null, onTrimEnd ? ('end' as const) : null]
+            .filter((edge): edge is 'start' | 'end' => edge !== null)
+            .map((edge) => {
+              const isEnd = edge === 'end';
+              const value = isEnd ? shownEnd : shownStart;
+              const minLength = Math.min(minDuration, Math.max(0.001, shownEnd - shownStart));
+              const min = isEnd ? shownStart + minLength : minStart;
+              const max = isEnd
+                ? Math.max(min, maxEnd)
+                : onMove
+                  ? Math.max(minStart, totalDuration)
+                  : Math.max(minStart, shownEnd - minLength);
+              const posPct = isEnd ? toPct : fromPct;
+              return (
+                <button
+                  key={edge}
+                  type="button"
+                  role="slider"
+                  aria-label={translate(
+                    isEnd
+                      ? 'gallery.videoReview.rangeEnd'
+                      : onMove
+                        ? 'gallery.videoReview.sequenceMove'
+                        : 'gallery.videoReview.rangeStart'
+                  )}
+                  aria-valuemin={min}
+                  aria-valuemax={max}
+                  aria-valuenow={value}
+                  aria-valuetext={formatPreciseTime(value)}
+                  disabled={disabled}
+                  style={{ left: `${posPct}%` }}
+                  className={[
+                    'absolute inset-y-0 w-4 cursor-ew-resize touch-none rounded-[var(--sniptale-radius-sm)]',
+                    isEnd ? 'translate-x-0' : '-translate-x-full',
+                    'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-accent)_14%,transparent)]',
+                    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]',
+                    'focus-visible:outline-[var(--sniptale-color-accent)]',
+                  ].join(' ')}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0 || disabled || drag.current) return;
+                    const target = event.currentTarget;
+                    const pointerId = event.pointerId;
+                    target.setPointerCapture(pointerId);
+                    const onEscape = (keyEvent: globalThis.KeyboardEvent) => {
+                      if (keyEvent.key !== 'Escape') return;
+                      keyEvent.preventDefault();
+                      keyEvent.stopPropagation();
+                      finishDrag(false);
+                    };
+                    document.addEventListener('keydown', onEscape, true);
+                    drag.current = {
+                      edge,
+                      originX: event.clientX,
+                      width: trackRef.current?.clientWidth || 1,
+                      start: shownStart,
+                      end: shownEnd,
+                      scale,
+                      cleanup: () => {
+                        document.removeEventListener('keydown', onEscape, true);
+                        if (target.hasPointerCapture(pointerId))
+                          target.releasePointerCapture(pointerId);
+                      },
+                    };
+                  }}
+                  onPointerMove={(event) => {
+                    const active = drag.current;
+                    if (!active || active.edge !== edge) return;
+                    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                    const delta = ((event.clientX - active.originX) * active.scale) / active.width;
+                    const base = isEnd ? active.end : active.start;
+                    const next = computeNext(edge, base + delta, active.start, active.end);
+                    if (active.latest?.start === next.start && active.latest.end === next.end)
+                      return;
+                    active.latest = next;
+                    setPreview(next);
+                  }}
+                  onPointerUp={() => finishDrag(true)}
+                  onPointerCancel={() => finishDrag(false)}
+                  onLostPointerCapture={() => finishDrag(false)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && drag.current) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      finishDrag(false);
+                      return;
+                    }
+                    const step = event.shiftKey ? 1 : 0.01;
+                    const nextMap: Record<string, number> = {
+                      ArrowLeft: value - step,
+                      ArrowRight: value + step,
+                      Home: min,
+                      End: max,
+                    };
+                    const proposed = nextMap[event.key];
+                    if (proposed === undefined) return;
+                    event.preventDefault();
+                    const next = computeNext(edge, proposed, shownStart, shownEnd);
+                    if (isEnd) onTrimEnd?.(next.end);
+                    else if (onMove) onMove(next.start);
+                    else onTrimStart?.(next.start);
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={[
+                      'absolute top-[3px] bottom-[3px] w-[6px] rounded-[3px] bg-[var(--sniptale-color-accent)]',
+                      isEnd ? 'left-0' : 'right-0',
+                    ].join(' ')}
+                  />
+                </button>
+              );
+            })}
+      </div>
+    </div>
+  );
+}
+
 /** Inline parameter selectors use the same geometry and typography as numeric rows. */
 export const reviewSelectFieldClassName = 'w-full min-w-0';
 
@@ -384,6 +615,38 @@ export function reviewMouseButtonLabel(button: number | undefined): string {
         '{number}',
         formatNumber(button + 1)
       );
+}
+
+/** Shared mute toggle + volume numeric field row; callers own volume contract and precision. */
+export function ReviewMuteVolumeRow({
+  muted,
+  disabled,
+  onToggleMute,
+  children,
+}: {
+  muted: boolean;
+  disabled?: boolean | undefined;
+  onToggleMute: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-[28px_minmax(0,1fr)] items-center gap-1.5">
+      <ReviewButton
+        className={`${reviewIconButtonClassName} !h-7 !min-h-7 !w-7 !px-0`}
+        label={translate(muted ? 'gallery.preview.player.unmute' : 'gallery.preview.player.mute')}
+        aria-pressed={muted}
+        disabled={disabled}
+        onClick={onToggleMute}
+      >
+        {muted ? (
+          <VolumeX size={15} aria-hidden="true" />
+        ) : (
+          <Volume2 size={15} aria-hidden="true" />
+        )}
+      </ReviewButton>
+      <div className={muted ? 'min-w-0 opacity-60' : 'min-w-0'}>{children}</div>
+    </div>
+  );
 }
 
 /** Rare numeric adjustments stay keyboard-accessible behind a native disclosure. */

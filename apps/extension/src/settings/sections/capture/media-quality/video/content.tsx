@@ -1,7 +1,9 @@
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import { translate } from '../../../../../platform/i18n';
 import {
   SettingsCollection,
+  settingsModalClassName,
   settingsSectionClassName,
   type SettingsCollectionAction,
   type SettingsCollectionItem,
@@ -74,13 +76,17 @@ function ProfileCollection(props: {
 
 export function VideoQualityProfilesContent(props: ReturnTypeUseProfiles) {
   const { actions, dialogs, profiles, state } = props;
+  const error = state.error ? (
+    <span className={`block ${settingsErrorClassName}`} role="alert">
+      {state.error}
+    </span>
+  ) : null;
+  if (!state.settings) {
+    return error ? <div className="w-full max-w-[960px]">{error}</div> : null;
+  }
   return (
     <div className={`${settingsSectionClassName} w-full max-w-[960px]`}>
-      {state.error ? (
-        <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
-          {state.error}
-        </p>
-      ) : null}
+      {!dialogs.editor && !dialogs.deleteProfile ? error : null}
       <ProfileCollection
         editable={false}
         profiles={profiles.builtIn}
@@ -105,15 +111,27 @@ export function VideoQualityProfilesContent(props: ReturnTypeUseProfiles) {
       {dialogs.editor ? (
         <VideoQualityProfileEditor
           busy={state.busy}
+          error={state.error}
           onClose={() => dialogs.setEditor(null)}
           onSave={actions.saveProfile}
           {...(dialogs.editor.profile ? { profile: dialogs.editor.profile } : {})}
         />
       ) : null}
       <ProductConfirmDialog
+        dialogClassName={settingsModalClassName}
         isOpen={dialogs.deleteProfile !== null}
         title={translate('settings.videoQuality.deleteTitle')}
-        message={translate('settings.videoQuality.deleteMessage')}
+        message={
+          <div className="space-y-2">
+            {dialogs.deleteProfile ? (
+              <p className="font-medium text-[var(--sniptale-color-text-primary)]">
+                {getProfileName(dialogs.deleteProfile)}
+              </p>
+            ) : null}
+            <p>{translate('settings.videoQuality.deleteMessage')}</p>
+            {error}
+          </div>
+        }
         confirmText={translate('settings.videoQuality.deleteProfile')}
         cancelText={translate('settings.videoQuality.cancel')}
         onConfirm={() => void actions.confirmDelete()}

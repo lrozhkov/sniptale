@@ -1,4 +1,5 @@
-import { MoveHorizontal } from 'lucide-react';
+import { useState } from 'react';
+import { MoveHorizontal, MousePointer2, Highlighter, RotateCcw, X } from 'lucide-react';
 
 import {
   DesignSystemFloatingPreviewFrame,
@@ -27,115 +28,89 @@ interface ToolbarPreviewCopy {
   reset: string;
 }
 
-export function buildToolbarShellPreview(): DesignSystemVariantPreview {
+function Toolbar({ copy }: { copy: ToolbarPreviewCopy }) {
+  const [highlight, setHighlight] = useState(true);
+  const [open, setOpen] = useState(true);
+  const [offset, setOffset] = useState(0);
+  const [drag, setDrag] = useState<number | null>(null);
+  if (!open)
+    return (
+      <ContentToolbarButton title={copy.highlight} onClick={() => setOpen(true)}>
+        <Highlighter size={16} />
+      </ContentToolbarButton>
+    );
+  return (
+    <ContentToolbarShell
+      keyboardNavigation
+      dragging={drag !== null}
+      data-display-mode="horizontal"
+      className="sniptale-content-toolbar-adopted"
+      style={{ ...TOOLBAR_PREVIEW_STYLE, width: 'min(100%, 256px)', left: offset }}
+    >
+      <ContentToolbarDragHandle
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDrag(event.clientX - offset);
+        }}
+        onPointerMove={(event) => {
+          const bar = event.currentTarget.parentElement;
+          if (drag === null || !bar?.parentElement) return;
+          const limit = Math.max(0, (bar.parentElement.clientWidth - bar.offsetWidth) / 2);
+          setOffset(Math.max(-limit, Math.min(limit, event.clientX - drag)));
+        }}
+        onLostPointerCapture={() => setDrag(null)}
+      >
+        <MoveHorizontal size={16} />
+      </ContentToolbarDragHandle>
+      <ContentToolbarGroup>
+        <ContentToolbarButton
+          title={copy.cursor}
+          aria-pressed={!highlight}
+          onClick={() => setHighlight(false)}
+        >
+          <MousePointer2 size={16} />
+        </ContentToolbarButton>
+        <ContentToolbarButton
+          title={copy.highlight}
+          aria-pressed={highlight}
+          onClick={() => setHighlight(true)}
+        >
+          <Highlighter size={16} />
+        </ContentToolbarButton>
+      </ContentToolbarGroup>
+      <ContentToolbarDivider />
+      <ContentToolbarButton
+        tone="danger"
+        title={copy.reset}
+        onClick={() => {
+          setHighlight(false);
+          setOffset(0);
+        }}
+      >
+        <RotateCcw size={16} />
+      </ContentToolbarButton>
+      <ContentToolbarSpacer />
+      <ContentToolbarButton
+        tone="close"
+        title={copy.close}
+        onClick={() => {
+          setOffset(0);
+          setOpen(false);
+        }}
+      >
+        <X size={16} />
+      </ContentToolbarButton>
+    </ContentToolbarShell>
+  );
+}
+
+export function buildToolbarShellPreview(copy: ToolbarPreviewCopy): DesignSystemVariantPreview {
   return designSystemPreview(
     'shared.ui.content-toolbar',
     'shell',
     <DesignSystemFloatingPreviewFrame minHeight={120}>
-      <ContentToolbarShell className="max-w-fit" style={TOOLBAR_PREVIEW_STYLE}>
-        <ContentToolbarDragHandle>
-          <MoveHorizontal className="h-4 w-4" />
-        </ContentToolbarDragHandle>
-        <ContentToolbarGroup>
-          <ContentToolbarButton>A</ContentToolbarButton>
-          <ContentToolbarButton active>B</ContentToolbarButton>
-        </ContentToolbarGroup>
-      </ContentToolbarShell>
+      <Toolbar copy={copy} />
     </DesignSystemFloatingPreviewFrame>
   );
-}
-
-function buildToolbarDragHandlePreview(): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.content-toolbar',
-    'drag-handle',
-    <DesignSystemFloatingPreviewFrame minHeight={92}>
-      <ContentToolbarDragHandle>
-        <MoveHorizontal className="h-4 w-4" />
-      </ContentToolbarDragHandle>
-    </DesignSystemFloatingPreviewFrame>
-  );
-}
-
-function buildToolbarGroupPreview(copy: ToolbarPreviewCopy): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.content-toolbar',
-    'group',
-    <DesignSystemFloatingPreviewFrame minHeight={92}>
-      <ContentToolbarGroup className="max-w-fit">
-        <ContentToolbarButton>{copy.cursor}</ContentToolbarButton>
-        <ContentToolbarButton active>{copy.highlight}</ContentToolbarButton>
-      </ContentToolbarGroup>
-    </DesignSystemFloatingPreviewFrame>
-  );
-}
-
-function buildToolbarDividerPreview(copy: ToolbarPreviewCopy): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.content-toolbar',
-    'divider',
-    <DesignSystemFloatingPreviewFrame minHeight={92}>
-      <ContentToolbarShell className="max-w-fit px-3" style={TOOLBAR_PREVIEW_STYLE}>
-        <ContentToolbarButton>{copy.cursor}</ContentToolbarButton>
-        <ContentToolbarDivider />
-        <ContentToolbarButton active>{copy.highlight}</ContentToolbarButton>
-      </ContentToolbarShell>
-    </DesignSystemFloatingPreviewFrame>
-  );
-}
-
-function buildToolbarSpacerPreview(copy: ToolbarPreviewCopy): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.content-toolbar',
-    'spacer',
-    <DesignSystemFloatingPreviewFrame minHeight={92}>
-      <ContentToolbarShell className="w-full max-w-[320px]" style={TOOLBAR_PREVIEW_STYLE}>
-        <ContentToolbarGroup>
-          <ContentToolbarButton>{copy.cursor}</ContentToolbarButton>
-        </ContentToolbarGroup>
-        <ContentToolbarSpacer />
-        <ContentToolbarGroup>
-          <ContentToolbarButton tone="close">{copy.close}</ContentToolbarButton>
-        </ContentToolbarGroup>
-      </ContentToolbarShell>
-    </DesignSystemFloatingPreviewFrame>
-  );
-}
-
-export function buildToolbarChromePreviews(copy: ToolbarPreviewCopy): DesignSystemVariantPreview[] {
-  return [
-    buildToolbarDragHandlePreview(),
-    buildToolbarGroupPreview(copy),
-    buildToolbarDividerPreview(copy),
-    buildToolbarSpacerPreview(copy),
-  ];
-}
-
-export function buildToolbarButtonPreviews(copy: ToolbarPreviewCopy): DesignSystemVariantPreview[] {
-  return [
-    designSystemPreview(
-      'shared.ui.content-toolbar',
-      'button',
-      <DesignSystemFloatingPreviewFrame minHeight={92}>
-        <div className="flex gap-2">
-          <ContentToolbarButton>{copy.cursor}</ContentToolbarButton>
-          <ContentToolbarButton active>{copy.highlight}</ContentToolbarButton>
-        </div>
-      </DesignSystemFloatingPreviewFrame>
-    ),
-    designSystemPreview(
-      'shared.ui.content-toolbar',
-      'danger',
-      <DesignSystemFloatingPreviewFrame minHeight={92}>
-        <ContentToolbarButton tone="danger">{copy.reset}</ContentToolbarButton>
-      </DesignSystemFloatingPreviewFrame>
-    ),
-    designSystemPreview(
-      'shared.ui.content-toolbar',
-      'close',
-      <DesignSystemFloatingPreviewFrame minHeight={92}>
-        <ContentToolbarButton tone="close">{copy.close}</ContentToolbarButton>
-      </DesignSystemFloatingPreviewFrame>
-    ),
-  ];
 }

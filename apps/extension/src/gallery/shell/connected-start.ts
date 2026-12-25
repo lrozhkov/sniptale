@@ -1,3 +1,4 @@
+import { parsePortableGallerySavedViews } from '../../composition/persistence/gallery-saved-views';
 import type {
   ReviewStartSource,
   StartCatalog,
@@ -37,7 +38,22 @@ export function connectedStart(connection: StartConnection): ReviewStartSource {
     };
     return nextItems;
   };
-  const list = async () => startCatalog(await read());
+  const list = async () => {
+    const [items, saved] = await Promise.all([
+      read(),
+      connection
+        .read({ kind: 'views' })
+        .then((result) =>
+          result && typeof result === 'object' && 'views' in result
+            ? parsePortableGallerySavedViews(result.views)
+            : []
+        )
+        .catch(() => []),
+    ]);
+    const catalog = startCatalog(items);
+    catalog.views = saved;
+    return catalog;
+  };
   function guard(signal: AbortSignal, generation = connection.idleGeneration()) {
     return () => {
       signal.throwIfAborted();
@@ -46,7 +62,7 @@ export function connectedStart(connection: StartConnection): ReviewStartSource {
   }
   async function checkedVideo(id: string, check: () => void, selection?: StartVideo) {
     check();
-    const { videos } = await list();
+    const { videos } = startCatalog(await read());
     check();
     return requireStartVideo(videos, id, selection);
   }

@@ -5,12 +5,9 @@ import React from 'react';
 import { translate } from '../../../platform/i18n';
 import { fireAndReportEditorAction } from '../../runtime/async-actions';
 import type { ImageEditorController } from '../../controller';
-import { NumericValueField, SelectField } from '../../chrome/ui';
-import {
-  InspectorLayout,
-  InspectorParameterRow,
-} from '../../../ui/compact-inspector-controls/layout';
-import { AspectToggle } from '../sidebar-shared';
+import { SelectField } from '../../chrome/ui';
+import { InspectorLayout } from '../../../ui/compact-inspector-controls/layout';
+import { SizeControlsRow } from '../size-controls/row';
 import {
   applySelectedAspectRatio,
   resolveSizeDraftAspectRatio,
@@ -291,41 +288,17 @@ function ResizeToolDimensionRow(props: {
   updateLockedDraft: ResizeToolSectionProps['updateLockedDraft'];
 }) {
   return (
-    <div
-      data-size-panel-dimensions
-      className="sniptale-parameter-stack relative pr-8 editor-size-dimensions"
-    >
-      {(['width', 'height'] as const).map((field) => {
-        const label = translate(
-          field === 'width' ? 'editor.compact.widthDimension' : 'editor.compact.heightDimension'
-        );
-        return (
-          <InspectorParameterRow key={field} label={label}>
-            <div className="flex w-full items-center justify-end gap-2">
-              <NumericValueField
-                className="!w-28"
-                label={label}
-                value={props.active.draft[field]}
-                min={1}
-                max={props.bounds?.[field]}
-                precision={0}
-                unit="px"
-                normalizeValue={(value) => Math.max(1, Math.round(value))}
-                onPreviewValue={() => undefined}
-                onCommitValue={(value) => updateSizeDraft(props, field, value)}
-              />
-            </div>
-          </InspectorParameterRow>
-        );
-      })}
-      <div className="editor-aspect-control">
-        <AspectToggle
-          compact
-          checked={props.active.locked}
-          onClick={() => props.active.setLocked((next) => !next)}
-        />
-      </div>
-    </div>
+    <SizeControlsRow
+      dataSizePanelDimensions
+      width={props.active.draft.width}
+      height={props.active.draft.height}
+      maxWidth={props.bounds?.width}
+      maxHeight={props.bounds?.height}
+      locked={props.active.locked}
+      onWidthChange={(value) => updateSizeDraft(props, 'width', value)}
+      onHeightChange={(value) => updateSizeDraft(props, 'height', value)}
+      onToggleLock={() => props.active.setLocked((next) => !next)}
+    />
   );
 }
 

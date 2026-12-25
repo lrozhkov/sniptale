@@ -1,7 +1,5 @@
 import {
   drawReviewGraphic,
-  needsLabelIsolation,
-  reviewRegionBlocked,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
@@ -34,6 +32,7 @@ import {
   reviewGpuPreviewConcurrency,
   type ReviewGpuFixedEndpointLease,
   type ReviewGpuPresentedFrame,
+  type ReviewGpuPlaybackGroup,
   type ReviewGpuPresentationExecution,
 } from './gpu-preview';
 import {
@@ -207,6 +206,7 @@ type CanvasPublicationOutput = RenderCanvasLease & {
 type PublicationOutput = CanvasPublicationOutput | ReviewGpuPresentedFrame;
 type Drawable = Pick<VideoCompositionFrameSource, 'orientation'> & {
   prepare?(signal: AbortSignal): Promise<void>;
+  playbackGroup?: ReviewGpuPlaybackGroup;
   videoFrame?(): VideoFrame; // Borrowed until the captured frame lease is released.
   draw(
     context: CanvasRenderingContext2D,
@@ -1135,7 +1135,15 @@ async function drawPreparedFrame(
     syncAndAdmit
   );
   try {
-    const raw = frame.source.videoFrame?.();
+    const stack =
+      acquireOutput &&
+      frame.playback &&
+      !frame.transition &&
+      !frame.exportEnhancer &&
+      !scene.sourceStyles?.length
+        ? frame.source.playbackGroup
+        : undefined;
+    const raw = stack?.primary ?? frame.source.videoFrame?.();
     const gpu = assets.gpu;
     const videoDissolveRaster =
       acquireOutput && assets.preparedScene
@@ -1171,6 +1179,7 @@ async function drawPreparedFrame(
         dimensions,
         geometry,
         frame: raw,
+        ...(stack ? { playbackGroup: stack } : {}),
         exportEnhancer: frame.exportEnhancer,
         ...(frame.source.freezeSampleIdentity
           ? { freezeSampleIdentity: frame.source.freezeSampleIdentity }
@@ -1550,29 +1559,7 @@ async function drawPreparedCanvasFrame(
     lane?.enabled && (lane.textClips || lane.shapeClips)
       ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments, dimensions.canonical)
       : undefined;
-  const regionAllowed =
-    nativeGraphics?.some((c) => 'kind' in c && c.frame.sourceX !== undefined) &&
-    !reviewRegionBlocked(
-      nativeGraphics,
-      scene.zoomRegions,
-      annotationTextTime,
-      lane,
-      annotationSegments,
-      !frame.transition &&
-        !styleTransition &&
-        !frame.cameraTransform &&
-        !request.canonicalLayout.spatial &&
-        !scene.webcam &&
-        !scene.background.motion &&
-        !scene.sourceStyles?.length &&
-        !scene.sourceFilters
-        ? {
-            plane: dimensions.canonical,
-            source: scene.source,
-            video: request.canonicalLayout.videoTransform,
-          }
-        : undefined
-    );
+  const hasLiveRegion = nativeGraphics?.some((c) => 'kind' in c && c.frame.sourceX !== undefined);
   const finalAnnotationText =
     !deferStyleViewportAnnotations && transformMain
       ? reviewActiveAnnotationText(
@@ -2007,18 +1994,13 @@ async function drawPreparedCanvasFrame(
                 ? {
                     annotationText: {
                       clips: nativeGraphics,
-                      live: regionAllowed
+                      live: hasLiveRegion
                         ? {
                             sample,
                             width: scene.source.width,
                             height: scene.source.height,
                             time: frame.resultTime,
                             resources,
-                            isolateSample: needsLabelIsolation(
-                              nativeGraphics,
-                              annotationTextTime,
-                              annotationSegments
-                            ),
                             crop: request.layout.sourceCrop,
                             filters: effectiveSourceFilters,
                           }

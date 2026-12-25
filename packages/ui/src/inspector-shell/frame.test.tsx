@@ -53,13 +53,30 @@ it('renders frame, panel, header segment, and both header action variants', () =
   });
 
   const [compactButton, surfaceButton] = Array.from(container?.querySelectorAll('button') ?? []);
-  expect(container?.querySelector('aside')).not.toBeNull();
-  expect(container?.querySelector('div[data-ui="shared.ui.inspector-shell-panel"]')).not.toBeNull();
-  expect(
-    container?.querySelector('[data-ui="shared.ui.inspector-shell-header-segment"]')?.className
-  ).toContain(INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS);
+  const frame = container?.querySelector('aside');
+  const panel = container?.querySelector('div[data-ui="shared.ui.inspector-shell-panel"]');
+  const segment = container?.querySelector('[data-ui="shared.ui.inspector-shell-header-segment"]');
+
+  expect(frame).not.toBeNull();
+  expect(frame?.className).toContain('border-[color:var(--sniptale-control-edge)]');
+  expect(frame?.className).toContain('font-[family-name:var(--sniptale-font-interface)]');
+  expect(panel).not.toBeNull();
+  expect(panel?.className).toContain('bg-[var(--sniptale-color-surface-panel)]');
+  expect(segment?.className).toContain(INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS);
+  expect(segment?.className).toContain('border-[color:var(--sniptale-control-edge)]');
   expect(compactButton?.className).toContain('bg-transparent');
-  expect(surfaceButton?.className).toContain('border');
+  expect(compactButton?.className).toContain(
+    'h-[var(--sniptale-control-height)] w-[var(--sniptale-control-height)]'
+  );
+  expect(compactButton?.className).toContain('rounded-[var(--sniptale-control-radius)]');
+  expect(compactButton?.className).toContain(
+    'focus-visible:border-[color:var(--sniptale-control-focus-edge)]'
+  );
+  expect(compactButton?.className).toContain(
+    'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]'
+  );
+  expect(surfaceButton?.className).toContain('border-[color:var(--sniptale-control-edge)]');
+  expect(surfaceButton?.className).toContain('bg-[var(--sniptale-color-field)]');
 
   act(() => {
     compactButton?.click();
@@ -69,16 +86,43 @@ it('renders frame, panel, header segment, and both header action variants', () =
   expect(onClick).toHaveBeenCalledTimes(2);
 });
 
-it('switches the shared header segment to the collapsed width token', () => {
+it('switches the shared frame and header segment to collapsed width and forwards aria state', () => {
+  const onClick = vi.fn();
+
   act(() => {
     root?.render(
-      <InspectorShellHeaderSegment collapsed>
-        <span>Collapsed</span>
-      </InspectorShellHeaderSegment>
+      <InspectorShellFrame collapsed>
+        <InspectorShellPanel id="inspector-panel-body">
+          <InspectorShellHeaderSegment collapsed>
+            <InspectorShellHeaderAction
+              title="Expand"
+              aria-expanded={false}
+              aria-controls="inspector-panel-body"
+              disabled
+              onClick={onClick}
+            >
+              <span>+</span>
+            </InspectorShellHeaderAction>
+          </InspectorShellHeaderSegment>
+        </InspectorShellPanel>
+      </InspectorShellFrame>
     );
   });
 
-  expect(
-    container?.querySelector('[data-ui="shared.ui.inspector-shell-header-segment"]')?.className
-  ).toContain(INSPECTOR_SHELL_COLLAPSED_WIDTH_CLASS);
+  const frame = container?.querySelector('aside');
+  const segment = container?.querySelector('[data-ui="shared.ui.inspector-shell-header-segment"]');
+  const button = container?.querySelector('button');
+
+  expect(frame?.className).toContain(INSPECTOR_SHELL_COLLAPSED_WIDTH_CLASS);
+  expect(segment?.className).toContain(INSPECTOR_SHELL_COLLAPSED_WIDTH_CLASS);
+  expect(container?.querySelector('#inspector-panel-body')).not.toBeNull();
+  expect(button?.getAttribute('aria-expanded')).toBe('false');
+  expect(button?.getAttribute('aria-controls')).toBe('inspector-panel-body');
+  expect(button?.disabled).toBe(true);
+
+  act(() => {
+    button?.click();
+  });
+
+  expect(onClick).not.toHaveBeenCalled();
 });

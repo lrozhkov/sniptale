@@ -105,14 +105,9 @@ function CollectionDownloadActions({
       ) : null}
       {!ready || Boolean(result?.added) ? (
         <EditorIconButton
-          className="!h-8 !w-8"
+          variant="utility"
           disabled={!canRequest}
           title={
-            result?.added
-              ? status
-              : translate(resumable ? 'editor.elements.resume' : 'editor.elements.download')
-          }
-          aria-label={
             result?.added
               ? status
               : translate(resumable ? 'editor.elements.resume' : 'editor.elements.download')
@@ -124,10 +119,9 @@ function CollectionDownloadActions({
       ) : null}
       {ready ? (
         <EditorIconButton
-          className="!h-8 !w-8"
+          variant="utility"
           disabled={!canRequest}
           title={translate('editor.elements.checkCollectionUpdates')}
-          aria-label={translate('editor.elements.checkCollectionUpdates')}
           onClick={onCheck}
         >
           {result?.loading ? (
@@ -188,8 +182,7 @@ export function EditorElementsCollectionDownload() {
     >
       {running ? (
         <EditorIconButton
-          className="!h-8 !w-8"
-          aria-label={translate('editor.elements.cancelDownload')}
+          variant="utility"
           title={[
             `${prefix}: ${progress?.accepted ?? 0}/${progress?.total ?? 0}`,
             translate('editor.elements.cancelDownload'),

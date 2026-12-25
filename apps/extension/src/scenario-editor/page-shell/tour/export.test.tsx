@@ -69,9 +69,12 @@ it.each(['ru', 'en'] as const)(
     expect(document.activeElement).toBe(back);
     expect(
       [...inspector.querySelectorAll<HTMLButtonElement>('.guide-export-actions button')].map(
-        (node) => node.title
+        (node) => [node.title, node.dataset['commandLayout']]
       )
-    ).toEqual([t('scenario.editor.tourHtmlPrepare'), t('scenario.editor.htmlSave')]);
+    ).toEqual([
+      [t('scenario.editor.tourHtmlPrepare'), 'multiline'],
+      [t('scenario.editor.htmlSave'), 'multiline'],
+    ]);
     const button = (key: 'tourHtmlPrepare' | 'htmlSave') =>
       [...host.querySelectorAll<HTMLButtonElement>('button')].find(
         (node) => node.title === t(`scenario.editor.${key}`)
@@ -198,6 +201,11 @@ it('invalidates preview when compression changes and supports retry, replay, can
   };
   await action('tourHtmlPrepare');
   const first = host.querySelector('iframe');
+  expect(
+    host.querySelector(
+      `button[data-ui="scenario-editor.inspector-action"][title="${t('scenario.editor.tourCameraReplay')}"]`
+    )
+  ).not.toBeNull();
   await action('tourCameraReplay');
   expect(host.querySelector('iframe')).not.toBe(first);
   await select('tourHtmlPreview', 1);

@@ -2,6 +2,7 @@ import type { AppLocale } from '../../../platform/i18n';
 import type { ScenarioCaptureMetadataView } from '../../../features/scenario/capture-metadata-dialog/index';
 import {
   DesignSystemFloatingPreviewFrame,
+  DialogExample,
   designSystemPreview,
   type DesignSystemVariantPreview,
 } from '../support/provider';
@@ -54,22 +55,28 @@ const previewView: ScenarioCaptureMetadataView = {
   },
 };
 
-const PREVIEW_STEP_TITLE = 'Опубликовать релиз';
-const handlePreviewClose = () => undefined;
+function getPreviewStepTitle(locale: AppLocale): string {
+  return locale === 'ru' ? 'Опубликовать релиз' : 'Publish release';
+}
 
 export function buildScenarioCaptureMetadataDialogPreviews(
-  _locale: AppLocale
+  locale: AppLocale
 ): DesignSystemVariantPreview[] {
+  const stepTitle = getPreviewStepTitle(locale);
   return [
     designSystemPreview(
       'shared.ui.scenario-capture-metadata-dialog',
       'default',
       <DesignSystemFloatingPreviewFrame minHeight={480}>
-        <ScenarioCaptureMetadataDialog
-          onClose={handlePreviewClose}
-          stepTitle={PREVIEW_STEP_TITLE}
-          view={previewView}
-        />
+        <DialogExample locale={locale}>
+          {(close) => (
+            <ScenarioCaptureMetadataDialog
+              onClose={close}
+              stepTitle={stepTitle}
+              view={previewView}
+            />
+          )}
+        </DialogExample>
       </DesignSystemFloatingPreviewFrame>
     ),
   ];

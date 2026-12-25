@@ -1,23 +1,15 @@
-import { Cable, ShieldAlert } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 
 import { translate } from '../../../../platform/i18n';
 import {
   SettingsGroup,
   settingsCompactWorkbenchClassName,
-  settingsPanelClassName,
   settingsSectionClassName,
 } from '../../../section-surface';
 import { DelayedSettingsCenteredLoadingState } from '../../../section-surface/loading-state';
 import { useNativeAppSectionController } from './controller';
 import { NativeConnectionView } from './connection';
-
-const permissionIconClassName = [
-  'flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px]',
-  'border border-[var(--sniptale-color-border-soft)]',
-  'bg-[var(--sniptale-color-surface-canvas)]',
-  'text-[var(--sniptale-color-text-secondary)]',
-].join(' ');
 
 function NativeAppErrorPanel({ error }: { error: string | null }) {
   if (!error) {
@@ -28,8 +20,10 @@ function NativeAppErrorPanel({ error }: { error: string | null }) {
       role="alert"
       className={[
         settingsCompactWorkbenchClassName,
-        settingsPanelClassName,
-        'flex items-start gap-2.5 text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]',
+        'flex items-start gap-2.5 rounded-[4px] border px-3 py-2',
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)]',
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_6%,transparent)]',
+        'text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]',
       ].join(' ')}
     >
       <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
@@ -40,40 +34,27 @@ function NativeAppErrorPanel({ error }: { error: string | null }) {
 
 function NativeAppPermissionGate(props: { loading: boolean; onEnable: () => void }) {
   return (
-    <div className="w-full max-w-[560px]">
-      <SettingsGroup>
-        <div className="space-y-3 px-2 py-1">
-          <div className="flex items-start gap-3">
-            <div className={permissionIconClassName}>
-              <Cable size={18} aria-hidden="true" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-[14px] leading-5 font-medium text-[var(--sniptale-color-text-primary)]">
-                {translate('settings.nativeApp.permissionRequiredTitle')}
-              </h2>
-              <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-                {translate('settings.nativeApp.permissionRequiredDescription')}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ProductActionButton
-              type="button"
-              compact
-              tone="primary"
-              disabled={props.loading}
-              onClick={props.onEnable}
-            >
-              {translate(
-                props.loading
-                  ? 'settings.nativeApp.permissionChecking'
-                  : 'settings.nativeApp.permissionEnable'
-              )}
-            </ProductActionButton>
-          </div>
-        </div>
-      </SettingsGroup>
-    </div>
+    <SettingsGroup
+      className={settingsCompactWorkbenchClassName}
+      title={translate('settings.nativeApp.permissionRequiredTitle')}
+      description={translate('settings.nativeApp.permissionRequiredDescription')}
+    >
+      <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
+        <ProductActionButton
+          type="button"
+          compact
+          tone="primary"
+          disabled={props.loading}
+          onClick={props.onEnable}
+        >
+          {translate(
+            props.loading
+              ? 'settings.nativeApp.permissionChecking'
+              : 'settings.nativeApp.permissionEnable'
+          )}
+        </ProductActionButton>
+      </div>
+    </SettingsGroup>
   );
 }
 
@@ -107,6 +88,7 @@ export function NativeAppSection(_props: { onViewChange?: (view: string) => void
     <section className={settingsSectionClassName}>
       <NativeAppErrorPanel error={controller.error} />
       <NativeConnectionView
+        busy={controller.loading}
         status={controller.status}
         onAction={(operation) => {
           void controller.handleRuntimeAction(operation, controller.status?.appIdentity?.clientId);

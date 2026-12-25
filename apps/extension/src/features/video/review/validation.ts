@@ -170,6 +170,12 @@ export function parseReviewAnnotation(
   const anchor = parseAnchor(value['anchor'], duration);
   const region = value['region'] === undefined ? undefined : parseRegion(value['region']);
   if (!anchor || region === null) return null;
+  const clipId = value['clipId'];
+  if (
+    clipId !== undefined &&
+    (!identity(clipId) || (anchor.kind !== 'point' && anchor.kind !== 'range'))
+  )
+    return null;
   let telemetryRef: ReviewAnnotation['telemetryRef'];
   if (value['telemetryRef'] !== undefined) {
     const ref = value['telemetryRef'];
@@ -186,6 +192,7 @@ export function parseReviewAnnotation(
     text: value['text'],
     anchor,
     ...(region ? { region } : {}),
+    ...(clipId ? { clipId } : {}),
     ...(telemetryRef ? { telemetryRef } : {}),
   };
 }

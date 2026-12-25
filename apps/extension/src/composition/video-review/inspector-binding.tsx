@@ -1,3 +1,4 @@
+import { GraphicTransfer } from './graphic-transfer';
 import { VideoTrackActions } from './sequence-clip';
 import { videoItemOwner } from './sequence-rows';
 import { SequenceControlsContext } from './sequence-controls';
@@ -60,6 +61,7 @@ import {
   changeRecordedActionAudio,
   auditionRecordedActionAudio,
 } from './action-presentation';
+import { useAddInteraction } from './interaction-editor';
 import { ReviewActionHistory } from './action-history';
 import { ReviewIntervalMap } from './interval-timing';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
@@ -90,7 +92,7 @@ import { reviewErrorMessage } from './feedback';
 import {
   useId,
   useContext,
-  useDeferredValue,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -99,8 +101,8 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { translate, useAppLocale } from '../../platform/i18n';
-import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { translate, useAppLocale, type TranslationKey } from '../../platform/i18n';
+import { trackEffectLabel } from './graphic-kind';
 import type { LoadedReview, useReviewComposer } from './use-session';
 import type { ReviewAnchor, ReviewSelection } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -150,6 +152,7 @@ type ReviewInspectorModel = {
   };
   cursorFocusPath: CursorFocusPath;
   cursorFocusKeys: readonly CursorFocusTimelineKey[];
+  historyStatus?: ComponentProps<typeof ReviewActionHistory>['historyStatus'];
   cursorHistory?:
     | {
         capability: ReviewCursorHistoryCapability;
@@ -318,9 +321,30 @@ type ReviewInspectorBindingProps = {
   audio: ReviewInspectorAudio;
   onBack(): void;
   onClose(): void;
+  onSetProjectCover?: () => Promise<Blob>;
   onRenameProject?: ((name: string) => Promise<void>) | undefined;
   onConfirmExit?: (save: () => void) => void;
 };
+
+/** Short existing translation keys for verbose track-workspace tab labels. */
+const TRACK_SECTION_SHORT_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
+  'audio-effects': 'videoEditor.effectsLibrary.objectProcessing',
+  'role-processing': 'videoEditor.effectsLibrary.objectProcessing',
+  'cursor-appearance': 'videoEditor.effectsLibrary.objectAppearance',
+  'cursor-path': 'gallery.videoReview.cameraTab',
+  captions: 'gallery.videoReview.captionDisplayTab',
+  recognition: 'audioProcessing.presets.speech',
+  'webcam-timing': 'videoEditor.sidebar.inspectorGroupTiming',
+};
+
+function withShortTrackSectionLabels(
+  sections: readonly ReviewInspectorSection[]
+): readonly ReviewInspectorSection[] {
+  return sections.map((section) => {
+    const shortKey = TRACK_SECTION_SHORT_LABEL_KEYS[section.id];
+    return shortKey ? { ...section, label: translate(shortKey) } : section;
+  });
+}
 
 /** Keep Focus and Cursor point switches in the same drawer scope while releasing on any other change. */
 function normalizePresetDrawerSelection(selection: ReviewSelection) {
@@ -332,6 +356,7 @@ function normalizePresetDrawerSelection(selection: ReviewSelection) {
 
 export function ReviewInspectorBinding({
   onRenameProject,
+  onSetProjectCover,
   onConfirmExit,
   inspectorTrack = 'source',
   projectView,
@@ -392,16 +417,6 @@ export function ReviewInspectorBinding({
         (item) => item.id === selectedAnnotationInstance.snapshotId
       )
     : undefined;
-  const selectedAnnotationDocument = useMemo(
-    () =>
-      selectedAnnotationSnapshot?.source
-        ? readReviewAnnotationEffectDocument(
-            selectedAnnotationSnapshot.source,
-            selectedAnnotationSnapshot.sha256
-          )
-        : null,
-    [selectedAnnotationSnapshot?.source, selectedAnnotationSnapshot?.sha256]
-  );
   const selectedAnnotationMeta =
     state.model.activeSelection.kind === 'annotation-effect'
       ? {
@@ -417,7 +432,9 @@ export function ReviewInspectorBinding({
               item.id === state.model.activeSelection.id
           )?.kind,
           isTextClip: Boolean(selectedAnnotationClip),
-          documentLabel: selectedAnnotationDocument?.label,
+          documentLabel: selectedAnnotationSnapshot
+            ? trackEffectLabel(selectedAnnotationSnapshot)
+            : undefined,
           locale,
         }
       : undefined;
@@ -440,6 +457,9 @@ export function ReviewInspectorBinding({
       name={model.workspace.project?.name ?? resource.filename}
       busy={busy}
       onRename={onRenameProject}
+      readCover={resource.session.readProjectCover}
+      onSetCover={onSetProjectCover}
+      projectId={model.workspace.aggregateId}
       index={output.index}
       camera={state.editors.webcam.camera}
       cameraPending={state.editors.webcam.pending}
@@ -503,6 +523,7 @@ export function ReviewInspectorBinding({
     <ReviewTrackItemsInspector
       key={styleLane ? 'style:' + sequenceControls?.track?.id : key}
       styleLane={styleLane}
+      canvasGraphics={state.editors.annotationEffects.canvasActive}
       reorderLayers={layers ? state.editors.annotationEffects.reorderLayers : undefined}
       track={inspectorTrack}
       document={state.model.document}
@@ -537,11 +558,7 @@ export function ReviewInspectorBinding({
       navigation={navigation}
     />
   );
-  const openHistorySelection = (
-    _selection: ReviewInspectorModel['activeSelection'],
-    trigger?: HTMLElement,
-    keyboard = false
-  ) => {
+  const openHistorySelection = (trigger?: HTMLElement, keyboard = false) => {
     if (trigger && navigation.openFromList) navigation.openFromList(trigger, { keyboard });
     else navigation.setSection('selected');
   };
@@ -559,43 +576,45 @@ export function ReviewInspectorBinding({
     ) : (
       renderTrackItems(inspectorTrack)
     );
-  const workspace = (sections: readonly ReviewInspectorSection[]) => (
-    <ReviewTrackWorkspace
-      key={styleLane ? 'style:' + sequenceControls?.track?.id : inspectorTrack}
-      id={workspaceId}
-      track={inspectorTrack}
-      view={trackView}
-      list={trackList}
-      trackActions={
-        inspectorTrack === 'source' &&
-        !styleLane &&
-        model.advanced.ui.mode === 'advanced' &&
-        sequenceControls ? (
-          <VideoTrackActions controls={sequenceControls} />
-        ) : null
-      }
-      sections={
-        inspectorTrack === 'annotationEffects' && model.advanced.ui.mode === 'advanced'
-          ? [
-              {
-                id: 'layers',
-                label: translate('gallery.videoReview.graphicsLayers'),
-                icon: Layers2,
-                content: renderTrackItems('layers', true),
-              },
-            ]
-          : styleLane
-            ? sections.filter((section) => section.id === 'style')
-            : inspectorTrack === 'source'
-              ? sections.filter(
-                  (section) =>
-                    section.id === 'track-timing' ||
-                    (section.id === 'style' && !sequenceControls?.track)
-                )
-              : sections
-      }
-    />
-  );
+  const workspace = (sections: readonly ReviewInspectorSection[]) => {
+    const trackSections =
+      inspectorTrack === 'annotationEffects' && model.advanced.ui.mode === 'advanced'
+        ? [
+            {
+              id: 'layers',
+              label: translate('gallery.videoReview.graphicsLayers'),
+              icon: Layers2,
+              content: renderTrackItems('layers', true),
+            },
+          ]
+        : styleLane
+          ? sections.filter((section) => section.id === 'style')
+          : inspectorTrack === 'source'
+            ? sections.filter(
+                (section) =>
+                  section.id === 'track-timing' ||
+                  (section.id === 'style' && !sequenceControls?.track)
+              )
+            : sections;
+    return (
+      <ReviewTrackWorkspace
+        key={styleLane ? 'style:' + sequenceControls?.track?.id : inspectorTrack}
+        id={workspaceId}
+        track={inspectorTrack}
+        view={trackView}
+        list={trackList}
+        trackActions={
+          inspectorTrack === 'source' &&
+          !styleLane &&
+          model.advanced.ui.mode === 'advanced' &&
+          sequenceControls ? (
+            <VideoTrackActions controls={sequenceControls} />
+          ) : null
+        }
+        sections={withShortTrackSectionLabels(trackSections)}
+      />
+    );
+  };
   const projectWorkspace = (sections: readonly ReviewInspectorSection[]) =>
     projectView ? (
       <ReviewTrackWorkspace
@@ -689,6 +708,7 @@ export function ReviewInspectorBinding({
               id={workspaceId}
               track={inspectorTrack}
               styleLane={styleLane}
+              canvasGraphics={state.editors.annotationEffects.canvasActive}
               onSectionSlot={setTrackHeaderSectionHost}
             />
           }
@@ -732,6 +752,7 @@ export function ReviewInspectorBinding({
           project={projectInfo}
           textDocument={reviewInspectorTextDocument(state)}
           speech={renderSpeech()}
+          hasProjectSections={!!projectView}
           preview={
             projectView && model.advanced.ui.mode === 'advanced'
               ? renderScene('source', projectWorkspace)
@@ -925,7 +946,7 @@ export function ReviewInspectorBinding({
   );
 }
 
-/** Only a family, source or batch-mode change defers mounting; item changes keep current fields and resources. */
+/** Ready fields commit with selection. Only a genuinely suspended panel needs a fallback. */
 export function ReviewDeferredSelection({
   selectionKey,
   children,
@@ -933,13 +954,13 @@ export function ReviewDeferredSelection({
   selectionKey: string;
   children: ReactNode;
 }) {
-  const readyKey = useDeferredValue(selectionKey);
-  const pending = readyKey !== selectionKey;
-  // A different deferred family must not retain editable fields from the previous selection.
+  // Key the boundary so an old family never remains editable while a new panel loads.
   return (
-    <div aria-busy={pending} className="min-w-0 space-y-3">
-      {pending ? null : children}
-    </div>
+    <Suspense key={selectionKey} fallback={<div aria-busy="true" className="min-w-0" />}>
+      <div aria-busy="false" className="min-w-0 space-y-2">
+        {children}
+      </div>
+    </Suspense>
   );
 }
 
@@ -1009,11 +1030,7 @@ function ReviewRecordedHistory({
 }: {
   family?: 'keyboard' | 'mouse' | undefined;
   state: ReviewInspectorAccess;
-  onSelection(
-    selection: ReviewInspectorModel['activeSelection'],
-    trigger?: HTMLElement,
-    keyboard?: boolean
-  ): void;
+  onSelection(trigger?: HTMLElement, keyboard?: boolean): void;
 }) {
   const latest = useRef({ state, onSelection });
   latest.current = { state, onSelection };
@@ -1040,8 +1057,8 @@ function ReviewRecordedHistory({
       state.commands.activation.admit(context, (captured) => {
         const selection = { kind: 'telemetry' as const, ref: marker.ref };
         state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
-        if (trigger) onSelection(selection, trigger, keyboard);
-        else onSelection(selection);
+        if (trigger) onSelection(trigger, keyboard);
+        else onSelection();
       });
     };
     return {
@@ -1076,9 +1093,21 @@ function ReviewRecordedHistory({
         : projectedMarkers,
     [family, projectedMarkers, sequence, video]
   );
+  const editor = state.editors.interactionEditor;
+  const emptyFamily = !markers.length && editor ? family : undefined;
+  const add = useAddInteraction(editor, emptyFamily, () => onSelection());
   return (
     <ReviewActionHistory
       {...commands}
+      family={family}
+      historyStatus={state.model.historyStatus}
+      onAdd={add}
+      canAdd={
+        !!emptyFamily &&
+        !!editor.insertionRange() &&
+        !state.model.busy &&
+        state.output.phase === 'idle'
+      }
       captureCapabilities={state.model.projected.captureCapabilities}
       markers={markers}
       activeRef={
@@ -1319,6 +1348,7 @@ function ReviewScenePropertiesBinding({
           : state.output.index === null || !!state.output.index.audioCodec
       }
       onOriginalVolume={(volume) => audio.setOriginal({ volume })}
+      onFadeClip={audio.patchClip}
       onLaneVolume={audio.setLaneVolume}
       onRoleMode={audio.setRoleMode}
       onRoleProcessing={audio.setRoleProcessing}
@@ -1400,6 +1430,14 @@ function ReviewSelectionBinding({
     );
   if (state.model.activeSelection.kind === 'annotation-effect') {
     const selection = state.model.activeSelection;
+    const target = (
+      <GraphicTransfer
+        editor={state.editors.annotationEffects}
+        id={selection.id}
+        time={position.resultTime}
+        busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
+      />
+    );
     const shape = state.editors.annotationEffects.lane?.shapeClips?.find(
       (item) => item.id === selection.id
     );
@@ -1407,6 +1445,7 @@ function ReviewSelectionBinding({
       return (
         <ReviewShapeInspector
           key={shape.id}
+          trackField={target}
           advanced={state.model.advanced}
           layout={liveLayout(resource.source, state.model.scene.canvas)}
           resource={resource}
@@ -1424,6 +1463,7 @@ function ReviewSelectionBinding({
     if (clip)
       return (
         <ReviewAnnotationTextInspector
+          trackField={target}
           time={position.resultTime}
           segments={state.model.segments}
           key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
@@ -1441,6 +1481,7 @@ function ReviewSelectionBinding({
     );
     return (
       <ReviewAnnotationInspector
+        trackField={target}
         key={`${state.model.workspace.sourceAssetId}:${state.model.activeSelection.id}`}
         editor={state.editors.annotationEffects}
         id={state.model.activeSelection.id}

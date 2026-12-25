@@ -34,6 +34,7 @@ import {
 import { snapReviewEditDrag } from './timeline-edit-snap';
 import {
   ReviewSourceStyleBlock,
+  ReviewSourceSnapGuide,
   reviewSourceRangeStyle,
   reviewSourceRowClass,
   visibleSourceRowCount,
@@ -78,6 +79,7 @@ type SelectionProps = Omit<ReviewSourceLaneContentProps, 'selection'> & {
   sourceCompact?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   rangeEnabled?: boolean;
+  intervalHighlight?: import('react').ReactNode;
   drawingRange?: Extract<ReviewAnchor, { kind: 'range' }> | null | undefined;
   drawingKind?: 'cut' | 'speed' | undefined;
   freezeRangeEnabled?: boolean | undefined;
@@ -207,14 +209,8 @@ export function ReviewSourceLane(props: SelectionProps) {
         className={`relative ${height} rounded bg-[var(--sniptale-color-surface-hover)]`}
       >
         <ReviewSequenceClips />
-        {guide !== null ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 z-20 w-px
-              bg-[var(--sniptale-color-accent-emphasis)]"
-            style={{ left: percent(guide, props.duration) }}
-          />
-        ) : null}
+        {props.intervalHighlight}
+        <ReviewSourceSnapGuide guide={guide} duration={props.duration} />
         {props.drawingRange ? (
           <div
             data-ui="gallery.videoReview.sourceDrawPreview"

@@ -16,6 +16,7 @@ export function SavePresetNameField(props: {
       <div className="sniptale-text-value">
         <ProductInput
           ref={input}
+          autoFocus
           type="text"
           aria-label={label}
           value={props.name}

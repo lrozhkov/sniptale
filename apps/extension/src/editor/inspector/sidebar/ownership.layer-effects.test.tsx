@@ -55,8 +55,12 @@ it('opens layer-effects from the hovered layer row actions even when file mode i
   expect(document.body.textContent).toContain('Layer 1');
   expect(document.body.textContent).toContain(translate('editor.layerEffects.brightness'));
   const sliders = [...document.querySelectorAll('input[type="range"]')];
+  const sliderTemplate = translate('shared.ui.numericSliderLabel');
+  const brightnessSliderLabel = (
+    sliderTemplate.includes('{field}') ? sliderTemplate : '{field} range'
+  ).replace('{field}', translate('editor.layerEffects.brightness'));
   expect(sliders.map((slider) => slider.getAttribute('aria-label'))).toContain(
-    translate('editor.layerEffects.brightness')
+    brightnessSliderLabel
   );
   expect(adjustmentsSegment?.getAttribute('aria-pressed')).toBe('true');
 }, 30000);

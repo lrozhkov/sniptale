@@ -51,7 +51,6 @@ export function TourTransitionSettings({
           precision={3}
           step={0.05}
           disabled={disabled}
-          onPreview={(seconds) => changeSwitch(Math.round(seconds * 1000))}
           onChange={(seconds) => changeSwitch(Math.round(seconds * 1000))}
         />
       )}
@@ -64,7 +63,6 @@ export function TourTransitionSettings({
         precision={3}
         step={0.05}
         disabled={disabled}
-        onPreview={(seconds) => changeTravel(Math.round(seconds * 1000))}
         onChange={(seconds) => changeTravel(Math.round(seconds * 1000))}
       />
     </GuideInspectorGroup>

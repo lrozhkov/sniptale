@@ -1,8 +1,8 @@
+import { Circle, CircleCheck, Pencil } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { Pencil } from 'lucide-react';
 
 import { translate } from '../../../platform/i18n';
-import { settingsPendingControlClassName } from '../classes';
+import { settingsCollectionButtonClassName, settingsPendingControlClassName } from '../classes';
 import { SettingsDragHandle, SettingsSwitch } from '../panel-controls';
 import type { SettingsCollectionAction, SettingsCollectionItem } from './types';
 
@@ -93,7 +93,7 @@ export function SettingsCollectionPrimaryActions(props: {
               ? settingsPendingControlClassName
               : undefined
           }
-          title={item.disabledActions?.toggle ?? toggleLabel}
+          title={item.disabledActions?.toggle}
           onClick={() =>
             onAction({
               type: 'toggle',
@@ -111,7 +111,7 @@ export function SettingsCollectionPrimaryActions(props: {
           title={item.disabledActions?.edit ?? editLabel}
           disabled={item.busy || item.disabledActions?.edit !== undefined}
           className={[
-            'flex !h-8 !w-8 !p-0 items-center justify-center rounded-[4px]',
+            settingsCollectionButtonClassName,
             'text-[var(--sniptale-color-text-muted)]',
             'hover:bg-[var(--sniptale-color-surface-hover)]',
             'focus-visible:outline-none focus-visible:ring-2',
@@ -126,5 +126,43 @@ export function SettingsCollectionPrimaryActions(props: {
         </ContentToolbarButton>
       ) : null}
     </>
+  );
+}
+
+export function SettingsDefaultChoice({
+  item,
+  onAction,
+}: {
+  item: SettingsCollectionItem;
+  onAction(action: SettingsCollectionAction): void;
+}) {
+  if (!item.capabilities.setDefault && !item.isDefault) return null;
+  const selected = item.isDefault === true;
+  const label = translate(
+    selected ? 'settings.collection.defaultBadge' : 'settings.collection.actions.setDefault'
+  );
+  const reason = item.disabledActions?.['set-default'];
+  return (
+    <ContentToolbarButton
+      type="button"
+      tone="utility"
+      className={settingsCollectionButtonClassName}
+      data-collection-direct-action="set-default"
+      aria-label={label}
+      aria-pressed={selected}
+      aria-disabled={selected || undefined}
+      title={reason ?? label}
+      disabled={item.busy || reason !== undefined}
+      onClick={() => {
+        if (!selected) onAction({ type: 'set-default', itemId: item.id });
+      }}
+    >
+      {selected ? (
+        <CircleCheck size={16} className="text-[var(--sniptale-color-accent)]" />
+      ) : (
+        <Circle size={16} />
+      )}
+      <span className="sr-only">{label}</span>
+    </ContentToolbarButton>
   );
 }

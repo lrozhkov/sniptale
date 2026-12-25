@@ -5,7 +5,6 @@ import {
 } from '../../../../platform/runtime-messaging/sync-product-client';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { createSyncQueueManagement } from '../../../../workflows/sync-transfer/queue-management';
 import { formatDateTime, formatNumber, translate, useAppLocale } from '../../../../platform/i18n';
 import type {
@@ -19,7 +18,9 @@ import {
   SettingsGroup,
   settingsEmptyStateClassName,
   settingsNeutralBadgeClassName,
+  settingsSuccessBadgeClassName,
 } from '../../../section-surface';
+import { settingsErrorClassName } from '../../../section-surface/classes';
 
 function SettingsRouteLink(props: { route: SettingsRoute; children: ReactNode }) {
   return (
@@ -39,7 +40,6 @@ function SettingsRouteLink(props: { route: SettingsRoute; children: ReactNode })
 
 type QueueService = ReturnType<typeof createSyncQueueManagement>;
 type QueueData = Awaited<ReturnType<QueueService['read']>>;
-const buttonClass = getControlSecondaryButtonClassName({ density: 'compact' });
 
 function useSyncQueueInteraction(filter: SettingsQueueFilter) {
   const [service] = useState(() => createSyncQueueManagement());
@@ -257,7 +257,7 @@ function QueueOperationRow(props: {
       tabIndex={-1}
       className={[
         'grid grid-cols-1 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,15rem)_auto] sm:items-start sm:gap-x-3',
-        'border-b border-[var(--sniptale-color-border-soft)] py-1.5 text-sm',
+        'border-b border-[var(--sniptale-color-border-soft)] py-1.5 text-[13px] last:border-b-0',
       ].join(' ')}
     >
       <div
@@ -272,31 +272,38 @@ function QueueOperationRow(props: {
           label={label}
           open={open}
           onOpenChange={setOpen}
-          bodyClassName="space-y-1 px-2 pb-2 pt-2 text-xs text-[var(--sniptale-color-text-secondary)]"
+          bodyClassName="space-y-1 px-2 pb-2 pt-1.5 text-xs text-[var(--sniptale-color-text-secondary)]"
         >
-          <p className="break-words [overflow-wrap:anywhere]">{label}</p>
-          <p>
-            {translate(
-              source?.changeKind === 'tombstone'
-                ? 'settings.syncQueue.tombstone'
-                : source?.rootKind === 'video-project' ||
-                    source?.rootKind === 'video-review' ||
-                    source?.rootKind === 'scenario-project'
-                  ? 'settings.syncQueue.project'
-                  : 'settings.syncQueue.media'
-            )}
+          <p className="break-words [overflow-wrap:anywhere] text-[var(--sniptale-color-text-primary)]">
+            {label}
           </p>
-          <p>{translate(`settings.syncQueue.stage.${operation.stage}`)}</p>
-          {source ? (
-            <p className="tabular-nums">
-              {formatDateTime(source.createdAt, { dateStyle: 'short', timeStyle: 'short' }, locale)}
-            </p>
-          ) : null}
-          {operation.outcome === 'unknown' ? (
-            <p className="text-[var(--sniptale-color-warning)]">
-              {translate('settings.syncQueue.unknown')}
-            </p>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>
+              {translate(
+                source?.changeKind === 'tombstone'
+                  ? 'settings.syncQueue.tombstone'
+                  : source?.rootKind === 'video-project' ||
+                      source?.rootKind === 'video-review' ||
+                      source?.rootKind === 'scenario-project'
+                    ? 'settings.syncQueue.project'
+                    : 'settings.syncQueue.media'
+              )}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{translate(`settings.syncQueue.stage.${operation.stage}`)}</span>
+            {source ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {formatDateTime(
+                    source.createdAt,
+                    { dateStyle: 'short', timeStyle: 'short' },
+                    locale
+                  )}
+                </span>
+              </>
+            ) : null}
+          </div>
         </InspectorDisclosureView>
       </div>
       <div className="min-w-0 py-1 text-xs leading-5 [overflow-wrap:anywhere]">
@@ -320,14 +327,19 @@ function QueueOperationRow(props: {
             {translate(`settings.syncQueue.failure.${operation.failureCode}`)}
           </p>
         ) : null}
+        {operation.outcome === 'unknown' ? (
+          <p className="text-[var(--sniptale-color-warning)]">
+            {translate('settings.syncQueue.unknown')}
+          </p>
+        ) : null}
       </div>
       {actions.length ? (
         <div className="flex flex-wrap justify-start gap-1 sm:justify-end">
           {actions.map((action) => (
             <ProductActionButton
               key={action}
+              compact
               tone="secondary"
-              className={buttonClass}
               disabled={disabled}
               onClick={() =>
                 void command(
@@ -363,13 +375,17 @@ function QueueConnectionControls(props: {
     : ({ command: 'pause', status: 'active' } as const);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className={settingsNeutralBadgeClassName}>
+      <span
+        className={
+          connection.paused ? settingsNeutralBadgeClassName : settingsSuccessBadgeClassName
+        }
+      >
         {translate(`settings.syncQueue.${control.status}`)}
       </span>
       <ProductActionButton
         data-ui="sync-queue.control"
+        compact
         tone="secondary"
-        className={buttonClass}
         disabled={disabled}
         onClick={() =>
           void command({
@@ -476,12 +492,7 @@ export function SyncQueueSection(
     pending?.minimumDueAt === null || pending?.minimumDueAt === undefined
       ? null
       : formatDateTime(pending.minimumDueAt, { dateStyle: 'short', timeStyle: 'short' }, locale);
-  const dangerBannerClassName = [
-    'rounded-[4px] border px-2.5 py-1.5 text-xs',
-    'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_30%,transparent)]',
-    'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_8%,transparent)]',
-    'text-[var(--sniptale-color-danger)]',
-  ].join(' ');
+  const dangerBannerClassName = settingsErrorClassName;
   const neutralBannerClassName = [
     'rounded-[4px] border border-[var(--sniptale-color-border-soft)]',
     'px-2.5 py-1.5 text-xs text-[var(--sniptale-color-text-secondary)]',
@@ -491,6 +502,17 @@ export function SyncQueueSection(
     'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_30%,transparent)]',
     'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_8%,transparent)]',
   ].join(' ');
+  const isUnconfigured = data?.kind === 'unconfigured' && phase === 'ready';
+  const firstPageButton = hasPreviousPage ? (
+    <ProductActionButton
+      compact
+      tone="secondary"
+      disabled={busy}
+      onClick={() => void refresh(null)}
+    >
+      {translate('settings.syncQueue.firstPage')}
+    </ProductActionButton>
+  ) : null;
   return (
     <section
       ref={section}
@@ -501,38 +523,40 @@ export function SyncQueueSection(
     >
       <div
         className={[
-          'flex flex-wrap items-center justify-between gap-2 pb-3',
-          'border-b border-[var(--sniptale-color-border-soft)]',
+          'flex flex-wrap items-center gap-2',
+          isUnconfigured ? 'justify-end' : 'justify-between',
         ].join(' ')}
       >
-        <SegmentedSwitch<SettingsQueueFilter>
-          activeId={filter}
-          appearance="neutral"
-          density="compact"
-          ariaLabel={translate('settings.syncQueue.filterLabel')}
-          dataAttribute={{ 'data-ui': 'sync-queue.filters' }}
-          options={[
-            {
-              id: 'all',
-              label: translate('settings.syncQueue.filters.all'),
-              disabled: commandBusy,
-            },
-            {
-              id: 'problems',
-              label: problemsLabel,
-              disabled: commandBusy,
-            },
-            {
-              id: 'action-required',
-              label: translate('settings.syncQueue.filters.actionRequired'),
-              disabled: commandBusy,
-            },
-          ]}
-          onChange={(next) => {
-            if (props.onFilterChange) props.onFilterChange(next);
-            else setLocalFilter(next);
-          }}
-        />
+        {!isUnconfigured ? (
+          <SegmentedSwitch<SettingsQueueFilter>
+            activeId={filter}
+            appearance="neutral"
+            density="compact"
+            ariaLabel={translate('settings.syncQueue.filterLabel')}
+            dataAttribute={{ 'data-ui': 'sync-queue.filters' }}
+            options={[
+              {
+                id: 'all',
+                label: translate('settings.syncQueue.filters.all'),
+                disabled: commandBusy,
+              },
+              {
+                id: 'problems',
+                label: problemsLabel,
+                disabled: commandBusy,
+              },
+              {
+                id: 'action-required',
+                label: translate('settings.syncQueue.filters.actionRequired'),
+                disabled: commandBusy,
+              },
+            ]}
+            onChange={(next) => {
+              if (props.onFilterChange) props.onFilterChange(next);
+              else setLocalFilter(next);
+            }}
+          />
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           {data?.kind === 'ready' ? (
             <QueueConnectionControls
@@ -543,8 +567,8 @@ export function SyncQueueSection(
             />
           ) : null}
           <ProductActionButton
+            compact
             tone="secondary"
-            className={buttonClass}
             disabled={busy}
             onClick={() => void refresh()}
           >
@@ -571,13 +595,17 @@ export function SyncQueueSection(
           {translate(`settings.syncQueue.${message}`)}
         </p>
       ) : null}
-      {data?.kind === 'unconfigured' && phase === 'ready' ? (
-        <p
-          role="status"
-          className={`${settingsEmptyStateClassName} text-left text-xs text-[var(--sniptale-color-text-secondary)]`}
-        >
-          {translate('settings.syncQueue.unconfigured')}
-        </p>
+      {isUnconfigured ? (
+        <div role="status" className={`${settingsEmptyStateClassName} space-y-2`}>
+          <p className="text-[13px] leading-5 text-[var(--sniptale-color-text-secondary)]">
+            {translate('settings.syncQueue.unconfigured')}
+          </p>
+          <p className="text-xs leading-4">
+            <SettingsRouteLink route={{ section: 'saving', view: 'connection' }}>
+              {translate('settings.syncConnection.title')}
+            </SettingsRouteLink>
+          </p>
+        </div>
       ) : null}
       {data?.kind === 'ready' ? (
         <>
@@ -616,7 +644,11 @@ export function SyncQueueSection(
               ) : null}
             </div>
           ) : null}
-          {current.length ? renderRows(current) : null}
+          {current.length ? (
+            <div className="rounded-[var(--sniptale-control-radius)] bg-[var(--sniptale-color-surface-panel)] px-3">
+              {renderRows(current)}
+            </div>
+          ) : null}
           {completed.length ? (
             <QueueHistory
               label={`${translate('settings.syncQueue.completedPage')}: ${formatNumber(completed.length, {}, locale)}`}
@@ -626,74 +658,73 @@ export function SyncQueueSection(
           ) : null}
           {!rows.length && phase === 'ready' ? (
             data.nextCursor ? (
-              <p
-                role="status"
-                className={`${settingsEmptyStateClassName} text-xs text-[var(--sniptale-color-text-secondary)]`}
-              >
-                {translate('settings.syncQueue.searchContinues')}
-              </p>
+              <div role="status" className={`${settingsEmptyStateClassName} space-y-2.5`}>
+                <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                  {translate('settings.syncQueue.searchContinues')}
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <ProductActionButton
+                    data-ui={filter !== 'all' ? 'sync-queue.continue-search' : 'sync-queue.next'}
+                    compact
+                    tone="secondary"
+                    disabled={disabled}
+                    onClick={() => void refresh(data.nextCursor)}
+                  >
+                    {translate(
+                      filter !== 'all'
+                        ? 'settings.syncQueue.continueSearch'
+                        : 'settings.syncQueue.next'
+                    )}
+                  </ProductActionButton>
+                  {firstPageButton}
+                </div>
+              </div>
             ) : filter !== 'all' ? (
-              <p
-                role="status"
-                className={`${settingsEmptyStateClassName} text-xs text-[var(--sniptale-color-text-secondary)]`}
-              >
-                {translate('settings.syncQueue.noMatches')}
-              </p>
+              <div role="status" className={`${settingsEmptyStateClassName} space-y-2.5`}>
+                <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                  {translate('settings.syncQueue.noMatches')}
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <ProductActionButton
+                    compact
+                    tone="secondary"
+                    disabled={commandBusy}
+                    onClick={() => {
+                      if (props.onFilterChange) props.onFilterChange('all');
+                      else setLocalFilter('all');
+                    }}
+                  >
+                    {translate('settings.syncQueue.showAll')}
+                  </ProductActionButton>
+                  {firstPageButton}
+                </div>
+              </div>
             ) : !pending?.count ? (
-              <p
-                role="status"
-                className={`${settingsEmptyStateClassName} text-xs text-[var(--sniptale-color-text-secondary)]`}
-              >
-                {translate('settings.syncQueue.empty')}
-              </p>
+              <div role="status" className={`${settingsEmptyStateClassName} space-y-2.5`}>
+                <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                  {translate('settings.syncQueue.empty')}
+                </p>
+                {firstPageButton ? (
+                  <div className="flex flex-wrap justify-center gap-2">{firstPageButton}</div>
+                ) : null}
+              </div>
             ) : null
           ) : null}
-          {data.nextCursor ||
-          hasPreviousPage ||
-          (!rows.length && !data.nextCursor && filter !== 'all') ? (
+          {(rows.length || (Boolean(pending?.count) && !data.nextCursor && filter === 'all')) &&
+          (data.nextCursor || hasPreviousPage) ? (
             <div className="flex flex-wrap gap-2">
               {data.nextCursor ? (
                 <ProductActionButton
-                  data-ui={
-                    !rows.length && filter !== 'all'
-                      ? 'sync-queue.continue-search'
-                      : 'sync-queue.next'
-                  }
+                  data-ui="sync-queue.next"
+                  compact
                   tone="secondary"
-                  className={buttonClass}
                   disabled={disabled}
                   onClick={() => void refresh(data.nextCursor)}
                 >
-                  {translate(
-                    !rows.length && filter !== 'all'
-                      ? 'settings.syncQueue.continueSearch'
-                      : 'settings.syncQueue.next'
-                  )}
+                  {translate('settings.syncQueue.next')}
                 </ProductActionButton>
               ) : null}
-              {hasPreviousPage ? (
-                <ProductActionButton
-                  tone="secondary"
-                  className={buttonClass}
-                  disabled={busy}
-                  onClick={() => void refresh(null)}
-                >
-                  {translate('settings.syncQueue.firstPage')}
-                </ProductActionButton>
-              ) : null}
-              {!rows.length && !data.nextCursor && filter !== 'all' ? (
-                <ProductActionButton
-                  tone="secondary"
-                  className={buttonClass}
-                  disabled={commandBusy}
-                  onClick={() => {
-                    if (props.onFilterChange) props.onFilterChange('all');
-                    else setLocalFilter('all');
-                  }}
-                >
-                  {translate('settings.syncQueue.showAll')}
-                </ProductActionButton>
-              ) : null}
+              {firstPageButton}
             </div>
           ) : null}
         </>
@@ -701,6 +732,7 @@ export function SyncQueueSection(
       {jobsUnavailable || jobs.length ? (
         <div data-ui="settings.sync-runtime-jobs">
           <SettingsGroup
+            className="[max-inline-size:none]"
             title={jobs.length ? translate('settings.syncQueue.runtimeTitle') : undefined}
           >
             {jobsUnavailable ? (
@@ -717,7 +749,7 @@ export function SyncQueueSection(
                     tabIndex={-1}
                     className={[
                       'flex flex-wrap items-center justify-between gap-2',
-                      'border-b border-[var(--sniptale-color-border-soft)] py-1.5 text-sm last:border-b-0',
+                      'border-b border-[var(--sniptale-color-border-soft)] py-1.5 text-[13px] last:border-b-0',
                     ].join(' ')}
                   >
                     <span>{translate(`settings.syncQueue.jobKind.${job.kind}`)}</span>
@@ -736,8 +768,8 @@ export function SyncQueueSection(
                       </span>
                       {job.state === 'running' ? (
                         <ProductActionButton
+                          compact
                           tone="secondary"
-                          className={buttonClass}
                           disabled={busy || jobsUnavailable}
                           onClick={() => void cancelJob(job.requestId)}
                         >

@@ -88,7 +88,7 @@ for (const { width, height, locale, theme } of variants) {
       const layerTitleLeft = (await layerName.boundingBox())!.x;
       const modeNames =
         locale === 'ru'
-          ? ['Коррекция', 'Трансформ', 'Фильтры']
+          ? ['Коррекция', 'Геометрия', 'Фильтры']
           : ['Adjustments', 'Transform', 'Filters'];
       const modes = panel.getByRole('group', {
         name: label('editor.toolbar.layerEffectsTitle'),
@@ -120,7 +120,9 @@ for (const { width, height, locale, theme } of variants) {
         heightField.boundingBox(),
       ]);
       expect(widthBox!.x).toBeLessThan(lockBox!.x);
-      expect(lockBox!.x).toBeLessThan(heightBox!.x);
+      expect(heightBox!.x).toBeLessThan(lockBox!.x);
+      expect(lockBox!.y).toBeGreaterThan(widthBox!.y);
+      expect(lockBox!.y).toBeLessThan(heightBox!.y);
       await page.screenshot({ path: info.outputPath('transform.png') });
       await modes.getByRole('button', { name: modeNames[0], exact: true }).click();
       const brightness = panel.getByRole('slider', {
@@ -252,7 +254,7 @@ for (const { width, height, locale, theme } of variants) {
         .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersDown') })
         .click();
       await expect.poll(filterIds).toEqual(['sepia', 'vignette']);
-      await stage.getByRole('button', { name: vignette, exact: true }).click();
+      await stage.locator('summary').filter({ hasText: vignette }).click();
       const amount = stage.getByRole('slider', {
         name: label('videoEditor.sidebar.sourceFiltersAmount'),
       });

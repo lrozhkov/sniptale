@@ -17,11 +17,15 @@ describe('feedback contract', () => {
     expect(feedbackOwnerStylesheet).toContain('.sniptale-toast-exiting {');
   });
 
-  it('keeps toast feedback on an opaque canvas-backed surface', () => {
+  it('keeps toast feedback on an opaque canvas-backed surface with shared panel tokens', () => {
     expect(feedbackOwnerStylesheet).toContain(
       'var(--sniptale-color-surface-canvas) 94%,\n    var(--sniptale-toast-accent) 6%'
     );
     expect(feedbackOwnerStylesheet).not.toContain('var(--sniptale-color-surface-panel) 97%');
+    expect(feedbackOwnerStylesheet).toContain('border-radius: var(--sniptale-radius-md);');
+    expect(feedbackOwnerStylesheet).toContain('font-family: var(--sniptale-font-interface);');
+    expect(feedbackOwnerStylesheet).not.toContain('0 0 14px');
+    expect(feedbackOwnerStylesheet).not.toContain('inset 0 1px 0');
     expect(feedbackOwnerStylesheet).toContain('@media (prefers-reduced-motion: reduce)');
   });
 

@@ -88,7 +88,11 @@ export function QuickActionsList(props: {
               {translate('settings.quickActions.emptyTitle')}
             </p>
             <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('settings.quickActions.emptyDescriptionPrefix')}
+              {translate('settings.quickActions.emptyDescriptionPrefix')}{' '}
+              <span className="font-medium text-[var(--sniptale-color-text-primary)]">
+                {translate('settings.quickActions.addButton')}
+              </span>{' '}
+              {translate('settings.quickActions.emptyDescriptionSuffix')}
             </p>
           </div>
         )

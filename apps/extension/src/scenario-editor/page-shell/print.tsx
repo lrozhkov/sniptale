@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeft, Printer } from 'lucide-react';
-import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Printer } from 'lucide-react';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
+import { guideDocumentStyle } from './document-appearance';
+import { GuideExportWorkspace } from './export-workspace';
+import { GuideInspectorGroup } from './inspector';
 import { GuideReadDocument } from './reader-document';
 import './print.css';
-import './export-workspace.css';
 
 type GuidePrintSettings = GuideProject['print'] & { keepStepsTogether?: boolean };
 
@@ -29,11 +30,9 @@ export function GuidePrint({
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const documentRef = useRef<HTMLDivElement>(null);
-  const back = useRef<HTMLButtonElement>(null);
   const active = useRef(true);
   const busy = useRef(false);
-  useLayoutEffect(() => {
-    back.current?.focus();
+  useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
@@ -54,7 +53,7 @@ export function GuidePrint({
     try {
       await document.fonts.ready;
       await Promise.all(
-        [...documentRef.current!.querySelectorAll('img')].map((image) => image.decode())
+        [...(documentRef.current?.querySelectorAll('img') ?? [])].map((image) => image.decode())
       );
       if (active.current) window.print();
     } catch {
@@ -64,6 +63,24 @@ export function GuidePrint({
       if (active.current) setPending(false);
     }
   };
+  const printRef = useRef(print);
+  printRef.current = print;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== 'p'
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void printRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const dimensions = settings.pageSize === 'a4' ? [210, 297] : [215.9, 279.4];
   const [width, height] =
     settings.orientation === 'portrait' ? dimensions : [...dimensions].reverse();
@@ -74,64 +91,74 @@ export function GuidePrint({
   };
   const paper = settings.pageSize === 'a4' ? 'A4' : 'letter';
   const pageRule = `@page { size: ${paper} ${settings.orientation}; margin: 12mm; }`;
+  const isError = missing || failed;
   return (
-    <main
+    <GuideExportWorkspace
+      preferenceScope="guide-print"
       className="guide-print"
-      style={pageStyle}
-      data-pagination={settings.pagination}
-      data-keep-steps={settings.keepStepsTogether || undefined}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onClose(settings);
-        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
-          event.preventDefault();
-          void print();
-        }
-      }}
-    >
-      <style>{pageRule}</style>
-      <WorkspacePanelHeader
-        className="guide-print-header"
-        actions={
-          <ProductActionButton
-            compact
-            tone="secondary"
-            disabled={pending || loading || missing}
-            onClick={() => void print()}
+      title={project.name}
+      backLabel={t('scenario.editor.guidePrintBack')}
+      stageLabel={t('scenario.editor.guidePrintAction')}
+      onClose={() => onClose(settings)}
+      stage={
+        <div
+          className="guide-print-scroll"
+          style={pageStyle}
+          data-pagination={settings.pagination}
+          data-keep-steps={settings.keepStepsTogether || undefined}
+        >
+          <style>{pageRule}</style>
+          <div
+            ref={documentRef}
+            className="guide-print-paper"
+            style={guideDocumentStyle(project.style)}
           >
-            <Printer size={16} aria-hidden="true" />
-            {t('scenario.editor.guidePrintAction')}
-          </ProductActionButton>
-        }
-      >
-        <div className="guide-export-title">
-          <WorkspacePanelButton
-            ref={back}
-            title={t('scenario.editor.guidePrintBack')}
-            onClick={() => onClose(settings)}
-          >
-            <ArrowLeft size={16} aria-hidden="true" />
-          </WorkspacePanelButton>
-          <h1 title={project.name}>{project.name}</h1>
+            <GuideReadDocument project={project} images={images} t={t} />
+          </div>
         </div>
-      </WorkspacePanelHeader>
-      <PrintSettingsControls settings={settings} onChange={setSettings} pending={pending} t={t} />
-      <p className="guide-print-status" role="status">
-        {t(
-          missing || failed
-            ? 'scenario.editor.guidePrintError'
-            : pending || loading
-              ? 'scenario.editor.guidePrintPreparing'
-              : 'scenario.editor.guidePrintHint'
-        )}
-      </p>
-      <div className="guide-print-scroll">
-        <div ref={documentRef} className="guide-print-paper">
-          <GuideReadDocument project={project} images={images} t={t} />
-        </div>
-      </div>
-    </main>
+      }
+      inspector={
+        <GuideInspectorGroup
+          id="printSettings"
+          icon={Printer}
+          title={t('scenario.editor.guidePrintSettings')}
+        >
+          <PrintSettingsControls
+            settings={settings}
+            onChange={setSettings}
+            pending={pending}
+            t={t}
+          />
+        </GuideInspectorGroup>
+      }
+      status={
+        <p
+          className="guide-export-status"
+          role={isError ? 'alert' : 'status'}
+          aria-live={isError ? undefined : 'polite'}
+          data-tone={isError ? 'error' : undefined}
+        >
+          {t(
+            isError
+              ? 'scenario.editor.guidePrintError'
+              : pending || loading
+                ? 'scenario.editor.guidePrintPreparing'
+                : 'scenario.editor.guidePrintHint'
+          )}
+        </p>
+      }
+      actions={
+        <ProductActionButton
+          tone="primary"
+          data-command-layout="multiline"
+          disabled={pending || loading || missing}
+          onClick={() => void print()}
+        >
+          <Printer size={16} aria-hidden="true" />
+          <span>{t('scenario.editor.guidePrintAction')}</span>
+        </ProductActionButton>
+      }
+    />
   );
 }
 
@@ -148,10 +175,7 @@ function PrintSettingsControls({
   t: Translate;
 }) {
   return (
-    <fieldset
-      className="guide-print-settings guide-export-controls sniptale-inspector-surface sniptale-inspector-fields"
-      disabled={pending}
-    >
+    <fieldset className="guide-print-settings" disabled={pending}>
       <legend className="sr-only">{t('scenario.editor.guidePrintSettings')}</legend>
       <SegmentedRow
         columns={2}

@@ -1,6 +1,7 @@
 import { useInspectorDisclosure } from '../../../composition/inspector-disclosures/state';
+import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import type { ReactNode } from 'react';
-import { ChevronDown, type LucideIcon } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
 /**
  * Native disclosure keeps editing controls mounted while its contents are collapsed.
@@ -24,33 +25,24 @@ export function EditorInspectorDetails(props: {
   );
   const controlled = props.open !== undefined;
   const open = props.open ?? storedOpen;
-  const Icon = props.icon;
-  const Heading = props.level === 'section' ? 'h3' : 'h4';
   return (
-    <details
-      data-ui="editor.inspector.disclosure"
-      data-level={props.level ?? 'group'}
+    <InspectorDisclosureView
+      dataUi="editor.inspector.disclosure"
+      label={props.label}
+      {...(props.icon ? { icon: props.icon } : {})}
+      {...(props.level ? { level: props.level } : {})}
+      {...(props.meta != null ? { summary: props.meta, summaryLayout: 'inline' as const } : {})}
       open={open}
-      onToggle={(event) => {
-        if (event.currentTarget.open === open) return;
+      onOpenChange={(nextOpen) => {
         if (controlled) {
-          props.onToggle?.(event.currentTarget.open);
+          props.onToggle?.(nextOpen);
         } else {
-          setStoredOpen(event.currentTarget.open);
+          setStoredOpen(nextOpen);
         }
       }}
+      bodyClassName="sniptale-parameter-stack"
     >
-      <summary>
-        {Icon ? <Icon size={16} aria-hidden="true" /> : null}
-        <Heading>{props.label}</Heading>
-        {props.meta !== undefined ? (
-          <span data-ui="editor.inspector.disclosure-meta">{props.meta}</span>
-        ) : null}
-        <ChevronDown size={props.level === 'section' ? 16 : 14} aria-hidden="true" />
-      </summary>
-      <div className={`sniptale-parameter-stack pt-2 ${props.level === 'section' ? '' : 'px-2'}`}>
-        {props.children}
-      </div>
-    </details>
+      {props.children}
+    </InspectorDisclosureView>
   );
 }

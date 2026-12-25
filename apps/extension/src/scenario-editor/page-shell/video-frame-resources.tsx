@@ -1,164 +1,51 @@
 import { GuideVideoActionNavigation, GuideVideoActionOverlay } from './video-action-navigation';
 import type { GuideVideoAction } from '@sniptale/runtime-contracts/scenario/types/guide';
+import { GUIDE_LIMITS } from '@sniptale/runtime-contracts/scenario/types/guide';
+import { Film, Keyboard, MousePointer2, X } from 'lucide-react';
 import { guideVideoActionAt } from './runtime/video-actions';
 import { LibraryMediaPlayer } from '../../composition/library-preview/player';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { GuideVoiceField } from './voice-field';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { GUIDE_LIMITS } from '@sniptale/runtime-contracts/scenario/types/guide';
-import type {
-  GuideImageImportPlacement,
-  TourImageImportPlacement,
-  GuideImageImportSource,
-} from '../../composition/persistence/scenario/store/public';
 import type { Translate } from '../../platform/i18n';
-import {
-  captureGuideVideoFrame,
-  loadGuideVideoSource,
-  type GuideVideoSource,
-} from './runtime/video-frame';
+import { useVideoFrames, type VideoResourcesProps } from './video-frame-state';
 import './video-frame-resources.css';
 
-type VideoResourcesProps = {
-  mediaId: string;
-  disabled: boolean;
-  target?: GuideImageImportPlacement | TourImageImportPlacement;
-  onComplete?: () => void;
-  onAddTextStep?: ((title: string, description: string) => boolean) | undefined;
-  t: Translate;
-  onImport: (input: {
-    sources: readonly GuideImageImportSource[];
-    placement: GuideImageImportPlacement | TourImageImportPlacement;
-    signal: AbortSignal;
-    onProgress: (completed: number, total: number) => void;
-  }) => Promise<boolean>;
-};
-
-/** Owns local video source lifetime and one capture-to-import transaction. */
-function useVideoFrames(props: VideoResourcesProps) {
-  const video = useRef<HTMLVideoElement>(null);
-  const job = useRef<AbortController | null>(null);
-  const [source, setSource] = useState<(GuideVideoSource & { url: string }) | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [ready, setReady] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [applied, setApplied] = useState(false);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  useEffect(() => {
-    setTitle('');
-    setDescription('');
-    setPending(false);
-  }, [props.mediaId]);
-  useEffect(() => {
-    const controller = new AbortController();
-    let url: string | null = null;
-    setSource(null);
-    setReady(false);
-    setFailed(false);
-    setApplied(false);
-    setLoading(true);
-    void loadGuideVideoSource({ mediaId: props.mediaId }, controller.signal)
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        url = URL.createObjectURL(value.blob);
-        setSource({ ...value, url });
-        setLoading(false);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setFailed(true);
-          setLoading(false);
-        }
-      });
-    return () => {
-      controller.abort();
-      job.current?.abort();
-      job.current = null;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [props.mediaId, attempt]);
-  const submit = async () => {
-    if (job.current || !source || !video.current || props.disabled) return;
-    const controller = new AbortController();
-    job.current = controller;
-    setPending(true);
-    setFailed(false);
-    setApplied(false);
-    try {
-      const frame = await captureGuideVideoFrame(video.current, controller.signal);
-      controller.signal.throwIfAborted();
-      const accepted = await props.onImport({
-        sources: [
-          {
-            kind: 'video-frame',
-            blob: frame.blob,
-            source: {
-              kind: 'video-frame',
-              recordingId: source.recordingId,
-              filename: source.filename.slice(0, GUIDE_LIMITS.maxLabelLength),
-              timeSeconds: frame.timeSeconds,
-              ...(guideVideoActionAt(source.actions ?? [], frame.timeSeconds)
-                ? { action: guideVideoActionAt(source.actions ?? [], frame.timeSeconds)! }
-                : {}),
-            },
-            title,
-            description,
-          },
-        ],
-        placement: props.target ?? { kind: 'steps' },
-        signal: controller.signal,
-        onProgress: () => {},
-      });
-      if (job.current !== controller || controller.signal.aborted) return;
-      if (accepted) {
-        setApplied(true);
-        props.onComplete?.();
-      } else setFailed(true);
-    } catch {
-      if (job.current === controller && !controller.signal.aborted) setFailed(true);
-    } finally {
-      if (job.current === controller) {
-        job.current = null;
-        setPending(false);
-      }
-    }
-  };
-  return {
-    video,
-    source,
-    loading,
-    ready,
-    pending,
-    failed,
-    applied,
-    title,
-    description,
-    submit,
-    retry: () => setAttempt((value) => value + 1),
-    onReadyChange: setReady,
-    writeTitle: (value: string) => setTitle(value),
-    writeDescription: (value: string) => setDescription(value),
-    cancel: () => {
-      job.current?.abort();
-      job.current = null;
-      setPending(false);
-    },
-  };
+function formatFrameTime(seconds: number): string {
+  const safe = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
+  const minutes = Math.floor(safe / 60);
+  const remainder = (safe % 60).toFixed(2).padStart(5, '0');
+  return `${minutes}:${remainder}`;
 }
 
 /** Reuses library playback; the scenario-owned footer remains inside its fullscreen root. */
 export function GuideVideoFrameResources(props: VideoResourcesProps) {
-  const { t } = props;
+  const { t, onPendingChange } = props;
   const state = useVideoFrames(props);
+  useLayoutEffect(() => {
+    if (!state.pending) return;
+    onPendingChange?.(true);
+    return () => onPendingChange?.(false);
+  }, [state.pending, onPendingChange]);
+  useLayoutEffect(() => {
+    if (!state.pending) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || document.fullscreenElement) return;
+      event.stopPropagation();
+      event.preventDefault();
+      state.cancel();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [state]);
   const [hoveredAction, setHoveredAction] = useState<GuideVideoAction | null>(null);
   const feedback = <VideoFrameFeedback state={state} t={t} disabled={props.disabled} />;
+  const selectedTimes = state.multiEnabled ? state.selected.map((item) => item.timeSeconds) : [];
   return (
     <div className="guide-video-preview">
       {state.source ? (
         <LibraryMediaPlayer
+          transportLocked={state.pending}
           key={state.source.url}
           videoRef={state.video}
           src={state.source.url}
@@ -174,6 +61,14 @@ export function GuideVideoFrameResources(props: VideoResourcesProps) {
               playback={playback}
               actions={state.source?.actions ?? []}
               onHover={setHoveredAction}
+              {...(state.multiEnabled
+                ? {
+                    selectedTimes,
+                    onToggleTime: (time: number) => state.toggleTime(time, false),
+                    onSelectAllActions: state.selectActionTimes,
+                    selectionDisabled: props.disabled || state.pending,
+                  }
+                : {})}
               t={t}
             />
           )}
@@ -201,12 +96,12 @@ export function GuideVideoFrameResources(props: VideoResourcesProps) {
 
 type FrameState = ReturnType<typeof useVideoFrames>;
 
-/** One draft can be captured with a frame or submitted as an asset-free Guide step. */
+/** One draft can be captured with a frame, accumulated as a batch, or submitted as an asset-free Guide step. */
 function VideoStepComposer(
   props: VideoResourcesProps & { state: FrameState; children: ReactNode }
 ) {
   const { state, t } = props;
-  const [mode, setMode] = useState<'frame' | 'text' | null>(null);
+  const [draftMode, setMode] = useState<'frame' | 'text' | null>(null);
   const [textResult, setTextResult] = useState<'added' | 'failed' | null>(null);
   const active = useRef(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -215,6 +110,14 @@ function VideoStepComposer(
     !props.target || props.target.kind === 'steps' || props.target.kind === 'tour-slides';
   const textAllowed =
     Boolean(props.onAddTextStep) && (!props.target || props.target.kind === 'steps');
+  const hasBatch = state.multiEnabled && state.selected.length > 0;
+  useLayoutEffect(() => {
+    if (!hasBatch) return;
+    active.current = false;
+    trigger.current = null;
+    setMode(null);
+  }, [hasBatch]);
+  const mode = metadata && !hasBatch && (draftMode !== 'text' || textAllowed) ? draftMode : null;
   const close = () => {
     active.current = false;
     setMode(null);
@@ -229,7 +132,7 @@ function VideoStepComposer(
   const submit = () => {
     if (!active.current || locked) return;
     if (mode === 'frame') {
-      void state.submit();
+      void state.submit(close);
       return;
     }
     if (!textAllowed) return;
@@ -242,19 +145,58 @@ function VideoStepComposer(
   return (
     <div className="guide-video-composer">
       <div className="guide-video-composer-actions">
+        {hasBatch && (
+          <ProductActionButton
+            compact
+            tone="primary"
+            disabled={locked || !state.ready || state.overLimit}
+            onClick={() => void state.submitBatch()}
+          >
+            {t('scenario.editor.guideVideoInsertSelected').replace(
+              '{count}',
+              String(state.selected.length)
+            )}
+          </ProductActionButton>
+        )}
         <ProductActionButton
           compact
-          tone="primary"
+          tone={hasBatch ? 'secondary' : 'primary'}
           disabled={locked || !state.ready}
-          onClick={() => void state.submit()}
+          onClick={() => void state.submit(mode === 'frame' ? close : undefined)}
         >
           {t(
-            props.target
+            props.target && props.target.kind !== 'steps'
               ? 'scenario.editor.guideUseVideoFrame'
               : 'scenario.editor.guideVideoFrameStep'
           )}
         </ProductActionButton>
-        {metadata && (
+        {state.multiEnabled && (
+          <ProductActionButton
+            compact
+            tone="toggle"
+            active={Boolean(state.currentSelected)}
+            aria-pressed={Boolean(state.currentSelected)}
+            disabled={locked || !state.ready}
+            onClick={state.toggleCurrentFrame}
+          >
+            {t(
+              state.currentSelected
+                ? 'scenario.editor.guideVideoDeselectFrame'
+                : 'scenario.editor.guideVideoSelectFrame'
+            )}
+          </ProductActionButton>
+        )}
+        {hasBatch && (
+          <ProductActionButton
+            compact
+            tone="secondary"
+            disabled={locked}
+            onClick={state.clearSelected}
+          >
+            {t('scenario.editor.guideVideoClearSelected')}
+          </ProductActionButton>
+        )}
+        {metadata && !hasBatch && (
           <ProductActionButton
             compact
             tone="secondary"
@@ -264,7 +206,7 @@ function VideoStepComposer(
             {t('scenario.editor.guideVideoEditDetails')}
           </ProductActionButton>
         )}
-        {textAllowed && (
+        {textAllowed && !hasBatch && (
           <ProductActionButton
             compact
             tone="secondary"
@@ -275,6 +217,7 @@ function VideoStepComposer(
           </ProductActionButton>
         )}
       </div>
+      {hasBatch && <VideoSelectedFramesStrip state={state} t={t} locked={locked} />}
       {mode && (
         <VideoStepForm
           state={state}
@@ -295,6 +238,108 @@ function VideoStepComposer(
         <p role="status">{t('scenario.editor.guideVideoTextAdded')}</p>
       )}
       {!mode && props.children}
+    </div>
+  );
+}
+
+/** Ordered horizontal strip of selected frames; stays bounded vertically for 640x410 previews. */
+function VideoSelectedFramesStrip({
+  state,
+  t,
+  locked,
+}: {
+  state: FrameState;
+  t: Translate;
+  locked: boolean;
+}) {
+  const actions = state.source?.actions ?? [];
+  return (
+    <div className="guide-video-selection-strip">
+      <div className="guide-video-selection-header">
+        <span className="guide-video-selection-count tabular-nums">
+          {t('scenario.editor.guideVideoSelectedCount')
+            .replace('{count}', String(state.selected.length))
+            .replace('{limit}', String(state.multiLimit))}
+        </span>
+      </div>
+      <ol
+        className="guide-video-selection-list"
+        aria-label={t('scenario.editor.guideVideoSelectedList')}
+      >
+        {state.selected.map((item, index) => {
+          const action = guideVideoActionAt(actions, item.timeSeconds);
+          const timeText = formatFrameTime(item.timeSeconds);
+          const isCurrent = item.id === state.currentSelected?.id;
+          const actionLabel = action
+            ? action.label ||
+              t(
+                action.kind === 'KEY'
+                  ? 'scenario.editor.guideVideoKey'
+                  : 'scenario.editor.guideVideoClick'
+              )
+            : null;
+          const jumpLabel = t('scenario.editor.guideVideoSeekFrame').replace('{time}', timeText);
+          const removeLabel = t('scenario.editor.guideVideoRemoveSelectedFrame').replace(
+            '{time}',
+            timeText
+          );
+          return (
+            <li
+              key={item.id}
+              className="guide-video-selection-item"
+              data-current={isCurrent ? 'true' : undefined}
+            >
+              <button
+                type="button"
+                className="guide-video-selection-jump"
+                aria-current={isCurrent ? 'true' : undefined}
+                aria-label={actionLabel ? `${jumpLabel} · ${actionLabel}` : jumpLabel}
+                title={actionLabel ? `${timeText} · ${actionLabel}` : timeText}
+                disabled={locked || !state.ready}
+                onClick={() => state.seekToFrame(item.timeSeconds)}
+              >
+                <span className="guide-video-selection-index tabular-nums">{index + 1}</span>
+                {item.thumbnailUrl ? (
+                  <img
+                    className="guide-video-selection-thumb"
+                    src={item.thumbnailUrl}
+                    alt=""
+                    draggable={false}
+                  />
+                ) : (
+                  <span className="guide-video-selection-thumb-placeholder" aria-hidden="true">
+                    {action ? (
+                      action.kind === 'KEY' ? (
+                        <Keyboard size={12} />
+                      ) : (
+                        <MousePointer2 size={12} />
+                      )
+                    ) : (
+                      <Film size={12} />
+                    )}
+                  </span>
+                )}
+                <span className="guide-video-selection-meta">
+                  <span className="guide-video-selection-time tabular-nums">{timeText}</span>
+                  {actionLabel && (
+                    <span className="guide-video-selection-action">{actionLabel}</span>
+                  )}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="guide-video-selection-remove"
+                aria-label={removeLabel}
+                title={removeLabel}
+                disabled={locked}
+                onClick={() => state.removeFrame(item.id)}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -402,17 +447,32 @@ function VideoFrameFeedback({
   return (
     <>
       {state.loading && <p role="status">{t('scenario.editor.loading')}</p>}
+      {(state.limitReached || state.overLimit) && (
+        <p role="alert">
+          {t('scenario.editor.guideVideoBatchLimit').replace('{limit}', String(state.multiLimit))}
+        </p>
+      )}
       {state.pending && (
-        <p role="status">
-          {t('scenario.editor.guideVideoFramePending')}
+        <p role="status" className="guide-video-feedback-row">
+          <span className="tabular-nums">
+            {state.lastOperation === 'batch' && state.batchProgress
+              ? t('scenario.editor.guideVideoBatchPending')
+                  .replace('{completed}', String(state.batchProgress.completed))
+                  .replace('{total}', String(state.batchProgress.total))
+              : t('scenario.editor.guideVideoFramePending')}
+          </span>
           <ProductActionButton compact tone="secondary" onClick={state.cancel}>
             {t('common.actions.cancel')}
           </ProductActionButton>
         </p>
       )}
       {state.failed && (
-        <p role="alert">
-          {t('scenario.editor.guideVideoFrameFailed')}
+        <p role="alert" className="guide-video-feedback-row">
+          <span>
+            {state.lastOperation === 'batch' && state.source
+              ? t('scenario.editor.guideVideoBatchFailed')
+              : t('scenario.editor.guideVideoFrameFailed')}
+          </span>
           {!state.source && (
             <ProductActionButton compact tone="secondary" disabled={disabled} onClick={state.retry}>
               {t('common.actions.retry')}
@@ -420,7 +480,13 @@ function VideoFrameFeedback({
           )}
         </p>
       )}
-      {state.applied && <p role="status">{t('scenario.editor.guideVideoFrameAdded')}</p>}
+      {state.applied && (
+        <p role="status">
+          {state.lastOperation === 'batch'
+            ? t('scenario.editor.guideVideoBatchAdded')
+            : t('scenario.editor.guideVideoFrameAdded')}
+        </p>
+      )}
     </>
   );
 }

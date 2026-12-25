@@ -168,7 +168,9 @@ async function verifyContextMenuToggle(): Promise<void> {
     '[data-tree-key="command:sniptale.screenshots.prepare"]'
   );
   expect(command).toBeTruthy();
-  const remove = command?.querySelector<HTMLButtonElement>('.justify-end button');
+  const remove = command?.querySelector<HTMLButtonElement>(
+    'button[aria-label="Удалить команду: Подготовка страницы"]'
+  );
   await act(async () => remove?.click());
   const add = container?.querySelector<HTMLButtonElement>(
     'button[aria-label="Добавить команду: Подготовка страницы"]'

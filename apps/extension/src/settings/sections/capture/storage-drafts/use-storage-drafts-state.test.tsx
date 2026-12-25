@@ -205,6 +205,28 @@ it('shows partial committed counts as an error and permits a later cleanup retry
   expect(mocks.toast).toHaveBeenLastCalledWith(expect.stringMatching(/1.*0/), 'success');
 });
 
+it('tracks usage load failure and recovers after retryUsage succeeds', async () => {
+  mocks.load.mockResolvedValue({ localStoragePolicy: base });
+  mocks.usage
+    .mockRejectedValueOnce(new Error('usage failed'))
+    .mockResolvedValueOnce({ draftsBytes: 12, libraryBytes: 34 });
+  mocks.estimate.mockResolvedValue({ remaining: 54, usage: 46 });
+  await act(async () => root.render(<Probe />));
+  expect(state).toMatchObject({
+    usage: null,
+    usageLoadFailed: true,
+    usageLoading: false,
+  });
+  expect(mocks.toast).toHaveBeenCalledTimes(1);
+
+  await act(async () => state.retryUsage());
+  expect(state).toMatchObject({
+    usage: { available: 54, drafts: 12, library: 34, total: 46 },
+    usageLoadFailed: false,
+    usageLoading: false,
+  });
+});
+
 vi.mock('../../../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: (locale: Parameters<typeof loadSettingsCatalogFixture>[0]) =>
     loadSettingsCatalogFixture(locale),

@@ -5,7 +5,7 @@ import {
   AnnotatableImageSurface,
   annotatableImageCheckerboardStyle,
 } from '@sniptale/ui/annotatable-image-surface';
-import { getControlPrimaryButtonClassName } from '@sniptale/ui/control-language';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
   EDITOR_CANVAS_CONTEXT_SURFACE_DATA_UI,
   EDITOR_CANVAS_EMPTY_DROPZONE_DATA_UI,
@@ -18,11 +18,6 @@ import {
   getEditorEditingSurfaceSize,
   getEditorWorkspaceMargin,
 } from '../../document/canvas-surface/editing-surface';
-
-const emptyStateButtonClassName = [
-  'mt-5',
-  getControlPrimaryButtonClassName({ density: 'compact' }),
-].join(' ');
 
 const stageClassName = 'box-border grid h-max min-h-full w-max min-w-full place-items-center';
 const emptyStagePaddingClassName = 'px-6 py-6 sm:px-8 sm:py-8 xl:px-10 xl:py-10';
@@ -252,10 +247,10 @@ export function CanvasEmptyState(props: CanvasEmptyStateProps) {
         <p className="mt-3 max-w-[440px] text-sm leading-6 text-[var(--sniptale-color-text-secondary)]">
           {translate('editor.canvas.emptyDescription')}
         </p>
-        <button type="button" className={emptyStateButtonClassName} onClick={props.onOpenImage}>
+        <ProductActionButton compact className="mt-5" onClick={props.onOpenImage}>
           <FolderOpen size={16} strokeWidth={2} />
           <span>{translate('editor.canvas.openImage')}</span>
-        </button>
+        </ProductActionButton>
         <div className={emptyStateDropHintClassName}>
           <div className="text-sm font-medium text-[var(--sniptale-color-text-primary)]">
             {dropzoneTitle}

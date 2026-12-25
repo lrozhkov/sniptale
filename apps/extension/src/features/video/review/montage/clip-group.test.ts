@@ -46,7 +46,7 @@ it('duplicates a split occurrence and the second layer in track order with one c
   const plan = planSequenceEdit(sequence, copy, ids)!;
   const [main, camera] = plan.after.tracks;
   expect(main!.clips.map((x) => x.start)).toEqual([0, 2, 6, 8, 12]);
-  expect(camera!.clips.map((x) => x.start)).toEqual([1, 5, 7, 12]);
+  expect(camera!.clips.map((x) => x.start)).toEqual([1, 5, 7, 10]);
   const first = main!.clips[2]!,
     second = main!.clips[3]!;
   expect(new Set([first.id, second.id, 'a1', 'a2']).size).toBe(4);
@@ -82,12 +82,17 @@ it('rejects duplicate or stale IDs, wrong destinations, collisions and moves bef
   for (const group of [['a1', 'a1'], ['a1', 'unknown'], ['a2', 'a3'], []]) {
     expect(() => editSequence(sequence, { ...copy, group }, ids)).toThrow(RangeError);
   }
-  expect(() => editSequence(sequence, { ...copy, time: 4 }, ids)).toThrow('invalid-clip-group');
+  expect(() => editSequence(sequence, { ...copy, time: 4, ripple: false }, ids)).toThrow(
+    'occupied-clip'
+  );
+  const inserted = planSequenceEdit(sequence, { ...copy, time: 4 }, ids)!;
+  expect(inserted.after.tracks[0]!.clips.map((c) => c.start)).toEqual([0, 2, 4, 6, 10, 12]);
+  expect(applySequenceChange(inserted.after, inserted.change, 'undo')).toStrictEqual(sequence);
   expect(() => editSequence(sequence, { ...copy, toTrackId: 'camera' }, ids)).toThrow(
-    'invalid-clip-group'
+    'invalid-span'
   );
   const move = { ...copy, kind: 'move', clipId: 'a2', ripple: false } as const;
-  expect(() => editSequence(sequence, { ...move, time: 4 }, ids)).toThrow('clip-overlap');
+  expect(() => editSequence(sequence, { ...move, time: 4 }, ids)).toThrow('occupied-clip');
   expect(() => editSequence(sequence, { ...move, time: 1 }, ids)).toThrow('invalid-span');
   expect(sequence.tracks).toEqual([track, partner]);
 });

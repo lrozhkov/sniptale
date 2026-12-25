@@ -1,9 +1,9 @@
 import { forwardRef, useContext } from 'react';
 import { CommandPressScope, useCommandPress } from '../control-language/press';
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
-import { resolveRangeVisualStyle } from '../range-control/style';
+import { ProductInput, ProductRange } from '../product-form-controls';
 import { joinClassNames } from './helpers';
-import { NumberInput, type NumberInputProps } from '../number-input';
+import type { NumberInputProps } from '../number-input';
 
 export interface ProductGlassIconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   active?: boolean;
@@ -95,15 +95,45 @@ export const ProductGlassMiniButton = forwardRef<HTMLButtonElement, ProductGlass
   }
 );
 
+const ScopedCommandPressButton = forwardRef<
+  HTMLButtonElement,
+  ButtonHTMLAttributes<HTMLButtonElement> & {
+    propertyActive?: boolean;
+    wrapScopedChildren?: boolean;
+  }
+>(function ScopedCommandPressButton(
+  { propertyActive, wrapScopedChildren = false, type = 'button', children, ...props },
+  ref
+) {
+  const scoped = useContext(CommandPressScope);
+  const press = useCommandPress({ ...props, enabled: scoped });
+  return (
+    <button
+      ref={ref}
+      type={type}
+      {...props}
+      {...press.props}
+      data-command-press={scoped ? '' : undefined}
+      data-command-property={propertyActive !== undefined && scoped ? 'true' : undefined}
+      data-active={propertyActive !== undefined && scoped ? String(propertyActive) : undefined}
+      data-pressing={press.pressed ? 'true' : undefined}
+    >
+      {wrapScopedChildren && scoped ? (
+        <span className="sniptale-command-content">{children}</span>
+      ) : (
+        children
+      )}
+    </button>
+  );
+});
+
 export const ProductGlassSwitch = forwardRef<HTMLButtonElement, ProductGlassSwitchProps>(
   function ProductGlassSwitch(
     { on = false, className = '', type = 'button', children, ...props },
     ref
   ) {
-    const scoped = useContext(CommandPressScope);
-    const press = useCommandPress({ ...props, enabled: scoped });
     return (
-      <button
+      <ScopedCommandPressButton
         ref={ref}
         type={type}
         className={joinClassNames(
@@ -112,32 +142,20 @@ export const ProductGlassSwitch = forwardRef<HTMLButtonElement, ProductGlassSwit
           className
         )}
         {...props}
-        {...press.props}
-        data-command-press={scoped ? '' : undefined}
-        data-pressing={press.pressed ? 'true' : undefined}
       >
         {children ?? <span className="sniptale-glass-switch-thumb" />}
-      </button>
+      </ScopedCommandPressButton>
     );
   }
 );
 
 export const ProductGlassRange = forwardRef<HTMLInputElement, ProductGlassRangeProps>(
-  function ProductGlassRange(
-    { className = '', defaultValue, max, min, style, type = 'range', value, ...props },
-    ref
-  ) {
+  function ProductGlassRange({ className = '', ...props }, ref) {
     return (
-      <input
+      <ProductRange
         {...props}
         ref={ref}
-        type={type}
-        min={min}
-        max={max}
-        value={value}
-        defaultValue={defaultValue}
         className={joinClassNames('sniptale-glass-range', className)}
-        style={resolveRangeVisualStyle({ defaultValue, max, min, style, value })}
       />
     );
   }
@@ -158,7 +176,7 @@ export function ProductGlassRangeMeta({
 export const ProductGlassInput = forwardRef<HTMLInputElement, ProductGlassInputProps>(
   function ProductGlassInput({ className = '', ...props }, ref) {
     return (
-      <NumberInput
+      <ProductInput
         ref={ref}
         className={joinClassNames('sniptale-glass-input', className)}
         {...props}
@@ -173,26 +191,21 @@ export const ProductGlassBoldButton = forwardRef<HTMLButtonElement, ProductGlass
     { active = false, className = '', type = 'button', children, ...props },
     ref
   ) {
-    const scoped = useContext(CommandPressScope);
-    const press = useCommandPress({ ...props, enabled: scoped });
     return (
-      <button
+      <ScopedCommandPressButton
         ref={ref}
         type={type}
+        propertyActive={active}
+        wrapScopedChildren
         className={joinClassNames(
           'sniptale-glass-bold-button',
           active && 'sniptale-glass-bold-button--active',
           className
         )}
         {...props}
-        {...press.props}
-        data-command-press={scoped ? '' : undefined}
-        data-command-property={scoped ? 'true' : undefined}
-        data-active={scoped ? String(active) : undefined}
-        data-pressing={press.pressed ? 'true' : undefined}
       >
-        {scoped ? <span className="sniptale-command-content">{children}</span> : children}
-      </button>
+        {children}
+      </ScopedCommandPressButton>
     );
   }
 );

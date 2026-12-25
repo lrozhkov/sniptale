@@ -229,11 +229,12 @@ describe('InspectorSectionTabs', () => {
       expect(tablist.getAttribute('data-track-layout')).toBe('icons');
       expect(clippedReports.at(-1)).toBe(true);
 
-      fontScale = 7;
+      clientWidthValue = 580;
       await act(async () => {
         resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver));
       });
       expect(tablist.getAttribute('data-track-layout')).toBe('labels');
+      expect(clippedReports.at(-1)).toBe(false);
 
       const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
       tabs[0]!.focus();

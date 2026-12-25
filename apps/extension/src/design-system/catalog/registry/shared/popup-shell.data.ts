@@ -5,7 +5,7 @@ import { SHARED_DESIGN_SYSTEM_POPUP_SHELL_INSPECTOR_REGISTRY } from './popup-she
 export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'shared.ui.popup-select',
-    labelRu: 'Компактный select popup',
+    labelRu: 'Выбор в меню расширения',
     labelEn: 'Compact popup select',
     kind: 'primitive',
     scope: 'shared-ui',
@@ -16,37 +16,37 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntr
       '@sniptale/ui/styles/popup-shell/select',
     ],
     descriptionRu:
-      'Компактная popup-обёртка над ProductSelect для строк выбора с длинными значениями.',
+      'Компактный выпадающий список для меню расширения с поддержкой длинных значений.',
     descriptionEn: 'Compact popup wrapper around ProductSelect for selector rows with long values.',
     variants: [
       variant(
         'default',
-        'Default',
-        'Default',
-        'Однострочный trigger с ellipsis и компактным scrollable menu.',
-        'Single-line trigger with ellipsis and a compact scrollable menu.',
+        'Выбор параметра экспорта',
+        'Export setting select',
+        'Реальная настройка «Закреплённые элементы» из экспорта с видимой подписью и компактным списком.',
+        'Real Pinned elements export setting with a visible label and compact option menu.',
         [
-          'Рендерится через `PopupSelect`.',
+          'Рендерится через `PopupSelect` с вариантами `once`, `hide` и `repeat`.',
           'Поведение open/close, keyboard и focus restoration остаётся у `ProductSelect`.',
         ],
         [
-          'Rendered with `PopupSelect`.',
+          'Rendered with `PopupSelect` using the `once`, `hide`, and `repeat` export options.',
           '`ProductSelect` remains the owner of open/close, keyboard, and focus restoration.',
         ]
       ),
     ],
     usageContexts: [
       usage(
-        'popup.video-setup.preset-selector',
-        'Popup > Подготовка видео > Выбор экрана',
-        'Popup > Video setup > Screen selector',
-        ['apps/extension/src/popup/recording/video/setup/options/preset-selector.tsx']
+        'popup.export.capture-behavior',
+        'Меню расширения > Экспорт > Поведение захвата',
+        'Popup > Export > Capture behavior',
+        ['apps/extension/src/popup/shell/export/data-type/capture-behavior.tsx']
       ),
       usage(
-        'popup.video-setup.microphone-selector',
-        'Popup > Подготовка видео > Выбор микрофона',
-        'Popup > Video setup > Microphone selector',
-        ['apps/extension/src/popup/recording/video/setup/options/microphone-selector.tsx']
+        'popup.export.capture-timing',
+        'Меню расширения > Экспорт > Задержка захвата',
+        'Popup > Export > Capture timing',
+        ['apps/extension/src/popup/shell/export/pages/capture-timing.tsx']
       ),
     ],
     status: 'active',
@@ -57,7 +57,7 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntr
   },
   {
     componentId: 'shared.ui.popup-action-button',
-    labelRu: 'Кнопка действия popup',
+    labelRu: 'Кнопка меню расширения',
     labelEn: 'Popup action button',
     kind: 'surface',
     scope: 'shared-ui',
@@ -71,65 +71,50 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntr
       'apps/extension/src/ui/popup-shell/action-button/styles.ts',
     ],
     descriptionRu:
-      'Каноническая flat CTA-поверхность popup с крупной иконкой, спокойным idle state и компактным режимом.',
+      'Кнопка действия в меню расширения с крупной иконкой, спокойным состоянием покоя и компактным режимом.',
     descriptionEn:
       'Canonical flat popup CTA surface with a large icon, calm idle state, and a compact mode.',
     variants: [
       variant(
-        'primary',
-        'Primary',
-        'Primary',
-        'Главная CTA с более сильной типографикой, но без постоянной accent-tinted заливки.',
-        'Primary CTA with stronger typography but no permanent accent-tinted fill.',
+        'actions',
+        'Панель действий записи',
+        'Recording action bar',
+        'Первичная, вторичная и компактная кнопки управления записью в одном ряду с откликом на нажатие.',
+        'Primary, secondary, and compact recording controls in one row with live click feedback.',
         [
-          'Использует `tone="primary"`.',
-          'Hover и focus раскрывают matte surface вместо filled card.',
+          'Повторяет реальную сетку `actionFooterThreeColumnGridClassName` с `tone="secondary"`, `tone="primary"` и `compact`.',
+          'Нажатия обновляют состояние паузы и строку отклика внутри примера; компактная кнопка хранит подпись в `sr-only`.',
         ],
         [
-          'Uses `tone="primary"`.',
-          'Hover and focus reveal a matte surface instead of a filled card.',
+          'Mirrors the production `actionFooterThreeColumnGridClassName` row with `tone="secondary"`, `tone="primary"`, and `compact`.',
+          'Clicks toggle pause state and update inline feedback without permanent accent-tinted fill; compact keeps its label in `sr-only`.',
         ]
-      ),
-      variant(
-        'secondary',
-        'Secondary',
-        'Secondary',
-        'Нейтральная action-card рядом с primary CTA.',
-        'Neutral action card adjacent to the primary CTA.',
-        ['Использует `tone="secondary"`.', 'Idle state остаётся flat до hover/focus.'],
-        ['Uses `tone="secondary"`.', 'The idle state remains flat until hover/focus.']
-      ),
-      variant(
-        'gallery',
-        'Library',
-        'Library',
-        'Более спокойный визуал для навигации в медиа-хаб и вторичные переходы.',
-        'Calmer treatment for media-hub navigation and secondary routes.',
-        ['Использует `tone="gallery"`.', 'Подходит для card grids без CTA-доминанты.'],
-        ['Uses `tone="gallery"`.', 'Fits card grids without a CTA-dominant action.']
-      ),
-      variant(
-        'compact',
-        'Compact',
-        'Compact',
-        'Квадратная компактная версия для dense rows и auxiliary shortcuts.',
-        'Square compact version for dense rows and auxiliary shortcuts.',
-        ['Использует `compact`.', 'Label уходит в `sr-only`, визуально остаётся иконка.'],
-        ['Uses `compact`.', 'The label moves to `sr-only`, leaving an icon-led surface.']
       ),
     ],
     usageContexts: [
       usage(
-        'popup.home.screenshot-prep-button',
-        'Popup > Главная > Подготовка страницы',
-        'Popup > Home > Screenshot prep button',
-        ['apps/extension/src/popup/shell/home/page-shell/sections/index.ts']
+        'popup.home.setup-panel',
+        'Меню расширения > Главная > Панель запуска',
+        'Popup > Home > Launch actions',
+        ['apps/extension/src/popup/shell/home/page-shell/setup-panel.tsx']
       ),
       usage(
-        'popup.video-setup.start-recording-button',
-        'Popup > Подготовка видео > Старт записи',
-        'Popup > Video setup > Start recording button',
-        ['apps/extension/src/popup/recording/video/setup/index.tsx']
+        'popup.video-setup.footer-actions',
+        'Меню расширения > Подготовка видео > Действия запуска',
+        'Popup > Video setup > Footer actions',
+        [
+          'apps/extension/src/popup/recording/video/footer/actions.tsx',
+          'apps/extension/src/popup/recording/video/footer/active-controls.tsx',
+        ]
+      ),
+      usage(
+        'popup.export.footer-actions',
+        'Меню расширения > Экспорт > Действия нижней панели',
+        'Popup > Export > Footer actions',
+        [
+          'apps/extension/src/popup/shell/export/footer/primary-action.tsx',
+          'apps/extension/src/popup/shell/export/footer/layout.tsx',
+        ]
       ),
     ],
     status: 'active',
@@ -140,7 +125,7 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntr
   },
   {
     componentId: 'shared.ui.popup-footer-action',
-    labelRu: 'Кнопка footer popup',
+    labelRu: 'Действие нижней панели',
     labelEn: 'Popup footer action',
     kind: 'primitive',
     scope: 'shared-ui',
@@ -150,47 +135,38 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntr
       'apps/extension/src/design-system/previews/popup-shell/footer/preview.tsx',
     ],
     descriptionRu:
-      'Небольшой borderless matte action-контрол для popup footer с обычным и компактным режимом.',
+      'Компактная кнопка без рамки для нижней панели меню расширения с обычным и иконочным режимом.',
     descriptionEn:
       'Small borderless matte utility action control for the popup footer with regular and compact modes.',
     variants: [
       variant(
-        'default',
-        'Default',
-        'Default',
-        'Подпись остаётся рядом с иконкой и помогает сканированию footer.',
-        'The label stays next to the icon and improves footer scanability.',
-        ['Использует `compact={false}`.', 'Сохраняет borderless matte idle state.'],
-        ['Uses `compact={false}`.', 'Keeps the borderless matte idle state.']
-      ),
-      variant(
-        'compact',
-        'Compact',
-        'Compact',
-        'Круглая icon-only версия для вторичных служебных действий.',
-        'Circular icon-only version for secondary utility actions.',
-        ['Использует `compact`.', 'Текст остаётся только в `title` и `sr-only`.'],
-        ['Uses `compact`.', 'Text remains only in `title` and `sr-only`.']
+        'actions',
+        'Кнопки с подписью и иконкой',
+        'Labeled and icon-only actions',
+        'Кнопка настроек с подписью и иконочная кнопка GitHub из нижней панели с проверкой нажатия.',
+        'Labeled Settings button and icon-only GitHub utility button from the popup footer with click feedback.',
+        [
+          'Показывает оба рабочих режима (`iconOnly={false}` и `iconOnly`) в одном примере.',
+          'Сохраняет borderless matte idle state и `sr-only` / `data-popup-hint` для иконочного варианта.',
+        ],
+        [
+          'Combines both active modes (`iconOnly={false}` and `iconOnly`) in one preview.',
+          'Keeps the borderless matte idle state with `sr-only` and `data-popup-hint` on the icon-only button.',
+        ]
       ),
     ],
     usageContexts: [
       usage(
         'popup.footer.github-button',
-        'Popup > Footer > GitHub',
+        'Меню расширения > Нижняя панель > GitHub',
         'Popup > Footer > GitHub button',
-        ['../../../../ui/popup-shell/footer/index.tsx']
-      ),
-      usage(
-        'popup.footer.design-system-button',
-        'Popup > Footer > Дизайн-система',
-        'Popup > Footer > Design system button',
-        ['../../../../ui/popup-shell/footer/index.tsx']
+        ['apps/extension/src/ui/popup-shell/footer/index.tsx']
       ),
       usage(
         'popup.footer.settings-button',
-        'Popup > Footer > Настройки',
+        'Меню расширения > Нижняя панель > Настройки',
         'Popup > Footer > Settings button',
-        ['../../../../ui/popup-shell/footer/index.tsx']
+        ['apps/extension/src/ui/popup-shell/footer/index.tsx']
       ),
     ],
     status: 'active',
@@ -200,7 +176,7 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntr
   },
   {
     componentId: 'shared.ui.popup-footer',
-    labelRu: 'Футер popup',
+    labelRu: 'Нижняя панель расширения',
     labelEn: 'Popup footer',
     kind: 'composition',
     scope: 'shared-ui',
@@ -211,37 +187,42 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_REGISTRY: DesignSystemRegistryEntr
       'apps/extension/src/design-system/previews/popup-shell/footer/preview.tsx',
     ],
     descriptionRu:
-      'Футер popup с настройками, GitHub, темой, языком и необязательной строкой состояния.',
+      'Нижняя панель меню расширения с настройками, GitHub, темой, языком и необязательной строкой состояния.',
     descriptionEn:
       'Popup footer with Settings, GitHub, theme, language, and an optional status row.',
     variants: [
       variant(
         'default',
-        'Default',
-        'Default',
-        'Базовая footer-композиция для popup entry surfaces.',
-        'Default footer composition for popup entry surfaces.',
+        'Базовая нижняя панель',
+        'Base footer bar',
+        'Полная нижняя панель меню расширения с настройками, GitHub, переключением темы и языка.',
+        'Full popup footer bar with Settings, GitHub, theme, and language controls.',
         [
-          'Сохраняет строку действий высотой 44px.',
+          'Сохраняет строку действий высотой 42px.',
           'Отображение состояния не выполняет runtime-команды.',
         ],
-        ['Keeps the action row at 44px.', 'Status presentation does not run runtime commands.']
+        ['Keeps the action row at 42px.', 'Status presentation does not run runtime commands.']
       ),
       variant(
         'status',
-        'Со статусом',
-        'With status',
-        'Необязательное состояние над сохранённой строкой действий.',
-        'Optional status above the retained action row.',
+        'Нижняя панель со статусом',
+        'Footer with status',
+        'Нижняя панель со встроенным статусом синхронизации в ряду вспомогательных действий.',
+        'Popup footer with an inline sync status alongside the utility actions.',
         ['Команды и получение статуса принадлежат product controller.'],
         ['The product controller owns commands and status reads.']
       ),
     ],
     usageContexts: [
-      usage('popup.home.footer', 'Popup > Главная > Footer', 'Popup > Home > Footer', [
-        'apps/extension/src/popup/shell/footer/index.tsx',
-        'apps/extension/src/popup/shell/menu/route.tsx',
-      ]),
+      usage(
+        'popup.home.footer',
+        'Меню расширения > Главная > Нижняя панель',
+        'Popup > Home > Footer',
+        [
+          'apps/extension/src/popup/shell/footer/index.tsx',
+          'apps/extension/src/popup/shell/menu/route.tsx',
+        ]
+      ),
     ],
     status: 'active',
     previewFidelity: 'canonical',

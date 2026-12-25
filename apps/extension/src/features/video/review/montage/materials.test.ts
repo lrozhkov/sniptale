@@ -222,3 +222,75 @@ it('uses pending graphic positions before material bindings are saved', () => {
       ?.visualAnchor?.[0]?.start
   ).toBe(4);
 });
+
+it('detaches a canvas graphic from material and restores ownership on transfer to video', () => {
+  const global = {
+    ...after,
+    annotationEffects: {
+      ...after.annotationEffects,
+      canvasGraphics: { enabled: true, locked: false, visible: true },
+      textClips: [{ ...label, graphicTrack: null, binding: 'timeline' as const }, title],
+    },
+  };
+  const detached = applyReviewOperation(
+    added,
+    { target: 'advancedContent', id: 'detach', at: 3, before: after, after: global },
+    source
+  );
+  expect(
+    detached.sequence!.tracks[0]!.clips[0]!.bindings?.some((link) => link.itemId === label.id) ??
+      false
+  ).toBe(false);
+  const local = {
+    ...global,
+    annotationEffects: {
+      ...global.annotationEffects,
+      textClips: [{ ...label, graphicTrack: trackId, binding: 'recording' as const }, title],
+    },
+  };
+  const restored = applyReviewOperation(
+    detached,
+    { target: 'advancedContent', id: 'attach', at: 4, before: global, after: local },
+    source
+  );
+  expect(restored.sequence!.tracks[0]!.clips[0]!.bindings).toContainEqual(
+    expect.objectContaining({ itemId: label.id, position: 'layer' })
+  );
+});
+
+it('closes a previous gap under a camera without moving timeline graphics or restarting motion', () => {
+  const gap = planSequenceEdit(
+    added.sequence!,
+    {
+      kind: 'cut',
+      mode: 'background',
+      discard: true,
+      trackId,
+      range: { start: 5, end: 6 },
+    },
+    ids,
+    undefined,
+    after
+  )!.after;
+  const cut = planSequenceEdit(
+    gap,
+    {
+      kind: 'cut',
+      mode: 'ripple',
+      discard: true,
+      trackId,
+      range: { start: 5, end: 6 },
+    },
+    ids,
+    undefined,
+    after
+  )!;
+  const projected = projectSequenceVisuals(cut.after, after);
+  expect(projected.zoom.regions[0]?.visualAnchor).toEqual([
+    { start: 4, end: 5, offset: 0, rate: 1 },
+    { start: 5, end: 7, offset: 2, rate: 1 },
+  ]);
+  expect(projected.annotationEffects?.textClips?.[1]).toEqual(title);
+  expect(parseReviewSequence(cut.after)).toEqual(cut.after);
+  expect(applySequenceChange(cut.after, cut.change, 'undo')).toEqual(gap);
+});

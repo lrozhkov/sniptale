@@ -123,7 +123,7 @@ import { GradientPresetsSettings } from './view';
 
 beforeEach(() => vi.clearAllMocks());
 
-it('renders managed markers and routes table actions through the catalog owner', () => {
+it('renders managed markers and routes table actions through the catalog owner', async () => {
   const node = document.createElement('div');
   const root = createRoot(node);
   act(() => root.render(<GradientPresetsSettings />));
@@ -163,18 +163,11 @@ it('renders managed markers and routes table actions through the catalog owner',
   act(() =>
     node
       .querySelector<HTMLButtonElement>(
-        '[data-settings-collection-item="system-sunset"] [aria-label="Сбросить"]'
+        '[data-settings-collection-item="system-sunset"] [data-ui="settings.collection.reset"]'
       )
       ?.click()
   );
   expect(resources.value.actions.onResetPreset).toHaveBeenCalledWith('system-sunset');
-  act(() =>
-    node
-      .querySelector<HTMLButtonElement>(
-        '[data-settings-collection-item="user-enabled"] [aria-label="Действия"]'
-      )
-      ?.click()
-  );
   act(() =>
     node
       .querySelector<HTMLButtonElement>(
@@ -193,10 +186,16 @@ it('renders managed markers and routes table actions through the catalog owner',
   act(() =>
     node
       .querySelector<HTMLButtonElement>(
-        '[data-settings-collection-item="user-gradient"] [aria-label="Удалить"]'
+        '[data-settings-collection-item="user-gradient"] [data-ui="settings.collection.delete"]'
       )
       ?.click()
   );
+  expect(resources.value.actions.onDelete).not.toHaveBeenCalled();
+  const confirmDelete = [
+    ...node.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  ].find((button) => button.textContent?.trim() === 'Удалить');
+  expect(confirmDelete).toBeDefined();
+  await act(async () => confirmDelete?.click());
   expect(resources.value.actions.onDelete).toHaveBeenCalledWith('user-gradient');
   const handle = node.querySelector<HTMLButtonElement>(
     '[data-settings-collection-item="user-enabled"] [aria-label="Изменить позицию"]'
@@ -238,6 +237,28 @@ it('renders empty and error states with retry from explicit catalog status', () 
   } finally {
     resources.value.presets = originalPresets;
     resources.value.status = 'ready';
+    act(() => root.unmount());
+  }
+});
+
+it('ignores stale reorder intent when the moved preset disappears before commit', () => {
+  const originalPresets = resources.value.presets;
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  try {
+    act(() => root.render(<GradientPresetsSettings />));
+    const handle = node.querySelector<HTMLButtonElement>(
+      '[data-settings-collection-item="user-enabled"] [aria-label="Изменить позицию"]'
+    );
+    act(() => handle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    act(() =>
+      handle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    );
+    resources.value.presets = originalPresets.slice(0, 2);
+    act(() => handle?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    expect(resources.value.actions.onReorder).not.toHaveBeenCalled();
+  } finally {
+    resources.value.presets = originalPresets;
     act(() => root.unmount());
   }
 });

@@ -1,16 +1,19 @@
 .inspector-hex-editor,
 .alpha-value {
-  font: var(--font-control-weight, 400)
-    var(--font-control-size, 13px)/var(--font-control-line, 18px)
-    var(--font-ui, var(--sniptale-font-interface));
+  font: var(
+    --sniptale-control-value-font,
+    var(--font-control-weight, 400) var(--font-control-size, 13px)/var(--font-control-line, 18px)
+      var(--font-ui, var(--sniptale-font-interface))
+  );
   font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
 }
 
 .inspector-hex-editor {
   position: relative;
   min-width: 0;
-  min-height: calc(var(--control-height, 32px) - 2px);
-  padding-inline: var(--color-hex-padding, 8px);
+  min-height: calc(var(--sniptale-control-height, var(--control-height, 32px)) - 2px);
+  padding-inline: var(--color-hex-padding, 6px);
   text-align: start;
   color: var(--text, var(--sniptale-color-text-primary));
   text-transform: uppercase;
@@ -27,16 +30,24 @@
 .inspector-hex-editor > input[spellcheck='false'] {
   display: block;
   width: 100%;
-  height: calc(var(--control-height, 32px) - 2px);
+  height: calc(var(--sniptale-control-height, var(--control-height, 32px)) - 2px);
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
+  box-shadow: none;
   color: inherit;
-  caret-color: var(--text, var(--sniptale-color-text-primary));
+  caret-color: var(--sniptale-color-accent, var(--text, var(--sniptale-color-text-primary)));
   cursor: text;
   font: inherit;
   font-variant-numeric: inherit;
+  letter-spacing: normal;
   text-transform: inherit;
+}
+.inspector-hex-editor > input[spellcheck='false']:focus {
+  text-transform: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 .inspector-hex-editor > input[readonly],
 .alpha-value input[readonly] {
@@ -58,10 +69,6 @@
 .inspector-hex-trigger:focus-visible {
   outline: 0 solid transparent;
 }
-:is(.inspector-hex-editor, .alpha-value) input:focus::selection {
-  background: var(--sniptale-color-border-strong);
-  color: var(--text, var(--sniptale-color-text-primary));
-}
 :is(.inspector-hex-editor, .alpha-value) input:not(:focus)::selection {
   background: transparent;
   color: inherit;
@@ -70,17 +77,42 @@
 .alpha-value {
   position: relative;
   min-width: 0;
-  border-inline-start: 1px solid var(--sniptale-color-field-border);
+  display: grid;
+  align-items: center;
+  border-radius: 0 var(--sniptale-control-radius) var(--sniptale-control-radius) 0;
+}
+.alpha-value::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -1px;
+  width: 1px;
+  background: var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  pointer-events: none;
+}
+.alpha-value:is(:hover, :focus-within) {
+  background: var(--sniptale-alpha-hover, transparent);
+  box-shadow: none;
 }
 .alpha-value .numeric-editor {
   display: flex;
   align-items: center;
   width: 100%;
-  height: calc(var(--control-height, 32px) - 2px);
+  height: calc(var(--sniptale-control-height, var(--control-height, 32px)) - 2px);
   justify-content: center;
-  padding: 0 5px;
+  padding: 0;
   outline: none;
   white-space: nowrap;
+}
+.alpha-value .number-readout {
+  gap: 2px;
+}
+.alpha-value .field-unit {
+  flex: none;
+  font: var(--sniptale-control-value-font);
+  font-size: var(--sniptale-control-unit-size, 11px);
+  color: var(--sniptale-color-text-secondary);
+  user-select: none;
 }
 .alpha-value > button {
   position: absolute;
@@ -89,22 +121,21 @@
   border: 0;
   background: transparent;
 }
-.alpha-value > button:enabled,
+.alpha-value > button:enabled {
+  cursor: ew-resize;
+}
 .alpha-value .numeric-editor {
   cursor: text;
 }
-.alpha-value:is(:has(> button:hover:enabled), :focus-within) {
-  background: var(--sniptale-color-field-hover);
-}
-.alpha-value .numeric-editor input {
-  flex: 0 0 3ch;
-  inline-size: 3ch;
+.alpha-value .numeric-editor .number-readout > input {
+  flex: none;
+  field-sizing: content;
+  inline-size: auto;
+  min-inline-size: 1ch;
+  max-inline-size: calc(3ch + 3px);
+  cursor: text;
+  box-shadow: none;
   text-align: end;
-}
-
-.alpha-value.sniptale-inspector-numeric .numeric-editor input {
-  min-inline-size: 3ch;
-  max-inline-size: 3ch;
 }
 
 :is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color],
@@ -114,21 +145,22 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  min-height: 32px;
+  min-height: var(--sniptale-control-height, 32px);
   width: 100%;
   gap: 0;
-  border: 1px solid var(--sniptale-color-field-border);
-  border-radius: 4px;
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-control-radius, 6px);
   background: var(--sniptale-color-field);
+  box-shadow: none;
+  transition: border-color var(--sniptale-control-hover-duration, 120ms) ease;
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]:is(
-    :hover,
-    :focus-within
-  ),
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]:not(
+    [aria-disabled='true']
+  ):is(:hover, :focus-within),
 .sniptale-gradient-value:enabled:is(:hover, :focus-visible, [aria-expanded='true']),
 .color-frame:is(:hover, :focus-within) {
-  background: var(--sniptale-color-field-hover);
+  border-color: var(--sniptale-control-focus-edge, var(--sniptale-color-field-focus));
 }
 
 :is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]:has(
@@ -142,7 +174,7 @@
   .alpha-value > button:focus-visible
 ),
 .sniptale-gradient-value:focus-visible:not([aria-expanded='true']) {
-  border-color: var(--sniptale-color-field-focus);
+  border-color: var(--sniptale-color-accent, var(--sniptale-color-field-focus));
 }
 
 :is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]:has(
@@ -161,13 +193,15 @@
   place-items: center;
   flex: 0 0 33px;
   width: 33px;
-  height: 30px;
+  height: calc(var(--sniptale-control-height, 32px) - 2px);
   min-height: 0;
   padding: 0;
-  border-inline-end: 1px solid var(--sniptale-color-field-border);
-  border-radius: 3px 0 0 3px;
+  border-inline-end: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: calc(var(--sniptale-control-radius, 6px) - 1px) 0 0
+    calc(var(--sniptale-control-radius, 6px) - 1px);
   background: transparent;
   cursor: pointer;
+  transition: background-color var(--sniptale-control-hover-duration, 120ms) ease;
 }
 
 :is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]
@@ -179,15 +213,27 @@
 }
 
 :is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]
+  > button:is(
+    [data-ui='shared.ui.color-selector.picker-trigger'],
+    .sniptale-paint-swatch-trigger
+  ):focus-visible {
+  outline: 2px solid var(--sniptale-color-accent, var(--sniptale-color-field-focus));
+  outline-offset: -2px;
+}
+
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]
   > button:is([data-ui='shared.ui.color-selector.picker-trigger'], .sniptale-paint-swatch-trigger)
   > span {
   width: 16px;
   height: 16px;
-  border-radius: 3px;
+  border-radius: var(
+    --sniptale-control-inner-radius,
+    calc(var(--sniptale-control-radius, 6px) - 2px)
+  );
 }
 
 .sniptale-framed-color-value {
-  --color-hex-padding: clamp(4px, calc(12% - 14px), 8px);
+  --color-hex-padding: 6px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   flex: 1;
@@ -195,7 +241,7 @@
 }
 
 .sniptale-framed-color-value[data-alpha] {
-  grid-template-columns: minmax(0, 1fr) var(--sniptale-color-alpha-width, 54px);
+  grid-template-columns: minmax(0, 1fr) var(--sniptale-color-alpha-width, 51px);
 }
 
 .sniptale-framed-color-errors {
@@ -217,8 +263,8 @@
   display: grid;
   place-items: center;
   width: 24px;
-  height: 32px;
-  border-radius: 4px;
+  height: var(--sniptale-control-height, 32px);
+  border-radius: var(--sniptale-control-radius, 6px);
   color: var(--sniptale-color-text-secondary);
   opacity: 0;
   pointer-events: none;
@@ -249,9 +295,12 @@
   gap: 7px;
   padding-inline: 7px;
   color: var(--sniptale-color-text-primary);
-  font: var(--font-control-weight, var(--sniptale-font-weight-interface, 400))
-    var(--font-control-size, 13px)/var(--font-control-line, 18px)
-    var(--font-ui, var(--sniptale-font-interface));
+  font: var(
+    --sniptale-control-value-font,
+    var(--font-control-weight, var(--sniptale-font-weight-interface, 400))
+      var(--font-control-size, 13px)/var(--font-control-line, 18px)
+      var(--font-ui, var(--sniptale-font-interface))
+  );
   text-align: start;
   outline: none;
   cursor: pointer;
@@ -269,12 +318,67 @@
 .sniptale-gradient-value .paint-inspector-swatch {
   flex: 0 0 26px;
   height: 16px;
-  border: 1px solid var(--sniptale-color-field-border);
-  border-radius: 3px;
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(
+    --sniptale-control-inner-radius,
+    calc(var(--sniptale-control-radius, 6px) - 2px)
+  );
 }
 
 @layer utilities {
   .alpha-value.sniptale-inspector-numeric > button[data-command-press]:focus-visible {
     outline: none !important;
   }
+}
+
+[data-ui='shared.ui.color-selector'][data-trigger-variant='swatch'][data-picker-only='true'],
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true'] {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  gap: 0;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger'] {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
+  border-radius: var(--sniptale-control-radius, 6px);
+  background: var(--sniptale-color-field);
+  cursor: pointer;
+  transition: border-color var(--sniptale-control-hover-duration, 120ms) ease;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']:enabled:is(
+    :hover,
+    :focus-visible,
+    [aria-expanded='true']
+  ) {
+  border-color: var(--sniptale-control-focus-edge, var(--sniptale-color-field-focus));
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']:focus-visible {
+  outline: 2px solid var(--sniptale-color-accent, var(--sniptale-color-field-focus));
+  outline-offset: -2px;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']:disabled {
+  cursor: not-allowed;
+}
+
+[data-ui='shared.ui.color-selector.trigger'][data-variant='swatch'][data-picker-only='true']
+  > [data-ui='shared.ui.color-selector.picker-trigger']
+  > span {
+  width: 16px;
+  height: 16px;
+  border-radius: var(
+    --sniptale-control-inner-radius,
+    calc(var(--sniptale-control-radius, 6px) - 2px)
+  );
 }

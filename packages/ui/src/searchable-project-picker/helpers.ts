@@ -29,6 +29,10 @@ export function withSearchableProjectPickerDataUiPrefix(dataUiPrefix: string | u
   return dataUiPrefix === undefined ? {} : { dataUiPrefix };
 }
 
+export function withSearchableProjectPickerDisabled(disabled: boolean | undefined) {
+  return disabled === undefined ? {} : { disabled };
+}
+
 export function buildSearchableProjectPickerDataUi(
   dataUiPrefix: string | undefined,
   suffix: string

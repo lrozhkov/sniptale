@@ -1,3 +1,4 @@
+import { listGallerySavedViews } from '../composition/persistence/gallery-saved-views';
 import {
   getMediaAssetBlob,
   getMediaLibraryEntry,
@@ -95,13 +96,19 @@ async function hasDuplicate(file: File, signal: AbortSignal) {
 /** The local page owns navigation. The existing library and Review writers own all publication. */
 export function localStart(open: (target: LocalReview) => void): ReviewStartSource {
   return {
+    local: true,
     async list() {
-      const [workspaces, items] = await Promise.all([listVideoWorkspaceSummaries(), library()]);
+      const [workspaces, items, views] = await Promise.all([
+        listVideoWorkspaceSummaries(),
+        library(),
+        listGallerySavedViews().catch(() => []),
+      ]);
       return {
         projects: workspaces
           .filter((workspace) => workspace.lifecycle.trashedAt === undefined)
           .map((workspace) => ({ ...workspace, thumbnailId: workspace.aggregateId })),
         videos: startVideos(items),
+        views,
       };
     },
     subscribe(refresh) {

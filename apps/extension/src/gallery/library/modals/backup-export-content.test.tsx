@@ -118,6 +118,7 @@ function findButton(label: string): HTMLButtonElement {
 }
 
 function renderBackupExportModal(args: {
+  isExporting?: boolean;
   onClose?: () => void;
   onExport?: (options: MediaHubBackupExportOptions) => Promise<void>;
   onInspect?: (options: MediaHubBackupExportOptions) => Promise<MediaHubLocalBackupSummary>;
@@ -139,6 +140,7 @@ function renderBackupExportModal(args: {
       <BackupExportModalContent
         options={args.options ?? createExportOptions()}
         summary={args.summary === undefined ? createLocalSummary() : args.summary}
+        {...(args.isExporting === undefined ? {} : { isExporting: args.isExporting })}
         {...(args.omittedRootCount === undefined
           ? {}
           : { omittedRootCount: args.omittedRootCount })}
@@ -466,4 +468,80 @@ it('shows omissions in the backup summary and the actual count after completion'
   expect(onClose).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(opener);
   opener.remove();
+});
+
+it('disables export controls with a spinner while export is running and keeps cancel active', async () => {
+  let resolveExport: (() => void) | null = null;
+  const onExport = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveExport = resolve;
+      })
+  );
+  const onClose = vi.fn();
+  renderBackupExportModal({ onClose, onExport });
+
+  const exportButton = findButton('gallery.backupExportModal.export');
+  const supportButton = findButton('gallery.backupExportModal.supportBundle');
+  const cancelButton = findButton('common.actions.cancel');
+  const checkboxes = Array.from(
+    container?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
+  );
+
+  await act(async () => {
+    exportButton.click();
+    exportButton.click();
+    await Promise.resolve();
+  });
+
+  expect(onExport).toHaveBeenCalledTimes(1);
+  expect(exportButton.disabled).toBe(true);
+  expect(exportButton.getAttribute('aria-busy')).toBe('true');
+  expect(exportButton.querySelector('svg.animate-spin')).toBeTruthy();
+  expect(supportButton.disabled).toBe(true);
+  expect(cancelButton.disabled).toBe(false);
+  expect(checkboxes.every((checkbox) => checkbox.disabled)).toBe(true);
+
+  await act(async () => {
+    cancelButton.click();
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    resolveExport?.();
+    await Promise.resolve();
+  });
+
+  expect(exportButton.disabled).toBe(false);
+  expect(exportButton.getAttribute('aria-busy')).toBeNull();
+  expect(supportButton.disabled).toBe(false);
+  expect(checkboxes.every((checkbox) => !checkbox.disabled)).toBe(true);
+});
+
+it('respects external isExporting state while keeping cancel available', () => {
+  const onClose = vi.fn();
+  const onExport = vi.fn(async () => undefined);
+  renderBackupExportModal({ isExporting: true, onClose, onExport });
+
+  const exportButton = findButton('gallery.backupExportModal.export');
+  const supportButton = findButton('gallery.backupExportModal.supportBundle');
+  const cancelButton = findButton('common.actions.cancel');
+  const checkboxes = Array.from(
+    container?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
+  );
+
+  expect(exportButton.disabled).toBe(true);
+  expect(exportButton.getAttribute('aria-busy')).toBe('true');
+  expect(exportButton.querySelector('svg.animate-spin')).toBeTruthy();
+  expect(supportButton.disabled).toBe(true);
+  expect(cancelButton.disabled).toBe(false);
+  expect(checkboxes.every((checkbox) => checkbox.disabled)).toBe(true);
+
+  act(() => {
+    exportButton.click();
+    cancelButton.click();
+  });
+
+  expect(onExport).not.toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

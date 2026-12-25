@@ -80,11 +80,37 @@ it('lists only available unused names and inserts inside the selected section', 
   const add = container.querySelector<HTMLButtonElement>(
     'button[aria-label="Add command: Settings"]'
   )!;
+  expect(add.querySelectorAll('svg[aria-hidden="true"]').length).toBeGreaterThanOrEqual(2);
+  expect(container.textContent).not.toContain('Open');
   await act(async () => add.click());
   expect(latest.nodes[0]).toMatchObject({
     children: [{ command: 'sniptale.gallery' }, { command: 'sniptale.settings' }],
   });
   expect(container.querySelector('button[aria-label="Add command: Settings"]')).toBeNull();
+});
+
+it('shows group headings when unused commands span multiple groups', async () => {
+  const multiGroupCatalog = [
+    { command: 'sniptale.settings', label: 'Settings', group: 'Open', available: true },
+    { command: 'sniptale.video.tab', label: 'Tab video', group: 'Video', available: true },
+  ];
+  await act(async () =>
+    root.render(
+      <ContextMenuCatalogPanel
+        tree={initial}
+        catalog={multiGroupCatalog}
+        locale="en"
+        selectedKey={null}
+        onChange={() => undefined}
+        onSelect={() => undefined}
+        onAnnounce={() => undefined}
+        expanded={new Set()}
+        onExpanded={() => undefined}
+      />
+    )
+  );
+  expect(container.textContent).toContain('Open');
+  expect(container.textContent).toContain('Video');
 });
 
 it('reactivates a stored disabled reference in its original position', async () => {

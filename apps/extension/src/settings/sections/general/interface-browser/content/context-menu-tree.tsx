@@ -8,7 +8,8 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { Plus } from 'lucide-react';
-import { settingsAddButtonClassName } from '../../../../section-surface';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { settingsModalClassName } from '../../../../section-surface';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import type { AppLocale } from '../../../../../platform/i18n';
 import { translate } from '../../../../../platform/i18n';
@@ -280,14 +281,16 @@ function EmptyContextMenuSection(props: {
       style={{ paddingInlineStart: props.level * 18 + 12 }}
     >
       {hasWindowSizes ? (
-        <button
+        <ProductActionButton
+          compact
+          tone="secondary"
           type="button"
-          className={settingsAddButtonClassName}
+          className="gap-1.5"
           onClick={() => props.onAddWindowSizes(props.sectionId)}
         >
           <Plus size={14} aria-hidden="true" />
           {translate('settings.appearance.contextMenuAddWindowSizes', props.locale)}
-        </button>
+        </ProductActionButton>
       ) : (
         translate('settings.appearance.contextMenuEmptySection', props.locale)
       )}
@@ -338,15 +341,18 @@ export function ContextMenuTreeView(props: TreeViewProps) {
         <h3 className="text-[14px] leading-5 font-medium text-[var(--sniptale-color-text-primary)]">
           {t('settings.appearance.contextMenuTree')}
         </h3>
-        <button
+        <ProductActionButton
+          compact
+          tone="secondary"
           type="button"
-          className={`${settingsAddButtonClassName} !w-auto gap-1.5`}
+          className="gap-1.5"
+          title={t('settings.appearance.contextMenuAddSection')}
           onClick={addSection}
           disabled={countContextMenuSections(tree.nodes) >= CONTEXT_MENU_MAX_SECTIONS}
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           {t('settings.appearance.contextMenuCreateSection')}
-        </button>
+        </ProductActionButton>
       </div>
       <span id={instructionsId} className="sr-only">
         {t('settings.appearance.contextMenuMoveHelp')}
@@ -421,6 +427,7 @@ export function ContextMenuTreeView(props: TreeViewProps) {
       </div>
       {pendingSectionRemoval ? (
         <ProductConfirmDialog
+          dialogClassName={settingsModalClassName}
           title={t('settings.appearance.contextMenuRemoveSection')}
           message={t('settings.appearance.contextMenuSectionRemovalMessage')}
           cancelText={t('common.actions.cancel')}

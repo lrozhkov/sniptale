@@ -355,14 +355,14 @@ it('shows model purposes without a global-default action', async () => {
   expect(row(legacy.id).textContent).toContain(
     translate('settings.aiProviders.modelPromptOverriddenPrefix')
   );
-  expect(row(speech.id).querySelector('[data-collection-inline-action="set-default"]')).toBeNull();
+  expect(row(speech.id).querySelector('[data-collection-direct-action="set-default"]')).toBeNull();
   expect(
-    row(transcription.id).querySelector('[data-collection-inline-action="set-default"]')
+    row(transcription.id).querySelector('[data-collection-direct-action="set-default"]')
   ).toBeNull();
   await act(async () =>
     required(row(legacy.id).querySelector<HTMLButtonElement>('[aria-expanded]')).click()
   );
-  expect(row(legacy.id).querySelector('[data-collection-inline-action="set-default"]')).toBeNull();
+  expect(row(legacy.id).querySelector('[data-collection-direct-action="set-default"]')).toBeNull();
   await act(async () =>
     required(
       row(speech.id).querySelector<HTMLButtonElement>(
@@ -376,12 +376,12 @@ it('shows model purposes without a global-default action', async () => {
   );
   await act(async () =>
     required(
-      row(speech.id).querySelector<HTMLButtonElement>('[data-collection-inline-action="delete"]')
+      row(speech.id).querySelector<HTMLButtonElement>('[data-ui="settings.collection.delete"]')
     ).click()
   );
   expect(state.modals.setConfirmDelete).toHaveBeenCalledWith({ type: 'model', item: speech });
   await render(<AIProvidersModelsCard state={state} />);
-  expect(row(legacy.id).querySelector('[data-collection-inline-action="set-default"]')).toBeNull();
+  expect(row(legacy.id).querySelector('[data-collection-direct-action="set-default"]')).toBeNull();
 });
 
 it('cancels or confirms audio model deletion without deleting its provider', async () => {

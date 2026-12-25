@@ -1,6 +1,9 @@
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { ScenarioProjectSnapshot } from '../../contracts';
-import { createGuideProject } from '../../../../../features/scenario/project/public';
+import {
+  createGuideProject,
+  createTourDocument,
+} from '../../../../../features/scenario/project/public';
 import { getScenarioProject, listScenarioProjects, saveScenarioProject } from '../../projects';
 import type {
   SaveScenarioProjectOptions,
@@ -15,9 +18,13 @@ const enqueueProjectRecordMutation = createScenarioStoreMutationQueue();
 /**
  * Creates a scenario project and returns its owner-issued committed snapshot.
  */
-export async function createScenarioProjectRecord(name: string): Promise<ScenarioProjectSnapshot> {
+export async function createScenarioProjectRecord(
+  name: string,
+  mode: 'guide' | 'tour' = 'guide'
+): Promise<ScenarioProjectSnapshot> {
   return enqueueProjectRecordMutation(async () => {
     const project = createGuideProject(name);
+    if (mode === 'tour') project.tour = createTourDocument();
     const savedProject = await saveScenarioProject(project, {
       expectedRevision: null,
       storageClass: 'library',

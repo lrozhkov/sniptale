@@ -12,16 +12,19 @@
 
 .sniptale-popover-menu,
 .sniptale-dropdown-menu {
-  background: color-mix(in srgb, var(--sniptale-color-surface-panel) 99%, transparent) !important;
-  border: 1px solid color-mix(in srgb, var(--sniptale-color-border-soft) 84%, transparent) !important;
-  box-shadow: 0 14px 28px color-mix(in srgb, var(--sniptale-color-overlay) 14%, transparent) !important;
+  background: var(--sniptale-color-surface-panel) !important;
+  border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border)) !important;
+  border-radius: var(--sniptale-radius-md);
+  box-shadow: var(--sniptale-shadow-floating-strong) !important;
+  color: var(--sniptale-color-text-primary);
+  font-family: var(--sniptale-font-interface);
 }
 
 .sniptale-popover-menu.sniptale-drawing-options-menu {
   padding: 6px;
-  border-radius: 14px;
-  border-color: color-mix(in srgb, var(--sniptale-color-border-soft) 46%, transparent) !important;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--sniptale-color-overlay) 8%, transparent) !important;
+  border-radius: var(--sniptale-radius-md);
+  border-color: var(--sniptale-control-edge, var(--sniptale-color-field-border)) !important;
+  box-shadow: var(--sniptale-shadow-floating) !important;
 }
 
 .sniptale-popover-menu,
@@ -47,53 +50,116 @@
 
 .sniptale-dropdown-menu {
   min-width: 180px;
-  padding: 8px;
-  border-radius: 12px;
+  padding: 5px;
+  border-radius: var(--sniptale-radius-md);
 }
 
 .sniptale-dropdown-item {
-  min-height: 38px;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: var(--sniptale-control-gap);
+  padding: 6px 8px;
+  min-height: var(--sniptale-control-height);
+  font: var(--sniptale-control-value-font);
+  text-align: start;
+  cursor: pointer;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--sniptale-control-radius);
   background: transparent;
   color: var(--sniptale-color-text-primary);
+  font-family: var(--sniptale-font-interface);
   transition:
-    background-color 0.15s ease,
-    color 0.15s ease,
-    box-shadow 0.15s ease;
+    background-color var(--sniptale-control-hover-duration, 120ms) ease,
+    color var(--sniptale-control-hover-duration, 120ms) ease,
+    box-shadow var(--sniptale-control-hover-duration, 120ms) ease;
 }
 
-.sniptale-dropdown-item:hover {
-  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 82%, transparent);
+.sniptale-dropdown-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sniptale-dropdown-item:enabled:hover {
+  background: var(--sniptale-color-surface-hover);
   color: var(--sniptale-color-text-primary-strong);
+}
+
+.sniptale-dropdown-item:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: -2px;
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-primary-strong);
+}
+
+[data-sniptale-input-modality='pointer'] .sniptale-dropdown-item:focus-visible,
+:host([data-sniptale-input-modality='pointer']) .sniptale-dropdown-item:focus-visible,
+.sniptale-dropdown-item[data-focus-restoration='pointer']:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .sniptale-dropdown-item.sniptale-popover-item-selected {
-  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 88%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sniptale-color-accent) 18%, transparent);
+  background: var(--sniptale-color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--sniptale-color-border-accent-soft);
   color: var(--sniptale-color-text-primary-strong);
 }
 
-.sniptale-dropdown-item.danger:hover {
-  background: color-mix(
-    in srgb,
-    var(--sniptale-color-danger-soft) 48%,
-    var(--sniptale-color-surface-hover) 52%
-  );
+.sniptale-dropdown-item.danger:enabled:hover {
+  background: var(--sniptale-color-danger-soft);
   color: var(--sniptale-color-danger);
 }
 
 .sniptale-dropdown-divider {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--sniptale-color-text-primary) 2%, transparent),
-    color-mix(in srgb, var(--sniptale-color-text-primary) 12%, transparent),
-    color-mix(in srgb, var(--sniptale-color-text-primary) 2%, transparent)
-  );
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--sniptale-color-border-soft);
 }
 
-/* Page content must not compete with compact command labels. */
-.sniptale-popover-menu.sniptale-content-menu-adopted,
-.sniptale-popover-menu.sniptale-drawing-options-adopted {
-  background: rgb(from var(--sniptale-color-surface-panel) r g b / 1) !important;
+.sniptale-command-menu.sniptale-dropdown-menu {
+  padding: 4px;
+  border-radius: var(--sniptale-radius-md);
+}
+.sniptale-command-menu .sniptale-dropdown-section {
+  padding: 6px 8px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sniptale-color-text-secondary);
+}
+.sniptale-command-menu .sniptale-dropdown-section:not(:first-child) {
+  margin-block-start: 4px;
+  border-block-start: 1px solid var(--sniptale-color-border-soft);
+}
+.sniptale-command-menu [role='menuitemcheckbox'][aria-checked='true'] svg:last-child {
+  color: var(--sniptale-color-accent);
+}
+.sniptale-command-menu .sniptale-dropdown-item {
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: var(--sniptale-radius-sm);
+  gap: 8px;
+  font-weight: 500;
+  text-align: left;
+}
+.sniptale-command-menu .sniptale-dropdown-item svg {
+  stroke-width: var(--sniptale-control-icon-stroke);
+  flex: none;
+  color: var(--sniptale-color-text-secondary);
+}
+.sniptale-command-menu .sniptale-dropdown-item.sniptale-dropdown-emphasis {
+  background: color-mix(in srgb, var(--sniptale-color-accent) 12%, transparent);
+  color: var(--sniptale-color-accent-emphasis);
+  font-weight: var(--sniptale-control-font-weight-active);
+}
+.sniptale-command-menu .sniptale-dropdown-item.sniptale-dropdown-emphasis svg {
+  color: inherit;
+}
+.sniptale-command-menu
+  .sniptale-dropdown-item.sniptale-dropdown-emphasis:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--sniptale-color-accent) 22%, transparent);
+}
+.sniptale-command-menu .sniptale-dropdown-item:focus-visible {
+  outline: none;
+  background: var(--sniptale-color-surface-hover);
+  box-shadow: inset 0 0 0 1px var(--sniptale-color-border-soft);
 }

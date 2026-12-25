@@ -202,3 +202,79 @@ it('steps optional bound drafts while preserving invalid and empty text and save
   );
   expect(input.value).toBe('1.25');
 });
+
+it('toggles available slots via label click and exposes the reason on unavailable slots', async () => {
+  await render();
+  const dialog = document.querySelector<HTMLDialogElement>('dialog')!;
+  const titleSlot = dialog.querySelector<HTMLElement>('[data-mapping-slot="title"]')!;
+  const titleLabel = titleSlot.querySelector<HTMLLabelElement>('label')!;
+  const titleSwitch = dialog.querySelector<HTMLButtonElement>('[aria-label="title"]')!;
+  expect(titleSwitch.getAttribute('aria-checked')).toBe('false');
+  await act(async () => titleLabel.click());
+  expect(titleSwitch.getAttribute('aria-checked')).toBe('true');
+
+  const animatedSlot = dialog.querySelector<HTMLElement>('[data-mapping-slot="animated"]')!;
+  const animatedSwitch = dialog.querySelector<HTMLButtonElement>('[aria-label="animated"]')!;
+  const animatedLabel = animatedSlot.querySelector<HTMLLabelElement>('label')!;
+  const expectedReason = translate('videoEditor.effectsLibrary.mapping.animated');
+  expect(animatedSwitch.disabled).toBe(true);
+  expect(animatedSwitch.title).toBe(expectedReason);
+  expect(animatedSlot.textContent).toContain(expectedReason);
+  await act(async () => animatedLabel.click());
+  expect(animatedSwitch.getAttribute('aria-checked')).toBe('false');
+});
+
+it('marks empty labels and out-of-range numeric bounds invalid with an alert outside the scrolling body', async () => {
+  await render();
+  const dialog = document.querySelector<HTMLDialogElement>('dialog')!;
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="opacity"]')!.click());
+
+  const copyInput = dialog.querySelector<HTMLInputElement>(
+    '[aria-label="' + translate('videoEditor.effectsLibrary.mapping.copyLabel') + '"]'
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(copyInput, '');
+    copyInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(copyInput.getAttribute('aria-invalid')).toBe('true');
+  expect(button(saveLabel()).disabled).toBe(true);
+
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      copyInput,
+      'Valid Copy'
+    );
+    copyInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(copyInput.getAttribute('aria-invalid')).toBeNull();
+
+  const paramInput = dialog.querySelector<HTMLInputElement>(
+    '[aria-label="' + translate('videoEditor.effectsLibrary.mapping.parameterName') + ' opacity"]'
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(paramInput, '');
+    paramInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(paramInput.getAttribute('aria-invalid')).toBe('true');
+
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      paramInput,
+      'Opacity'
+    );
+    paramInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  // Source value for opacity is 0.5; setting min=50 makes min invalid even though min < max.
+  const minInput = dialog.querySelector<HTMLInputElement>(
+    '[aria-label="' + translate('videoEditor.effectsLibrary.mapping.minimum') + ' opacity"]'
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(minInput, '50');
+    minInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(minInput.getAttribute('aria-invalid')).toBe('true');
+  const alert = dialog.querySelector<HTMLElement>('[role="alert"]')!;
+  expect(alert).not.toBeNull();
+  expect(alert.closest('.sniptale-modal-body-sm')).toBeNull();
+});

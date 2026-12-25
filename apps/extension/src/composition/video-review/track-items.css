@@ -10,9 +10,18 @@
   border: 0;
 }
 .review-track-items-toolbar {
+  position: relative;
   display: grid;
   flex: none;
   gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+/* Project sources resolve missing media and empty tracks inside the results list. */
+.review-track-items-toolbar:not([data-query]):has(
+    + .review-track-items-results > [role='status']:only-child
+  ) {
+  display: none;
 }
 .review-track-items-results {
   display: grid;
@@ -21,6 +30,13 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.review-track-items-results > li[role='status'],
+.review-track-items-empty {
+  padding: 8px;
+  color: var(--sniptale-color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .review-track-items-static {
@@ -56,9 +72,9 @@
   overflow-y: auto;
 }
 
-/* Keep the list still when its 32px batch commands appear above the existing bottom separator. */
-.review-track-items .review-history-selection {
-  min-height: 41px;
+/* Keep the active batch row aligned to 32px commands above the toolbar separator. */
+.review-track-items .review-history-selection:is(:not([data-empty]), :has(:focus-visible)) {
+  min-height: 32px;
   box-sizing: border-box;
 }
 

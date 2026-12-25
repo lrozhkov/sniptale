@@ -1,23 +1,29 @@
-# Design reference tool
+# Live component catalog
 
-This local tool shows the active UI reference examples. [Canonical rules](../../docs/design/index.md) own the design contract. The tool reads those documents directly. It contains no copied rule documents.
+The [component catalog](../../apps/extension/src/design-system/) shows the controls that the extension uses. The extension page and the local server use the same registry and React components.
 
-## Run
+## Run the catalog
 
-From the repository root, run:
+1. Run `npm run design:reference` from the repository root.
+2. Open [the local catalog](http://127.0.0.1:8791/).
+3. Select a component or search for a variant.
+4. Use **Reset examples** to restore the initial values in the selected group.
 
-```sh
-npm run design:reference
-```
+The command starts the `components` profile of `dev:surface` in the background. The default language is Russian. Use `npm run design:reference -- --locale en --port 8792` for English on another port. Use a port from 1 to 65535.
 
-Open [the reference catalog](http://127.0.0.1:8780/tooling/design-reference/). Use `npm run design:reference -- --port 8781` to select another port. The server binds to 127.0.0.1. It serves only this tool, canonical design documents, the local design entry, and the canonical token, range, and segment styles. Other package files remain outside the server allowlist. Development responses disable caching. Module loading and rule requests require HTTP.
+Run `npm run dev:surface -- stop --port 8791` to stop the server. If you selected another port, use that port in the stop command.
 
-## Boundaries
+## Add an example
 
-The examples establish visual and interaction references. They do not replace product state owners or specialized engines. This tool is the active sandbox. Do not add migration examples to the historical `apps/extension/src/design-system` catalog. The external scene exercise and historical trials remain outside this tool. Agent-tooling packaging is a separate task.
+1. Register the component, its source files and its consumers in the [registry](../../apps/extension/src/design-system/catalog/registry/index.ts).
+2. Import the product component in a [preview](../../apps/extension/src/design-system/previews/index.tsx).
+3. Keep example values in the preview.
+4. Check the example in both themes.
 
-The Layers page contains the complete product color and gradient panels. Starting this server builds their reference adapter into the ignored `.generated` folder. Each panel uses an open Shadow DOM to isolate its product styles from the sandbox shell. The adapter retains canonical tokens, geometry, and interactions. Reference templates stay in memory. They do not change the extension's template catalog. The reference density preference uses a separate local key.
+Keep product logic in its owner. Do not copy the styles or behavior of a control into the catalog.
 
-Use the group catalog and its Rules tab. [Verification](../../docs/design/verification.md) defines visual and interaction proof.
+## Archived examples
 
-The [font owner](../../docs/design/fonts.md) defines the bundled families. The tool includes exact copies of their fonts and licenses: [Golos UI](assets/golos-ui-LICENSE.txt) and [Golos Text](assets/golos-text-LICENSE.txt).
+This directory retains the static examples for existing documentation links and tests. The command no longer builds the static picker adapter. Do not add new examples to this directory.
+
+The archived Layers adapter uses an open Shadow DOM for each panel. Its templates stay in memory. Its density preference uses a separate local key. The archive includes [Golos UI](assets/golos-ui-LICENSE.txt) and [Golos Text](assets/golos-text-LICENSE.txt) licenses.

@@ -62,8 +62,8 @@ async function renderMetaPanel() {
 
 function getOptionButtons() {
   return Array.from(
-    container?.querySelectorAll<HTMLInputElement>(
-      '[aria-label="editor.compact.technicalDataFields"] input[type="checkbox"]'
+    container?.querySelectorAll<HTMLButtonElement>(
+      'button[data-ui^="editor.technical-data.field-"]'
     ) ?? []
   );
 }
@@ -80,12 +80,9 @@ function getLayoutToggle() {
   );
 }
 
-function selectTechnicalDataInColumnOrder(options: HTMLInputElement[]) {
+function selectTechnicalDataInColumnOrder(options: HTMLButtonElement[]) {
   for (const index of [2, 0, 1]) {
-    options[index]
-      ?.closest('.sniptale-parameter-row')
-      ?.querySelector<HTMLElement>('.sniptale-parameter-name')
-      ?.click();
+    options[index]?.click();
   }
 }
 
@@ -102,7 +99,7 @@ describe('meta panel content', () => {
     expect(container?.textContent).not.toContain('editor.compact.technicalDataDescription');
     expect(getExactTextNodeCount('editor.compact.technicalData')).toBe(0);
     expect(container?.textContent).not.toContain('editor.compact.technicalDataLayoutColumn');
-    expect(options.every((option) => !option.checked)).toBe(true);
+    expect(options.every((option) => option.getAttribute('aria-pressed') === 'false')).toBe(true);
     expect(addButton?.hasAttribute('disabled')).toBe(true);
     expectTechnicalDataRowsToBeFlat(options);
 
@@ -111,7 +108,7 @@ describe('meta panel content', () => {
 
     act(() => selectTechnicalDataInColumnOrder(options));
 
-    expect(options.every((option) => option.checked)).toBe(true);
+    expect(options.every((option) => option.getAttribute('aria-pressed') === 'true')).toBe(true);
     expect(addButton?.hasAttribute('disabled')).toBe(false);
     expect(container?.textContent).toContain('editor.compact.pageUrl');
     expect(container?.textContent).toContain('editor.compact.dateTime');
@@ -150,14 +147,10 @@ function getExactTextNodeCount(text: string): number {
   ).length;
 }
 
-function expectTechnicalDataRowsToBeFlat(options: HTMLInputElement[]) {
+function expectTechnicalDataRowsToBeFlat(options: HTMLButtonElement[]) {
   for (const option of options) {
-    expect(option.type).toBe('checkbox');
-    const row = option.closest('.sniptale-parameter-row');
-    expect(row?.getAttribute('data-layout')).toBe('inline');
-    expect(row?.getAttribute('data-activates')).toBe('true');
-    expect(option.getAttribute('aria-label')).toBe(
-      row?.querySelector('.sniptale-parameter-name')?.textContent
-    );
+    expect(option.getAttribute('data-command-surface')).toBe('field');
+    expect(option.getAttribute('aria-pressed')).toBe('false');
+    expect(option.querySelector('svg[data-state="inactive"]')).not.toBeNull();
   }
 }

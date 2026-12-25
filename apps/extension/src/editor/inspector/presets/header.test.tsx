@@ -247,7 +247,7 @@ describe('EditorInspectorPresetHeader', () => {
       '[data-editor-template-save-trigger="true"]'
     );
     expect(saveButton?.disabled).toBe(false);
-    expect(saveButton?.className).toContain('rounded-[10px]');
+    expect(saveButton?.className).toContain('rounded-[var(--sniptale-control-radius)]');
 
     await act(async () => {
       saveButton?.click();

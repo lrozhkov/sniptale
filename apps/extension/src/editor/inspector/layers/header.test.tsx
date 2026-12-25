@@ -55,10 +55,35 @@ it('renders layer insertion before navigation in the header', () => {
   expect(markup.indexOf('mock.insert')).toBeLessThan(markup.indexOf('editor.layers.auto-navigate'));
   expect(markup).not.toContain('editor.layers.show-outside-canvas');
   expect(markup).toContain('editor.toolbar.layersTitle');
+  expect(markup).toContain('data-ui="editor.layers.count"');
   expect(markup).toContain('text-[12px] font-normal leading-4');
+  expect(markup).not.toContain('editor.toolbar.layerCountSuffix');
   expect(markup).not.toContain(
     'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_72%,transparent)]'
   );
+});
+
+it('renders the image-library trigger as a shared secondary action without !h overrides', () => {
+  const markup = renderToStaticMarkup(
+    <CommandPressScope value={true}>
+      <EditorInspectorLayersHeader
+        expanded
+        layerCount={1}
+        onOpenImages={vi.fn()}
+        onToggle={vi.fn()}
+        streamlined
+      />
+    </CommandPressScope>
+  );
+  const rendered = document.createElement('div');
+  rendered.innerHTML = markup;
+  const trigger = rendered.querySelector('[data-ui="editor.layers.add-image"]');
+
+  expect(trigger?.getAttribute('data-command-tone')).toBe('secondary');
+  expect(trigger?.getAttribute('aria-haspopup')).toBe('dialog');
+  expect(trigger?.className).not.toContain('!h-');
+  expect(trigger?.className).not.toContain('!w-');
+  expect(rendered.querySelector('[data-ui="editor.layers.count"]')?.textContent).toBe('1');
 });
 
 it('renders layer rows or empty state with stable scroll classes', () => {
@@ -123,7 +148,9 @@ it('keeps insertion beside navigation in the integrated header', () => {
 
   expect(markup).toContain('editor.toolbar.layersTitle');
   expect(markup).toContain('editor.layers.auto-navigate');
-  expect(markup).toContain('4 editor.toolbar.layerCountSuffix');
+  expect(markup).toContain('data-ui="editor.layers.count"');
+  expect(markup).toContain('>4<');
+  expect(markup).not.toContain('editor.toolbar.layerCountSuffix');
   expect(markup).toContain('mock.insert');
   expect(markup).not.toContain('lucide-layers-3');
   expect(markup.match(/<button/g)).toHaveLength(2);

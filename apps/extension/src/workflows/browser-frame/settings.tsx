@@ -6,6 +6,51 @@ import { useWindowHeaderEditing, type WindowHeaderSettingsProps } from './editin
 import { WindowHeaderIconControls } from './icon-controls';
 import { useInspectorLayout } from '../../ui/compact-inspector-controls/layout';
 
+const WINDOW_HEADER_PLATFORMS = [
+  { id: 'windows', labelKey: 'windowHeader.windows' },
+  { id: 'macos', labelKey: 'windowHeader.macos' },
+  { id: 'linux', labelKey: 'windowHeader.linux' },
+] as const;
+
+const WINDOW_HEADER_PLATFORM_SELECTED_CLASS = [
+  'border-[color-mix(in_srgb,var(--sniptale-color-accent)_68%,var(--sniptale-color-field-border))]',
+  'bg-[color-mix(in_srgb,var(--sniptale-color-accent)_12%,var(--sniptale-color-surface-panel))]',
+  'font-medium text-[var(--sniptale-color-accent)]',
+].join(' ');
+
+function WindowPlatformPreview(props: {
+  platform: WindowHeader['style'];
+  theme: WindowHeader['theme'];
+}) {
+  const tone =
+    props.theme === 'dark' ? 'bg-[#373945] text-[#e3e5ee]' : 'bg-[#e1e4eb] text-[#545665]';
+  const align = props.platform === 'macos' ? 'justify-start' : 'justify-end';
+  return (
+    <span
+      data-platform={props.platform}
+      data-tone={props.theme}
+      aria-hidden="true"
+      className={`flex h-[18px] w-full items-center gap-1 rounded-t-[4px] px-1.5 ${align} ${tone}`}
+    >
+      {props.platform === 'windows' ? (
+        <>
+          <i className="block h-[1px] w-[5px] border-t border-current" />
+          <i className="block h-[5px] w-[5px] border border-current" />
+          <i className="block h-[5px] w-[5px] border border-current" />
+        </>
+      ) : props.platform === 'macos' ? (
+        <>
+          <i className="block h-[5px] w-[5px] rounded-full bg-current" />
+          <i className="block h-[5px] w-[5px] rounded-full bg-current" />
+          <i className="block h-[5px] w-[5px] rounded-full bg-current" />
+        </>
+      ) : (
+        <i className="block h-[5px] w-[5px] rounded-full bg-current" />
+      )}
+    </span>
+  );
+}
+
 /** Shared controls for explicit window-header edits in image and video editors. */
 export function WindowHeaderSettings({
   header,
@@ -59,16 +104,40 @@ export function WindowHeaderSettings({
           <HeaderGroup
             render={renderGroup ? (children) => renderGroup('appearance', children) : undefined}
           >
-            <HeaderSegments
-              label={translate('windowHeader.style')}
-              value={header.style}
-              options={[
-                { id: 'windows', label: translate('windowHeader.windows') },
-                { id: 'macos', label: translate('windowHeader.macos') },
-                { id: 'linux', label: translate('windowHeader.linux') },
-              ]}
-              onChange={(style) => editing.patch({ style })}
-            />
+            <div
+              className="grid min-w-0 grid-cols-3 gap-1.5"
+              role="group"
+              aria-label={translate('windowHeader.style')}
+            >
+              {WINDOW_HEADER_PLATFORMS.map((platform) => {
+                const selected = header.style === platform.id;
+                return (
+                  <button
+                    key={platform.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => editing.patch({ style: platform.id })}
+                    className={[
+                      'grid min-w-0 gap-1 rounded-[var(--sniptale-editor-radius,6px)] border p-[5px]',
+                      'text-center text-[12px] leading-4',
+                      'motion-safe:transition-colors motion-safe:duration-150',
+                      selected
+                        ? WINDOW_HEADER_PLATFORM_SELECTED_CLASS
+                        : [
+                            'border-[var(--sniptale-color-field-border)]',
+                            'bg-[var(--sniptale-color-field)]',
+                            'text-[var(--sniptale-color-text-secondary)]',
+                            'enabled:cursor-pointer enabled:hover:border-[var(--sniptale-color-field-focus)]',
+                            'enabled:hover:text-[var(--sniptale-color-text-primary)]',
+                          ].join(' '),
+                    ].join(' ')}
+                  >
+                    <WindowPlatformPreview platform={platform.id} theme={header.theme} />
+                    <span className="truncate">{translate(platform.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
             <HeaderSegments
               label={translate('windowHeader.theme')}
               value={header.theme}
@@ -192,7 +261,6 @@ function HeaderTextField({
   return (
     <TextField
       label={label}
-      stacked
       value={draft}
       maxLength={maxLength}
       placeholder={placeholder}

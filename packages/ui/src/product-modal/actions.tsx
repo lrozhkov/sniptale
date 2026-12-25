@@ -1,4 +1,4 @@
-import { useContext, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useContext, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { CommandPressScope, useCommandPress } from '../control-language/press';
 import {
   getControlPrimaryButtonClassName,
@@ -6,7 +6,7 @@ import {
   getControlSegmentedOptionClassName,
 } from '../control-language';
 
-export interface ProductActionButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ProductActionButtonProps extends ComponentPropsWithRef<'button'> {
   tone?: 'primary' | 'secondary' | 'danger' | 'toggle';
   compact?: boolean;
   active?: boolean;

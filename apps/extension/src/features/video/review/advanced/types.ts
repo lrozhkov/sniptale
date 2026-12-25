@@ -64,7 +64,7 @@ export type QuickEditTrack =
   | 'voiceover'
   | 'music';
 
-export type ReviewTimelineTrack = QuickEditTrack | 'style' | 'composition';
+export type ReviewTimelineTrack = QuickEditTrack | 'style' | 'composition' | 'canvasGraphics';
 
 export const reviewLockableTracks = [
   'source',
@@ -324,7 +324,7 @@ export interface QuickEditOriginalAudio {
 
 /** Source coordinates remain independent of the decorated window. */
 export type QuickEditWindowHeader =
-  import('@sniptale/runtime-contracts/window-header').WindowHeader;
+  import('@sniptale/runtime-contracts/window-header').WindowHeaderPresentation;
 
 /** An explicit base canvas size; absence means native source dimensions. */
 export interface QuickEditCanvasSize {
@@ -492,6 +492,7 @@ export interface QuickEditCursorMotionInherit {
 
 export type QuickEditCursorMotion = import('../../project/cursor-motion').CursorMotion &
   ReviewVisualPlacement & {
+    binding?: 'timeline' | 'recording';
     /** Gallery-only inheritance flags; absent on legacy clips means explicit custom style and path. */
     inherit?: QuickEditCursorMotionInherit;
   };

@@ -19,13 +19,15 @@ const INLINE_ALERT_CLASS_NAME = [
 export function ScenarioLayoutsSection() {
   useAppLocale();
   const state = useScenarioLayoutsSettings();
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
   return (
     <section className={settingsSectionClassName} data-ui="settings.scenario-layouts">
-      <p className="max-w-[68ch] text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-        {translate('scenario.editor.templateCatalogHelp')}
-      </p>
+      {state.entries.length > 0 && (
+        <p className="max-w-[68ch] text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+          {translate('scenario.editor.templateCatalogHelp')}
+        </p>
+      )}
       {state.error && state.entries.length > 0 && (
         <div role="alert" className={INLINE_ALERT_CLASS_NAME}>
           <p>{translate('scenario.editor.templateCatalogFailed')}</p>
@@ -61,7 +63,7 @@ export function ScenarioLayoutsSection() {
         }
         emptyState={translate('scenario.editor.templateEmpty')}
         toolbarControls={
-          <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-3">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-3">
             <ProductActionButton
               compact
               tone="secondary"
@@ -97,8 +99,9 @@ export function ScenarioLayoutsSection() {
         onAction={(action) => {
           if (action.type === 'edit') void state.edit(action.itemId);
           if (action.type === 'delete') {
+            const entry = state.entries.find((item) => item.id === action.itemId);
             setDeleteFailed(false);
-            setDeleting(action.itemId);
+            setDeleting({ id: action.itemId, name: entry?.name ?? '' });
           }
         }}
       />
@@ -106,7 +109,11 @@ export function ScenarioLayoutsSection() {
         isOpen={deleting !== null}
         isLoading={state.busy}
         dialogClassName={settingsModalClassName}
-        title={translate('scenario.editor.templateDeleteTitle')}
+        title={
+          deleting?.name
+            ? `${translate('scenario.editor.templateDeleteTitle')} (${deleting.name})`
+            : translate('scenario.editor.templateDeleteTitle')
+        }
         message={
           deleteFailed
             ? translate('scenario.editor.templateCatalogFailed')
@@ -117,7 +124,7 @@ export function ScenarioLayoutsSection() {
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           if (!deleting) return;
-          if (await state.remove(deleting)) setDeleting(null);
+          if (await state.remove(deleting.id)) setDeleting(null);
           else setDeleteFailed(true);
         }}
       />

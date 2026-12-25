@@ -80,6 +80,24 @@ export async function readLibraryAudioSource(mediaId: string): Promise<LibraryAu
   }
 }
 
+/** Private bindings retain the original Library id instead of publishing a second card. */
+export async function boundAudioNames(references: readonly string[]) {
+  const prefix = 'project-asset:';
+  const db = await initDB();
+  const names = await Promise.all(
+    references.map(async (reference) => {
+      if (!reference.startsWith(prefix)) return;
+      const id = reference.slice(prefix.length);
+      const entry = parseProjectAssetEntry(await db.get(PROJECT_ASSETS_STORE, id));
+      if (!entry?.originMediaId || entry.id !== id) return;
+      const source = await readLibraryAudioSource(entry.originMediaId).catch(() => null);
+      if (!source || source.ref.assetId !== entry.assetId) return;
+      return [reference, { filename: source.filename }] as const;
+    })
+  );
+  return names.filter((pair) => pair !== undefined);
+}
+
 /** Byte identity includes the immutable object's locator and admitted metadata. */
 export function sameLibraryAudioRef(left: AssetRef, right: AssetRef): boolean {
   return sameLibrarySourceRef(left, right);

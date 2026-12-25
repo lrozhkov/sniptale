@@ -9,7 +9,7 @@ export const PATCHED_DEPENDENCIES = Object.freeze([
   { name: 'brace-expansion', version: '5.0.12', consumers: ['minimatch'] },
   { name: 'undici', version: '6.29.1', consumers: ['node-gyp'] },
   { name: 'ip-address', version: '10.7.4', consumers: ['socks'] },
-  { name: 'postcss-selector-parser', version: '7.1.6', consumers: ['@npmcli/query'] },
+  { name: 'postcss-selector-parser', version: '7.1.8', consumers: ['@npmcli/query'] },
   { name: 'http-cache-semantics', version: '4.3.0', consumers: ['make-fetch-happen'] },
   {
     name: 'semver',

@@ -9,7 +9,12 @@ import {
 import { createPortal } from 'react-dom';
 import type { ReviewInspectorTrackView } from './inspector-navigation';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
-import { ReviewInspectorActionTray, type ReviewInspectorSection } from './inspector-sections';
+import {
+  ReviewInspectorActionTray,
+  ReviewInspectorSections,
+  useAllInspectorSections,
+  type ReviewInspectorSection,
+} from './inspector-sections';
 import {
   Palette,
   Film,
@@ -24,9 +29,10 @@ import {
   Music,
   Webcam,
   History,
+  FileText,
   List,
 } from 'lucide-react';
-import { SequenceControlsContext } from './sequence-controls';
+import { SequenceControlsContext } from './use-sequence-controls';
 import { trackName } from './sequence-position';
 import { reviewTrackTitleKeys } from './track-items';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
@@ -61,21 +67,25 @@ export function ReviewTrackRevealSlot({ track }: { track: QuickEditTrack }) {
 }
 
 export function ReviewTrackReveal({
+  canvasGraphics,
   layout,
   ui,
 }: {
+  canvasGraphics?: boolean | undefined;
   layout: ReturnType<typeof import('./track-order').useReviewTrackOrder>;
   ui?: QuickEditUiState | undefined;
 }) {
   const slot = useContext(RevealTarget);
+  const global = slot?.track === 'annotationEffects' && canvasGraphics;
+  const track = global ? 'canvasGraphics' : slot?.track;
   if (
     !slot ||
-    (ui && !reviewTrackEnabled(ui, slot.track)) ||
-    !layout.order.includes(slot.track) ||
-    layout.visible.includes(slot.track)
+    !track ||
+    (!global && ui && !reviewTrackEnabled(ui, slot.track)) ||
+    !layout.order.includes(track) ||
+    layout.visible.includes(track)
   )
     return null;
-  const track = slot.track;
   return createPortal(
     <ReviewButton
       label={translate('gallery.videoReview.showTimelineRow')}
@@ -100,8 +110,10 @@ export function ReviewTrackWorkspaceHeading({
   track,
   onSectionSlot,
   styleLane,
+  canvasGraphics,
 }: {
   styleLane?: boolean;
+  canvasGraphics?: boolean | undefined;
   id: string;
   track: QuickEditTrack;
   onSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
@@ -113,7 +125,9 @@ export function ReviewTrackWorkspaceHeading({
       : translate(reviewTrackTitleKeys[track]);
   const title = styleLane
     ? translate('gallery.videoReview.overlayStyle') + ' · ' + videoTitle
-    : videoTitle;
+    : track === 'annotationEffects' && canvasGraphics
+      ? videoTitle + ' · ' + translate('gallery.videoReview.canvas')
+      : videoTitle;
   const titleOverflow = useOverflowTitle<HTMLSpanElement>(title);
   const Icon = {
     source: styleLane ? Palette : Film,
@@ -133,11 +147,11 @@ export function ReviewTrackWorkspaceHeading({
     <h2
       id={`${id}-title`}
       data-ui="gallery.videoReview.trackHeading"
-      className="review-track-heading flex min-w-0 items-center gap-1.5 text-sm font-semibold"
+      className="review-track-heading flex min-w-0 items-center gap-2 text-sm font-semibold"
     >
       <Icon
-        size={16}
-        className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
+        size={18}
+        className="review-inspector-header-icon shrink-0 text-[var(--sniptale-color-text-secondary)]"
         aria-hidden="true"
       />
       <span
@@ -181,6 +195,7 @@ export function ReviewTrackWorkspace({
   trackActions?: ReactNode;
   sections: readonly ReviewInspectorSection[];
 }) {
+  const showAll = useAllInspectorSections();
   const headerSectionSlot = useContext(ReviewTrackHeaderSectionSlotContext);
   const [activeLabelClipped, setActiveLabelClipped] = useState(false);
   const read = useCallback(() => view.read(track), [view, track]);
@@ -189,10 +204,24 @@ export function ReviewTrackWorkspace({
   const actions = sections.find((section) => section.id === 'actions');
   const current = parameters.find((section) => section.id === remembered) ?? parameters[0];
   const selected = tab === 'settings' && current ? current.id : 'list';
+  const [retainedSectionId, setRetainedSectionId] = useState<string | null>(null);
+  if (selected !== 'list' && current && retainedSectionId !== current.id) {
+    setRetainedSectionId(current.id);
+  }
+  const renderedSection =
+    selected !== 'list'
+      ? current
+      : retainedSectionId
+        ? parameters.find((section) => section.id === retainedSectionId)
+        : undefined;
+  const ownListScroll = !['text', 'keyboard', 'mouse', 'actions'].includes(track);
+  const listLabel = translate(
+    track === 'text' ? 'gallery.videoReview.trackText' : 'gallery.videoReview.trackList'
+  );
   const choices = [
     ...(view.project
       ? []
-      : [{ id: 'list', label: translate('gallery.videoReview.trackTab'), icon: List }]),
+      : [{ id: 'list', label: listLabel, icon: track === 'text' ? FileText : List }]),
     ...parameters,
   ];
   const activeChoice =
@@ -203,6 +232,9 @@ export function ReviewTrackWorkspace({
   const breadcrumbOverflow = useOverflowTitle<HTMLSpanElement>(activeChoice?.label, {
     enabled: Boolean(headerSectionSlot && activeChoice && activeLabelClipped),
   });
+  if (view.project && showAll) {
+    return <ReviewInspectorSections sections={sections} />;
+  }
   const headerBreadcrumb =
     headerSectionSlot && activeChoice && activeLabelClipped
       ? createPortal(
@@ -241,29 +273,31 @@ export function ReviewTrackWorkspace({
       <div
         id={`${id}-list`}
         role="tabpanel"
-        aria-label={translate('gallery.videoReview.trackTab')}
+        aria-label={listLabel}
         aria-labelledby={choices.length > 1 ? `${id}-list-tab` : undefined}
         hidden={selected !== 'list'}
         style={{ display: selected !== 'list' ? 'none' : undefined }}
         className={`flex min-h-0 flex-1 flex-col ${
-          track === 'text' ? 'overflow-clip' : 'overflow-y-auto'
+          ownListScroll ? 'review-track-list-scroll overflow-y-auto' : 'overflow-clip'
         }`}
       >
-        {trackActions}
         <TrackWorkspaceListVisibleContext value={selected === 'list'}>
+          {trackActions}
           {list}
         </TrackWorkspaceListVisibleContext>
       </div>
-      {selected !== 'list' && current ? (
+      {renderedSection ? (
         <div
-          key={current.id}
+          key={renderedSection.id}
           role="tabpanel"
-          id={`${id}-${current.id}`}
-          aria-label={current.label}
-          aria-labelledby={choices.length > 1 ? `${id}-${current.id}-tab` : undefined}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3"
+          id={`${id}-${renderedSection.id}`}
+          aria-label={renderedSection.label}
+          aria-labelledby={choices.length > 1 ? `${id}-${renderedSection.id}-tab` : undefined}
+          hidden={selected !== renderedSection.id}
+          style={{ display: selected !== renderedSection.id ? 'none' : undefined }}
+          className="review-track-tabpanel min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3"
         >
-          {current.content}
+          {renderedSection.content}
         </div>
       ) : null}
       {actions ? <ReviewInspectorActionTray>{actions.content}</ReviewInspectorActionTray> : null}

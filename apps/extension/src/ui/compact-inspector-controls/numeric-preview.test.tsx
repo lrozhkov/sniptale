@@ -2,6 +2,7 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { translate } from '../../platform/i18n';
 import {
   DraftNumericRow as ReviewNumberRow,
   PreviewNumericRow as ReviewPreviewNumberRow,
@@ -51,10 +52,16 @@ function range() {
   return host.querySelector<HTMLInputElement>('input[type="range"]')!;
 }
 
+function increaseButton(label: string) {
+  const ariaLabel = translate('shared.ui.numericIncrease').replace('{field}', label);
+  return host.querySelector<HTMLButtonElement>(`button[aria-label="${ariaLabel}"]`);
+}
+
 it.each([true, false])('clears an external stepper preview on Undo (echo=%s)', async (echo) => {
   await act(async () => root.render(<Harness echo={echo} scrub={false} />));
   const field = host.querySelector<HTMLInputElement>('input[aria-label="Amount"]')!;
-  const button = host.querySelector<HTMLButtonElement>('button[aria-label="Amount increase"]')!;
+  const button = increaseButton('Amount')!;
+  expect(button).not.toBeNull();
   act(() => {
     field.focus();
     button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
@@ -233,5 +240,5 @@ it('keeps bounded values exact unless the caller requests a range', async () => 
     )
   );
   expect(host.querySelector('input[type="range"]')).toBeNull();
-  expect(host.querySelector('button[aria-label="Size increase"]')).not.toBeNull();
+  expect(increaseButton('Size')).not.toBeNull();
 });

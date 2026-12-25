@@ -189,3 +189,67 @@ it('clamps captured seeking on a scrolled zoomed ruler and stops seeking after r
   await pointer('pointercancel', 0);
   expect(host.querySelector('.guide-video-hover-guide')).toBeNull();
 });
+
+it('renders selected-frame markers, toggles individual action frames, and selects all available actions', async () => {
+  const onToggleTime = vi.fn();
+  const onSelectAllActions = vi.fn();
+  const actions: GuideVideoAction[] = [
+    action,
+    { ...action, id: 'key', kind: 'KEY', time: 2.5 },
+    { ...action, id: 'past-end', kind: 'CLICK', time: 8 },
+  ];
+  await act(async () =>
+    root.render(
+      <LibraryMediaPlayer
+        src="blob:video"
+        filename="video"
+        renderTimeline={(playback) => (
+          <GuideVideoActionNavigation
+            playback={playback}
+            actions={actions}
+            onHover={hover}
+            selectedTimes={[1]}
+            onToggleTime={onToggleTime}
+            onSelectAllActions={onSelectAllActions}
+            t={createTranslator('en')}
+          />
+        )}
+      >
+        <span>Loading</span>
+      </LibraryMediaPlayer>
+    )
+  );
+  const video = host.querySelector('video')!;
+  Object.defineProperties(video, {
+    error: { value: null },
+    duration: { value: 5 },
+    readyState: { value: 2 },
+    videoWidth: { value: 200 },
+    videoHeight: { value: 100 },
+  });
+  await act(async () => video.dispatchEvent(new Event('loadeddata', { bubbles: true })));
+
+  const markers = host.querySelectorAll<HTMLElement>('.guide-video-selected-tick');
+  expect(markers.length).toBe(1);
+  expect(markers[0]!.style.left).toBe('20%');
+
+  await click('1.00 · Click');
+  expect(video.currentTime).toBe(1);
+
+  const removeToggle = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Remove frame 1.00"]'
+  )!;
+  expect(removeToggle.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => removeToggle.click());
+  expect(onToggleTime).toHaveBeenCalledWith(1);
+
+  const addToggle = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Select action frame 2.50"]'
+  )!;
+  expect(addToggle.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => addToggle.click());
+  expect(onToggleTime).toHaveBeenCalledWith(2.5);
+
+  await click('Select all actions');
+  expect(onSelectAllActions).toHaveBeenCalledWith([1, 2.5]);
+});

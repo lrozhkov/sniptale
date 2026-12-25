@@ -17,6 +17,8 @@ import { translate } from '../../platform/i18n';
 import { ReviewSceneProperties } from './advanced-panels';
 import { ReviewInspectorPresentation } from './inspector-sections';
 import { ReviewPresetDrawerHost } from './preset-drawer';
+import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { SequenceStyleActions } from './sequence-style-actions';
 import { ReviewSourceStyleInspector, type ReviewSourceStyleTab } from './source-style-inspector';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
@@ -130,7 +132,9 @@ it('keeps the background on Canvas and groups Header and Filter in Style in both
 
   await act(async () => root.render(renderScene('all')));
   const disclosures = [
-    ...host.querySelectorAll<HTMLElement>('[data-ui="gallery.videoReview.disclosure"]'),
+    ...host.querySelectorAll<HTMLElement>(
+      '[data-ui="gallery.videoReview.inspectorSections"] > [data-ui="gallery.videoReview.disclosure"]'
+    ),
   ];
   expect(disclosures.map((node) => node.querySelector('summary')?.textContent)).toEqual([
     'gallery.videoReview.canvas',
@@ -299,8 +303,11 @@ it('preserves existing filters and active Filter tab after closing or applying t
 
   expect(onSourceFiltersChange).toHaveBeenCalledTimes(1);
   expect(styleTabs(host)[2]!.getAttribute('aria-selected')).toBe('true');
-  expect(host.querySelector('[data-source-filter-id="existing-sepia"]')).not.toBeNull();
-  expect(host.querySelectorAll('[data-source-filter-id]')).toHaveLength(2);
+  const stages = [...host.querySelectorAll<HTMLElement>('[data-source-filter-id]')];
+  expect(stages).toHaveLength(2);
+  expect(stages[0]!.getAttribute('data-source-filter-id')).toBe('existing-sepia');
+  expect(stages[0]!.querySelector<HTMLDetailsElement>('details')!.open).toBe(false);
+  expect(stages[1]!.querySelector<HTMLDetailsElement>('details')!.open).toBe(true);
   expect(document.activeElement).toBe(addTrigger);
 });
 
@@ -344,17 +351,130 @@ it('keeps tabs and filter inspection usable while disabled or pending without mu
   const addButton = findButton(host, 'videoEditor.sidebar.sourceFiltersAdd');
   expect(addButton.disabled).toBe(true);
 
-  const stageTrigger = host.querySelector<HTMLButtonElement>(
-    '[data-source-filter-id="locked-bloom"] .sniptale-disclosure-trigger'
+  const stage = host.querySelector<HTMLElement>(
+    '[data-source-filter-id="locked-bloom"] [data-ui="shared.ui.source-image-filter-stage"]'
   )!;
-  expect(stageTrigger.disabled).toBe(false);
-  expect(stageTrigger.getAttribute('aria-expanded')).toBe('false');
-  await act(async () => stageTrigger.click());
-  expect(stageTrigger.getAttribute('aria-expanded')).toBe('true');
+  const stageDetails = stage.querySelector<HTMLDetailsElement>('details')!;
+  const stageSummary = stageDetails.querySelector<HTMLElement>('summary')!;
+  const stageBody = document.getElementById(stageSummary.getAttribute('aria-controls')!)!;
+  expect(stageDetails.open).toBe(false);
+  expect(stageBody.hidden).toBe(true);
+  await act(async () => stageSummary.click());
+  expect(stageDetails.open).toBe(true);
+  expect(stageBody.hidden).toBe(false);
 
   expect(onBackgroundChange).not.toHaveBeenCalled();
   expect(onWindowHeaderChange).not.toHaveBeenCalled();
   expect(onSourceFiltersChange).not.toHaveBeenCalled();
+});
+
+it('keeps navigation and group disclosures usable while inherited or disabled without allowing edits', async () => {
+  const existing = createSourceImageFilter('bloom', 'inherited-bloom');
+  const background = updateQuickEditBackground(createQuickEditAdvancedState().background, {
+    enabled: true,
+    type: 'solid',
+    color: '#112233ff',
+  });
+  const onBackgroundChange = vi.fn();
+  const onWindowHeaderChange = vi.fn();
+  const onSourceFiltersChange = vi.fn();
+  const onInheritanceChange =
+    vi.fn<(family: QuickEditSourceStyleFamily, inherit: boolean) => void>();
+
+  const renderInspector = (disabled: boolean) => (
+    <ReviewSourceStyleInspector
+      background={background}
+      windowHeader={undefined}
+      sourceFilters={{ version: 1, filters: [existing] }}
+      disabled={disabled}
+      inheritance={{
+        background: true,
+        windowHeader: true,
+        sourceFilters: true,
+        onChange: onInheritanceChange,
+      }}
+      onBackgroundChange={onBackgroundChange}
+      onWindowHeaderChange={onWindowHeaderChange}
+      onSourceFiltersChange={onSourceFiltersChange}
+    />
+  );
+
+  const toggleDetails = async (details: HTMLDetailsElement, open: boolean) => {
+    await act(async () => {
+      details.open = open;
+      details.dispatchEvent(new Event('toggle'));
+    });
+  };
+
+  await act(async () => root.render(renderInspector(false)));
+  const tabs = styleTabs(host);
+  expect(tabs.every((tab) => !tab.disabled)).toBe(true);
+
+  // Inherited background blocks edits while keeping native disclosures toggleable.
+  const backgroundNone = findButton(host, 'gallery.videoReview.backgroundNone');
+  expect(backgroundNone.matches(':disabled')).toBe(true);
+  await act(async () => backgroundNone.click());
+  const backgroundDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="background"] details.sniptale-disclosure'
+  )!;
+  expect(backgroundDetails.open).toBe(true);
+  await toggleDetails(backgroundDetails, false);
+  expect(backgroundDetails.open).toBe(false);
+  await toggleDetails(backgroundDetails, true);
+  expect(backgroundDetails.open).toBe(true);
+
+  // Inherited header keeps its group disclosure outside fieldset:disabled while disabling fields.
+  await act(async () => tabs[1]!.click());
+  const headerDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="header"] details[data-ui="gallery.videoReview.styleGroup"]'
+  )!;
+  const headerSummary = headerDetails.querySelector<HTMLElement>('summary')!;
+  expect(headerSummary.closest('fieldset:disabled')).toBeNull();
+  expect(headerDetails.open).toBe(true);
+  await toggleDetails(headerDetails, false);
+  expect(headerDetails.open).toBe(false);
+  await toggleDetails(headerDetails, true);
+  expect(headerDetails.open).toBe(true);
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
+  ).toBe(true);
+  const headerBrowser = findButton(host, 'windowHeader.browser');
+  expect(headerBrowser.matches(':disabled')).toBe(true);
+  await act(async () => headerBrowser.click());
+
+  // Inherited filter keeps its group disclosure outside fieldset:disabled while disabling edits.
+  await act(async () => tabs[2]!.click());
+  const filterDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="filter"] details[data-ui="gallery.videoReview.styleGroup"]'
+  )!;
+  expect(
+    filterDetails.querySelector<HTMLElement>('summary')!.closest('fieldset:disabled')
+  ).toBeNull();
+  expect(filterDetails.open).toBe(true);
+  await toggleDetails(filterDetails, false);
+  expect(filterDetails.open).toBe(false);
+  await toggleDetails(filterDetails, true);
+  expect(filterDetails.open).toBe(true);
+  expect(findButton(host, 'videoEditor.sidebar.sourceFiltersAdd').disabled).toBe(true);
+
+  // Locked track keeps tabs and header disclosure usable while blocking family mode and field edits.
+  await act(async () => root.render(renderInspector(true)));
+  const lockedTabs = styleTabs(host);
+  expect(lockedTabs.every((tab) => !tab.disabled)).toBe(true);
+  await act(async () => lockedTabs[1]!.click());
+  const lockedHeaderDetails = host.querySelector<HTMLDetailsElement>(
+    '[data-style-tab="header"] details[data-ui="gallery.videoReview.styleGroup"]'
+  )!;
+  expect(
+    lockedHeaderDetails.querySelector<HTMLElement>('summary')!.closest('fieldset:disabled')
+  ).toBeNull();
+  expect(findButton(host, 'gallery.videoReview.styleModeCustom').matches(':disabled')).toBe(true);
+  expect(findButton(host, 'windowHeader.browser').matches(':disabled')).toBe(true);
+
+  expect(onBackgroundChange).not.toHaveBeenCalled();
+  expect(onWindowHeaderChange).not.toHaveBeenCalled();
+  expect(onSourceFiltersChange).not.toHaveBeenCalled();
+  expect(onInheritanceChange).not.toHaveBeenCalled();
 });
 
 it('exposes family modes and both transitions for selected Style intervals', async () => {
@@ -523,4 +643,102 @@ it('exposes family modes and both transitions for selected Style intervals', asy
       '[data-section="background"], [data-section="header"], [data-section="filter"], [data-section="transitions"]'
     )
   ).toHaveLength(4);
+});
+
+it('allows only partial style replacement and applies the confirmed overlap', async () => {
+  const track = {
+    id: 'track-1',
+    locked: false,
+    styles: [{ id: 'style-1', start: 2, end: 6, appearance: {} }],
+  };
+  const sequence = { tracks: [track] };
+  host.dataset['ui'] = 'gallery.videoReview.dialog';
+  const apply = vi.fn();
+  const select = vi.fn();
+  const makeControls = (time: number, range: { start: number; end: number } | null) =>
+    ({
+      track,
+      sequence,
+      blocked: false,
+      time,
+      range,
+      apply,
+      commands: {
+        capture: () => ({
+          document: { sequence },
+          position: { resultTime: time },
+          playbackRange: range ? { ...range, result: range } : null,
+          timelineSelection: range ? { kind: 'range', ...range } : { kind: 'point', time },
+        }),
+      },
+    }) as unknown as Controls;
+
+  const renderActions = (time: number, range: { start: number; end: number } | null) => (
+    <SequenceControlsContext value={makeControls(time, range)}>
+      <SequenceStyleActions id="style-1" select={select} disabled={false} />
+    </SequenceControlsContext>
+  );
+
+  // Non-overlapping range disables the button instead of triggering a silent no-op.
+  await act(async () => root.render(renderActions(1, { start: 7, end: 9 })));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(true);
+
+  // Range fully covering the style disables the button even when the playhead is inside.
+  await act(async () => root.render(renderActions(4, { start: 1, end: 7 })));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(true);
+
+  // Playhead strictly inside with no range enables the button.
+  await act(async () => root.render(renderActions(4, null)));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(false);
+
+  // With no selection, the playhead sets the start and the style sets the end.
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceReplaceStyle').click());
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceSeparateStyle').click());
+  expect(apply).toHaveBeenCalledWith(
+    expect.objectContaining({ style: expect.objectContaining({ start: 4, end: 6 }) }),
+    expect.any(Function)
+  );
+  apply.mockClear();
+
+  track.locked = true;
+  await act(async () => root.render(renderActions(4, null)));
+  expect(findButton(host, 'gallery.videoReview.sequenceReplaceStyle').disabled).toBe(true);
+  expect(findButton(host, 'gallery.videoReview.sequenceSplitStyle').disabled).toBe(true);
+  track.locked = false;
+
+  // Partial overlap enables the button and clicking opens the confirmation modal.
+  await act(async () => root.render(renderActions(1, { start: 1, end: 4 })));
+  const replaceButton = findButton(host, 'gallery.videoReview.sequenceReplaceStyle');
+  expect(replaceButton.disabled).toBe(false);
+  await act(async () => replaceButton.click());
+  const dialog = host.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  await act(async () => findButton(dialog!, 'gallery.videoReview.startBack').click());
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(apply).not.toHaveBeenCalled();
+  await act(async () => replaceButton.click());
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceSeparateStyle').click());
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(apply).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: 'style',
+      trackId: track.id,
+      style: { id: expect.any(String), start: 2, end: 4, appearance: {} },
+      replace: true,
+    },
+    expect.any(Function)
+  );
+  expect(select).not.toHaveBeenCalled();
+  const [command, accepted] = apply.mock.calls[0]!;
+  accepted();
+  expect(select).toHaveBeenCalledWith(command.style.id);
+
+  await act(async () => root.render(renderActions(4, null)));
+  await act(async () => findButton(host, 'gallery.videoReview.sequenceSplitStyle').click());
+  expect(apply).toHaveBeenLastCalledWith({
+    kind: 'split-style',
+    trackId: track.id,
+    styleId: 'style-1',
+    time: 4,
+  });
 });

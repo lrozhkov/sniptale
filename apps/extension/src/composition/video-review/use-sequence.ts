@@ -49,13 +49,64 @@ export function useSequenceValue<T>(value: T): T {
   return stable;
 }
 
+/** Match the saved track assignment while edits are still buffered in the inspector. */
+export function useSequenceActionPreview(
+  steps: ReturnType<
+    typeof import('./use-advanced-content').useReviewAdvancedContent
+  >['pendingActions']
+) {
+  const execution = useSequenceExecution();
+  return useMemo(() => {
+    const layer = execution?.layerContext;
+    if (!execution || !steps || !layer?.content || !layer.ui) return execution;
+    let sequence = execution.sequence;
+    let content = layer.content;
+    for (const { videoTrackId, value } of steps) {
+      if (
+        videoTrackId &&
+        !sequence.tracks.some((track) => track.id === videoTrackId && !track.locked)
+      )
+        return execution;
+      const {
+        interactionTimeline: _timeline,
+        clickAnimations: _clicks,
+        keyAnimations: _keys,
+        actionsEnabled: _enabled,
+        ...rest
+      } = content;
+      const next: QuickEditAdvancedContent = {
+        ...rest,
+        ...(value.interactionTimeline && { interactionTimeline: value.interactionTimeline }),
+        ...(value.clickAnimations && { clickAnimations: value.clickAnimations }),
+        ...(value.keyAnimations && { keyAnimations: value.keyAnimations }),
+        ...(value.actionsEnabled !== undefined && { actionsEnabled: value.actionsEnabled }),
+      };
+      sequence = linkSequenceContent(sequence, content, next, videoTrackId);
+      content = next;
+    }
+    return {
+      ...prepareSequenceExecution(
+        sequence,
+        execution.canvas,
+        execution.media,
+        content,
+        layer.snapshots,
+        layer.ui
+      ),
+      live: true,
+    };
+  }, [execution, steps]);
+}
+
 /** Show a committed visual edit on its new interval while the history writer is pending. */
 export function useSequenceVisualPreview(
   pending: QuickEditAdvancedContent['zoom'] | undefined,
   graphics?: QuickEditAdvancedContent['annotationEffects'],
-  focusOwners?: ReadonlyMap<string, string>
+  focusOwners?: ReadonlyMap<string, string>,
+  actions?: ReviewSequenceExecution
 ) {
-  const execution = useSequenceExecution();
+  const saved = useSequenceExecution();
+  const execution = actions ?? saved;
   const zoom = useSequenceValue(pending);
   return useMemo(() => {
     const layer = execution?.layerContext;
@@ -116,6 +167,86 @@ export function useSequenceVisualPreview(
   }, [execution, zoom, graphics, focusOwners]);
 }
 
+// Structure metadata belongs to the organizer and export. Clip geometry and
+// playback depend only on the rest of the sequence.
+function sequenceLayout(value: ReviewSequence | undefined) {
+  if (!value?.structure) return value;
+  const layout = { ...value };
+  delete layout.structure;
+  return layout;
+}
+
+export function useSequenceLayout(value: ReviewSequence | undefined) {
+  return useSequenceValue(useMemo(() => sequenceLayout(value), [value]));
+}
+
+// Compare a rendered layout with a fresh command capture. Admission and
+// persistence still validate the complete captured document.
+export function sameSequenceLayout(
+  left: ReviewSequence | undefined,
+  right: ReviewSequence | undefined
+) {
+  return left === right || sameReviewValue(sequenceLayout(left), sequenceLayout(right));
+}
+
+// A saved marker changes the history revision but not the frames of a prepared
+// range. Keep its cache key only for a verified structure-only revision.
+export function useRangeRevision(session: LoadedReview['session'], enabled: boolean) {
+  const {
+    snapshot: { workspace },
+    document,
+  } = session.getSnapshot();
+  const actual = enabled ? workspace.revision : undefined;
+  const structure = document?.sequence?.structure;
+  const inputs = useMemo(
+    () =>
+      !enabled || !document?.sequence
+        ? undefined
+        : {
+            ...document,
+            sequence: sequenceLayout(document.sequence),
+            source: workspace.source,
+            ui: workspace.advanced.ui,
+            effects: workspace.effectSnapshots,
+          },
+    [enabled, document, workspace.source, workspace.advanced?.ui, workspace.effectSnapshots]
+  );
+  const committed = useRef<{
+    session: typeof session;
+    actual: typeof actual;
+    revision: typeof actual;
+    inputs: typeof inputs;
+    structure: typeof structure;
+  } | null>(null);
+  const previous = committed.current;
+  const retain =
+    previous?.session === session &&
+    previous.actual !== undefined &&
+    inputs &&
+    previous.inputs &&
+    (actual === previous.actual ||
+      (!sameReviewValue(structure, previous.structure) &&
+        sameReviewValue(inputs, previous.inputs)));
+  const revision = retain ? previous.revision : actual;
+  useLayoutEffect(() => {
+    // Local edits arrive before the save increments the workspace revision.
+    // Compare the next saved revision with its predecessor, not its own draft.
+    if (committed.current?.session === session && committed.current.actual === actual) return;
+    committed.current = { session, actual, revision, structure, inputs };
+  }, [session, actual, revision, structure, inputs]);
+  const accepts = useMemo(
+    () => (current: number) => {
+      const saved = committed.current;
+      return (
+        current === revision ||
+        (saved?.session === session && saved.revision === revision && saved.actual === current)
+      );
+    },
+    [session, revision]
+  );
+  return { revision, accepts };
+}
+
 /** Keep material leases out of React render. Abandoned renders never acquire media. */
 export function useSequenceResource(
   loaded: LoadedReview,
@@ -125,19 +256,24 @@ export function useSequenceResource(
   const { session, sequenceMedia } = loaded;
   const last = useRef<ReviewSequence | undefined>(undefined);
   const authored = useSyncExternalStore(session.subscribe, () => {
-    const next = session.getSnapshot().document.sequence;
+    const value = session.getSnapshot().document.sequence;
+    const next = sequenceLayout(value);
     if (last.current !== next && !sameReviewValue(last.current, next)) last.current = next;
     return last.current;
   });
-  const savedUi = useSyncExternalStore(
-    session.subscribe,
-    () => session.getSnapshot().snapshot.workspace.advanced.ui
-  );
+  const lastUi = useRef(session.getSnapshot().snapshot.workspace.advanced.ui);
+  const savedUi = useSyncExternalStore(session.subscribe, () => {
+    const next = session.getSnapshot().snapshot.workspace.advanced.ui;
+    if (!sameReviewValue(lastUi.current, next)) lastUi.current = next;
+    return lastUi.current;
+  });
   const ui = buffer ?? savedUi;
-  const snapshots = useSyncExternalStore(
-    session.subscribe,
-    () => session.getSnapshot().snapshot.workspace.effectSnapshots
-  );
+  const lastEffects = useRef(session.getSnapshot().snapshot.workspace.effectSnapshots);
+  const snapshots = useSyncExternalStore(session.subscribe, () => {
+    const next = session.getSnapshot().snapshot.workspace.effectSnapshots;
+    if (!sameReviewValue(lastEffects.current, next)) lastEffects.current = next;
+    return lastEffects.current;
+  });
   const mode = ui.mode;
   const sequence = useMemo(() => authored && effectiveSequence(authored, mode), [authored, mode]);
   const previousContent = useRef<

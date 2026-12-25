@@ -43,6 +43,8 @@ export const LOCAL_EXTENSION_PAGE_STORAGE_KEYS = [
   'sniptale.gallery.caption-conflict-dismissed',
   'sniptale.review.order.active',
   'sniptale.review.order.done',
+  'sniptale.videoReview.clipPlacement',
+  'sniptale.videoReview.speedSpacing',
   'sniptale.context-menu.pending-layout',
 ] as const;
 
@@ -133,6 +135,7 @@ const localSensitiveKeys = [
   'sniptale_page_style_registry',
   'sniptale_editor_recent_colors',
   'sniptale_editor_floating_layers',
+  'sniptale_editor_raster_parameters',
   'sniptale.editor.command-palette',
   'sniptale.gallery.command-palette',
   'sniptale.popup.command-palette',

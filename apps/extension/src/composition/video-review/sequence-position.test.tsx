@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useSyncExternalStore } from 'react';
+import { act, type ComponentProps, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -9,7 +9,8 @@ import { editSequence } from '../../features/video/review/montage/commands';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
-import { compositionKeyTime, ReviewSequencePositionButton } from './sequence-position';
+import { ReviewInspectorPresentation } from './inspector-sections';
+import { compositionKeyTime, ReviewSequencePositionButton, trackName } from './sequence-position';
 import { ReviewSequencePositionLane } from './sequence-position';
 import { ReviewToolbar } from './timeline-chrome';
 import { ReviewSelectionActionsSurface } from './selection-actions';
@@ -29,7 +30,12 @@ async function mount(
   portrait = false,
   bind?: NonNullable<LoadedReview['sequenceMedia']>['bind'],
   toolbar = false,
-  split: boolean | 'trimmed' = false
+  split: boolean | 'trimmed' = false,
+  presenter = false,
+  extra?: {
+    allSections?: boolean;
+    inspector?: ComponentProps<typeof ReviewSequencePositionInspector>;
+  }
 ) {
   let sequence = sequenceFixture(20);
   if (split)
@@ -71,6 +77,14 @@ async function mount(
       () => crypto.randomUUID()
     );
   }
+  // These shared-layout scenarios exercise the legacy window in the composition.
+  if (!presenter)
+    sequence = {
+      ...sequence,
+      tracks: sequence.tracks.map(({ webcam, ...track }) =>
+        webcam ? { ...track, position: webcam.position, decoration: webcam.decoration } : track
+      ),
+    };
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   const session = createVideoReviewSession({
@@ -177,7 +191,18 @@ async function mount(
             }
           />
         ))}
-        <ReviewSequencePositionInspector />
+        {extra?.allSections ? (
+          <ReviewInspectorPresentation value="all">
+            <ReviewSequencePositionInspector {...(extra.inspector ?? {})} />
+          </ReviewInspectorPresentation>
+        ) : (
+          <ReviewSequencePositionInspector {...(extra?.inspector ?? {})} />
+        )}
+        <button
+          type="button"
+          data-missing=""
+          onClick={() => controls.select({ trackId: 'C', positionId: 'missing' })}
+        />
         {controls.focus.positionId === undefined && (
           <TrackVisibility controls={controls} track={track} />
         )}
@@ -198,10 +223,43 @@ async function mount(
   const button = (key: string) => click('[data-ui="gallery.videoReview.' + key + '"]');
   const named = async (label: string, selector = 'button') => {
     const target = [...host.querySelectorAll<HTMLButtonElement>(selector)].find(
-      (item) => item.getAttribute('aria-label') === label
+      (item) =>
+        item.getAttribute('aria-label') === label && !item.closest('details:not([open]), [hidden]')
     );
     expect(target).toBeDefined();
     await act(async () => target!.click());
+  };
+  const disclosure = async (label: string) => {
+    const target = [...host.querySelectorAll<HTMLElement>('summary')].find(
+      (item) =>
+        (
+          item.querySelector('.sniptale-disclosure-label')?.textContent ?? item.textContent
+        )?.trim() === label
+    );
+    expect(target).toBeDefined();
+    await act(async () => target!.click());
+  };
+  const stepLabel = (label: string, direction: 'increase' | 'decrease') =>
+    translate(
+      direction === 'increase' ? 'shared.ui.numericIncrease' : 'shared.ui.numericDecrease'
+    ).replace('{field}', label);
+  const stepField = async (label: string, direction: 'increase' | 'decrease') => {
+    const target = [
+      ...host.querySelectorAll<HTMLInputElement>('input[type="text"][aria-label]'),
+    ].find(
+      (item) =>
+        item.getAttribute('aria-label') === label && !item.closest('details:not([open]), [hidden]')
+    );
+    expect(target).toBeDefined();
+    await act(async () => {
+      target!.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          bubbles: true,
+          cancelable: true,
+          key: direction === 'increase' ? 'ArrowUp' : 'ArrowDown',
+        })
+      );
+    });
   };
   const choose = async (label: string, value: string) => {
     await named(label, 'button[aria-haspopup="listbox"]');
@@ -225,6 +283,9 @@ async function mount(
     history,
     click,
     named,
+    disclosure,
+    stepLabel,
+    stepField,
     choose,
     layout,
     button,
@@ -250,7 +311,9 @@ it('creates and selects a point from the toolbar without opening a tool first', 
   const test = await mount();
   try {
     await test.button('sequencePosition');
-    expect(test.tracks()[0]!.positions).toMatchObject([{ time: 5 }]);
+    expect(test.tracks()[0]!.positions).toMatchObject([
+      { time: 5, transition: { type: 'ease-in-out', duration: 0.6 } },
+    ]);
     expect(
       test.host
         .querySelector('[data-ui="gallery.videoReview.webcamPosition"]')
@@ -458,10 +521,21 @@ it('keeps one point navigator under category tabs and exposes the layout without
       '[aria-label="' + translate('gallery.videoReview.sequenceNextPosition') + '"]'
     )!;
     const tabs = inspector.querySelector('[role=tablist]')!;
+    const sections = inspector.querySelectorAll<HTMLDetailsElement>(
+      'details[data-level="section"]'
+    );
     expect(tabs.getAttribute('data-variant')).toBe('track');
-    expect(inspector.querySelector('h3, summary')).toBeNull();
+    expect(sections).toHaveLength(1);
+    expect(sections[0]?.open).toBe(true);
+    expect(sections[0]?.querySelector('summary > h3')?.textContent?.trim()).toBe(
+      translate('gallery.videoReview.sequenceArrangement')
+    );
+    expect(inspector.querySelector('details details')).toBeNull();
     expect(tabs.compareDocumentPosition(navigator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(inspector.querySelectorAll('[role=tablist]')).toHaveLength(1);
+    expect(
+      inspector.querySelector('[data-ui="gallery.videoReview.sequenceLayout"]')?.closest('details')
+    ).toBe(sections[0]);
     expect(
       inspector.querySelector('[data-ui="gallery.videoReview.sequenceLayout"]')?.textContent
     ).toContain(translate('gallery.videoReview.webcam_width'));
@@ -896,23 +970,48 @@ it('distinguishes inheriting the composition background from an explicitly disab
     await test.click('[data-layer=C]');
     await test.button('sequencePosition');
     await test.click('[role="tab"][aria-controls$="-sequence-background"]');
-    const selector =
-      '[role="switch"][aria-label="' +
-      translate('gallery.videoReview.sequenceBackgroundKey') +
-      '"]';
-    const inherited = () => test.host.querySelector(selector)?.getAttribute('aria-checked');
+    const mode = (label: string) =>
+      test.host.querySelector<HTMLButtonElement>(
+        `[data-background-inheritance-mode] button[aria-label="${label}"]`
+      );
+    const inheritButton = () => mode(translate('gallery.videoReview.sequenceDefaultLayout'));
+    const customButton = () => mode(translate('gallery.videoReview.styleModeCustom'));
     const inspector = () =>
       test.host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]');
-    expect(inherited()).toBe('true');
-    expect(inspector()).toBeNull();
-    await test.click(selector);
-    expect(inherited()).toBe('false');
-    expect(test.raw().composition!.points[0]?.background).toEqual({ enabled: false });
+    const fieldset = () => inspector()?.closest('fieldset');
+    expect(inheritButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(customButton()?.getAttribute('aria-pressed')).toBe('false');
+    expect(test.host.textContent).toContain(
+      translate('gallery.videoReview.sequenceBackgroundInherited')
+    );
     expect(inspector()).toBeTruthy();
-    await test.click(selector);
-    expect(inherited()).toBe('true');
+    expect(fieldset()?.disabled).toBe(true);
+    expect(fieldset()?.getAttribute('aria-disabled')).toBe('true');
+    expect(fieldset()?.className).toContain('opacity-75');
+    const historyCount = test.history().length;
+    await act(async () => {
+      inspector()!
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="${translate('gallery.videoReview.backgroundSolid')}"]`
+        )!
+        .click();
+    });
     expect(test.raw().composition!.points[0]).not.toHaveProperty('background');
-    expect(inspector()).toBeNull();
+    expect(test.history()).toHaveLength(historyCount);
+    await act(async () => customButton()!.click());
+    expect(inheritButton()?.getAttribute('aria-pressed')).toBe('false');
+    expect(customButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(test.raw().composition!.points[0]?.background).toEqual({ enabled: false });
+    expect(test.host.textContent).not.toContain(
+      translate('gallery.videoReview.sequenceBackgroundInherited')
+    );
+    expect(inspector()).toBeTruthy();
+    expect(fieldset()?.disabled).toBe(false);
+    await act(async () => inheritButton()!.click());
+    expect(inheritButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(test.raw().composition!.points[0]).not.toHaveProperty('background');
+    expect(inspector()).toBeTruthy();
+    expect(fieldset()?.disabled).toBe(true);
   } finally {
     await test.dispose();
   }
@@ -939,6 +1038,21 @@ it('selects one timeline range containing two clips and undoes the assignment', 
   }
 });
 
+it('uses the longer transition when adding a carousel key manually', async () => {
+  const test = await mount(true);
+  try {
+    await test.click('[data-base=screen]');
+    await test.layout(translate('gallery.videoReview.carousel'));
+    await test.button('sequencePosition');
+    expect(test.raw().composition!.points[0]?.transition).toEqual({
+      type: 'ease-in-out',
+      duration: 1.5,
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
 it('generates carousel keys for the chosen presentation and undoes them as a group', async () => {
   const test = await mount(true);
   try {
@@ -948,12 +1062,14 @@ it('generates carousel keys for the chosen presentation and undoes them as a gro
       translate('gallery.videoReview.carouselMode'),
       translate('gallery.videoReview.carousel_orbit')
     );
-    await test.named(translate('gallery.videoReview.carouselSequence'));
+    await test.disclosure(translate('gallery.videoReview.carouselSequence'));
     await test.named(translate('gallery.videoReview.carouselGenerate'));
     const points = test.raw().composition!.points;
     expect(points.length).toBeGreaterThan(1);
     expect(points[0]?.time).toBe(3);
     expect(points.every((key) => key.carousel?.mode === 'orbit')).toBe(true);
+    for (const point of points)
+      expect(point.transition).toEqual({ type: 'ease-in-out', duration: 1.5 });
     await act(async () => {
       await test.session.history('undo');
     });
@@ -1052,8 +1168,8 @@ it('edits carousel order, membership and direction independently of the timeline
     );
     await test.named(translate('gallery.videoReview.carouselLoop'));
     expect(carousel()).toMatchObject({ vertical: true, loop: false, direction: 'backward' });
-    await test.named(translate('gallery.videoReview.carouselExtra'));
-    await test.named(translate('gallery.videoReview.carouselPlace') + ' increase');
+    await test.disclosure(translate('gallery.videoReview.carouselExtra'));
+    await test.named(test.stepLabel(translate('gallery.videoReview.carouselPlace'), 'increase'));
     expect(carousel().ids[1]).toBe('screen');
     await test.named(translate('gallery.videoReview.carouselRemove'));
     expect(carousel().ids).not.toContain('screen');
@@ -1075,26 +1191,32 @@ it('changes grid flow, spacing and per-video decoration without replacing the vi
       translate('gallery.videoReview.gridLast'),
       translate('gallery.videoReview.grid_center')
     );
-    await test.named(translate('gallery.videoReview.gridCount') + ' decrease');
+    await test.named(test.stepLabel(translate('gallery.videoReview.gridCount'), 'decrease'));
     expect(test.tracks()[0]!.position).toMatchObject({ lastRow: 'center', gridColumns: 1 });
     await test.named(translate('gallery.videoReview.sequenceRows'));
     expect(test.tracks()[0]!.position.gridFlow).toBe('rows');
-    await test.named(translate('gallery.videoReview.sequenceSpacing'));
-    await test.named(translate('gallery.videoReview.sequenceOuterPadding') + ' increase');
-    await test.named(translate('gallery.videoReview.sequenceVideoGap') + ' increase');
+    await test.disclosure(translate('gallery.videoReview.sequenceSpacing'));
+    await test.stepField(translate('gallery.videoReview.sequenceOuterPadding'), 'increase');
+    await test.stepField(translate('gallery.videoReview.sequenceVideoGap'), 'increase');
     expect(test.raw().composition?.initial.padding).toBeGreaterThan(0);
     await test.named(translate('gallery.videoReview.sequenceResetSpacing'));
     expect(test.raw().composition?.initial.padding).toBeUndefined();
     await test.click('[role="tab"][aria-controls$="-sequence-video"]');
     await test.named(translate('gallery.videoReview.sequenceFit'));
-    await test.named(translate('gallery.videoReview.sequenceVideoStyle'));
-    await test.named(translate('gallery.videoReview.sequenceBorder') + ' increase');
+    const resetDecoration = () =>
+      test.host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${translate('gallery.videoReview.sequenceDecorationReset')}"]`
+      );
+    expect(resetDecoration()?.disabled).toBe(true);
+    await test.stepField(translate('gallery.videoReview.sequenceBorder'), 'increase');
+    expect(resetDecoration()?.disabled).toBe(false);
     await test.named(translate('gallery.videoReview.sequenceApplyAll'));
     const items = () => test.raw().composition!.initial.items;
     expect(items().filter((item) => item.border?.width === 1)).toHaveLength(3);
     await test.named(translate('gallery.videoReview.sequenceDecorationReset'));
     expect(items().find((item) => item.id === 'screen')?.border).toBeUndefined();
     expect(items().find((item) => item.id === 'C')?.border?.width).toBe(1);
+    expect(resetDecoration()?.disabled).toBe(true);
   } finally {
     await test.dispose();
   }
@@ -1143,7 +1265,7 @@ it('can pick a still beyond the old out point inside a captured clip', async () 
       translate('gallery.videoReview.fragmentMode'),
       translate('gallery.videoReview.fragment_still')
     );
-    await test.named(translate('gallery.videoReview.fragmentIn') + ' increase');
+    await test.named(test.stepLabel(translate('gallery.videoReview.fragmentIn'), 'increase'));
     expect(test.raw().composition?.initial.items[0]?.fragment).toMatchObject({
       start: 5.01,
       end: 20,
@@ -1195,4 +1317,306 @@ it('retains the only virtual picture-in-picture window when adding another from 
   } finally {
     await test.dispose();
   }
+});
+
+it('edits the webcam base and key separately from the screen', async () => {
+  const test = await mount(false, undefined, false, false, true);
+  const camera = () => test.raw().tracks.find((item) => item.id === 'C')!.webcam!;
+  try {
+    const before = test.raw().composition;
+    await test.click('[data-layer=C]');
+    await test.named(translate('gallery.videoReview.presenterSide'));
+    expect(camera().position.split).toBe('right');
+    await test.button('sequencePosition');
+    expect(camera().positions[0]?.time).toBe(5);
+    await test.named(translate('gallery.videoReview.webcamPlacement_full'));
+    expect(camera().positions[0]?.layout.kind).toBe('full');
+    await test.named(translate('gallery.videoReview.presenterHidden'));
+    expect(camera().positions[0]?.cameraHidden).toBe(true);
+    await test.named(translate('gallery.videoReview.sequenceLayoutWindow'));
+    expect(camera().positions[0]?.cameraHidden).toBe(false);
+    expect(camera().position.split).toBe('right');
+    expect(test.raw().composition).toEqual(before);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('recovers from a missing point, edits timing durations, background fills and combined target', async () => {
+  const onBackground = vi.fn();
+  const onPreview = vi.fn();
+  const test = await mount(false, undefined, false, false, false, {
+    allSections: true,
+    inspector: { failed: true, onBackground, onPreview },
+  });
+  try {
+    await test.click('[data-layer=C]');
+    expect(test.host.querySelector('[role=alert]')?.textContent).toBe(
+      translate('gallery.videoReview.backgroundImportFailed')
+    );
+    await test.named(translate('gallery.videoReview.backgroundSolid'));
+    expect(onBackground).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        type: 'solid',
+        layout: { padding: 0, cornerRadius: 0 },
+      })
+    );
+
+    await test.click('[data-missing]');
+    await test.named(translate('gallery.videoReview.sequenceNoPoint'));
+    expect(
+      test.host.querySelector('[data-ui="gallery.videoReview.sequenceLayout"]')
+    ).not.toBeNull();
+
+    await test.button('sequencePosition');
+    await test.render(10);
+    await test.button('sequencePosition');
+    const bgInherit =
+      '[data-background-inheritance-mode] button[aria-label="' +
+      translate('gallery.videoReview.sequenceDefaultLayout') +
+      '"]';
+    const bgCustom =
+      '[data-background-inheritance-mode] button[aria-label="' +
+      translate('gallery.videoReview.styleModeCustom') +
+      '"]';
+    await test.click(bgCustom);
+    await test.named(translate('gallery.videoReview.backgroundSolid'));
+    expect(test.raw().composition!.points[1]?.background).toMatchObject({
+      enabled: true,
+      type: 'solid',
+    });
+
+    await test.stepField(translate('gallery.videoReview.webcamPositionTime'), 'increase');
+    expect(test.raw().composition!.points[1]?.time).toBeCloseTo(10.01);
+    await test.stepField(translate('gallery.videoReview.webcamTransitionDuration'), 'increase');
+    expect(test.raw().composition!.points[1]?.transition.duration).toBeCloseTo(0.65);
+
+    const bgTransition = translate('gallery.videoReview.sequenceBackgroundTransition');
+    await test.choose(bgTransition, translate('gallery.videoReview.webcamInstant'));
+    await test.choose(bgTransition, translate('gallery.videoReview.webcamSmooth'));
+    await test.stepField(translate('gallery.videoReview.sequenceBackgroundDuration'), 'increase');
+    expect(test.raw().composition!.points[1]?.backgroundTransition).toEqual({
+      type: 'ease-in-out',
+      duration: 0.35,
+    });
+
+    await test.click(bgInherit);
+    expect(test.raw().composition!.points[1]).not.toHaveProperty('background');
+    expect(test.raw().composition!.points).toHaveLength(2);
+
+    const count = test.history().length;
+    await test.layout(translate('gallery.videoReview.carousel'));
+    expect(test.history()).toHaveLength(count + 1);
+    await test.layout(translate('gallery.videoReview.carousel'));
+    expect(test.history()).toHaveLength(count + 1);
+  } finally {
+    await test.dispose();
+  }
+  expect(onPreview).toHaveBeenCalledWith(null);
+});
+
+it('brings a window to front, isolates it alone, and updates appearance and border color', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-layer=C]');
+    await test.layout(translate('gallery.videoReview.sequenceLayoutWindow'));
+    await test.click('[role="tab"][aria-controls$="-sequence-video"]');
+    await test.named(translate('gallery.videoReview.sequenceToFront'));
+    expect(test.raw().composition?.initial.order?.at(-1)).toBe('C');
+
+    await test.named(translate('gallery.videoReview.sequenceFill'));
+    expect(test.raw().composition?.initial.items.find((item) => item.id === 'C')?.fit).toBe(
+      'cover'
+    );
+
+    await test.named(translate('gallery.videoReview.sequenceShowAlone'));
+    expect(test.raw().composition?.initial.soloId).toBe('C');
+
+    await test.choose(
+      translate('videoEditor.sidebar.cameraShape'),
+      translate('videoEditor.sidebar.cameraShapeSoft')
+    );
+    expect(
+      test.raw().composition?.initial.items.find((item) => item.id === 'C')?.decoration?.appearance
+        .shape
+    ).toBe('soft');
+
+    await test.stepField(translate('gallery.videoReview.sequenceBorder'), 'increase');
+    await test.click('[data-ui="shared.ui.color-selector.value-trigger"]');
+    const colorInput = test.host.querySelector<HTMLInputElement>(
+      '[data-ui="shared.ui.color-selector.value-editor"] input'
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        colorInput,
+        '#112233'
+      );
+      colorInput.dispatchEvent(new Event('input', { bubbles: true }));
+      colorInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      );
+    });
+    expect(test.raw().composition?.initial.items.find((item) => item.id === 'C')?.border).toEqual({
+      width: 1,
+      color: '#112233',
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('edits presenter placement, split options, key timing, crop and appearance', async () => {
+  const release = vi.fn();
+  const read = vi.fn().mockResolvedValue({ url: 'blob:presenter' });
+  const bind = vi.fn().mockReturnValue({ read, release });
+  const preview = vi
+    .spyOn(await import('./webcam-crop-preview'), 'ReviewWebcamCropPreview')
+    .mockReturnValue(<div data-crop-preview="" />);
+  const test = await mount(false, bind, false, false, true);
+  const camera = () => test.raw().tracks.find((item) => item.id === 'C')!.webcam!;
+  try {
+    await test.click('[data-layer=C]');
+    const initialWidth = camera().position.placement.width;
+    await test.stepField(translate('gallery.videoReview.webcam_width'), 'increase');
+    expect(camera().position.placement.width).toBeGreaterThan(initialWidth);
+
+    await test.named(translate('gallery.videoReview.presenterSide'));
+    await test.choose(
+      translate('gallery.videoReview.webcamSplit'),
+      translate('gallery.videoReview.webcamSplit_left')
+    );
+    await test.named('1/4');
+    expect(camera().position.split).toBe('left');
+    expect(camera().position.splitFraming?.ratio).toBe('1/4');
+
+    await test.button('sequencePosition');
+    await test.stepField(translate('gallery.videoReview.webcamPositionTime'), 'increase');
+    expect(camera().positions[0]?.time).toBeCloseTo(5.01);
+    await test.stepField(translate('gallery.videoReview.webcamTransitionDuration'), 'increase');
+    expect(camera().positions[0]?.transition.duration).toBeCloseTo(0.65);
+    await test.choose(
+      translate('gallery.videoReview.webcamTransition'),
+      translate('gallery.videoReview.webcamInstant')
+    );
+    expect(camera().positions[0]?.transition.type).toBe('none');
+
+    await test.click('[role="tab"][aria-controls$="-webcam-crop"]');
+    expect(test.host.querySelector('[data-crop-preview]')).not.toBeNull();
+    expect(test.host.querySelector('[data-crop-preview]')?.parentElement?.className).toContain(
+      'sniptale-inspector-columns'
+    );
+
+    await test.click('[role="tab"][aria-controls$="-webcam-appearance"]');
+    await test.stepField(translate('gallery.videoReview.webcamShadow'), 'increase');
+    expect(camera().decoration.shadow?.intensity).toBe(1);
+  } finally {
+    preview.mockRestore();
+    await test.dispose();
+  }
+
+  const plainView = await mount(false, undefined, false, false, true);
+  try {
+    await plainView.click('[data-layer=C]');
+    await plainView.click('[role="tab"][aria-controls$="-webcam-crop"]');
+    expect(plainView.host.querySelector('.sniptale-inspector-columns')).toBeNull();
+    expect(plainView.host.querySelector('.sniptale-parameter-stack')).not.toBeNull();
+  } finally {
+    await plainView.dispose();
+  }
+});
+
+it('omits the range-hide button without a selected range while keeping hidden ranges reversible', async () => {
+  const test = await mount(false, undefined, false, 'trimmed');
+  try {
+    expect(
+      test.host.querySelector(`[aria-label="${translate('gallery.videoReview.webcamHideRange')}"]`)
+    ).toBeNull();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'hidden',
+        trackId: 'screen',
+        before: null,
+        after: { start: 3, end: 5 },
+      });
+    });
+    expect(
+      test.host.querySelector(`[aria-label="${translate('gallery.videoReview.webcamHideRange')}"]`)
+    ).toBeNull();
+    const jump = [...test.host.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
+      item.textContent?.includes('0:03')
+    );
+    expect(jump).toBeDefined();
+    await act(async () => jump!.click());
+    expect(test.time()).toBe(3);
+    await test.named(translate('gallery.videoReview.sequenceShowVideo'));
+    expect(test.tracks()[0]?.hidden).toEqual([]);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('separates spacing from the carousel and shows both video sections', async () => {
+  const test = await mount(false, undefined, false, false, false, { allSections: true });
+  try {
+    await test.click('[data-base=screen]');
+    await test.layout(translate('gallery.videoReview.carousel'));
+    await test.disclosure(translate('gallery.videoReview.sequenceSpacing'));
+    await test.disclosure(translate('gallery.videoReview.carouselExtra'));
+    expect(
+      test.host
+        .querySelector(
+          `input[aria-label="${translate('gallery.videoReview.sequenceOuterPadding')}"]`
+        )
+        ?.closest('details:not([open]), [hidden]')
+    ).toBeNull();
+    expect(
+      test.host
+        .querySelector(`button[aria-label="${translate('gallery.videoReview.carouselRemove')}"]`)
+        ?.closest('details:not([open]), [hidden]')
+    ).toBeNull();
+
+    const videoSection = test.host.querySelector('[data-section="sequence-video"]')!;
+    expect(
+      [...videoSection.querySelectorAll('summary > h3')].map((heading) =>
+        heading.textContent?.trim()
+      )
+    ).toEqual([
+      translate('gallery.videoReview.sequenceVideoFrame'),
+      translate('gallery.videoReview.sequenceVideoStyle'),
+    ]);
+    expect(
+      videoSection.querySelector(
+        `[role="group"][aria-label="${translate('gallery.videoReview.sequenceVideo')}"]`
+      )
+    ).toBeNull();
+    const reset = () =>
+      videoSection.querySelector<HTMLButtonElement>(
+        `button[aria-label="${translate('gallery.videoReview.sequenceDecorationReset')}"]`
+      );
+    expect(reset()?.disabled).toBe(true);
+    await test.stepField(translate('gallery.videoReview.sequenceBorder'), 'increase');
+    expect(reset()?.disabled).toBe(false);
+    expect(
+      videoSection.querySelector('[data-ui="shared.ui.compact-inspector.color-field"]')?.textContent
+    ).toContain(translate('gallery.videoReview.borderColor'));
+    await test.named(translate('gallery.videoReview.sequenceDecorationReset'));
+    expect(reset()?.disabled).toBe(true);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('matches the webcam lane label unless the user named the track', () => {
+  const track = { id: 'camera', webcam: { enabled: true } };
+  const name = (entry: typeof track & { name?: string }) =>
+    trackName(
+      { sequence: { tracks: [entry] } } as unknown as Parameters<typeof trackName>[0],
+      entry.id
+    );
+  expect(name(track)).toBe(translate('gallery.videoReview.webcam'));
+  expect(name({ ...track, name: 'Presenter' })).toBe('Presenter');
+  expect(name({ ...track, webcam: { enabled: false } })).toBe(
+    translate('gallery.videoReview.sequenceTrack').replace('{number}', '1')
+  );
 });

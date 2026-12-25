@@ -161,6 +161,7 @@ function effectiveFeatures(
     webcamApplied: advanced && !!state.webcam?.enabled && state.ui.tracks.webcam !== false,
     annotationEffectsTrackVisible: advanced && state.ui.tracks.annotationEffects !== false,
     annotationEffectsApplied:
+      (advanced && !!lane?.canvasGraphics?.enabled && lane.canvasGraphics.visible) ||
       !!lane?.shapeClips?.some(
         (clip) => clip.enabled && (clip.sourceX === undefined ? graphics : liveGraphics)
       ) ||
@@ -241,6 +242,27 @@ export function visibleReviewGraphics(
 ): QuickEditAdvancedState['annotationEffects'] {
   if (!lane) return undefined;
   const show = annotations && lane.enabled;
+  const canvas = lane.canvasGraphics;
+  if (canvas) {
+    const visible = (item: { graphicTrack?: string | null }, local: boolean) =>
+      item.graphicTrack === null ? canvas.enabled && canvas.visible : local;
+    if (!show && !previousView && !(canvas.enabled && canvas.visible)) return undefined;
+    return {
+      ...lane,
+      enabled: true,
+      instances: lane.instances.filter((item) => visible(item, show)),
+      ...(lane.textClips
+        ? { textClips: lane.textClips.filter((item) => visible(item, show)) }
+        : {}),
+      ...(lane.shapeClips
+        ? {
+            shapeClips: lane.shapeClips.filter((item) =>
+              visible(item, item.sourceX === undefined ? show : (previousView ?? show))
+            ),
+          }
+        : {}),
+    };
+  }
   if (previousView === undefined || previousView === show) return show ? lane : undefined;
   const shapes = lane.shapeClips?.filter((clip) => (clip.sourceX !== undefined) === previousView);
   if (!show)
@@ -1162,14 +1184,16 @@ function audibleVoiceIntervals(
   if (!points?.length) return [{ timelineStart, duration }];
   const spans: { timelineStart: number; duration: number }[] = [];
   let start = 0;
-  for (let i = firstGainPointAfter(points, sourceOffset); i <= points.length; i++) {
-    const left = points[i - 1],
-      right = points[i];
-    const end = right ? Math.min(duration, (right.at - sourceOffset) / playbackRate) : duration;
-    if (end > start && (left?.gain || right?.gain))
+  for (let i = firstGainPointAfter(points, sourceOffset); i < points.length; i++) {
+    const left = i > 0 ? points[i - 1] : undefined;
+    const right = points[i]!;
+    const end = Math.min(duration, (right.at - sourceOffset) / playbackRate);
+    if (end > start && (left?.gain || right.gain))
       spans.push({ timelineStart: timelineStart + start, duration: end - start });
-    if (end >= duration) break;
+    if (end >= duration) return spans;
     start = end;
   }
+  if (duration > start && points[points.length - 1]?.gain)
+    spans.push({ timelineStart: timelineStart + start, duration: duration - start });
   return spans;
 }

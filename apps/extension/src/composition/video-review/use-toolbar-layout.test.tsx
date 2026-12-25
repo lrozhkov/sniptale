@@ -481,7 +481,7 @@ it('shows the autosave divider only when controls are physically close', async (
   }
 });
 
-it('detects centered leading spill and keeps compaction independent of selection actions', async () => {
+it('detects centered leading spill and remeasures intrinsic selection actions', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let scheduled = 0;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -516,9 +516,11 @@ it('detects centered leading spill and keeps compaction independent of selection
         // When uncompacted, centered flex spills past both 8px left inset and 528px right edge.
         return compact ? new DOMRect(18, 4, 500, 32) : new DOMRect(2, 4, 532, 32);
       }
-      if (this.closest('.review-selection-specific-actions') && this.tagName === 'BUTTON') {
-        // Bounded inline scroll region must never count as toolbar overflow.
+      if (this.dataset['testSpillingAction'] !== undefined) {
         return new DOMRect(600, 4, 180, 32);
+      }
+      if (this.closest('.review-selection-specific-actions') && this.tagName === 'BUTTON') {
+        return new DOMRect(840, 4, 80, 32);
       }
       if (this.closest('[data-toolbar-transport]') && this.tagName === 'BUTTON') {
         return new DOMRect(560, 4, 32, 32);
@@ -528,7 +530,13 @@ it('detects centered leading spill and keeps compaction independent of selection
       }
       return new DOMRect(0, 0, 0, 0);
     });
-  function Toolbar({ specificAction = false }: { specificAction?: boolean }) {
+  function Toolbar({
+    specificAction = false,
+    spillingAction = false,
+  }: {
+    specificAction?: boolean;
+    spillingAction?: boolean;
+  }) {
     const ref = useReviewToolbarLayout();
     return (
       <div ref={ref} data-test-toolbar="">
@@ -545,6 +553,7 @@ it('detects centered leading spill and keeps compaction independent of selection
             <button>Interval</button>
             <fieldset className="review-selection-specific-actions">
               {specificAction ? <button>Split</button> : null}
+              {spillingAction ? <button data-test-spilling-action="">Overflow</button> : null}
             </fieldset>
           </fieldset>
         </div>
@@ -560,8 +569,12 @@ it('detects centered leading spill and keeps compaction independent of selection
 
     const beforeSelectionMutation = scheduled;
     await act(async () => root.render(<Toolbar specificAction />));
-    expect(scheduled).toBe(beforeSelectionMutation);
-    // Moving from a clip to a different inspector item replaces intrinsic sizing with fixed slots.
+    const afterSpecificAction = scheduled;
+    expect(afterSpecificAction).toBeGreaterThan(beforeSelectionMutation);
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['compactTools']).toBe('');
+    expect(toolbar.dataset['labels']).toBe('shown');
+
     const actions = toolbar.querySelector('.review-timeline-selection-actions')!;
     await act(async () => {
       actions.setAttribute('data-video-context', '');
@@ -570,11 +583,14 @@ it('detects centered leading spill and keeps compaction independent of selection
     await act(async () => {
       actions.removeAttribute('data-video-context');
     });
+    expect(clipMeasurements).toBeGreaterThan(afterSpecificAction);
     expect(scheduled).toBeGreaterThan(clipMeasurements);
-    expect(clipMeasurements).toBeGreaterThan(beforeSelectionMutation);
     expect(toolbar.dataset['layout']).toBe('balanced');
     expect(toolbar.dataset['compactTools']).toBe('');
     expect(toolbar.dataset['labels']).toBe('shown');
+
+    await act(async () => root.render(<Toolbar specificAction spillingAction />));
+    expect(toolbar.dataset['layout']).toBe('stacked');
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -891,7 +907,7 @@ it('preserves caption compaction order and fold handoff with flex min-w-0 viewpo
   }
 });
 
-it('uses single-row compact transport before two-row, preserves focus, and recovers cleanly', async () => {
+it('uses two-row before compact transport, preserves focus, and recovers cleanly', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0);
@@ -926,7 +942,7 @@ it('uses single-row compact transport before two-row, preserves focus, and recov
       const transport = toolbar.dataset['transport'];
       const folded = toolbar.dataset['viewportFolded'] === 'true';
       const hiddenCount = toolbar.querySelectorAll('[data-caption-hidden]').length;
-      if (layout === 'two-row') return folded ? 680 : 800;
+      if (layout === 'two-row') return folded ? 1040 : 1120;
       const sideBase = (folded ? 760 : 920) - hiddenCount * 40;
       if (layout === 'balanced') {
         return sideBase + (transport === 'minimal' ? 200 : transport === 'compact' ? 260 : 560);
@@ -1008,10 +1024,17 @@ it('uses single-row compact transport before two-row, preserves focus, and recov
     expect(toolbar.dataset['transport']).toBeUndefined();
     expect(clockHiddenCalls).toEqual([false]);
 
-    // Hide the inline clock and keep visible navigation focused.
+    // Give actions a second row to keep the inline clock beside Play before dropping controls.
     start.focus();
     expect(document.activeElement).toBe(start);
-    resize(1020);
+    resize(1100);
+    expect(toolbar.dataset['layout']).toBe('two-row');
+    expect(toolbar.dataset['transport']).toBeUndefined();
+    expect(document.activeElement).toBe(start);
+    expect(clockHiddenCalls).toEqual([false]);
+
+    // Hide the inline clock only once two-row full transport cannot fit, keeping navigation focused.
+    resize(1000);
     expect(toolbar.dataset['layout']).toBe('balanced');
     expect(toolbar.dataset['transport']).toBe('compact');
     expect(document.activeElement).toBe(start);
@@ -1030,15 +1053,11 @@ it('uses single-row compact transport before two-row, preserves focus, and recov
     expect(toolbar.dataset['transport']).toBe('minimal');
     expect(clockHiddenCalls).toEqual([false, true]);
 
-    // True overflow falls back to two-row with full transport, then stacked.
-    resize(700);
-    expect(toolbar.dataset['layout']).toBe('two-row');
-    expect(toolbar.dataset['transport']).toBeUndefined();
-    expect(clockHiddenCalls).toEqual([false, true, false]);
-
+    // True overflow falls back to stacked with full transport.
     resize(600);
     expect(toolbar.dataset['layout']).toBe('stacked');
     expect(toolbar.dataset['transport']).toBeUndefined();
+    expect(clockHiddenCalls).toEqual([false, true, false]);
 
     // Clean recovery when width returns.
     resize(1600);

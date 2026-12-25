@@ -36,7 +36,7 @@ it('renames a collection on blur and deletes its current incarnation', async () 
   change(input, '   ');
   act(() => input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(fixture.api.renameCollection).toHaveBeenCalledOnce();
-  await click(ui.button('editor.elements.removeCollection'));
+  await click(ui.button('editor.elements.removeCollection: My collection'));
   expect(fixture.api.removeCollection).toHaveBeenCalledWith('local', 'first');
 });
 function download(overrides: Partial<EditorVectorDownload> = {}): EditorVectorDownload {
@@ -120,7 +120,7 @@ it('shows management errors and import results, and routes preset, cache and bac
   expect(ui.host().textContent).toContain('icons.json');
   expect(ui.host().textContent).toContain('editor.elements.accepted: 2');
   expect(ui.host().textContent).toContain('editor.elements.declined: 1');
-  await click(ui.button('editor.elements.removePreset'));
+  await click(ui.button('editor.elements.removePreset: Blue'));
   expect(fixture.api.removePreset).toHaveBeenCalledWith('p', 'first');
   await click(ui.button('editor.elements.clearCache'));
   expect(fixture.api.clearCache).toHaveBeenCalledOnce();

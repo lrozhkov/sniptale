@@ -1,33 +1,16 @@
-.guide-print {
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-  color: var(--sniptale-color-text-primary);
-  background: var(--sniptale-color-surface-canvas);
-}
-.guide-print-header {
-  border-radius: var(--sniptale-radius-lg);
-  background: var(--sniptale-color-surface-panel);
-}
 .guide-print-settings {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sniptale-control-gap);
+  min-width: 0;
   margin: 0;
-  padding: 4px 8px;
+  padding: 0;
   border: 0;
-}
-.guide-print-status {
-  margin: 0;
-  padding: 0 8px;
-  font-size: 12px;
-  color: var(--sniptale-color-text-secondary);
 }
 .guide-print-scroll {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow: auto;
   padding: 16px;
 }
@@ -59,7 +42,9 @@
   body,
   #root,
   .guide-editor-viewport,
-  .guide-editor-viewport > * {
+  .guide-editor-viewport > *,
+  .sniptale-scenario-workspace,
+  .sniptale-scenario-workspace > main {
     height: auto !important;
     min-height: 0 !important;
     min-width: 0 !important;
@@ -67,36 +52,52 @@
     margin: 0 !important;
     padding: 0 !important;
   }
-  .guide-print {
+  .guide-export-workspace.guide-print {
     display: block;
     height: auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: visible;
     padding: 0;
     margin: 0;
     background: white;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
-  .guide-print-header,
-  .guide-print-settings,
-  .guide-print-status {
+  .guide-print > .guide-export-inspector {
     display: none;
   }
-  .guide-print-scroll {
+  .guide-print > .guide-export-stage {
     display: block;
+    height: auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: visible;
+    padding: 0;
+    margin: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .guide-print .guide-print-scroll {
+    display: block;
+    height: auto;
+    min-height: 0;
     overflow: visible;
     padding: 0;
   }
-  .guide-print-paper {
+  .guide-print .guide-print-paper {
     width: auto;
     max-width: none;
     min-height: 0;
     padding: 0;
     margin: 0;
   }
-  .guide-print[data-pagination='step'] .guide-read-document > :not(:first-child) {
+  .guide-print-scroll[data-pagination='step'] .guide-read-document > :not(:first-child) {
     break-before: page;
   }
-  .guide-print[data-pagination='flow'][data-keep-steps='true'] .guide-read-document > article {
+  .guide-print-scroll[data-pagination='flow'][data-keep-steps='true']
+    .guide-read-document
+    > article {
     break-inside: avoid-page;
   }
   .guide-print .guide-block {
@@ -111,28 +112,5 @@
   .guide-print p {
     orphans: 3;
     widows: 3;
-  }
-}
-
-.guide-print-keep-steps {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
-}
-
-@media screen {
-  .sniptale-scenario-workspace .guide-print-header {
-    border-radius: 4px;
-  }
-  .sniptale-scenario-workspace .guide-print-status {
-    font: 400 12px / 16px var(--sniptale-font-interface);
-  }
-}
-@media screen {
-  .sniptale-scenario-workspace .guide-print-settings {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
   }
 }

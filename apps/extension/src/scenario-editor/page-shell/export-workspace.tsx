@@ -1,7 +1,7 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
-import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
+import { WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import './export-workspace.css';
 
 /**
@@ -36,14 +36,26 @@ export function GuideExportWorkspace({
 }) {
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    back.current?.focus();
+    back.current?.focus({ preventScroll: true });
   }, []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        event.preventDefault();
-        onClose();
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      if (
+        target instanceof Element &&
+        target.closest(
+          [
+            'input, textarea, select, [contenteditable="true"], [contenteditable=""]',
+            ' [role="combobox"][aria-expanded="true"], [role="listbox"], [role="menu"]',
+            ' [role="dialog"]',
+          ].join(',')
+        )
+      ) {
+        return;
       }
+      event.preventDefault();
+      onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -59,9 +71,7 @@ export function GuideExportWorkspace({
       >
         <WorkspacePanelHeader className="guide-export-heading" actions={headingMeta}>
           <div className="guide-export-title">
-            <WorkspacePanelButton ref={back} title={backLabel} onClick={onClose}>
-              <ArrowLeft size={16} aria-hidden="true" />
-            </WorkspacePanelButton>
+            <EditorBackButton ref={back} label={backLabel} onBack={onClose} />
             <h1 title={title}>{title}</h1>
           </div>
         </WorkspacePanelHeader>

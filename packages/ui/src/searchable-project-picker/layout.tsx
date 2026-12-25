@@ -1,5 +1,6 @@
 import {
   withSearchableProjectPickerDataUiPrefix,
+  withSearchableProjectPickerDisabled,
   withSearchableProjectPickerOptionalProps,
 } from './helpers';
 import { CreateProjectSection, PickerSection, ProjectListState, ProjectSearchField } from './parts';
@@ -18,6 +19,7 @@ function SearchableProjectPickerContent(props: SearchableProjectPickerContentPro
     presentation: props.presentation,
     projects: props.projects,
     visibleProjects: props.visibleProjects,
+    ...withSearchableProjectPickerDisabled(props.disabled),
     ...withSearchableProjectPickerOptionalProps(props),
   };
   const createProjectProps = {
@@ -25,6 +27,7 @@ function SearchableProjectPickerContent(props: SearchableProjectPickerContentPro
     createButtonLabel: props.createButtonLabel,
     onCreateProject: props.onCreateProject,
     ...withSearchableProjectPickerDataUiPrefix(props.dataUiPrefix),
+    ...withSearchableProjectPickerDisabled(props.disabled),
   };
 
   return (
@@ -59,6 +62,7 @@ export function SearchableProjectPickerLayout(props: SearchableProjectPickerLayo
     presentation: props.presentation,
     projects: props.projects,
     visibleProjects: props.visibleProjects,
+    ...withSearchableProjectPickerDisabled(props.disabled),
     ...withSearchableProjectPickerOptionalProps(props),
   };
 

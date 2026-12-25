@@ -49,13 +49,12 @@ it('aligns the recording on its selected screen with one reversible operation an
     ids
   );
   expect(after.tracks.map((track) => track.clips[0]?.sourceId)).toEqual(['A', 'B', 'C']);
-  expect(after.tracks[0]?.position.layout).toEqual({
-    kind: 'column',
-    partnerIds: [after.tracks[1]?.id],
-  });
+  expect(after.tracks[0]?.position.layout).toEqual({ kind: 'full' });
+  expect(after.tracks[1]?.position.layout).toEqual({ kind: 'full' });
+  expect(after.tracks[1]?.webcam).toBeUndefined();
   expect(after.tracks[1]?.clips[0]).toMatchObject({ start: 2, sourceStart: 0 });
   expect(after.tracks[2]?.clips[0]).toMatchObject({ start: 0, sourceStart: 2 });
-  expect(after.tracks[2]?.position.layout.kind).toBe('window');
+  expect(after.tracks[2]?.webcam?.position.layout.kind).toBe('window');
   expect(after.sounds[0]).toMatchObject({ sourceId: 'M', lane: 'voiceover', start: 1.75 });
   const audio = createSequenceAudioPlan(after);
   expect(audio(1).map((part) => part.sourceId)).toEqual(['A']);

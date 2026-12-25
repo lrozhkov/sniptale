@@ -8,12 +8,13 @@ function drawCoverFrame(
   sourceHeight: number,
   width: number,
   height: number,
-  draw: () => void
+  draw: () => void,
+  contain = false
 ) {
   context.fillStyle = '#0f172a';
   context.fillRect(0, 0, width, height);
 
-  const scale = Math.max(width / sourceWidth, height / sourceHeight);
+  const scale = (contain ? Math.min : Math.max)(width / sourceWidth, height / sourceHeight);
   const drawWidth = sourceWidth * scale;
   const drawHeight = sourceHeight * scale;
   const offsetX = (width - drawWidth) / 2;
@@ -28,9 +29,11 @@ function drawCoverFrame(
 
 async function waitForVideoEvent(
   video: HTMLVideoElement,
-  eventName: 'loadeddata' | 'seeked'
+  eventName: 'loadeddata' | 'seeked',
+  signal?: AbortSignal
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const handleSuccess = () => {
       cleanup();
       resolve();
@@ -40,26 +43,35 @@ async function waitForVideoEvent(
       reject(new Error(translate('shared.runtime.readBlobFailed')));
     };
     const cleanup = () => {
+      signal?.removeEventListener('abort', handleError);
       video.removeEventListener(eventName, handleSuccess);
       video.removeEventListener('error', handleError);
     };
 
+    signal?.addEventListener('abort', handleError, { once: true });
     video.addEventListener(eventName, handleSuccess, { once: true });
     video.addEventListener('error', handleError, { once: true });
   });
 }
 
-async function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
-  const seeked = waitForVideoEvent(video, 'seeked');
+async function seekVideo(
+  video: HTMLVideoElement,
+  time: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const seeked = waitForVideoEvent(video, 'seeked', signal);
   video.currentTime = time;
   await seeked;
 }
 
-async function seekVideoToThumbnailFrame(video: HTMLVideoElement): Promise<void> {
-  await waitForVideoEvent(video, 'loadeddata');
+async function seekVideoToThumbnailFrame(
+  video: HTMLVideoElement,
+  signal?: AbortSignal
+): Promise<void> {
+  await waitForVideoEvent(video, 'loadeddata', signal);
 
   if (!Number.isFinite(video.duration) || video.duration <= 0) {
-    await seekVideo(video, Number.MAX_SAFE_INTEGER);
+    await seekVideo(video, Number.MAX_SAFE_INTEGER, signal);
   }
 
   const resolvedDuration = Number.isFinite(video.duration) ? video.duration : video.currentTime;
@@ -68,10 +80,15 @@ async function seekVideoToThumbnailFrame(video: HTMLVideoElement): Promise<void>
   }
 
   const thumbnailTime = Math.min(3, Math.max(0.5, resolvedDuration * 0.1));
-  await seekVideo(video, thumbnailTime);
+  await seekVideo(video, thumbnailTime, signal);
 }
 
-function drawVideoThumbnailFrame(video: HTMLVideoElement, width: number, height: number) {
+function drawVideoThumbnailFrame(
+  video: HTMLVideoElement | HTMLCanvasElement,
+  width: number,
+  height: number,
+  contain = false
+) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -82,11 +99,12 @@ function drawVideoThumbnailFrame(video: HTMLVideoElement, width: number, height:
 
   drawCoverFrame(
     context,
-    video.videoWidth || width,
-    video.videoHeight || height,
+    video instanceof HTMLVideoElement ? video.videoWidth : video.width,
+    video instanceof HTMLVideoElement ? video.videoHeight : video.height,
     width,
     height,
-    () => context.drawImage(video, 0, 0)
+    () => context.drawImage(video, 0, 0),
+    contain
   );
 
   return canvas;
@@ -121,16 +139,28 @@ function createThumbnailVideoElement(objectUrl: string) {
 export async function createVideoThumbnailBlob(
   blob: Blob,
   width = 320,
-  height = 180
+  height = 180,
+  signal?: AbortSignal
 ): Promise<Blob> {
   const objectUrl = URL.createObjectURL(blob);
   const video = createThumbnailVideoElement(objectUrl);
 
   try {
-    await seekVideoToThumbnailFrame(video);
+    await seekVideoToThumbnailFrame(video, signal);
     return canvasToThumbnailBlob(drawVideoThumbnailFrame(video, width, height));
   } finally {
     URL.revokeObjectURL(objectUrl);
     video.src = '';
   }
+}
+
+/** Copy the visible frame synchronously before encoding so playback cannot advance the selection. */
+export function createCurrentFrameThumbnail(frame: HTMLVideoElement | HTMLCanvasElement) {
+  if (
+    frame instanceof HTMLVideoElement
+      ? frame.seeking || frame.readyState < 2 || !frame.videoWidth
+      : !frame.width || !frame.height
+  )
+    throw new Error('frame-unavailable');
+  return canvasToThumbnailBlob(drawVideoThumbnailFrame(frame, 320, 180, true));
 }

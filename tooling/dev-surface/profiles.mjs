@@ -11,7 +11,8 @@ export const SURFACE_PROFILES = Object.freeze({
     route: '/apps/extension/src/editor/index.html',
     readySelector: '#root > *',
     toolSelector: '[data-ui="editor.floating.tool-rail"]',
-    inspectorSelector: '[data-ui="editor.inspector.sidebar-panel"]',
+    inspectorSelector:
+      '[data-ui="editor.floating.layers-panel"], [data-ui="editor.floating.layers-collapsed-toolbar"]',
   },
   'gallery-editor': {
     route: '/apps/extension/src/gallery/index.html',

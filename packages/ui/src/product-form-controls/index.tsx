@@ -6,6 +6,7 @@ import type {
   MutableRefObject,
   TextareaHTMLAttributes,
 } from 'react';
+import { selectFieldOnEntry } from '../compact-inspector-controls/focus';
 import { resolveRangeVisualStyle } from '../range-control/style';
 import { NumberInput, type NumberInputProps } from '../number-input';
 
@@ -101,6 +102,12 @@ export const ProductInput = forwardRef<HTMLInputElement, ProductInputProps>(func
       {...props}
       type={props.type ?? 'text'}
       ref={ref}
+      onFocus={(event) => {
+        props.onFocus?.(event);
+        if (!event.defaultPrevented && event.currentTarget.closest('.sniptale-text-value')) {
+          selectFieldOnEntry(event.currentTarget);
+        }
+      }}
       onBlur={(event) => {
         onBlur?.(event);
         commitStringValue(lastCommittedValueRef, onValueCommit, event.currentTarget.value);
@@ -124,6 +131,12 @@ export const ProductTextarea = forwardRef<HTMLTextAreaElement, ProductTextareaPr
       <textarea
         {...props}
         ref={ref}
+        onFocus={(event) => {
+          props.onFocus?.(event);
+          if (!event.defaultPrevented && event.currentTarget.closest('.sniptale-text-value')) {
+            selectFieldOnEntry(event.currentTarget);
+          }
+        }}
         className={['sniptale-textarea', invalid ? 'sniptale-input-error' : '', className]
           .filter(Boolean)
           .join(' ')}

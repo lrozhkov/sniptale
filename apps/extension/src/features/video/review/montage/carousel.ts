@@ -153,6 +153,16 @@ export function cardSpatial(effect?: CardEffect): CameraSpatialFrame | undefined
   };
 }
 
+// Round the ends of the depth ramp without moving the authored rear slots.
+// The last visible slot of a seven-card layout is at 80% of the ramp.
+function rearDepth(t: number) {
+  const edge = Math.min(t, 1 - t);
+  if (edge >= 0.2) return t;
+  const u = edge / 0.2;
+  const rounded = edge * u * (2 - u);
+  return t < 0.5 ? rounded : 1 - rounded;
+}
+
 export function carouselCard(
   c: Carousel,
   id: string,
@@ -201,39 +211,40 @@ export function carouselCard(
     const u = Math.min(1, a);
     const back = pair ? 0 : Math.min(1, Math.max(0, (a - 1) / (visible / 2 - 1)));
     const fan = !orbit && visible >= 5;
-    // Finish translation ahead of depth and tilt so the card settles in place.
-    const slide = ease((u - 0.12) / 0.88);
-    const arc = Math.sin(Math.PI * slide);
-    const side = pair
-      ? (1 - Math.cos(Math.PI * slide)) / 2
-      : Math.sign(offset) *
-        Math.sin((slide * Math.PI) / 2) *
-        (fan ? 1 : Math.cos((back * Math.PI) / 2));
+    // carouselMotion eases the clock once. Keep the path tangent through each
+    // slot so a longer turn can pass intermediate videos without stopping.
+    const direction = Math.sign(offset);
+    const angle = Math.PI * u;
+    const arc = Math.sin(angle);
     const distance = ease(u);
-    const spread =
-      (fan ? 0.23 + (0.19 * Math.max(0, a - 1)) / (radius - 1) : 0.3) + gap + 0.06 * depth;
-    along = side * spread;
+    const spread = (fan ? 0.23 : 0.3) + gap + 0.06 * depth;
+    const rear = Math.cos((back * Math.PI) / 2);
     if (pair) {
-      across = Math.sign(offset) * arc * (orbit ? 0.28 : 0.24);
-    } else if (orbit) {
-      across =
-        (-(0.16 + 0.25 * depth) *
-          (1 - Math.cos((Math.PI * Math.min(a < 1 ? slide : a, visible / 2)) / (visible / 2)))) /
-        2;
+      // The two videos exchange places on opposite halves of one ellipse.
+      along = (spread * (1 - Math.cos(angle))) / 2;
+      across = direction * arc * (orbit ? 0.28 : 0.24);
+    } else {
+      if (fan) {
+        const step = 0.19 / (radius - 1);
+        // Match the straight outer fan's slope at the first side slot.
+        const front = spread * (1 - (1 - u) ** 3) + step * u ** 4 * (u - 1);
+        along = direction * (front + step * Math.max(0, a - 1));
+      } else {
+        along = direction * spread * Math.sin(angle / 2) * rear;
+      }
+      if (orbit) {
+        const phase = Math.PI * Math.min(1, a / (visible / 2));
+        across = (-(0.16 + 0.25 * depth) * (1 - Math.cos(phase))) / 2;
+      }
+      // Separate the front faces while they exchange paint order.
+      across += direction * arc ** 2 * (orbit ? 0.09 : 0.04) * depth;
     }
-    const crossing = Math.sin(Math.PI * u);
     const sideScale = Math.max(0.3, Math.min(1, c.scale / 100 + (0.5 - depth) * 0.3));
-    scale = 1 - (1 - sideScale) * distance - back * 0.18 - crossing * crossing * 0.16;
-    // Separate the two front faces where their paint order exchanges.
-    if (!pair && u < 1) {
-      const clearance = Math.min(0.32, size * 0.45);
-      along += Math.sign(offset) * Math.max(0, clearance - Math.abs(along)) * arc ** 2;
-      across += Math.sign(offset) * arc ** 2 * (orbit ? 0.09 : 0.04) * depth;
-    }
+    const recession = 1 - (1 - u * u) ** 4;
+    scale = 1 - (1 - sideScale) * recession - rearDepth(back) * 0.18;
+    scale -= arc ** 2 * (pair ? 0.12 : 0.09);
     const turn =
-      (pair
-        ? distance
-        : Math.sign(offset) * Math.sin((distance * Math.PI) / 2) * (u < 1 ? 1 : Math.abs(side))) *
+      (pair ? distance : direction * Math.sin(angle / 2) * (fan ? 1 : rear)) *
       Math.min(75, c.angle * (0.5 + depth));
     effect.x = Math.max(-75, Math.min(75, c.tilt + (c.vertical ? turn : 0)));
     effect.y = c.vertical ? 0 : -turn;

@@ -274,4 +274,243 @@ it('keeps rejected text draft retryable and preserves frame metadata capture', a
   await act(async () => button('Use this frame').click());
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit.mock.calls[0]![0].sources[0].title).toBe('Retry title');
+  expect(host.querySelector('form')).toBeNull();
+  await act(async () => button('Edit step details').click());
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Step title"]')!.value).toBe('');
+});
+
+async function openWithProps(
+  extra: Partial<Parameters<typeof GuideVideoFrameResources>[0]> = {},
+  duration = 5
+) {
+  await act(async () =>
+    root.render(
+      <GuideVideoFrameResources
+        mediaId="video"
+        disabled={false}
+        onImport={submit}
+        t={createTranslator('en')}
+        {...extra}
+      />
+    )
+  );
+  const video = host.querySelector('video')!;
+  Object.defineProperty(video, 'error', { value: null, configurable: true });
+  Object.defineProperty(video, 'readyState', { value: 2, configurable: true });
+  Object.defineProperty(video, 'duration', { value: duration, configurable: true });
+  await act(async () => video.dispatchEvent(new Event('loadeddata', { bubbles: true })));
+  return video;
+}
+
+async function seekTo(video: HTMLVideoElement, time: number) {
+  await act(async () => {
+    video.currentTime = time;
+    video.dispatchEvent(new Event('timeupdate', { bubbles: true }));
+  });
+}
+
+it('seeks, removes and imports selected frames chronologically with their times and actions', async () => {
+  const action = {
+    id: 'click-1',
+    kind: 'CLICK' as const,
+    time: 1.1,
+    duration: 0.4,
+    label: 'Save',
+    point: { x: 0.5, y: 0.5 },
+    target: null,
+  };
+  io.load.mockResolvedValue({
+    blob: new Blob(['video']),
+    filename: 'video.webm',
+    recordingId: 'recording',
+    actions: [action],
+  });
+  io.capture.mockImplementation(async (node: HTMLVideoElement) => ({
+    blob: new Blob([`png-${node.currentTime}`]),
+    timeSeconds: node.currentTime,
+  }));
+
+  const video = await openWithProps();
+  await seekTo(video, 3.25);
+  await act(async () => button('Select frame').click());
+  await seekTo(video, 1.125);
+  await act(async () => button('Select frame').click());
+  await seekTo(video, 4.5);
+  await act(async () => button('Select frame').click());
+
+  const times = [...host.querySelectorAll('.guide-video-selection-time')].map(
+    (node) => node.textContent
+  );
+  expect(times).toEqual(['0:01.13', '0:03.25', '0:04.50']);
+
+  const jumpFirst = host.querySelectorAll<HTMLButtonElement>('.guide-video-selection-jump')[0]!;
+  await act(async () => jumpFirst.click());
+  expect(video.currentTime).toBe(1.125);
+
+  const removeLast = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Remove frame 0:04.50"]'
+  )!;
+  await act(async () => removeLast.click());
+  expect(host.querySelectorAll('.guide-video-selection-item').length).toBe(2);
+
+  await act(async () => button('Insert selected (2)').click());
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0]![0]).toMatchObject({
+    placement: { kind: 'steps' },
+    sources: [
+      {
+        kind: 'video-frame',
+        source: {
+          recordingId: 'recording',
+          filename: 'video.webm',
+          timeSeconds: 1.125,
+          action,
+        },
+        title: '',
+        description: '',
+      },
+      {
+        kind: 'video-frame',
+        source: {
+          recordingId: 'recording',
+          filename: 'video.webm',
+          timeSeconds: 3.25,
+        },
+        title: '',
+        description: '',
+      },
+    ],
+  });
+  expect(submit.mock.calls[0]![0].sources[1].source.action).toBeUndefined();
+  expect(host.querySelector('.guide-video-selection-list')).toBeNull();
+  expect(button('Add frame as step')).not.toBeNull();
+});
+
+it('selects frames from recorded actions, toggles individual actions, and clears selection', async () => {
+  io.load.mockResolvedValue({
+    blob: new Blob(['video']),
+    filename: 'video.webm',
+    recordingId: 'recording',
+    actions: [
+      {
+        id: 'a1',
+        kind: 'CLICK',
+        time: 1,
+        duration: 0.3,
+        label: 'Open',
+        point: null,
+        target: null,
+      },
+      {
+        id: 'a2',
+        kind: 'KEY',
+        time: 2.5,
+        duration: 0.3,
+        label: 'Enter',
+        point: null,
+        target: null,
+      },
+    ],
+  });
+  await openWithProps();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[title="Select all actions"]')!.click()
+  );
+  expect(host.querySelectorAll('.guide-video-selection-item').length).toBe(2);
+
+  const toggleFirst = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Remove frame 1.00"]'
+  )!;
+  await act(async () => toggleFirst.click());
+  expect(host.querySelectorAll('.guide-video-selection-item').length).toBe(1);
+
+  await act(async () => button('Clear').click());
+  expect(host.querySelector('.guide-video-selection-list')).toBeNull();
+});
+
+it('preserves selected frames on batch failure or cancellation and succeeds on retry', async () => {
+  io.capture.mockImplementation(async (node: HTMLVideoElement) => ({
+    blob: new Blob([`png-${node.currentTime}`]),
+    timeSeconds: node.currentTime,
+  }));
+  const video = await openWithProps();
+  await seekTo(video, 1);
+  await act(async () => button('Select frame').click());
+  await seekTo(video, 2.5);
+  await act(async () => button('Select frame').click());
+
+  submit.mockResolvedValueOnce(false);
+  await act(async () => button('Insert selected (2)').click());
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.querySelectorAll('.guide-video-selection-item').length).toBe(2);
+
+  let releaseCapture: ((value: { blob: Blob; timeSeconds: number }) => void) | undefined;
+  io.capture.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseCapture = resolve;
+      })
+  );
+  await act(async () => button('Insert selected (2)').click());
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+  });
+  await act(async () => releaseCapture?.({ blob: new Blob(['late']), timeSeconds: 1 }));
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(host.querySelectorAll('.guide-video-selection-item').length).toBe(2);
+
+  await act(async () => button('Insert selected (2)').click());
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[1]![0].sources).toHaveLength(2);
+  expect(host.querySelector('.guide-video-selection-list')).toBeNull();
+});
+
+it('disables multi-frame selection for single-only targets and enforces per-target limits', async () => {
+  const singleTargets = [
+    { kind: 'replace-image' as const, stepId: 's1', blockId: 'b1' },
+    { kind: 'tour-image' as const, slideId: 'sl1' },
+    { kind: 'tour-background' as const, slideId: 'sl1' },
+    { kind: 'tour-stage-background' as const },
+  ];
+  for (const target of singleTargets) {
+    await openWithProps({ target });
+    expect([...host.querySelectorAll('button')].find((n) => n.textContent === 'Select frame')).toBe(
+      undefined
+    );
+    expect(host.querySelector('button[title="Select all actions"]')).toBeNull();
+    expect(button('Use this frame')).not.toBeNull();
+  }
+
+  const manyActions = Array.from({ length: 55 }, (_, index) => ({
+    id: `act-${index}`,
+    kind: 'CLICK' as const,
+    time: (index + 1) * 0.1,
+    duration: 0.05,
+    label: `A${index}`,
+    point: null,
+    target: null,
+  }));
+  io.load.mockResolvedValue({
+    blob: new Blob(['video']),
+    filename: 'video.webm',
+    recordingId: 'recording',
+    actions: manyActions,
+  });
+
+  await openWithProps(
+    { mediaId: 'video-blocks', target: { kind: 'blocks', stepId: 'step-1' } },
+    10
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[title="Select all actions"]')!.click()
+  );
+  expect(host.querySelectorAll('.guide-video-selection-item').length).toBe(50);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('50');
+
+  await openWithProps({ mediaId: 'video-tour', target: { kind: 'tour-slides' } }, 10);
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[title="Select all actions"]')!.click()
+  );
+  expect(host.querySelectorAll('.guide-video-selection-item').length).toBe(55);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
 });

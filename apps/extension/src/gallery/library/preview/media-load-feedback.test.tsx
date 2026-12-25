@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createVideoProjectItem } from '../actions/test-support';
+import { createImageProjectItem } from '../test-support/items';
 import type { GalleryMediaItem } from '../items';
 import { PreviewPanel } from './index';
 import { PreviewMedia } from './media';
@@ -354,7 +355,7 @@ it('blocks requested-item actions and retained-frame zoom until presentation or 
   expect(
     Boolean(
       container
-        ?.querySelector('[data-ui="gallery.preview.inspectorContent"] input')
+        ?.querySelector('[data-ui="gallery.preview.inspectorHeader"] input')
         ?.closest('[inert]')
     )
   ).toBe(false);
@@ -364,7 +365,7 @@ it('blocks requested-item actions and retained-frame zoom until presentation or 
       {...createProps({ item: next, previewUrl: 'blob:b', previewRequestRevision: 2 })}
     />
   );
-  const filename = container?.querySelector('[data-ui="gallery.preview.inspectorContent"] input');
+  const filename = container?.querySelector('[data-ui="gallery.preview.inspectorHeader"] input');
   expect(filename).not.toBeNull();
   expect(filename?.closest('[inert]')).not.toBeNull();
   const image = container?.querySelector('img');
@@ -479,4 +480,22 @@ it('keeps one Space owner while preparing a replacement and never toggles the re
   renderNode(null);
   expect(press().defaultPrevented).toBe(false);
   expect(play).toHaveBeenCalledTimes(2);
+});
+
+it('holds the presented frame until the image project has decoded', () => {
+  renderNode(<PreviewMedia {...createProps({ previewUrl: 'blob:first' })} />);
+  ImagePreloaderStub.deferLoad = true;
+  const item = createImageProjectItem();
+  renderNode(
+    <PreviewMedia {...createProps({ item, previewUrl: null, previewLoadStatus: 'loading' })} />
+  );
+  expect(container?.querySelector('img')?.getAttribute('src')).toBe('blob:first');
+  renderNode(
+    <PreviewMedia
+      {...createProps({ item, previewUrl: 'blob:project', previewLoadStatus: 'ready' })}
+    />
+  );
+  expect(container?.querySelector('img')?.getAttribute('src')).toBe('blob:first');
+  act(() => ImagePreloaderStub.instances.at(-1)?.onload?.());
+  expect(container?.querySelector('img')?.getAttribute('src')).toBe('blob:project');
 });

@@ -66,6 +66,7 @@ export function useTrashRetentionPolicy() {
             settings.localStoragePolicy[key as keyof LocalStoragePolicy] ===
             prior.policy?.[key as keyof LocalStoragePolicy]
         );
+      if (samePolicy && prior.status === 'ready') return;
       revision.current += 1;
       pending.current = null;
       publish({

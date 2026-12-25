@@ -8,11 +8,11 @@ import { GalleryModalFrame } from './frame';
 import type { ImportConflictModalProps } from './types';
 
 const importSummaryClassName =
-  'mt-4 divide-y divide-[var(--sniptale-color-border-soft)] rounded-[4px] border ' +
-  'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)] px-3';
+  'mt-3 divide-y divide-[var(--sniptale-color-border-soft)] rounded-[var(--sniptale-control-radius)] ' +
+  'border border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-muted)] px-3';
 
 const importSummaryRowClassName =
-  'flex min-h-8 items-center justify-between gap-4 py-2 text-[13px] leading-[18px] font-medium';
+  'flex min-h-8 items-center justify-between gap-4 py-1.5 text-[13px] leading-[18px] font-medium';
 
 const STRATEGIES: MediaHubImportConflictStrategy[] = ['skip', 'duplicate', 'replace'];
 
@@ -42,7 +42,9 @@ function ImportSummaryRow(props: { label: string; value: string | number }) {
   return (
     <div className={importSummaryRowClassName}>
       <span className="text-[var(--sniptale-color-text-secondary)]">{props.label}</span>
-      <span className="font-medium text-[var(--sniptale-color-text-primary)]">{props.value}</span>
+      <span className="font-medium tabular-nums text-[var(--sniptale-color-text-primary)]">
+        {props.value}
+      </span>
     </div>
   );
 }
@@ -88,7 +90,7 @@ function ImportStrategySelect(props: {
   strategy: MediaHubImportConflictStrategy;
 }) {
   return (
-    <div className="mt-4">
+    <div className="mt-3.5">
       <label
         htmlFor="gallery-import-conflict-strategy"
         className="mb-1 block text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]"
@@ -109,7 +111,7 @@ function ImportStrategySelect(props: {
         }))}
         onChange={props.onChange}
       />
-      <p className="mt-1.5 text-sm leading-5 font-normal text-[var(--sniptale-color-text-secondary)]">
+      <p className="mt-1.5 text-[12px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)]">
         {getStrategyDescription(props.strategy)}
       </p>
     </div>
@@ -136,7 +138,7 @@ export function ImportConflictModalContent({
           ? 'gallery.importModal.description'
           : 'gallery.importModal.noConflictsDescription'
       )}
-      maxWidthClassName="max-w-lg"
+      maxWidth="32rem"
       onClose={onClose}
     >
       <ImportSummary summary={summary} />
@@ -147,7 +149,10 @@ export function ImportConflictModalContent({
           onChange={setSelectedStrategy}
         />
       ) : null}
-      <div className="mt-4 flex justify-end gap-2">
+      <div
+        className="sticky bottom-0 z-10 -mx-4 mt-4 flex shrink-0 flex-wrap items-center justify-end gap-2
+        bg-[var(--sniptale-color-surface-panel)] px-4 py-3"
+      >
         <ProductActionButton compact type="button" onClick={onClose} tone="secondary">
           {translate('common.actions.cancel')}
         </ProductActionButton>

@@ -4,7 +4,12 @@ import { Check } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { resolveCompactGridClassName } from '@sniptale/ui/compact-inspector-controls/grid';
 import { cx } from './shared';
-import { measureSegmentWidth, useInspectorFitting, useInspectorLayout } from './layout';
+import {
+  InspectorParameterRow,
+  measureSegmentWidth,
+  useInspectorFitting,
+  useInspectorLayout,
+} from './layout';
 import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import { CompactSelect } from './select';
 
@@ -62,6 +67,7 @@ function InspectorSegments<T extends string>(
     const element = host.current;
     if (!element) return;
     const token = ++lifetime.current;
+    let context: CanvasRenderingContext2D | null | undefined;
     let disposed = false;
     const current = () => token === lifetime.current && !disposed && element.isConnected;
     const measure = () => {
@@ -75,7 +81,8 @@ function InspectorSegments<T extends string>(
       if (!iconOnly) {
         const available = element.clientWidth;
         if (!available) return null;
-        const context = element.ownerDocument.createElement('canvas').getContext('2d');
+        if (context === undefined)
+          context = element.ownerDocument.createElement('canvas').getContext('2d');
         if (!context) return null;
         const style = getComputedStyle(element);
         context.font = style.font;
@@ -103,7 +110,8 @@ function InspectorSegments<T extends string>(
     element
       .querySelectorAll('.sniptale-property-segments > button')
       .forEach((button) => observer?.observe(button));
-    void document.fonts?.ready.then(fit);
+    const fonts = element.ownerDocument.fonts;
+    if (fonts && fonts.status !== 'loaded') void fonts.ready.then(fit);
     const afterBlur = () => queueMicrotask(fit);
     element.addEventListener('focusout', afterBlur);
     return () => {
@@ -132,7 +140,9 @@ function InspectorSegments<T extends string>(
           data-ui="shared.ui.compact-inspector.segmented-row"
           data-property-segments=""
           data-icon-only={iconOnly ? 'true' : undefined}
-          data-visible-icons={props.showOptionLabels ? '' : undefined}
+          data-visible-icons={
+            props.showOptionLabels && props.options.some((option) => option.icon) ? '' : undefined
+          }
           className={'sniptale-property-segments sniptale-framed-segments'}
           style={{
             gridTemplateColumns: `repeat(${props.options.length}, minmax(${iconOnly ? '0' : 'max-content'}, 1fr))`,
@@ -232,6 +242,146 @@ function SegmentedOption<T extends string>(props: {
   );
 }
 
+type CompactIconRadioOption<T extends string | number> = {
+  value: T;
+  label: string;
+  title?: string | undefined;
+  content: React.ReactNode;
+  disabled?: boolean | undefined;
+};
+
+/** Handles vertical arrow, Home, and End navigation for custom radio button lists. */
+export function handleRadioChoiceKeyDown<T extends string>(
+  event: React.KeyboardEvent<HTMLButtonElement>,
+  options: {
+    disabled?: boolean | undefined;
+    index: number;
+    items: readonly { value: T }[];
+    current: T | '';
+    onSelect(value: T): void;
+  }
+): void {
+  if (options.disabled) return;
+  const count = options.items.length;
+  const next = {
+    Home: 0,
+    End: count - 1,
+    ArrowDown: (options.index + 1) % count,
+    ArrowUp: (options.index + count - 1) % count,
+  }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  const target = event.currentTarget.parentElement?.children[next];
+  if (target instanceof HTMLElement) target.focus();
+  const nextOption = options.items[next];
+  if (nextOption && nextOption.value !== options.current) options.onSelect(nextOption.value);
+}
+
+/** Parameter row hosting a typed segmented selector that supports an empty mixed state. */
+export function CompactSegmentedChoiceRow<T extends string>(props: {
+  label: string;
+  stacked?: boolean | undefined;
+  columns: 1 | 2 | 3 | 4 | 5;
+  value: T | '';
+  options: Array<{ value: T; label: string }>;
+  onChange(value: T): void;
+}) {
+  return (
+    <InspectorParameterRow label={props.label} stacked={!!props.stacked}>
+      <CompactSegmentedSelector
+        ariaLabel={props.label}
+        value={props.value}
+        columns={props.columns}
+        options={props.options}
+        onChange={(value) => {
+          const selected = props.options.find((option) => option.value === value);
+          if (selected) props.onChange(selected.value);
+        }}
+      />
+    </InspectorParameterRow>
+  );
+}
+
+/** Keeps arrow, Home, and End navigation within enabled radios of the group. */
+function handleRadioGroupKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  const key = event.key;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
+  const buttons = [
+    ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+  ].filter((button) => !button.disabled);
+  const index = buttons.findIndex((button) => button === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const next =
+    key === 'Home'
+      ? 0
+      : key === 'End'
+        ? buttons.length - 1
+        : (index + (key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1) + buttons.length) %
+          buttons.length;
+  buttons[next]!.focus();
+  buttons[next]!.click();
+}
+
+/** Framed icon or compact-glyph radio group with roving tabIndex and keyboard navigation. */
+export function CompactIconRadioGroup<T extends string | number>(props: {
+  ariaLabel: string;
+  options: readonly CompactIconRadioOption<T>[];
+  value: T;
+  disabled?: boolean | undefined;
+  iconOnly?: boolean | undefined;
+  onChange: (value: T) => void;
+}) {
+  const iconOnly = props.iconOnly ?? true;
+  const isOptionDisabled = (option: CompactIconRadioOption<T>) =>
+    Boolean(props.disabled || option.disabled);
+  const selectedFocusableIndex = props.options.findIndex(
+    (option) => !isOptionDisabled(option) && option.value === props.value
+  );
+  const tabStopIndex =
+    selectedFocusableIndex >= 0
+      ? selectedFocusableIndex
+      : props.options.findIndex((option) => !isOptionDisabled(option));
+
+  return (
+    <div className="sniptale-property-choice">
+      <div
+        role="radiogroup"
+        aria-label={props.ariaLabel}
+        data-property-segments=""
+        data-icon-only={iconOnly ? 'true' : undefined}
+        className="sniptale-property-segments sniptale-framed-segments"
+        style={{ gridTemplateColumns: `repeat(${props.options.length}, minmax(0, 1fr))` }}
+        onKeyDown={handleRadioGroupKeyDown}
+      >
+        {props.options.map((option, index) => {
+          const optionDisabled = isOptionDisabled(option);
+          const selected = option.value === props.value;
+          return (
+            <button
+              type="button"
+              key={String(option.value)}
+              data-segment-face=""
+              aria-label={option.label}
+              title={option.title ?? option.label}
+              disabled={optionDisabled}
+              role="radio"
+              aria-checked={selected}
+              tabIndex={!optionDisabled && index === tabStopIndex ? 0 : -1}
+              onClick={() => {
+                if (!optionDisabled) props.onChange(option.value);
+              }}
+            >
+              {option.content}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function OptionRowValue({ value }: { value?: React.ReactNode | undefined }) {
   if (!value) {
     return null;
@@ -251,32 +401,11 @@ export function OptionRowValue({ value }: { value?: React.ReactNode | undefined 
 
 export function OptionToggleIndicator({ active }: { active: boolean }) {
   return (
-    <span
+    <Check
+      size={15}
       data-state={active ? 'active' : 'inactive'}
-      className={cx(
-        'flex h-4 w-7 items-center rounded-full border p-[2px] transition',
-        active
-          ? [
-              'justify-end border-[color:var(--sniptale-color-border-accent-strong)]',
-              'bg-[color:color-mix(in_srgb,var(--sniptale-color-accent)_18%,transparent)]',
-            ].join(' ')
-          : [
-              'justify-start border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_86%,transparent)]',
-              'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_72%,transparent)]',
-            ].join(' ')
-      )}
       aria-hidden="true"
-    >
-      <span
-        className={cx(
-          'flex h-3 w-3 items-center justify-center rounded-full transition',
-          active
-            ? 'bg-[color:var(--sniptale-color-accent)] text-[color:var(--sniptale-color-surface-panel)]'
-            : 'bg-[color:var(--sniptale-color-text-muted)] opacity-55'
-        )}
-      >
-        {active ? <Check size={9} strokeWidth={3} /> : null}
-      </span>
-    </span>
+      className={active ? 'shrink-0 text-[var(--sniptale-color-accent)]' : 'invisible shrink-0'}
+    />
   );
 }

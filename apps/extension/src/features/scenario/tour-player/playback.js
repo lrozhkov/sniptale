@@ -35,6 +35,8 @@ export function createTourPlayback(root, input, { signal, motion, navigate, chro
   let exitStart = 0;
   let assets = input.assets;
   let timeline = null;
+  let sections = [];
+  let section = 0;
   let choice = false;
   const motionPreference = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reduced = () => Boolean(motionPreference?.matches);
@@ -66,7 +68,7 @@ export function createTourPlayback(root, input, { signal, motion, navigate, chro
         state,
       });
       const view = playbackView(elapsed, state);
-      update({ ...view, playing: continuous, mode });
+      update({ ...view, playing: continuous, mode, sections, section });
       chrome?.update({ playing: continuous, state: view.state });
     },
     complete: advance,
@@ -119,6 +121,18 @@ export function createTourPlayback(root, input, { signal, motion, navigate, chro
     audio.show(ended ? null : slide, assets);
     music.configure(tour.backgroundMusic ?? null, assets);
     timeline = tourLinearTimeline(tour, reduced());
+    // Consecutive actions on one source slide share a single scrub section.
+    sections = [];
+    section = 0;
+    timeline?.offsets.forEach((start, position) => {
+      const current = tour.slides[position];
+      if (
+        !current.sourceSlideId ||
+        current.sourceSlideId !== tour.slides[position - 1]?.sourceSlideId
+      )
+        sections.push(start);
+      if (position === index) section = sections.length - 1;
+    });
     const spec = tourPlaybackSpec(tour, ended ? null : slide, assets, reduced());
     ({ entrance, exitStart, duration } = spec);
     setVolumeAvailable(Boolean(tour.backgroundMusic) || tourHasPlayableNarration(tour, assets));

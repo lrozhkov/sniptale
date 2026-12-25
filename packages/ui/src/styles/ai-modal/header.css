@@ -1,8 +1,8 @@
 .sniptale-ai-icon-badge {
-  width: 36px;
-  height: 36px;
-  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 76%, transparent);
-  border-radius: 10px;
+  width: var(--sniptale-control-height);
+  height: var(--sniptale-control-height);
+  background: var(--sniptale-color-field);
+  border-radius: var(--sniptale-control-radius);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -12,25 +12,25 @@
 .sniptale-ai-modal-header-content {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .sniptale-ai-modal-header-icon {
-  color: var(--sniptale-accent-light);
+  color: var(--sniptale-color-accent-emphasis);
 }
 
 .sniptale-ai-modal-context-info {
   margin-top: 2px;
-  font-size: 12px;
-  color: var(--sniptale-text-secondary);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
 }
 
 .sniptale-ai-modal-context-title {
-  color: var(--sniptale-text-muted);
+  color: var(--sniptale-color-text-muted);
 }
 
 .sniptale-ai-modal-kbd-hint {
   margin-top: 6px;
-  font-size: 12px;
-  color: var(--sniptale-text-dim);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-dim);
 }

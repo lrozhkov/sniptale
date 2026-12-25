@@ -236,7 +236,7 @@ it('keeps document commands beside search', () => {
   act(() => root.render(<Fixture count={3} voice={voiceAccess()} />));
   list();
   const searchRow = host.querySelector('input[type="search"]')!.parentElement!.parentElement!;
-  expect(searchRow.contains(button('subtitlesTitle'))).toBe(true);
+  expect(searchRow.contains(button('subtitlesDownload'))).toBe(true);
   expect(searchRow.contains(button('textRewriteAll'))).toBe(true);
   expect(searchRow.contains(button('textFragmentAdd'))).toBe(true);
 });
@@ -293,12 +293,12 @@ it('labels a recorded phrase by its visible intervals and jumps to its first vis
 it('opens exclusive local subtitles without configured voice access and returns focus to scope trigger', () => {
   act(() => root.render(<Fixture count={3} />));
   list();
-  act(() => button('subtitlesTitle').click());
+  act(() => button('subtitlesDownload').click());
   expect(host.querySelector('[data-form]')?.getAttribute('data-ids')).toBe('text-0,text-1,text-2');
   expect(host.querySelector('[data-form]')?.getAttribute('data-whole')).toBe('true');
   expect(host.querySelector('[data-ui="gallery.videoReview.textDocument"]')).not.toBeNull();
   act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
-  expect(document.activeElement).toBe(button('subtitlesTitle'));
+  expect(document.activeElement).toBe(button('subtitlesDownload'));
   act(() => button('speechBatch').click());
   act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
   act(() => button('subtitlesSelected').click());
@@ -442,6 +442,15 @@ it('selects all matching phrases beyond the first fifty rendered rows and remove
   expect(button('textFragmentDelete').disabled).toBe(false);
   act(() => button('textFragmentDelete').click());
   expect(current.fragments).toHaveLength(0);
+});
+
+it('offers one way to add the first phrase and reveals search after creation', () => {
+  act(() => root.render(<Fixture count={0} />));
+  expect(host.querySelector('.review-text-chrome')).toBeNull();
+  act(() => button('textFragmentAdd').click());
+  expect(current.fragments).toHaveLength(1);
+  expect(host.querySelector('.review-text-chrome')).not.toBeNull();
+  expect(document.activeElement).toBe(host.querySelector('textarea'));
 });
 
 it('creates an empty manual fragment without mounting speech API and focuses its editor', () => {
@@ -594,7 +603,7 @@ it('steps filtered phrases via prev/next without remounting and keeps non-duplic
   });
   act(() => rowOpen('text-1').click());
   const drawer = detail()!;
-  expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.trackTab');
+  expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.subtitlesTitle');
   expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.textFragment 2');
 
   expect(button('textFragmentNext')?.title).toBe('gallery.videoReview.textFragmentNext');
@@ -612,11 +621,11 @@ it('steps filtered phrases via prev/next without remounting and keeps non-duplic
   expect(detail()).toBeNull();
   expect(document.activeElement).toBe(rowOpen('text-1'));
 
-  act(() => button('subtitlesTitle').click());
+  act(() => button('subtitlesDownload').click());
   const opHeader = host.querySelector(
     '[data-ui="gallery.videoReview.textOperationDrawer"] h2'
   )?.textContent;
-  expect(opHeader).toContain('gallery.videoReview.trackTab');
+  expect(opHeader).toContain('gallery.videoReview.subtitlesTitle');
   expect(opHeader).toContain('gallery.videoReview.subtitlesFileTitle');
 });
 

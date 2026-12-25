@@ -65,15 +65,16 @@ export function TourNarrationSettings({
   const title = t(
     objectId ? 'scenario.editor.tourObjectNarration' : 'scenario.editor.tourSlideNarration'
   );
+  const resourceName =
+    (narration && resources.find((r) => r.assetId === narration.assetId)?.name) ||
+    t('scenario.editor.tourNarration');
   return (
     <GuideInspectorGroup id="narration" icon={AudioLines} title={title}>
-      {narration && (
+      {narration ? (
         <>
           <div className="tour-audio-binding">
-            <span title={resources.find((r) => r.assetId === narration.assetId)?.name}>
-              {resources.find((r) => r.assetId === narration.assetId)?.name ||
-                t('scenario.editor.tourNarration')}
-            </span>
+            <AudioLines size={14} aria-hidden="true" />
+            <span title={resourceName}>{resourceName}</span>
             <ScenarioInspectorActionButton
               tone="danger"
               layout="icon"
@@ -81,7 +82,7 @@ export function TourNarrationSettings({
               disabled={disabled}
               onClick={() => update(null)}
             >
-              <Unlink size={15} />
+              <Unlink size={15} aria-hidden="true" />
             </ScenarioInspectorActionButton>
           </div>
           <TourNarrationPreview
@@ -92,6 +93,8 @@ export function TourNarrationSettings({
             t={t}
           />
         </>
+      ) : (
+        <p className="guide-inspector-hint">{t('scenario.editor.tourAudioHint')}</p>
       )}
       <div className="tour-narration-source">
         <SegmentedRow<TourNarrationSource>
@@ -125,6 +128,8 @@ export function TourNarrationSettings({
         catalog={{
           resources,
           disabled,
+          selectedAssetId: narration?.assetId ?? null,
+          parentTitle: title,
           onChoose: (resource) => {
             const voice = materialNarration(resource);
             return update(objectId ? { ...voice, trigger } : voice);

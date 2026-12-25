@@ -88,6 +88,7 @@ it('uses the four requested cloud icons and a neutral, separately labelled switc
   const dialog = document.querySelector('[role=dialog]')!;
   expect(dialog.textContent?.match(/Autosave/g)).toBeNull();
   expect(dialog.textContent).toContain(labels.switch);
+  expect(dialog.querySelector('label .lucide-check')).not.toBeNull();
   expect(
     dialog.querySelector('.peer-checked\\:bg-\\[var\\(--sniptale-color-accent\\)\\]')
   ).toBeNull();

@@ -1,3 +1,5 @@
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
 import { activeReviewKeys } from './render-key-animation';
 import { scheduleReviewKeys, type ReviewKeyCue } from '../../features/video/review/key-animation';
 import { reviewEffectiveActionVisibility } from '../../features/video/review/advanced/track-controls';
@@ -6,7 +8,7 @@ import {
   type ReviewClickCue,
 } from '../../features/video/review/click-animation';
 import { resolveReviewInteractions } from '../../features/video/review/interaction-timeline';
-import { eventInRun } from '../../features/video/review/montage/events';
+import { eventInRun, retainedActionTracks } from '../../features/video/review/montage/events';
 import { capturedEvents, sequenceEventClock, type SequenceEvents } from './sequence-events';
 import type { SequenceLayerContext, SequenceLayerSample } from './sequence-frame-types';
 
@@ -75,6 +77,55 @@ function atEndpoint(cue: ReviewClickCue, delta: number): ReviewClickCue {
   };
 }
 
+/** Rendering and editing must agree on the active interval after cuts and rate changes. */
+export function sequenceCursorMotions(
+  sample: SequenceLayerSample,
+  time: number,
+  context: SequenceLayerContext
+) {
+  return sample.bindings.flatMap(({ binding, elapsed, duration }) => {
+    if (binding.kind !== 'cursor') return [];
+    const motion = context.content?.cursorMotions?.find((item) => item.id === binding.itemId);
+    if (!motion) return [];
+    const start = time - elapsed;
+    return [{ ...motion, start, end: start + duration, timeDomain: 'result' as const }];
+  });
+}
+
+// A manual press belongs to a video track even when the picture is supplied by a
+// composition fragment. Its animation can continue across a seam or a held frame.
+function projectActions(context: SequenceLayerContext) {
+  const { sequence, content } = context;
+  const timeline = content?.interactionTimeline;
+  const manual = new Set(timeline?.presses.map((press) => press.id));
+  const retained = retainedActionTracks(sequence, timeline);
+  retained?.forEach((_track, id) => manual.add(id));
+  const segments = buildReviewTimeMap(sequenceDuration(sequence, content?.audio), []);
+  const tracks = new Map<string, { clicks: ReviewClickCue[]; keys: ReviewKeyCue[] }>();
+  for (const track of sequence.tracks) {
+    const local = new Set(
+      track.bindings
+        ?.filter(
+          (link) => link.kind === 'press' && link.position === 'layer' && link.time === 'project'
+        )
+        .map((link) => link.itemId)
+    );
+    for (const [id, owner] of retained ?? []) if (owner === track.id) local.add(id);
+    if (!local.size || !timeline) continue;
+    const markers = resolveReviewInteractions([], {
+      presses: timeline.presses.filter((press) => local.has(press.id)),
+      overrides: timeline.overrides.filter(({ ref }) => ref.kind === 'action' && local.has(ref.id)),
+    });
+    tracks.set(track.id, {
+      clicks: scheduleReviewClicks(markers, content?.clickAnimations ?? [], segments),
+      keys: scheduleReviewKeys(markers, content?.keyAnimations ?? [], segments),
+    });
+  }
+  return { manual, tracks, retained };
+}
+
+const actionPlans = new WeakMap<SequenceLayerContext, ReturnType<typeof projectActions>>();
+
 /** The layer owns the transform, so points stay in the coordinate space of this source. */
 export async function sequenceCursorOverlays(
   sample: SequenceLayerSample,
@@ -87,15 +138,7 @@ export async function sequenceCursorOverlays(
   const { content } = context;
   const lane = sample.laneSample ?? sample;
   const { source, address } = lane;
-  const cursorMotions = active?.cursor
-    ? sample.bindings.flatMap(({ binding, elapsed, duration }) => {
-        if (binding.kind !== 'cursor') return [];
-        const motion = content?.cursorMotions?.find((item) => item.id === binding.itemId);
-        if (!motion) return [];
-        const start = time - elapsed;
-        return [{ ...motion, start, end: start + duration, timeDomain: 'result' as const }];
-      })
-    : undefined;
+  const cursorMotions = active?.cursor ? sequenceCursorMotions(sample, time, context) : undefined;
   const styles = active?.styles ?? [];
   const cursorAppearance = active?.appearance;
   const cursor = Boolean(
@@ -103,8 +146,18 @@ export async function sequenceCursorOverlays(
     cursorMotions?.some((motion) => motion.inherit?.path || motion.inherit?.appearance)
   );
   const keyStyles = active?.keys ?? [];
+  let plan = actionPlans.get(context);
+  if (!plan) {
+    plan = projectActions(context);
+    actionPlans.set(context, plan);
+  }
+  const manual = plan.tracks.get(sample.eventTrackId);
+  const recorded =
+    styles.some((style) => !plan.manual.has(style.id)) ||
+    keyStyles.some((style) => !plan.manual.has(style.id));
   const run =
-    styles.length || keyStyles.length
+    recorded ||
+    sample.bindings.some(({ binding }) => binding.kind === 'press' && binding.time === 'material')
       ? sequenceEventClock(context.sequence).byClip.get(lane.clip.id)
       : undefined;
   const reach =
@@ -117,7 +170,7 @@ export async function sequenceCursorOverlays(
     ) *
       Math.max(1, ...(run?.segments.map((part) => part.rate) ?? []));
   const recordedCursor =
-    (cursor || run) && sample.laneSample !== null
+    (cursor || (recorded && run)) && sample.laneSample !== null
       ? await events.read(
           context,
           source.id,
@@ -130,34 +183,25 @@ export async function sequenceCursorOverlays(
           signal
         )
       : undefined;
-  const clicks: ReviewClickCue[] = [];
-  const keys: ReviewKeyCue[] = [];
+  const clicks =
+    styles.length && manual
+      ? manual.clicks.filter((cue) => cue.start <= time && time < cue.end)
+      : [];
+  const keys = keyStyles.length && manual ? activeReviewKeys(manual.keys, time) : [];
   if (run) {
     const markers = capturedEvents(recordedCursor ?? null, source.duration).flatMap((marker) => {
       const owned = eventInRun(run, marker);
-      return owned ? [owned] : [];
+      return owned && !plan.retained?.has(owned.ref.id) ? [owned] : [];
     });
     const timeline = content?.interactionTimeline;
-    // A project press can be retimed. Its animation may also outlast the pressed interval.
-    const track = context.sequence.tracks.find((track) => track.id === run.trackId);
-    const local = new Set(
-      track?.bindings
-        ?.filter(
-          (binding) =>
-            binding.kind === 'press' && binding.position === 'layer' && binding.time === 'project'
-        )
-        .map((binding) => binding.itemId)
-    );
-    const projectPresses = timeline?.presses.filter((press) => local.has(press.id)) ?? [];
-    const materialPresses = sample.bindings.flatMap(({ binding, elapsed, duration }) => {
-      if (binding.kind !== 'press' || local.has(binding.itemId)) return [];
+    const presses = sample.bindings.flatMap(({ binding, elapsed, duration }) => {
+      if (binding.kind !== 'press' || binding.time !== 'material') return [];
       const press = timeline?.presses.find((item) => item.id === binding.itemId);
       if (!press) return [];
       const start = lane.time - elapsed;
       const { visualAnchor: _anchor, ...raw } = press;
       return [{ ...raw, start, end: start + duration, timeDomain: 'result' as const }];
     });
-    const presses = [...projectPresses, ...materialPresses];
     const ids = new Set([
       ...markers.map((marker) => marker.ref.id),
       ...presses.map((press) => press.id),

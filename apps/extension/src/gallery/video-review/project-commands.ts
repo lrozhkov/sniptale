@@ -1,3 +1,14 @@
+import { MAX_AUDIO_FADE_SECONDS } from '../../features/video/audio/fades';
+import {
+  importSequenceImage,
+  type StillInput,
+} from '../../composition/video-review/sequence-image';
+import { readLibraryBackground } from '../../composition/background-resources/acquisition';
+import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
+import { getMediaLibraryEntry } from '../../composition/persistence/media-library';
+import { presentationLibraryEntry } from '../../composition/video-review/presentation-selection';
+import { importSequenceVideo } from '../../composition/video-review/sequence-import';
+import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { attachProjectAudio, audioCommand, type AudioAction } from './project-audio';
 import { reviewCommand, type projectReview } from './project-review';
 import {
@@ -24,7 +35,7 @@ import type {
 } from '../../workflows/video-review/session-types';
 import type { LoadedReview } from '../../composition/video-review/use-session';
 import { sequenceDuration } from '../../features/video/review/montage/clock';
-import { isReviewSpeedRate } from '../../features/video/review/speed';
+import { isSequenceRate } from '../../features/video/review/speed';
 import {
   isSequenceAppearance,
   isSequenceStyle,
@@ -32,10 +43,12 @@ import {
   isSequenceAudioSettings,
   isSequenceDecoration,
   isSequenceComposition,
+  isWebcamLayout,
   isSequencePosition,
 } from '../../features/video/review/montage/parser';
 import { audioClipFields } from '../../features/video/review/advanced/types';
 import { parseReviewTransitionSettings } from '../../features/video/review/transition-edit';
+import type { ClipTimingCommand } from '../../features/video/review/montage/clip-timing';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import type {
   ReviewLibraryInsert,
@@ -56,6 +69,7 @@ const tracks = {
   zoom: true,
   text: true,
   annotationEffects: true,
+  canvasGraphics: true,
   webcam: true,
   originalAudio: true,
   voiceover: true,
@@ -65,10 +79,37 @@ const tracks = {
 
 const id = z.string().min(1).max(512);
 const instant = z.number().nonnegative();
+const audioFade = instant.max(MAX_AUDIO_FADE_SECONDS);
 const range = z.strictObject({ start: instant, end: z.number().positive() });
 const selection = { trackId: id, clipId: id };
-const clipSelection = { ...selection, group: z.array(id).min(2).exactOptional() };
+const sync = z.array(id).exactOptional();
+const clipSelection = { ...selection, sync, group: z.array(id).min(2).exactOptional() };
 const sequenceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('clip-timing'),
+    destination: id.exactOptional(),
+    clips: z.array(id).min(1),
+    follow: z.boolean(),
+    items: z
+      .array(
+        z.strictObject({
+          kind: z.enum([
+            'shape',
+            'effect',
+            'label',
+            'focus',
+            'cursor',
+            'press',
+            'music',
+            'voiceover',
+            'sound',
+            'caption',
+          ]),
+          itemId: id,
+        })
+      )
+      .min(1),
+  }),
   z.strictObject({
     kind: z.literal('replace-source'),
     sourceId: id,
@@ -105,6 +146,10 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('split'), ...selection, time: instant }),
   z.strictObject({
     kind: z.literal('insert'),
+    sync,
+    overwrite: z.literal(true).exactOptional(),
+    still: z.literal(true).exactOptional(),
+    insertRange: range.exactOptional(),
     trackId: id,
     mediaId: id,
     mute: z.boolean(),
@@ -116,6 +161,7 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('trim'),
+    partnerId: id.exactOptional(),
     ...selection,
     edge: z.enum(['start', 'end']),
     sourceTime: instant,
@@ -123,11 +169,13 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('remove'), ...clipSelection, ripple: z.boolean() }),
   z.strictObject({
     kind: z.enum(['move', 'duplicate']),
+    solo: z.literal(true).exactOptional(),
     ...clipSelection,
     toTrackId: id,
     time: instant,
     ripple: z.boolean(),
     closeGap: z.boolean().optional(),
+    overwrite: z.literal(true).exactOptional(),
   }),
   z.strictObject({ kind: z.literal('lock'), trackId: id, locked: z.boolean() }),
   z.strictObject({ kind: z.literal('visibility'), trackId: id, visible: z.boolean() }),
@@ -136,6 +184,12 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('composition'), value: z.custom(isSequenceComposition) }),
   z.strictObject({ kind: z.literal('position'), trackId: id, value: z.custom(isSequencePosition) }),
   z.strictObject({ kind: z.literal('remove-position'), trackId: id, keyId: id }),
+  z.strictObject({
+    kind: z.literal('clip-fade'),
+    ...selection,
+    edge: z.enum(['start', 'end']),
+    seconds: z.number().min(0).max(172800),
+  }),
   z.strictObject({
     kind: z.literal('sync'),
     ...selection,
@@ -153,6 +207,11 @@ const sequenceSchema = z.discriminatedUnion('kind', [
     after: range.nullable(),
   }),
   z.strictObject({ kind: z.literal('add-track'), trackId: id }),
+  z.strictObject({
+    kind: z.literal('webcam-layout'),
+    trackId: id,
+    value: z.custom(isWebcamLayout),
+  }),
   z.strictObject({ kind: z.literal('rename-track'), trackId: id, name: z.string().max(256) }),
   z.strictObject({ kind: z.literal('delete-track'), trackId: id }),
   z.strictObject({
@@ -172,6 +231,8 @@ const sequenceSchema = z.discriminatedUnion('kind', [
           .max(audioClipFields.volume.max)
           .nullable()
           .exactOptional(),
+        fadeIn: audioFade.exactOptional(),
+        fadeOut: audioFade.exactOptional(),
         speedMode: z.enum(['speed', 'mute']).exactOptional(),
       })
       .refine((value) => Object.keys(value).length > 0),
@@ -189,12 +250,19 @@ const sequenceSchema = z.discriminatedUnion('kind', [
     soundId: id,
     edit: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('remove') }),
+      z.strictObject({
+        kind: z.literal('fade'),
+        edge: z.enum(['fadeIn', 'fadeOut']),
+        seconds: audioFade,
+      }),
       z.strictObject({ kind: z.enum(['move', 'split', 'trim-start', 'trim-end']), time: instant }),
       z.strictObject({ kind: z.literal('settings'), audio: z.custom(isSequenceAudioSettings) }),
     ]),
   }),
   z.strictObject({
     kind: z.literal('cut'),
+    sync,
+    discard: z.boolean().exactOptional(),
     trackId: id,
     range,
     mode: z.enum(['ripple', 'background']),
@@ -204,9 +272,11 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('restore'), trackId: id, cutId: id }),
   z.strictObject({
     kind: z.literal('speed'),
+    anchorEnd: z.literal(true).exactOptional(),
+    spacing: z.enum(['free', 'shift', 'overwrite']).exactOptional(),
     trackIds: z.array(id).nonempty(),
     range,
-    rate: z.number().refine((value) => value === 1 || isReviewSpeedRate(value)),
+    rate: z.number().refine(isSequenceRate),
     audio: z.enum(['speed', 'mute']).optional(),
   }),
   z.strictObject({
@@ -237,6 +307,7 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 type ApprovedSequenceCommand =
+  | ClipTimingCommand
   | Extract<
       SequenceCommand,
       { kind: Exclude<z.infer<typeof sequenceSchema>['kind'], 'insert' | 'replace-source'> }
@@ -292,6 +363,13 @@ const schema = z.discriminatedUnion('kind', [
   }),
   audioCommand,
   z.strictObject({
+    kind: z.literal('sequence-video'),
+    upload: z.uuid().optional(),
+    libraryId: id.optional(),
+    still: z.literal(true).optional(),
+    copy: z.boolean(),
+  }),
+  z.strictObject({
     kind: z.literal('presentation'),
     slot: z.enum(['intro', 'outro']),
     muted: z.boolean(),
@@ -301,7 +379,8 @@ const schema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('image'),
     target: z.enum(editingImageTargets),
-    upload: z.uuid(),
+    upload: z.uuid().optional(),
+    libraryId: id.optional(),
     styleId: id.optional(),
     layer: z.strictObject({ compositionId: id }).exactOptional(),
     originMediaId: id.optional(),
@@ -321,6 +400,13 @@ const schema = z.discriminatedUnion('kind', [
     attachment: z.enum(['content', 'viewport']).optional(),
     plane: z.strictObject({ width: z.number().positive(), height: z.number().positive() }),
   }),
+  z.strictObject({
+    kind: z.literal('project-cover'),
+    url: z
+      .string()
+      .max(512 * 1024)
+      .regex(/^data:image\/(webp|png);base64,[A-Za-z0-9+/]+=*$/),
+  }),
   z.strictObject({ kind: z.literal('rename'), name: z.string().trim().min(1).max(256) }),
   z.strictObject({ kind: z.literal('reset'), sourceId: id.optional() }),
   z.strictObject({ kind: z.literal('save') }),
@@ -331,12 +417,15 @@ type Command = z.infer<typeof schema>;
 export type EditorAction =
   | z.infer<typeof reviewCommand>
   | AudioAction
+  | ({ kind: 'sequence-video'; still: true; copy: false; signal: AbortSignal } & StillInput)
+  | { kind: 'sequence-video'; file: File; signal: AbortSignal; copy: boolean }
   | ImageAction
   | PresentationAction
   | Extract<Command, { kind: 'annotation' | 'sequence' | 'reset' | 'sequence-preview' }>
   | ReviewEditorChange
   | { kind: 'advanced'; advanced: unknown }
   | { kind: 'tracks'; changes: Parameters<Session['setTrackControls']>[0] }
+  | { kind: 'project-cover'; url: string }
   | { kind: 'rename'; name: string }
   | { kind: 'autosave'; enabled: boolean }
   | { kind: 'save' | 'flush' };
@@ -346,6 +435,7 @@ export type EditorReceipt = {
   checkpoint: string | null;
   rebased?: boolean;
   audioDuration?: number;
+  importedVideo?: string;
   preview?: ReviewSequencePreview;
 };
 
@@ -436,6 +526,27 @@ export function projectCommands(
     const { workspace } = before.snapshot;
     let accepted;
     switch (change.kind) {
+      case 'sequence-video': {
+        if (
+          !before.document.sequence ||
+          Boolean(change.upload) === Boolean(change.libraryId) ||
+          Boolean(file) !== Boolean(change.upload)
+        )
+          throw Error('invalid');
+        if (change.still) {
+          const input = file ? { file } : change.libraryId ? { libraryId: change.libraryId } : null;
+          if (!input || change.copy) throw Error('invalid');
+          const importedVideo = await importSequenceImage(input, new AbortController().signal);
+          return { ...events.capture(), checkpoint: null, importedVideo };
+        }
+        if (!file) throw Error('invalid');
+        const importedVideo = await importSequenceVideo(
+          file,
+          change.copy,
+          new AbortController().signal
+        );
+        return { ...events.capture(), checkpoint: null, importedVideo };
+      }
       case 'sequence-preview':
       case 'sequence': {
         if (file || !before.document.sequence) throw new Error('invalid');
@@ -532,12 +643,32 @@ export function projectCommands(
       }
       case 'image': {
         if (
-          !file ||
+          Boolean(change.upload) === Boolean(change.libraryId) ||
+          Boolean(file) !== Boolean(change.upload) ||
           (change.styleId && change.layer) ||
           ((change.styleId || change.layer) && change.target !== 'background')
         )
           throw Error('invalid');
-        await attachProjectImage(session, change, file, new AbortController().signal, () => {
+        const signal = new AbortController().signal;
+        if (change.libraryId) {
+          if (
+            change.originMediaId ||
+            (change.target !== 'background' && change.target !== 'watermark')
+          )
+            throw Error('invalid');
+          const entry = await getMediaLibraryEntry(change.libraryId);
+          if (!entry || !presentationLibraryEntry(entry) || entry.kind === 'video')
+            throw Error('invalid');
+          const image = await readLibraryBackground(
+            change.libraryId,
+            signal,
+            change.target === 'watermark' ? prepareStaticLogo : undefined
+          );
+          file = image.file;
+          change.originMediaId = change.libraryId;
+        }
+        if (!file) throw Error('invalid');
+        await attachProjectImage(session, change, file, signal, () => {
           if (!available()) throw Error('stale');
         });
         break;
@@ -575,6 +706,17 @@ export function projectCommands(
             if (!available()) throw Error('stale');
           },
         });
+        break;
+      }
+      case 'project-cover': {
+        const cover = await dataUrlToBlob(change.url);
+        const bitmap = await createImageBitmap(cover);
+        try {
+          if (bitmap.width !== 320 || bitmap.height !== 180 || !available()) throw Error('invalid');
+        } finally {
+          bitmap.close();
+        }
+        accepted = await session.setProjectCover(cover);
         break;
       }
       case 'rename':

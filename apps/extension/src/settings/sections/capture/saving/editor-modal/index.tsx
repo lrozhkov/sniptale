@@ -5,6 +5,7 @@ import { SavePresetEditorFields } from './fields';
 import { useSavePresetEditorState } from './state';
 import type { SavePresetEditorModalProps } from './types';
 import { SettingsEditorDialog } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import { translate } from '../../../../../platform/i18n';
 
 /**
@@ -42,7 +43,7 @@ export function SavePresetEditorModal(props: SavePresetEditorModalProps) {
               setPath={state.setPath}
             />
             {state.saveFailed ? (
-              <p role="alert" className="mt-3 text-sm text-[var(--sniptale-color-danger)]">
+              <p role="alert" className={`${settingsErrorClassName} mt-3`}>
                 {translate('savePresets.editor.saveFailed')}
               </p>
             ) : null}

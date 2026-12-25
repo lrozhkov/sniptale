@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
+import type { Dispatch, KeyboardEvent, SetStateAction } from 'react';
 import { buildRecentCommandPaletteActionIds, buildCommandPaletteGroups } from './helpers';
 import type { CommandPaletteAction } from './types';
 import {
@@ -10,7 +10,8 @@ import {
 export function useCommandPaletteController(
   actions: readonly CommandPaletteAction[],
   isOpen: boolean,
-  storageKey?: string
+  storageKey?: string,
+  autoFocus = true
 ) {
   const inputRef = useRef<HTMLInputElement>(null);
   const recentActionIdsRef = useRef<string[]>([]);
@@ -30,10 +31,15 @@ export function useCommandPaletteController(
   const flatActions = useMemo(() => groups.flatMap((group) => group.actions), [groups]);
   const flatActionIds = useMemo(() => flatActions.map((action) => action.id), [flatActions]);
 
+  useEffect(() => {
+    if (!isOpen || !autoFocus) return;
+    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen, autoFocus]);
+
   useCommandPaletteOpenState(
     isOpen,
     storageKey,
-    inputRef,
     recentActionIdsRef,
     setQuery,
     setRecentActionIds,
@@ -59,7 +65,6 @@ export function useCommandPaletteController(
 function useCommandPaletteOpenState(
   isOpen: boolean,
   storageKey: string | undefined,
-  inputRef: RefObject<HTMLInputElement | null>,
   recentActionIdsRef: React.MutableRefObject<string[]>,
   setQuery: (value: string) => void,
   setRecentActionIds: (value: string[]) => void,
@@ -81,23 +86,10 @@ function useCommandPaletteOpenState(
       }
     });
 
-    const frameId = window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
-
     return () => {
       active = false;
-      window.cancelAnimationFrame(frameId);
     };
-  }, [
-    inputRef,
-    isOpen,
-    recentActionIdsRef,
-    setQuery,
-    setRecentActionIds,
-    setSelectedIndex,
-    storageKey,
-  ]);
+  }, [isOpen, recentActionIdsRef, setQuery, setRecentActionIds, setSelectedIndex, storageKey]);
 }
 
 function useCommandPaletteSelectionState(

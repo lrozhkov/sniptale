@@ -166,6 +166,11 @@ it('enforces schema, lane identities and order, preserving the original on refus
     { fullFrame: 1 },
     { radius: -1 },
     { fill: 'blue' },
+    { graphicTrack: ' screen' },
+    { graphicTrack: 'a'.repeat(257) },
+    { graphicTrack: '__proto__' },
+    { graphicTrack: 'constructor' },
+    { graphicTrack: 'prototype' },
     { visualAnchor: [] },
     { x: NaN },
     { width: 0 },
@@ -502,7 +507,7 @@ it('follows a later painted shape in Gallery and Native without moving an indepe
 });
 
 it.each([true, false])(
-  'keeps only a safely separated live label after transfer (attached %s)',
+  'keeps a live sample under titles and camera motion after transfer (attached %s)',
   (attached) => {
     const { input, shape } = scene();
     input.ui.tracks.zoom = true;
@@ -532,13 +537,11 @@ it.each([true, false])(
           resolveVideoCompositionFrame(project, at).visualLayers.some(
             (l) => l.kind === 'shape' && l.sampleOwner
           )
-        ).toBe(false);
+        ).toBe(true);
       }
       const layers = resolveVideoCompositionFrame(project, 1).visualLayers;
       expect(layers.some((l) => l.kind === 'text')).toBe(true);
-      expect(layers.some((l) => l.kind === 'shape' && l.sampleOwner)).toBe(y === 0.06);
-      if (y === 0.06)
-        expect(layers.find((l) => l.kind === 'shape')).toMatchObject({ isolateSample: true });
+      expect(layers.some((l) => l.kind === 'shape' && l.sampleOwner)).toBe(true);
     }
   }
 );

@@ -276,6 +276,19 @@ function tangent(points: readonly DynamicStrokePoint[], index: number) {
   return { x: (next.x - previous.x) / length, y: (next.y - previous.y) / length };
 }
 
+function needsRoundJoin(a: DrawingPoint, b: DrawingPoint, c: DrawingPoint, radius: number) {
+  if (isSharp(a, b, c)) return true;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const ex = c.x - b.x;
+  const ey = c.y - b.y;
+  const before = dx * dx + dy * dy;
+  const after = ex * ex + ey * ey;
+  // Compare radius * |sin(turn)| to the shorter segment without normalizing every sample.
+  const offset = radius * (dx * ey - dy * ex);
+  return offset * offset > before * after * Math.min(before, after);
+}
+
 function roundedJoin(
   center: DynamicStrokePoint,
   startNormal: DrawingPoint,
@@ -284,9 +297,9 @@ function roundedJoin(
 ) {
   const startAngle = Math.atan2(startNormal.y, startNormal.x);
   let delta = Math.atan2(endNormal.y, endNormal.x) - startAngle;
-  while (delta <= -Math.PI) delta += Math.PI * 2;
-  while (delta > Math.PI) delta -= Math.PI * 2;
-  const steps = Math.max(2, Math.min(6, Math.ceil(Math.abs(delta) / (Math.PI / 10))));
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  while (delta >= Math.PI) delta -= Math.PI * 2;
+  const steps = Math.max(2, Math.ceil(Math.abs(delta) / (Math.PI / 14)));
   return Array.from({ length: steps + 1 }, (_, step) => {
     const angle = startAngle + delta * (step / steps);
     return { x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius };
@@ -354,26 +367,47 @@ function computeDrawingStrokeOutline(
       options.preview ? PREVIEW_SMOOTHING_STEP_PX : SMOOTHING_STEP_PX
     )
   );
+  // Until speed is known, start at the fast-stroke width and let motion open the tip.
+  const tip = Math.max(8, width * MIN_WIDTH_RATIO);
   const length = points.reduce((sum, point, index) => {
     const previous = points[index - 1];
-    return previous ? sum + distance(previous, point) : sum;
+    const travelled = previous ? sum + distance(previous, point) : sum;
+    if (options.dynamicWidth && point.width > tip && travelled < width) {
+      const progress = travelled / width;
+      point.width = tip + (point.width - tip) * progress * progress * (3 - 2 * progress);
+    }
+    return travelled;
   }, 0);
-  if (points.length === 1 || length <= Math.max(1, width * 0.2)) return dot(points);
+  if (
+    points.length === 1 ||
+    length <= Math.max(1, (options.dynamicWidth ? Math.min(width, tip) : width) * 0.2)
+  )
+    return dot(points);
   const left: DrawingPoint[] = [];
   const right: DrawingPoint[] = [];
   points.forEach((point, index) => {
     const previous = points[index - 1];
     const next = points[index + 1];
     const radius = Math.max(0.5, point.width / 2);
-    if (previous && next && isSharp(previous, point, next)) {
+    if (previous && next && needsRoundJoin(previous, point, next, radius)) {
       const incoming = normal(previous, point);
       const outgoing = normal(point, next);
-      left.push(...roundedJoin(point, incoming, outgoing, radius));
-      right.push(
+      const turn = incoming.x * outgoing.y - incoming.y * outgoing.x;
+      // When the inner offset folds back, a reverse arc cancels the stroke's winding.
+      // Route that edge through the centre and round only the exposed edge.
+      const inner = turn > 0 ? left : right;
+      const outer = turn > 0 ? right : left;
+      const sign = turn > 0 ? -1 : 1;
+      inner.push(
+        { x: point.x - incoming.x * sign * radius, y: point.y - incoming.y * sign * radius },
+        { x: point.x, y: point.y },
+        { x: point.x - outgoing.x * sign * radius, y: point.y - outgoing.y * sign * radius }
+      );
+      outer.push(
         ...roundedJoin(
           point,
-          { x: -incoming.x, y: -incoming.y },
-          { x: -outgoing.x, y: -outgoing.y },
+          { x: incoming.x * sign, y: incoming.y * sign },
+          { x: outgoing.x * sign, y: outgoing.y * sign },
           radius
         )
       );

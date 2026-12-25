@@ -23,6 +23,7 @@ vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => ({
   ProductInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
   ProductSelect: (props: {
     'aria-label'?: string;
+    disabled?: boolean;
     menuPlacement?: 'auto' | 'bottom';
     menuScrollable?: boolean;
     onChange: (value: string) => void;
@@ -33,6 +34,7 @@ vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => ({
       aria-label={props['aria-label']}
       data-menu-placement={props.menuPlacement}
       data-menu-scrollable={String(props.menuScrollable)}
+      disabled={props.disabled}
       value={props.value}
       onChange={(event) => props.onChange(event.currentTarget.value)}
     >
@@ -166,10 +168,12 @@ it('creates a named profile and submits the selected output combination', () => 
   expect(container?.textContent).toContain('settings.videoQuality.createTitle');
   const host = container?.querySelector('[data-ui="settings.editor-dialog.host"]');
   const modal = host?.querySelector('[data-width][data-max-height][data-backdrop]');
+  expect(host?.getAttribute('data-footer-placement')).toBe('content');
   expect(modal).not.toBeNull();
   expect(modal?.getAttribute('data-width')).toBe('560px');
   expect(modal?.getAttribute('data-max-height')).toBe('100dvh');
   expect(modal?.getAttribute('data-backdrop')).not.toContain('backdrop-blur-sm');
+  expect(container?.textContent).toContain('settings.videoQuality.geometryHelp');
   const body = container?.querySelector('[data-modal-body]');
   const footer = container?.querySelector('[data-modal-footer]');
   expect(body?.className).toContain('sniptale-settings-form');
@@ -399,6 +403,12 @@ it.each(['checking', 'unavailable', 'busy'])('blocks submission while %s', (stat
     busy: state === 'busy',
     profile: { id: 'custom:test', name: 'Test', configuration: DEFAULT_VIDEO_OUTPUT_PROFILE },
   });
+  if (state === 'busy') {
+    expect(container?.querySelector<HTMLInputElement>('input')?.disabled).toBe(true);
+    expect(
+      Array.from(container?.querySelectorAll('select') ?? []).every((select) => select.disabled)
+    ).toBe(true);
+  }
   act(() =>
     container
       ?.querySelector('form')

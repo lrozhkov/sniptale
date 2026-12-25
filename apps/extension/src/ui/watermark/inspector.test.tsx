@@ -243,7 +243,7 @@ it('previews logo opacity and accepts one normalized opacity without changing it
   props.settings = { ...props.settings!, mode: 'image', image };
   await render();
   const slider = host.querySelector<HTMLInputElement>(
-    'input[type="range"][aria-label="gallery.videoReview.watermarkOpacity"]'
+    'input[type="range"][aria-label="gallery.videoReview.watermarkOpacity range"]'
   )!;
   act(() => {
     slider.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
@@ -257,13 +257,10 @@ it('previews logo opacity and accepts one normalized opacity without changing it
   act(() => slider.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true })));
   expect(props.onPreview).toHaveBeenLastCalledWith(null);
 
-  const edit = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="gallery.videoReview.watermarkOpacity"]'
-  )!;
-  act(() => edit.click());
   const input = host.querySelector<HTMLInputElement>(
-    'input[role="spinbutton"][aria-label="gallery.videoReview.watermarkOpacity"]'
+    'input[type="text"][aria-label="gallery.videoReview.watermarkOpacity"]'
   )!;
+  act(() => input.focus());
   expect(document.activeElement).toBe(input);
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '35');
@@ -378,9 +375,9 @@ it('commits held stepper changes when canvas previews are echoed into settings',
   await act(async () => root.render(<Controlled />));
   const size = () =>
     host.querySelector<HTMLInputElement>('input[aria-label="gallery.videoReview.watermarkSize"]')!;
-  const stepper = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="gallery.videoReview.watermarkSize increase"]'
-  )!;
+  const stepper = size()
+    .closest('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')!
+    .querySelector<HTMLButtonElement>('button[aria-label="shared.ui.numericIncrease"]')!;
   const before = Number(size().value);
   const after = before + 1;
   act(() => stepper.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));

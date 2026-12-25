@@ -23,6 +23,26 @@ export function ReviewPresentationBinding({
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   const request = editor.picker;
+  const trigger = useRef<HTMLElement | null>(null);
+  const errorActions =
+    editor.canRetry || editor.audioUnsupported ? (
+      <>
+        {editor.canRetry && (
+          <ReviewButton
+            label={translate('gallery.videoReview.retry')}
+            disabled={editor.pending}
+            onClick={() => void editor.retry()}
+          />
+        )}
+        {editor.audioUnsupported && (
+          <ReviewButton
+            label={translate('gallery.videoReview.presentationRetryMuted')}
+            disabled={editor.pending}
+            onClick={() => void editor.retryMuted()}
+          />
+        )}
+      </>
+    ) : null;
   return (
     <div ref={anchor} className="space-y-2">
       <ReviewPresentationInspector
@@ -36,32 +56,39 @@ export function ReviewPresentationBinding({
         slotModes={editor.slotModes}
         pending={editor.pending}
         error={editor.error}
+        errorActions={errorActions}
         onChange={(settings) => void editor.change(settings)}
         onPreview={editor.preview}
         onMode={(slot, mode) => void editor.mode(slot, mode)}
-        onChoose={editor.choose}
+        onChoose={(slot, kind, source) => {
+          const active = anchor.current?.ownerDocument.activeElement;
+          trigger.current = active instanceof HTMLElement ? active : null;
+          editor.choose(slot, kind, source);
+        }}
         onReset={() => void editor.reset()}
         onJoinPreview={onJoinPreview}
         previewDisabled={mainDuration !== undefined && mainDuration <= 0}
       />
-      {editor.canRetry && (
-        <ReviewButton
-          label={translate('gallery.videoReview.retry')}
-          disabled={editor.pending}
-          onClick={() => void editor.retry()}
-        />
-      )}
-      {editor.audioUnsupported && (
-        <ReviewButton
-          label={translate('gallery.videoReview.presentationRetryMuted')}
-          disabled={editor.pending}
-          onClick={() => void editor.retryMuted()}
-        />
-      )}
       {request?.source === 'computer' && <ComputerSelection request={request} editor={editor} />}
       {request?.source === 'library' && (
         <ReviewPresentationLibrary
-          anchor={anchor.current}
+          anchor={trigger.current}
+          inspectorTitle={translate(
+            request.slot === 'intro'
+              ? 'gallery.videoReview.presentationIntro'
+              : 'gallery.videoReview.presentationOutro'
+          )}
+          onUpload={(file) => void editor.selectComputer(request, file)}
+          notice={
+            editor.error && (
+              <div className="space-y-2 px-2 text-xs" role="alert">
+                <p>{editor.error}</p>
+                {errorActions && (
+                  <div className="flex flex-wrap items-center gap-2">{errorActions}</div>
+                )}
+              </div>
+            )
+          }
           kind={request.kind}
           busy={editor.pending}
           onClose={editor.cancel}

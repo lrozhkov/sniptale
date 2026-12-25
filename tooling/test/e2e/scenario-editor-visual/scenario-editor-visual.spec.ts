@@ -1,9 +1,11 @@
 import { expect, type Locator } from '@playwright/test';
+import { openProjectMedia } from './scenario-mode';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import { verifyGuideAppearance } from './scenario-editor-visual.appearance-steps';
 import { test } from '../support/extension-fixture';
 import { assertVisualAcceptance } from './scenario-editor-visual.assertions';
 import {
+  openScenarioOutput,
   stateOption,
   createPageIssueCollector,
   openVisualHarness,
@@ -194,9 +196,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const menu = page.locator('.guide-action-menu');
     await expect(menu).toBeVisible();
     await expect(menu).toHaveAttribute('data-theme', theme);
-    await expect(
-      menu.getByRole('button', { name: 'Duplicate project', exact: true })
-    ).toBeFocused();
+    await expect(menu.getByRole('menuitem', { name: 'Export', exact: true })).toBeFocused();
     const box = await menu.boundingBox();
     expect(box?.width).toBeLessThanOrEqual(240);
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(1280);
@@ -326,17 +326,27 @@ test('resources open in a wide drawer and return focus to their inspector', asyn
   hostOrigin,
 }, testInfo) => {
   await openVisualHarness(page, hostOrigin, 'dark', 'en', { width: 1280, height: 900 });
-  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
+  const library = page.locator('#guide-library-panel');
+  await openProjectMedia(page);
+  const materials = page.locator('#guide-project-materials');
+  await expect(materials).toBeVisible();
   const trigger = await openGuideImageLibrary(page);
-  const drawer = page.getByRole('dialog', { name: 'Resources', exact: true });
+  const drawer = page.locator('#guide-resource-drawer');
   await expect(drawer).toBeVisible();
-  expect((await drawer.boundingBox())?.width).toBeGreaterThan(900);
-  await expect(
-    page.locator('.guide-library-panel').getByRole('tab', { name: 'Resources', exact: true })
-  ).toBeVisible();
+  const inspectorBox = (await page.locator('#guide-inspector-panel').boundingBox())!;
+  const drawerBox = (await drawer.boundingBox())!;
+  expect(drawerBox.width).toBeCloseTo(inspectorBox.width, 0);
+  expect(drawerBox.x + drawerBox.width).toBeCloseTo(1280 - 8, 0);
+  await expect(library.locator('.guide-inspector-heading h2')).toHaveText('Outline');
+  await expect(library.locator('.guide-panel-heading button')).toHaveCount(1);
   await expect(drawer.getByRole('navigation', { name: 'Library sections' })).toBeVisible();
   await drawer.getByRole('button', { name: 'Library screenshot.png', exact: true }).click();
-  await expect(drawer.locator('.guide-library-preview img')).toBeVisible();
+  const preview = drawer.locator('.guide-library-preview');
+  await expect(preview.locator('img')).toBeVisible();
+  const libraryBox = (await library.boundingBox())!;
+  const previewBox = (await preview.boundingBox())!;
+  expect(previewBox.x).toBeGreaterThanOrEqual(libraryBox.x + libraryBox.width);
+  expect(previewBox.x + previewBox.width).toBeLessThanOrEqual(drawerBox.x);
   await page.setViewportSize({ width: 1280, height: 560 });
   const box = await drawer.boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
@@ -353,6 +363,9 @@ test('resources open in a wide drawer and return focus to their inspector', asyn
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
   await expect(trigger).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(materials).toHaveCount(0);
+  await expect(page.locator('[data-primary-menu]')).toBeFocused();
 });
 
 test('workspace has three aligned surface headers and restores panels by section', async ({
@@ -384,13 +397,11 @@ test('workspace has three aligned surface headers and restores panels by section
     .getByRole('button', { name: 'Close', exact: true })
     .click();
   await expect(center.getByRole('button', { name: 'Outline', exact: true })).toBeVisible();
-  await center.getByRole('button', { name: 'Resources', exact: true }).click();
-  await expect(
-    page.locator(
-      '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
-    )
-  ).toBeVisible();
-  await expect(center.getByRole('button', { name: 'Resources', exact: true })).toHaveCount(0);
+  await expect(center.getByRole('button', { name: 'Project media', exact: true })).toHaveCount(0);
+  await center.getByRole('button', { name: 'Outline', exact: true }).click();
+  await expect(page.locator('#guide-library-panel')).toBeVisible();
+  await expect(page.locator('#guide-library-panel .guide-panel-heading button')).toHaveCount(1);
+  await expect(center.getByRole('button', { name: 'Outline', exact: true })).toHaveCount(0);
   await page
     .locator('#guide-inspector-panel')
     .getByRole('button', { name: 'Close', exact: true })
@@ -443,7 +454,7 @@ test('project title uses the center and history sits beside the outer menu', asy
   const before = (await title.boundingBox())!.width;
   await title.focus();
   expect(await title.evaluate((element) => getComputedStyle(element).outlineStyle)).toBe('none');
-  expect((await title.boundingBox())!.width).toBeCloseTo(before, 0);
+  await expect.poll(async () => (await title.boundingBox())!.width).toBeGreaterThan(before);
   const menu = header.locator('.guide-action-menu-anchor');
   const redo = header.getByRole('button', { name: 'Redo', exact: true });
   expect((await menu.boundingBox())!.x).toBeGreaterThan((await redo.boundingBox())!.x);
@@ -540,34 +551,75 @@ test('image drops append, replace and fill slots with one Undo per gesture', asy
   page,
   hostOrigin,
 }) => {
-  await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1440, height: 1000 });
-  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
-  const resource = page.locator('.guide-resource-main').first();
+  await openVisualHarness(
+    page,
+    hostOrigin,
+    'light',
+    'en',
+    { width: 1440, height: 1000 },
+    'compare',
+    { distinctImages: '1' }
+  );
+  const materials = page.locator('#guide-project-materials');
+  const openMaterials = async () => {
+    await openProjectMedia(page);
+    await expect(materials).toBeVisible();
+  };
+  const closeMaterials = async () => {
+    await page.keyboard.press('Escape');
+    await expect(materials).toHaveCount(0);
+    await expect(page.locator('[data-primary-menu]')).toBeFocused();
+  };
+  await openMaterials();
+  const resource = materials.locator('.guide-resource-main[title="before"]');
   const step = page.locator('article#compare');
   const count = await step.locator('.guide-block').count();
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
-  await resource.dragTo(step.locator('.guide-step-title'));
+  const dragMaterial = async (target: Locator) => {
+    await target.scrollIntoViewIfNeeded();
+    await resource.hover();
+    await page.mouse.down();
+    // Start the drag inside the drawer before hit-testing the document behind it.
+    const source = await resource.boundingBox();
+    await page.mouse.move(source!.x + 8, source!.y + 8, { steps: 4 });
+    await expect(page.locator('.guide-catalog-backdrop')).toHaveCSS('pointer-events', 'none');
+    await target.hover();
+    await page.mouse.up();
+    await expect(page.locator('.guide-catalog-backdrop')).toHaveCSS('pointer-events', 'auto');
+  };
+  await dragMaterial(step.locator('.guide-step-title'));
   await expect(step.locator('.guide-block')).toHaveCount(count + 1);
+  await closeMaterials();
   await undo.click();
   await expect(step.locator('.guide-block')).toHaveCount(count);
   const image = step.locator('[data-kind="image"]').last();
   const id = await image.getAttribute('data-block-id');
-  const original = await image.locator('img').getAttribute('src');
-  await resource.dragTo(image.locator('img'));
+  // Undo reopens the original blob with a fresh object URL.
+  const readImage = () =>
+    image.locator('img').evaluate(async (img) => {
+      const response = await fetch((img as HTMLImageElement).src);
+      return Array.from(new Uint8Array(await response.arrayBuffer()));
+    });
+  const original = await readImage();
+  await openMaterials();
+  const resourceSrc = (await resource.locator('img').getAttribute('src')) ?? '';
+  expect(resourceSrc).toBeTruthy();
+  await dragMaterial(image.locator('img'));
   await expect(step.locator('.guide-block')).toHaveCount(count);
   await expect(image).toHaveAttribute('data-block-id', id!);
-  await expect(image.locator('img')).toHaveAttribute(
-    'src',
-    (await resource.locator('img').getAttribute('src')) ?? ''
-  );
+  await expect(image.locator('img')).toHaveAttribute('src', resourceSrc);
+  expect(await readImage()).not.toEqual(original);
+  await closeMaterials();
   await undo.click();
-  await expect(image.locator('img')).toHaveAttribute('src', original!);
+  await expect.poll(readImage).toEqual(original);
   await insertGuideBlock(page, step, 'Image');
   const slot = step.locator('[data-kind="image-slot"]');
   const slotId = await slot.getAttribute('data-block-id');
-  await resource.dragTo(slot.getByRole('button', { name: 'Upload image', exact: true }));
+  await openMaterials();
+  await dragMaterial(slot.getByRole('button', { name: 'Upload image', exact: true }));
   await expect(slot).toHaveCount(0);
   await expect(step.locator(`[data-block-id="${slotId}"]`)).toHaveAttribute('data-kind', 'image');
+  await closeMaterials();
   await undo.click();
   await expect(slot).toHaveCount(1);
   const transfer = await page.evaluateHandle(async () => {
@@ -609,7 +661,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const id = await slot.getAttribute('data-block-id');
     const trigger = slot.getByRole('button', { name: 'Image library', exact: true });
     await trigger.click();
-    const drawer = page.getByRole('dialog', { name: 'Resources', exact: true });
+    const drawer = page.locator('#guide-resource-drawer');
     await expect(drawer.getByRole('group', { name: 'Add images' })).toHaveCount(0);
     await drawer.getByRole('button', { name: 'Library screenshot.png', exact: true }).click();
     await expect(drawer.locator('.guide-library-preview img')).toBeVisible();
@@ -663,11 +715,25 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     hostOrigin,
   }, testInfo) => {
     await openVisualHarness(page, hostOrigin, theme, 'en', { width: 1440, height: 1000 });
-    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
-    const trigger = page.locator(
-      '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
+    const materials = page.locator('#guide-project-materials');
+    const trigger = materials.locator(
+      '.guide-image-upload-compact .guide-action-menu-anchor > button'
     );
-    const drawer = page.getByRole('dialog', { name: 'Resources', exact: true });
+    const drawer = page.locator('#guide-resource-drawer');
+    const openLibrary = async () => {
+      if (!(await materials.isVisible())) {
+        await openProjectMedia(page);
+        await expect(materials).toBeVisible();
+      }
+      await openGuideImageLibrary(page);
+    };
+    const closeMaterials = async () => {
+      if (await materials.isVisible()) {
+        await page.keyboard.press('Escape');
+        await expect(materials).toHaveCount(0);
+        await expect(page.locator('[data-primary-menu]')).toBeFocused();
+      }
+    };
     const card = drawer.getByRole('button', { name: 'Library screenshot.png', exact: true });
     const dragToDocument = async (target: Locator) => {
       await card.hover();
@@ -678,11 +744,12 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const empty = page.locator('article#text-only');
     const initial = await empty.locator('.guide-block').count();
     await empty.scrollIntoViewIfNeeded();
-    await openGuideImageLibrary(page);
+    await openLibrary();
     await dragToDocument(empty.locator('.guide-step-title'));
     await expect(drawer).toHaveCount(0);
     await expect(empty.locator('.guide-block')).toHaveCount(initial + 1);
     await expect(page.getByRole('status').first()).toHaveText('Saved');
+    await closeMaterials();
     await undo.click();
     await expect(empty.locator('.guide-block')).toHaveCount(initial);
     const step = page.locator('article#compare');
@@ -690,26 +757,28 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const existing = step.locator('[data-block-id="before"]');
     const caption = await existing.locator('figcaption').textContent();
     await existing.scrollIntoViewIfNeeded();
-    await openGuideImageLibrary(page);
+    await openLibrary();
     await dragToDocument(existing.locator('img'));
     await expect(drawer).toHaveCount(0);
     await expect(step.locator('.guide-block')).toHaveCount(count);
     await expect(existing.locator('figcaption')).toHaveText(caption ?? '');
     await expect(page.getByRole('status').first()).toHaveText('Saved');
+    await closeMaterials();
     await undo.click();
     await insertGuideBlock(page, step, 'Image');
     const slot = step.locator('[data-kind="image-slot"]');
     await slot.scrollIntoViewIfNeeded();
-    await openGuideImageLibrary(page);
+    await openLibrary();
     await dragToDocument(slot);
     await expect(drawer).toHaveCount(0);
     await expect(slot).toHaveCount(0);
     await expect(page.getByRole('status').first()).toHaveText('Saved');
+    await closeMaterials();
     await undo.click();
     await expect(slot).toHaveCount(1);
     await undo.click();
     await expect(step.locator('.guide-block')).toHaveCount(count);
-    await openGuideImageLibrary(page);
+    await openLibrary();
     await card.hover();
     const point = await card.boundingBox();
     if (!point) throw new Error('Missing library card');
@@ -728,12 +797,13 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await expect(drawer).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await expect(step.locator('.guide-block')).toHaveCount(count);
-    await openGuideImageLibrary(page);
+    await openLibrary();
     await dragToDocument(page.locator('.guide-page-header'));
     await expect(drawer).toHaveCount(0);
     await expect(step.locator('.guide-block')).toHaveCount(count);
     await expect(empty.locator('.guide-block')).toHaveCount(initial);
     await expect(page.getByRole('status').first()).toHaveText('Saved');
+    await closeMaterials();
   });
 }
 
@@ -1075,9 +1145,11 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const url = new URL(page.url());
     url.searchParams.set('videoFixture', '1');
     await page.goto(url.toString());
-    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
+    await openProjectMedia(page);
+    const materials = page.locator('#guide-project-materials');
+    await expect(materials).toBeVisible();
     await openGuideImageLibrary(page);
-    const drawer = page.getByRole('dialog', { name: 'Resources', exact: true });
+    const drawer = page.locator('#guide-resource-drawer');
     await expect(drawer.locator('input[type="file"]')).toHaveCount(0);
     await expect(
       drawer.locator('.guide-resource-modes,.guide-resource-drawer-heading')
@@ -1085,13 +1157,18 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await drawer.getByRole('button', { name: 'Library screenshot.png', exact: true }).click();
     await expect(drawer.locator('.guide-library-preview img')).toBeVisible();
     const list = drawer.locator('[data-ui="library-materials-list"]');
-    await expect(list).toHaveAttribute('data-layout', 'strip');
-    const preview = drawer.locator('[data-ui="library-material-preview"]');
+    await expect(list).toHaveAttribute('data-layout', 'grid');
+    const preview = drawer.locator('.guide-library-preview');
+    const libraryBounds = await page.locator('#guide-library-panel').boundingBox();
+    const drawerBounds = await drawer.boundingBox();
     const listBounds = await list.boundingBox();
     const previewBounds = await preview.boundingBox();
-    expect(listBounds && previewBounds && previewBounds.y >= listBounds.y + listBounds.height).toBe(
-      true
-    );
+    expect(
+      libraryBounds && previewBounds && previewBounds.x >= libraryBounds.x + libraryBounds.width
+    ).toBe(true);
+    expect(
+      drawerBounds && previewBounds && previewBounds.x + previewBounds.width <= drawerBounds.x
+    ).toBe(true);
     expect(previewBounds?.height).toBeGreaterThan(listBounds?.height ?? 0);
     await drawer.getByRole('button', { name: 'Video', exact: true }).click();
     await drawer.getByRole('button', { name: 'Library motion.webm', exact: true }).click();
@@ -1166,9 +1243,9 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       .click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(
-      inspector.getByRole('heading', { name: 'Весь сценарий', exact: true })
+      inspector.getByRole('heading', { name: 'Всё руководство', exact: true })
     ).toBeVisible();
-    await expect(inspector.locator('h2')).toHaveText('Весь сценарий');
+    await expect(inspector.locator('h2')).toHaveText('Всё руководство');
     const clipped = await inspector.evaluate((node) =>
       [...node.querySelectorAll('button span, .guide-inspector-choice > span')]
         .filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
@@ -1408,7 +1485,13 @@ for (const [theme, locale] of [
       .click();
     await expect(feedback).toHaveCount(0);
     await expect(autosave).toHaveAttribute('aria-label', /Saved|Сохранено/u);
-    await page.reload();
+    // The editor updates history to its extension route. HTTP needs the harness runtime on reload.
+    const reopen = new URL(page.url());
+    reopen.pathname = SCENARIO_EDITOR_VISUAL_HARNESS_PATH;
+    reopen.searchParams.set('skipSeed', '1');
+    reopen.searchParams.set('locale', locale);
+    reopen.searchParams.set('theme', theme);
+    await page.goto(reopen.href);
     await expect(title).toHaveValue(
       locale === 'en' ? 'Recoverable guide edits' : 'Восстанавливаемые изменения'
     );
@@ -1452,13 +1535,13 @@ test('below HD the editor keeps its layout and scrolls horizontally to controls'
   }
   await page.setViewportSize({ width: 1280, height: 560 });
   await page.locator('.guide-page-header .guide-action-menu-anchor button').click();
-  await page.getByRole('button', { name: 'Delete project', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete project', exact: true }).click();
   const cancel = page.getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true });
   await expect(cancel).toBeInViewport();
   await cancel.click();
   await page.screenshot({ path: '.tmp/backlog7/b14-minimum-viewport.png', fullPage: false });
   await page.setViewportSize({ width: 800, height: 560 });
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await openScenarioOutput(page, 'Export');
   await expect(page.locator('.guide-export-workspace')).toHaveCSS('min-width', '1280px');
   await viewport.evaluate((node) => {
     node.scrollLeft = node.scrollWidth;

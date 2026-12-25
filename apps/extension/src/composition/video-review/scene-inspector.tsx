@@ -1,7 +1,8 @@
 import { useAudioPresets } from '../audio-preset-resources/use-audio-presets';
-import { ReviewAudioPresetControls } from './audio-preset-drawer';
+import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
+import { WindowHeaderScaleField } from '../../workflows/browser-frame/scale-field';
 import { WindowHeaderSettings } from '../../workflows/browser-frame/settings';
 import { AudioMixModeRow } from '../../ui/audio/take-fields';
 import { useEffect, useRef, useState } from 'react';
@@ -16,7 +17,7 @@ import {
 } from '../../features/video/review/advanced/canvas';
 import { ReviewSourceCropEditor } from './source-crop-editor';
 import { ReviewButton } from './controls';
-import { SequenceSoundInspector, useSequenceSounds } from './sequence-audio';
+import { useSequenceSounds } from './sequence-audio';
 import type {
   QuickEditAudioState,
   ReviewAudioRole,
@@ -152,6 +153,7 @@ export function ReviewCanvasSettings(props: {
             <ReviewButton
               label={translate('gallery.videoReview.sourceCropEdit')}
               data-ui="gallery.videoReview.sourceCropEdit"
+              className="review-inspector-parameter-command"
               onClick={() => setEditing(true)}
             />
           )}
@@ -202,45 +204,49 @@ export function ReviewSceneAudio(props: {
         volume: props.audio.laneVolumes?.[role] ?? 1,
       })),
   ];
-  if (!lanes.length) return null;
+  const visibleLanes = lanes.filter((lane) => {
+    if (!props.lane) return true;
+    if (props.lane === 'original') return lane.key === 'original';
+    if (props.lane === 'voiceover') return lane.key === 'voiceover';
+    return lane.key !== 'original' && lane.key !== 'voiceover';
+  });
+  if (!visibleLanes.length) return null;
   return (
     <section className="review-inspector-columns" data-ui="gallery.videoReview.sceneAudio">
-      {props.lane === 'voiceover' || props.lane === 'music' ? (
-        <SequenceSoundInspector lane={props.lane} />
-      ) : null}
-      {lanes
-        .filter((lane) => !props.lane || (props.lane === 'original') === (lane.key === 'original'))
-        .map((lane) => {
-          const change = (value: number) =>
-            lane.key === 'original'
-              ? props.onOriginal(value / 100)
-              : props.onLaneVolume(lane.key, value / 100);
-          return (
-            <div className="sniptale-parameter-stack" key={lane.key}>
-              <ReviewNumberRow
-                disabled={!!props.disabled}
+      {visibleLanes.map((lane) => {
+        const change = (value: number) =>
+          lane.key === 'original'
+            ? props.onOriginal(value / 100)
+            : props.onLaneVolume(lane.key, value / 100);
+        return (
+          <div className="sniptale-parameter-stack" key={lane.key}>
+            <ReviewNumberRow
+              disabled={!!props.disabled}
+              label={translate(lane.label)}
+              rangePresentation="field"
+              unit="%"
+              value={Math.round(lane.volume * 100)}
+              min={0}
+              max={200}
+              scrubMin={0}
+              scrubMax={200}
+              scrubStep={1}
+              step={1}
+              onChange={change}
+            />
+            {lane.key !== 'original' && props.onRoleMode && (
+              <AudioMixModeRow
                 label={translate(lane.label)}
-                rangePresentation="field"
-                unit="%"
-                value={Math.round(lane.volume * 100)}
-                min={0}
-                max={200}
-                step={1}
-                onChange={change}
+                disabled={!!props.disabled}
+                mode={props.audio.roleModes?.[lane.key] ?? 'mix'}
+                onChange={(mode) => {
+                  props.onRoleMode?.(lane.key, mode);
+                }}
               />
-              {lane.key !== 'original' && props.onRoleMode && (
-                <AudioMixModeRow
-                  label={translate(lane.label)}
-                  disabled={!!props.disabled}
-                  mode={props.audio.roleModes?.[lane.key] ?? 'mix'}
-                  onChange={(mode) => {
-                    props.onRoleMode?.(lane.key, mode);
-                  }}
-                />
-              )}
-            </div>
-          );
-        })}
+            )}
+          </div>
+        );
+      })}
     </section>
   );
 }
@@ -257,6 +263,19 @@ export function ReviewWindowHeaderSettings(props: {
         key={props.identity}
         header={props.header}
         onChange={(header) => props.onChange?.(header)}
+        renderGroup={(group, fields) => {
+          const header = props.header;
+          if (group !== 'appearance' || !header) return fields;
+          return (
+            <>
+              {fields}
+              <WindowHeaderScaleField
+                value={header.scaleMode}
+                onChange={(scaleMode) => props.onChange?.({ ...header, scaleMode })}
+              />
+            </>
+          );
+        }}
       />
     </section>
   );
@@ -311,6 +330,7 @@ export function ReviewRoleProcessing(props: {
         value={chain}
         disabled={props.disabled}
         createDefaultProcessing={presets.createDefaultProcessing}
+        renderAdd={(controls) => renderReviewAudioEffectAdd(controls, undefined, chain)}
         onChange={(value) => props.onChange(role, value)}
       />
     </div>

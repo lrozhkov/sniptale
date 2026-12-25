@@ -1,20 +1,20 @@
 import { useDeferredValue, useId, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { SearchableProjectPickerLayout } from './layout';
-import { matchesQuery, normalizeQuery, resolveRecentProjects } from './helpers';
-import type { SearchableProjectPickerSearchProps } from './types';
-
-type SearchableProjectPickerProject = {
-  id: string;
-  name: string;
-  updatedAt?: number;
-};
+import {
+  matchesQuery,
+  normalizeQuery,
+  resolveRecentProjects,
+  withSearchableProjectPickerDisabled,
+} from './helpers';
+import type { SearchableProjectPickerProject, SearchableProjectPickerSearchProps } from './types';
 
 type SearchableProjectPickerProps = {
   activeProjectId: string | null;
   allProjectsLabel: string;
   createButtonLabel: string;
   dataUiPrefix?: string;
+  disabled?: boolean;
   emptyLabel: string;
   noResultsLabel: string;
   onCreateProject: () => Promise<void> | void;
@@ -207,6 +207,7 @@ function buildSearchableProjectPickerLayoutProps(
     searchQuery: pickerState.query,
     presentation: props.presentation ?? 'default',
     visibleProjects: pickerState.visibleProjects,
+    ...withSearchableProjectPickerDisabled(props.disabled),
     ...(props.dataUiPrefix === undefined ? {} : { dataUiPrefix: props.dataUiPrefix }),
     ...(props.renderProjectRow === undefined ? {} : { renderProjectRow: props.renderProjectRow }),
     ...(props.renderSearchField === undefined

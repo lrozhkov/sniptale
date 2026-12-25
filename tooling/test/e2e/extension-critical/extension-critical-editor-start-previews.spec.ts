@@ -1,4 +1,5 @@
 import { test, expect } from '../support/extension-fixture';
+import { switchScenarioMode } from '../scenario-editor-visual/scenario-mode';
 
 test('image start shows the saved edited composition instead of the original thumbnail', async ({
   context,
@@ -318,7 +319,7 @@ test('scenario start uses the saved remaining tour slide after removing the firs
   await expect(card.locator('img')).toBeVisible();
   expect((await center())[0]).toBeGreaterThan(240);
   await card.click();
-  await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   const slideActions = page.locator('.tour-slide-actions button').first();
   await slideActions.focus();
   await slideActions.press('Enter');
@@ -354,7 +355,7 @@ test('scenario start uses the saved remaining tour slide after removing the firs
   expect((await center())[0]).toBeLessThan(10);
   await page.screenshot({ path: info.outputPath('saved-scenario-cover.png') });
   await card.click();
-  await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   await expect(page.locator('.tour-slide-title', { hasText: 'Cover blue' })).toBeVisible();
   await expect(page.locator('.tour-slide-title', { hasText: 'Cover red' })).toHaveCount(0);
   await page.close();

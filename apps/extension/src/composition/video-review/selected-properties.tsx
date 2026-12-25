@@ -1,3 +1,4 @@
+import { ClipOwnerField } from './clip-owner-field';
 import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { graphicName } from './graphic-kind';
 import { TransitionScopeField } from '../../ui/presentation-join-fields';
@@ -70,7 +71,10 @@ import type {
 import { reviewSelectFieldClassName } from './controls';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
 import { planReviewActionEdits } from '../../features/video/review/action-edits';
-import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditTrack,
+  QuickEditZoomRegion,
+} from '../../features/video/review/advanced/types';
 import { getCurrentLocale, translate } from '../../platform/i18n';
 import { resolveEffectLocaleText } from '@sniptale/runtime-contracts/effect-controls';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
@@ -106,13 +110,17 @@ import {
   Gauge,
   Blend,
   Palette,
+  PictureInPicture2,
+  SquareDashedMousePointer,
   Type,
+  VideoOff,
 } from 'lucide-react';
 import {
   evaluateQuickEditCameraAtTime,
   sampleQuickEditWindow,
 } from '../../features/video/review/advanced/scene';
 import { SequenceStyleActions } from './sequence-style-actions';
+import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import { ReviewSourceStyleInspector } from './source-style-inspector';
 import type { ReviewSourceStyleEditor } from './use-source-styles';
 import {
@@ -788,11 +796,18 @@ function SelectedSourceStyle(props: {
   const styleId = style.id;
   const controls = useContext(SequenceControlsContext);
   const track = controls?.track;
+  const stored = track?.styles.find((item) => item.id === styleId);
   const time = controls?.time ?? style.start;
   const base = track
     ? inheritedAppearance(track, time >= style.start && time < style.end ? time : style.start)
     : advanced;
-  const disabled = busy || !!track?.locked || !!advanced.ui.lockedTracks?.source;
+  const disabled =
+    busy ||
+    !!track?.locked ||
+    !!controls?.blocked ||
+    !!controls?.styleLocked ||
+    !!advanced.ui.lockedTracks?.style ||
+    !!advanced.ui.lockedTracks?.source;
   const inheritBackground = isQuickEditSourceStyleFamilyInherited(style, 'background');
   const inheritHeader = isQuickEditSourceStyleFamilyInherited(style, 'windowHeader');
   const inheritFilters = isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters');
@@ -801,7 +816,6 @@ function SelectedSourceStyle(props: {
   const headerIdentity = `${resource.snapshot?.workspace.aggregateId ?? 'source'}:source-style:${styleId}`;
   return (
     <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
-      <ReviewInterval start={style.start} end={style.end} />
       <ReviewSourceStyleInspector
         videoOnly
         time={props.time}
@@ -826,6 +840,25 @@ function SelectedSourceStyle(props: {
           onChange: (edge, value) => {
             if (!disabled) sourceStyles.updateTransition(styleId, edge, value);
           },
+        }}
+        timing={{
+          start: style.start,
+          end: style.end,
+          binding:
+            track && stored && controls ? (
+              <InspectorTimingBindingField
+                value={stored.binding}
+                disabled={disabled}
+                onChange={(binding) =>
+                  controls.apply({
+                    kind: 'style',
+                    trackId: track.id,
+                    style: { ...stored, binding },
+                    replace: false,
+                  })
+                }
+              />
+            ) : undefined,
         }}
         actions={
           <>
@@ -1149,6 +1182,7 @@ type ReviewAnnotationSelectionMeta = {
   isLive?: boolean;
   shapeKind?: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind | undefined;
   isTextClip?: boolean | undefined;
+  isEffectInstance?: boolean | undefined;
   documentLabel?: Parameters<typeof resolveEffectLocaleText>[0] | undefined;
   locale?: string | undefined;
 };
@@ -1158,6 +1192,8 @@ export function reviewSelectionIcon(
   state: Pick<SelectedPropertiesProps, 'selection' | 'markers' | 'advanced'> & {
     editing: Pick<SelectedPropertiesProps['editing'], 'selected'>;
     annotation?: ReviewAnnotationSelectionMeta | undefined;
+    track?: QuickEditTrack | undefined;
+    zoomRegion?: QuickEditZoomRegion | undefined;
   }
 ): LucideIcon | undefined {
   const selection = state.selection;
@@ -1167,21 +1203,33 @@ export function reviewSelectionIcon(
     case 'cursor-focus':
       return Focus;
     case 'annotation-effect':
-      return state.annotation?.isTextClip ? Type : Shapes;
+      return state.annotation?.isTextClip
+        ? Type
+        : state.annotation?.isEffectInstance
+          ? SquareDashedMousePointer
+          : Shapes;
     case 'text':
       return Captions;
     case 'webcam':
-    case 'webcam-position':
-    case 'webcam-hidden':
       return Webcam;
+    case 'webcam-position':
+      return PictureInPicture2;
+    case 'webcam-hidden':
+      return VideoOff;
     case 'telemetry': {
-      const marker = state.markers.find(
-        (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
-      );
-      return marker?.eventType.startsWith('KEY') ? Keyboard : Mouse;
+      const marker = state.markers.length
+        ? state.markers.find(
+            (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
+          )
+        : undefined;
+      if (marker) return marker.eventType.startsWith('KEY') ? Keyboard : Mouse;
+      return state.track === 'keyboard' ? Keyboard : Mouse;
     }
     case 'zoom': {
-      const region = state.advanced.zoom.regions.find((item) => item.id === selection.id);
+      const region =
+        'zoomRegion' in state
+          ? state.zoomRegion
+          : state.advanced.zoom.regions.find((item) => item.id === selection.id);
       return region?.effect === '3d'
         ? Box
         : region?.border
@@ -1320,6 +1368,7 @@ export function ReviewSelectedTextProperties(props: {
       : props.editor.projection.resultDuration;
   return (
     <fieldset ref={voiceMode.root} disabled={props.busy} className="min-w-0 space-y-3">
+      <ClipOwnerField kind="caption" itemId={fragment.id} disabled={props.busy} />
       <ReviewTextPhrase
         inspector
         key={fragment.id}

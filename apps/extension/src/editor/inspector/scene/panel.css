@@ -8,30 +8,6 @@
   background: transparent;
 }
 
-[data-ui='editor.frame.padding-fields']
-  [data-ui='shared.linked-padding-fields']:has(> [data-ui='editor.frame.padding-slider']) {
-  gap: 0;
-}
-
-[data-ui='editor.frame.padding-fields']
-  [data-ui='shared.linked-padding-fields']:has(> [data-ui='editor.frame.padding-slider'])
-  > [data-padding-hover='all']:first-child {
-  min-height: 32px;
-  padding-bottom: 0;
-}
-
-/* Each parameter already owns its 8px content inset. */
-[data-ui='editor.frame-panel'] > .sniptale-parameter-stack {
-  padding-inline: 0;
-}
 [data-ui='editor.frame-panel'] [data-ui='background.image.picker'] {
   margin-inline: 8px;
-}
-
-[data-ui='editor.frame-panel'] [data-ui='editor.inspector.disclosure'] > .sniptale-parameter-stack {
-  padding-inline: 0;
-}
-
-[data-ui='editor.frame.padding-fields'] [data-padding-hover='all'] > :has(> [data-padding-side]) {
-  width: 116px;
 }

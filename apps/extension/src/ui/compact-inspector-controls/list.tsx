@@ -35,25 +35,37 @@ export function PresetRow({ item }: { item: PresetListItem }) {
       data-editor-template-card={item.id}
       data-preset-row={item.id}
       className={cx(
-        'flex min-h-9 w-full items-center gap-3 rounded-[8px] border px-3 py-2 text-left',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_72%,transparent)]',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_62%,transparent)]',
-        'transition hover:border-[color:var(--sniptale-color-border-strong)]',
+        'flex min-h-[var(--sniptale-control-height)] w-full items-center gap-2.5',
+        'rounded-[var(--sniptale-control-radius)] border px-2.5 py-1.5 text-left',
+        'font-[family-name:var(--sniptale-font-interface)] transition',
+        'border-[color:var(--sniptale-control-edge)]',
+        'bg-[color:var(--sniptale-color-field)]',
+        'hover:border-[color:var(--sniptale-control-focus-edge)]',
+        'hover:bg-[color:var(--sniptale-color-field-hover)]',
         item.selected &&
-          'border-[color:var(--sniptale-color-accent)] bg-[color:var(--sniptale-color-accent-soft)]'
+          'border-[color:var(--sniptale-control-focus-edge)] bg-[color:var(--sniptale-color-field-selected)]'
       )}
     >
       {item.preview ? (
-        <span className="flex h-4 w-14 shrink-0 items-center justify-center text-[color:var(--sniptale-color-accent)]">
+        <span
+          className={cx(
+            'flex h-4 w-12 shrink-0 items-center justify-center',
+            item.selected
+              ? 'text-[color:var(--sniptale-color-accent)]'
+              : 'text-[color:var(--sniptale-color-text-secondary)]'
+          )}
+        >
           {item.preview}
         </span>
       ) : null}
       <span className="min-w-0 flex-1">
         <span
-          className={[
-            'block truncate text-[12px] font-semibold',
-            'text-[color:var(--sniptale-color-text-primary)]',
-          ].join(' ')}
+          className={cx(
+            'block truncate text-[13px] leading-[18px]',
+            item.selected
+              ? 'font-medium text-[color:var(--sniptale-color-accent)]'
+              : 'font-normal text-[color:var(--sniptale-color-text-primary)]'
+          )}
         >
           {item.label}
         </span>
@@ -69,12 +81,18 @@ export function PresetGroup({ group }: { group: PresetListGroup }) {
   }
 
   return (
-    <section className="space-y-2" data-ui="shared.ui.compact-inspector.preset-group">
+    <section className="space-y-1.5" data-ui="shared.ui.compact-inspector.preset-group">
       <div className="flex items-center justify-between gap-3 px-1">
-        <span className="text-[12px] font-bold uppercase text-[color:var(--sniptale-color-text-secondary)]">
+        <span
+          className="font-[family-name:var(--sniptale-font-interface)] text-[12px] font-medium leading-4
+          text-[color:var(--sniptale-color-text-secondary)]"
+        >
           {group.label}
         </span>
-        <span className="text-[12px] font-semibold text-[color:var(--sniptale-color-text-dim)]">
+        <span
+          className="font-[family-name:var(--sniptale-font-interface)] text-[12px] font-medium tabular-nums
+          text-[color:var(--sniptale-color-text-muted)]"
+        >
           {group.templates.length}
         </span>
       </div>
@@ -106,7 +124,7 @@ export function PresetList(props: {
       {props.onSave && props.saveLabel ? (
         <FileActionRow
           disabled={props.saveDisabled}
-          icon={<Plus size={15} strokeWidth={2} />}
+          icon={<Plus size={15} strokeWidth={1.75} aria-hidden="true" />}
           onClick={props.onSave}
         >
           {props.saveLabel}
@@ -133,12 +151,14 @@ export function FileActionRow({
       type={type ?? 'button'}
       {...buttonProps}
       className={cx(
-        'flex min-h-10 w-full items-center justify-center gap-2 rounded-[10px] border px-3',
-        'text-[12px] font-semibold transition',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_72%,transparent)]',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_62%,transparent)]',
+        'flex min-h-[var(--sniptale-control-height)] w-full items-center justify-center gap-2',
+        'rounded-[var(--sniptale-control-radius)] border px-3',
+        'font-[family-name:var(--sniptale-font-interface)] text-[13px] font-medium leading-[18px] transition',
+        'border-[color:var(--sniptale-control-edge)]',
+        'bg-[color:var(--sniptale-color-field)]',
         'text-[color:var(--sniptale-color-text-primary)]',
-        'hover:border-[color:var(--sniptale-color-border-strong)]',
+        'hover:border-[color:var(--sniptale-control-focus-edge)]',
+        'hover:bg-[color:var(--sniptale-color-field-hover)]',
         buttonProps.disabled && 'cursor-not-allowed opacity-55',
         className
       )}
@@ -153,8 +173,9 @@ export function EmptyState({ children }: { children: React.ReactNode }) {
   return (
     <div
       className={cx(
-        'rounded-[10px] border border-dashed px-3 py-4 text-center text-[12px] font-semibold',
-        'border-[color:var(--sniptale-color-border-soft)]',
+        'rounded-[var(--sniptale-radius-md)] border border-dashed px-3 py-4 text-center',
+        'font-[family-name:var(--sniptale-font-interface)] text-[12px] font-medium',
+        'border-[color:var(--sniptale-control-edge)]',
         'text-[color:var(--sniptale-color-text-muted)]'
       )}
     >

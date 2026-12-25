@@ -172,6 +172,9 @@ function verifyDialogWiring() {
 
   expect(dialog).not.toBeNull();
   expect(dialog?.textContent).toContain('Delete template?');
+  expect(cancelButton?.getAttribute('data-confirm-action')).toBe('cancel');
+  expect(confirmButton?.getAttribute('data-confirm-action')).toBe('confirm');
+  expect(confirmButton?.getAttribute('data-confirm-tone')).toBe('danger');
   expect(cancelButton?.className).toContain('rounded-[12px]');
   expect(confirmButton?.className).toContain('border-none');
   expect(confirmButton?.className).toContain('var(--sniptale-color-danger-soft)_34%');
@@ -378,4 +381,28 @@ it('can disable confirmation while cancellation and Escape remain available', ()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
   });
   expect(onCancel).toHaveBeenCalledTimes(2);
+});
+
+it('supports a primary confirmation tone for non-destructive confirmations', () => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+
+  act(() => {
+    root?.render(
+      <ProductConfirmDialog
+        title="Apply changes"
+        message="Apply updated settings?"
+        confirmText="Continue"
+        confirmTone="primary"
+        cancelText="Cancel"
+      />
+    );
+  });
+
+  const confirmButton = container.querySelector<HTMLButtonElement>(
+    '[data-confirm-action="confirm"]'
+  );
+  expect(confirmButton?.getAttribute('data-confirm-tone')).toBe('primary');
+  expect(confirmButton?.textContent).toBe('Continue');
 });

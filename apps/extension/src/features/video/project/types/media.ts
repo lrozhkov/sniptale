@@ -1,5 +1,5 @@
 import type { MediaSourceCrop } from '../media-crop';
-import type { WindowHeader } from '@sniptale/runtime-contracts/window-header';
+import type { WindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 
 /** Bounded, source-time amplitude envelope stored with each media asset. */
 export const MAX_VIDEO_PROJECT_AUDIO_PEAKS = 30_000;
@@ -36,9 +36,9 @@ export interface VideoProjectMediaVisualFields extends VideoProjectMediaShadowFi
   rememberedSourceCrop?: MediaSourceCrop;
   /** Logical project pixels; camera tracks retain this setting without applying it. */
   windowCornerRadius?: number;
-  windowHeader?: WindowHeader;
+  windowHeader?: WindowHeaderPresentation;
   /** Last accepted header retained while the decoration is disabled. */
-  rememberedWindowHeader?: WindowHeader;
+  rememberedWindowHeader?: WindowHeaderPresentation;
   /** Inactive authored framing restored by one explicit media command. */
   rememberedWindowLayout?: VideoProjectMediaShadowFields & {
     padding: number;

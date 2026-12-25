@@ -1,6 +1,7 @@
 import type { AIModel, AIProvider } from '../../../../../contracts/settings';
 import { translate } from '../../../../../platform/i18n';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import { settingsModalClassName } from '../../../../section-surface';
 import { ModelFormModalContent } from '../forms/model-form-modal-content';
 import { ProviderFormModalContent } from '../forms/provider-form-modal-content';
 import { useModelFormState, useProviderFormState } from '../forms/hooks';
@@ -147,6 +148,7 @@ export function ConfirmDialog({ title, message, onConfirm, onCancel }: ConfirmDi
       message={message}
       cancelText={translate('common.actions.cancel')}
       confirmText={translate('common.actions.delete')}
+      dialogClassName={settingsModalClassName}
       onCancel={onCancel}
       onConfirm={onConfirm}
     />

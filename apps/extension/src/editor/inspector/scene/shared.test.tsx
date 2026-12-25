@@ -3,6 +3,10 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+vi.mock('../../../platform/i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../platform/i18n')>()),
+  translate: (key: string) => (key === 'shared.ui.numericIncrease' ? '{field} increase' : key),
+}));
 
 import {
   HeaderValueToggleSection,
@@ -136,6 +140,38 @@ it('renders binary header toggles as compact option rows', () => {
 
   expect(markup).toContain('shared.ui.compact-inspector.option-row');
   expect(markup).toContain('aria-pressed="true"');
+});
+
+it('renders non-binary header toggles with the shared secondary action button', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const onChange = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <HeaderValueToggleSection
+          ariaLabel="Cycle mode"
+          label="Mode"
+          nextValue="auto"
+          value="Manual"
+          onChange={onChange}
+        />
+      )
+    );
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="Cycle mode"]');
+    expect(button).not.toBeNull();
+    expect(button?.textContent).toContain('Mode');
+    expect(button?.textContent).toContain('Manual');
+    expect(button?.hasAttribute('aria-pressed')).toBe(false);
+    act(() => button?.click());
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('auto');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });
 
 it('exports stable primary and secondary button class names', () => {

@@ -352,7 +352,7 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     const sourceLabel = translate('gallery.videoReview.sourceWidth');
     expect(
       host.querySelector('input[aria-label="' + sourceLabel + '"]')?.closest('details')?.open
-    ).toBe(false);
+    ).toBe(true);
     expect(host.querySelector('[role=switch]')).toBeNull();
     await click(translate('gallery.videoReview.followRegion'));
     expect(host.textContent).toContain('0:00.7');
@@ -586,7 +586,7 @@ it('keeps other property keys visible when viewing, switching, or editing rectan
     expect(panel).not.toBeNull();
     const firstField = host.querySelector('[data-shape-field="fill"]')!;
     expect(
-      panel.compareDocumentPosition(firstField) & Node.DOCUMENT_POSITION_FOLLOWING
+      firstField.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     const scopeEl = () => panel.querySelector('[data-keyframe-scope]');
     const contentFields = () =>
@@ -742,6 +742,99 @@ it('keeps other property keys visible when viewing, switching, or editing rectan
     expect(clip.keys?.opacity).toBeUndefined();
     expect(clip.keys?.width?.map((k) => k.at)).toEqual([0, 0.5, 2]);
     expect(show.mock.calls.at(-1)![0].name).toBe(translate('gallery.videoReview.annotationWidth'));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('labels the live fragment geometry group consistently and keeps tracking in pick mode', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const clip = createReviewRectangle(1, 4, 0, true);
+  const liveTool = createLiveTool();
+  const editor = {
+    liveTool,
+    changeShape: vi.fn(),
+    curveSelection: { show: vi.fn() },
+  } as unknown as ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const render = () =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewShapeInspector
+            clip={clip}
+            editor={editor}
+            busy={false}
+            segments={[]}
+            time={1}
+            seek={vi.fn()}
+          />
+        </InspectorLayout>
+      )
+    );
+  try {
+    liveTool.update(clip.id, { place: true });
+    render();
+    const sizeField = host.querySelector<HTMLInputElement>(
+      `input[aria-label="${translate('gallery.videoReview.liveSize')}"]`
+    );
+    expect(sizeField).not.toBeNull();
+    const boxSummary = sizeField!.closest('details')?.querySelector('summary')?.textContent;
+    expect(boxSummary).toContain(translate('gallery.videoReview.annotationGeometry'));
+    expect(boxSummary).not.toContain(translate('gallery.videoReview.annotationAttachment'));
+    liveTool.update(clip.id, { place: false });
+    render();
+    expect(
+      host.querySelector(`input[aria-label="${translate('gallery.videoReview.liveSize')}"]`)
+    ).toBeNull();
+    expect(
+      host.querySelector(`input[aria-label="${translate('gallery.videoReview.sourceWidth')}"]`)
+    ).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('places rectangle corner radius in Geometry instead of Placement and hides it for full-frame', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const editor = {
+    changeShape: vi.fn(),
+    curveSelection: { show: vi.fn() },
+  } as unknown as ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const render = (clip: ComponentProps<typeof ReviewShapeInspector>['clip']) =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewShapeInspector
+            clip={clip}
+            editor={editor}
+            busy={false}
+            segments={[]}
+            time={1}
+            seek={vi.fn()}
+          />
+        </InspectorLayout>
+      )
+    );
+  try {
+    const rectangle = createReviewRectangle(1, 4, 0);
+    render(rectangle);
+    const radius = host.querySelector<HTMLElement>('[data-shape-field="radius"]');
+    expect(radius).not.toBeNull();
+    const summary = radius!.closest('details')?.querySelector('summary')?.textContent;
+    expect(summary).toContain(translate('gallery.videoReview.annotationGeometry'));
+    expect(summary).not.toContain(translate('gallery.videoReview.annotationPlacement'));
+    render({ ...rectangle, fullFrame: true });
+    expect(host.querySelector('[data-shape-field="radius"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

@@ -1,3 +1,6 @@
+import { AudioLines } from 'lucide-react';
+import { GalleryAudioButton } from './audio-preview';
+import { formatDurationLabel } from '../../../composition/audio-recording/format';
 import { useReviewMenu } from './review-menu';
 import type { OpenGalleryProject } from '../review-target';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -5,12 +8,15 @@ import type { GalleryCardNavigation } from './keyboard-navigation';
 import {
   buildGalleryListUnits,
   buildGalleryListLayout,
-  GALLERY_LIST_HEADER_HEIGHT,
   GALLERY_LIST_ROW_HEIGHT,
 } from './recording-units';
 import { GalleryProjectDetails } from '../ui/project-presentation';
 import { GRID_GAP } from '../constants';
-import { getGalleryGridCardHeight, getGalleryGridCardWidth } from '../grid-layout';
+import {
+  getGalleryGridCardHeight,
+  getGalleryGridCardWidth,
+  isAudioCollection,
+} from '../grid-layout';
 import {
   isGalleryMediaItem,
   isGalleryRemoteItem,
@@ -19,7 +25,7 @@ import {
 } from '../items';
 import {
   getGalleryItemKindLabel,
-  getKindIcon,
+  getGalleryItemIcon,
   getRecordingGroupRoleLabel,
   MediaThumb,
 } from '../ui';
@@ -28,10 +34,11 @@ import {
   GalleryListDetails,
   GalleryPreviewRecovery,
   isGalleryPreviewUnavailable,
+  getGallerySourcePresentation,
 } from './grid-card-details';
 import type { GalleryMainContentProps } from './types';
 import { translate, useAppLocale } from '../../../platform/i18n';
-import { GalleryListHeader, GALLERY_LIST_LAYOUT_STYLE } from './list-header';
+import { GALLERY_LIST_LAYOUT_STYLE } from './list-header';
 import { memo, useMemo, type MouseEventHandler, type ReactNode } from 'react';
 import { useCardActions } from './use-card-actions';
 import { formatBytes, formatCompactBytes } from '../../../platform/i18n/format-bytes';
@@ -43,8 +50,8 @@ function cx(...values: Array<string | false | null | undefined>) {
 }
 
 const GALLERY_LIST_ROW_CLASS_NAME = [
-  'relative grid min-w-[1120px] items-center gap-3 px-3 py-2.5',
-  'border border-[var(--sniptale-color-border-soft)]',
+  'relative grid min-w-0 items-center gap-3 px-3 py-2.5',
+  'border',
   'data-[selected=true]:border-[var(--sniptale-color-border-accent-strong)]',
 ].join(' ');
 
@@ -76,7 +83,7 @@ function getGalleryGridCardClassName(
   viewMode: GalleryMainContentProps['viewMode']
 ) {
   return cx(
-    'group overflow-hidden transition',
+    'group overflow-hidden transition-colors',
     viewMode === 'list'
       ? GALLERY_LIST_ROW_CLASS_NAME
       : [
@@ -85,7 +92,9 @@ function getGalleryGridCardClassName(
         ].join(' '),
     selected
       ? 'border-[var(--sniptale-color-border-accent-strong)]'
-      : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]'
+      : viewMode === 'list'
+        ? 'border-x-transparent border-t-transparent border-b-[var(--sniptale-color-border-subtle)]'
+        : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]'
   );
 }
 
@@ -96,14 +105,27 @@ function GalleryGridCardMedia(
   > & { menu?: ReactNode }
 ) {
   const isList = props.viewMode === 'list';
+  const { item } = props;
+  const audio = item.kind === 'audio';
+  const duration =
+    'duration' in item &&
+    item.duration !== null &&
+    Number.isFinite(item.duration) &&
+    item.duration > 0
+      ? formatDurationLabel(item.duration)
+      : null;
+  const source = getGallerySourcePresentation(item);
+  const origin = source.detail || source.label;
+  const context = [origin, ...item.tags].filter(Boolean).join(' · ');
 
   return (
     <div
       className={cx(
         'relative overflow-hidden bg-[var(--sniptale-color-surface-canvas)]',
+        audio && 'gallery-audio-sample',
         isList
           ? [
-              'h-[72px] w-32 shrink-0 rounded-[var(--sniptale-radius-md)]',
+              'h-[72px] w-full min-w-0 rounded-[var(--sniptale-radius-md)]',
               'border border-[var(--sniptale-color-border-soft)]',
             ].join(' ')
           : 'min-h-0 w-full flex-1'
@@ -114,23 +136,77 @@ function GalleryGridCardMedia(
       <button
         type="button"
         onClick={() => props.onPreviewOpen(props.item)}
-        className="absolute inset-0 z-0 cursor-pointer"
+        className="absolute inset-0 z-0 cursor-pointer focus-visible:z-10 focus-visible:outline-2
+          focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--sniptale-color-focus-ring)]"
         aria-label={props.item.filename}
-        title={props.item.filename}
+        title={item.filename}
       />
-      <MediaThumb
-        showProjectHint={!isList && props.item.type !== 'scenario'}
-        item={props.item}
-        fit="contain"
-        deferUntilVisible={
-          isList &&
-          (props.item.type === 'scenario' ||
-            props.item.type === 'video-project' ||
-            props.item.type === 'quick-edit-project' ||
-            isGalleryRemoteItem(props.item))
-        }
-      />
-      {props.menu ? <div className="absolute right-1 top-1 z-10">{props.menu}</div> : null}
+      {audio ? (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 px-1"
+          data-ui="gallery.thumb.audio"
+        >
+          {isGalleryMediaItem(item) && props.previewRecoveryAllowed ? (
+            <div
+              className={cx(
+                'flex min-w-0 items-center',
+                isList ? 'gap-1' : 'w-full max-w-80 gap-2 px-3'
+              )}
+            >
+              <GalleryAudioButton
+                item={item}
+                compact={isList}
+                duration={duration}
+                id={item.entityId ?? item.id}
+                name={item.filename}
+              />
+            </div>
+          ) : (
+            <>
+              <AudioLines aria-hidden="true" size={18} />
+              {duration && (
+                <span className="text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
+                  {duration}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          <MediaThumb
+            showProjectHint={!isList && props.item.type !== 'scenario'}
+            item={props.item}
+            fit="contain"
+            deferUntilVisible={
+              isList &&
+              (props.item.type === 'scenario' ||
+                props.item.type === 'video-project' ||
+                props.item.type === 'quick-edit-project' ||
+                isGalleryRemoteItem(props.item))
+            }
+          />
+          {duration && (
+            <span
+              data-ui="gallery.card.duration"
+              className="gallery-media-label pointer-events-none absolute bottom-1.5 right-1.5 tabular-nums"
+            >
+              {duration}
+            </span>
+          )}
+        </>
+      )}
+      {props.menu ? (
+        <div
+          className={cx(
+            'absolute z-10 opacity-0 transition-opacity duration-150',
+            'group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100',
+            isList ? 'right-1 top-1' : 'right-2 top-2'
+          )}
+        >
+          {props.menu}
+        </div>
+      ) : null}
       {!isList && isGalleryPreviewUnavailable(props.item) ? (
         <GalleryPreviewRecovery
           {...(props.previewRecoveryAllowed && props.onProjectOpen
@@ -138,15 +214,15 @@ function GalleryGridCardMedia(
             : {})}
         />
       ) : null}
-      {!isList && props.item.tags.length > 0 ? (
-        <div
-          className="pointer-events-none absolute inset-x-2 bottom-2 z-10 truncate rounded-[4px]
-            bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-overlay)_82%,transparent)]
-            px-2 py-1 text-[12px] font-medium text-[var(--sniptale-color-text-primary)]"
-          title={props.item.tags.join(', ')}
+      {!isList && context ? (
+        <span
+          className={cx(
+            'gallery-media-label pointer-events-none absolute bottom-1.5 left-1.5 truncate',
+            duration && !audio ? 'max-w-[calc(100%-5rem)]' : 'max-w-[calc(100%-12px)]'
+          )}
         >
-          {props.item.tags.join(', ')}
-        </div>
+          {context}
+        </span>
       ) : null}
       {!isList ? <GalleryCardExpiration items={[props.item]} /> : null}
     </div>
@@ -154,12 +230,23 @@ function GalleryGridCardMedia(
 }
 
 function GalleryGridCardSelectionControl(props: {
+  onPreviewOpen: GalleryPreviewOpenHandler;
   item: GalleryItem;
   onToggleSelection: GalleryMainContentProps['onToggleSelection'];
   selected: boolean;
 }) {
   const icon = <GalleryGridCardKindBadge item={props.item} />;
-  if (!isGallerySelectableItem(props.item)) return icon;
+  if (!isGallerySelectableItem(props.item))
+    return (
+      <button
+        type="button"
+        className="absolute inset-0 z-10 flex cursor-pointer items-center pl-1"
+        aria-label={props.item.filename}
+        onClick={() => props.onPreviewOpen(props.item)}
+      >
+        {icon}
+      </button>
+    );
   return (
     <GallerySelectionButton
       selected={props.selected}
@@ -177,7 +264,7 @@ function getCardKindLabel(item: GalleryItem) {
 }
 
 function GalleryGridCardKindBadge({ item }: { item: GalleryItem }) {
-  const Icon = getKindIcon(item.kind);
+  const Icon = getGalleryItemIcon(item);
 
   return (
     <span
@@ -191,7 +278,7 @@ function GalleryGridCardKindBadge({ item }: { item: GalleryItem }) {
 }
 
 function GalleryListKindCell({ item }: { item: GalleryItem }) {
-  const Icon = getKindIcon(item.kind);
+  const Icon = getGalleryItemIcon(item);
   const label = getCardKindLabel(item);
 
   return (
@@ -216,6 +303,7 @@ const GalleryGridCard = memo(
     );
     const leading = (
       <GalleryGridCardSelectionControl
+        onPreviewOpen={props.onPreviewOpen}
         item={props.item}
         selected={props.selected}
         onToggleSelection={props.onToggleSelection}
@@ -386,7 +474,7 @@ function GalleryRecordingGroupDetails(props: {
     <div
       className={
         isCompact
-          ? `group/gallery-caption relative flex h-10 shrink-0 items-center border-t
+          ? `group/gallery-caption relative flex h-[58px] shrink-0 items-center border-t
           border-[var(--sniptale-color-border-soft)] px-2 py-2`
           : `group/gallery-caption relative grid h-[72px] shrink-0 content-center
           grid-cols-[32px_minmax(0,1fr)_auto] grid-rows-[24px_16px] gap-x-2 gap-y-1
@@ -394,12 +482,7 @@ function GalleryRecordingGroupDetails(props: {
       }
       data-ui={isCompact ? 'gallery.compact.group-details' : 'gallery.large.group-details'}
     >
-      <span
-        className={`z-10 flex h-8 w-8 items-center justify-center
-        ${isCompact ? 'absolute bottom-1 left-1' : 'relative col-start-1 row-start-1 self-center'}`}
-      >
-        {props.leading}
-      </span>
+      {props.leading}
       {!isCompact && (
         <div
           className={`col-start-2 row-start-1 h-6 min-w-0 truncate text-[13px] leading-6 font-medium
@@ -411,7 +494,7 @@ function GalleryRecordingGroupDetails(props: {
       )}
       <div
         data-ui={isCompact ? 'gallery.compact.group-metadata' : 'gallery.large.group-metadata'}
-        className={`flex min-w-0 w-full items-center justify-between gap-2 whitespace-nowrap text-xs
+        className={`flex min-w-0 w-full items-center justify-between gap-2 whitespace-nowrap text-xs tabular-nums
           ${
             isCompact
               ? 'pl-9 text-[var(--sniptale-color-text-muted)]'
@@ -428,7 +511,7 @@ function GalleryRecordingGroupDetails(props: {
         </span>
       </div>
       {!isCompact && props.showMenu ? (
-        <div className="col-start-3 row-start-1 flex items-center justify-end">
+        <div className="relative z-20 col-start-3 row-start-1 flex items-center justify-end">
           <GalleryRecordingGroupOpenCommand onOpen={props.showMenu} />
         </div>
       ) : null}
@@ -477,12 +560,10 @@ const GalleryRecordingGroupGridCard = memo(
         className={cx(
           'group flex flex-col overflow-hidden rounded-[var(--sniptale-radius-lg)] [contain:layout_paint]',
           props.navigation && galleryMaterialFocusClassName,
-          'border shadow-sm transition',
+          'border bg-[var(--sniptale-color-surface-panel)] transition-colors',
           allSelected
             ? 'border-[var(--sniptale-color-border-accent-strong)]'
-            : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]',
-          'bg-[linear-gradient(180deg,color-mix(in_srgb,var(--sniptale-color-surface-panel)_96%,transparent),',
-          'color-mix(in_srgb,var(--sniptale-color-surface-panel)_96%,transparent))]'
+            : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]'
         )}
       >
         <div
@@ -493,7 +574,14 @@ const GalleryRecordingGroupGridCard = memo(
             gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, props.items.length))}, minmax(0, 1fr))`,
           }}
         >
-          {menu.trigger ? <div className="absolute right-1 top-1 z-10">{menu.trigger}</div> : null}
+          {menu.trigger ? (
+            <div
+              className="absolute right-2 top-2 z-10 opacity-0 transition-opacity duration-150
+                group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100"
+            >
+              {menu.trigger}
+            </div>
+          ) : null}
           {props.items.map((item) => {
             const role = isGalleryMediaItem(item)
               ? getRecordingGroupRoleLabel(item.recordingGroupView?.role ?? 'display')
@@ -510,17 +598,21 @@ const GalleryRecordingGroupGridCard = memo(
                 onClick={() => props.onPreviewOpen(item)}
                 aria-label={`${role}: ${sourceLabel ?? item.filename}`}
                 className="relative min-h-0 min-w-0 cursor-pointer overflow-hidden border-r
-                border-[var(--sniptale-color-border-soft)] last:border-r-0"
+                border-[var(--sniptale-color-border-soft)] last:border-r-0
+                focus-visible:z-[1] focus-visible:outline-2 focus-visible:outline-offset-[-2px]
+                focus-visible:outline-[var(--sniptale-color-focus-ring)]"
               >
                 <MediaThumb item={item} fit="contain" />
                 <span
-                  className="absolute inset-x-1.5 bottom-1.5 rounded-[4px]
-                  bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-overlay)_82%,transparent)]
-                  px-2 py-1 text-left text-[12px] leading-tight text-[var(--sniptale-color-text-primary)]"
+                  className="pointer-events-none absolute inset-x-1 bottom-1 rounded-[4px]
+                  border border-[var(--sniptale-color-border-soft)]
+                  bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_88%,transparent)]
+                  px-1.5 py-0.5 text-left text-[11px] leading-tight text-[var(--sniptale-color-text-primary)]
+                  backdrop-blur-[2px]"
                 >
                   <span className="block truncate font-semibold">{role}</span>
                   {sourceLabel ? (
-                    <span className="mt-0.5 block truncate text-[var(--sniptale-color-text-muted)]">
+                    <span className="mt-0.5 block truncate text-[var(--sniptale-color-text-secondary)]">
                       {sourceLabel}
                     </span>
                   ) : null}
@@ -579,10 +671,16 @@ export function GalleryMediaList(
     | 'onToggleSelection'
     | 'selectedIds'
   > &
-    Partial<Pick<GalleryMainContentProps, 'visibleItems'>> & { navigation?: GalleryCardNavigation }
+    Partial<Pick<GalleryMainContentProps, 'visibleItems'>> & {
+      navigation?: GalleryCardNavigation;
+      layout?: ReturnType<typeof buildGalleryListLayout>;
+    }
 ) {
   const actions = useCardActions(props);
-  const layout = useMemo(() => buildGalleryListLayout(props.filteredItems), [props.filteredItems]);
+  const layout = useMemo(
+    () => props.layout ?? buildGalleryListLayout(props.filteredItems),
+    [props.layout, props.filteredItems]
+  );
   const visible = new Set((props.visibleItems ?? layout.rows).map((item) => item.id));
   const unitIndexes = new Set(
     (props.visibleItems ?? layout.rows).map((item) => layout.unitByItem.get(item.id))
@@ -590,125 +688,114 @@ export function GalleryMediaList(
   const units = [...unitIndexes].flatMap((index) =>
     index === undefined ? [] : [layout.positionedUnits[index]!]
   );
+  const renderListCard = (item: GalleryItem, cardHeight: number) => (
+    <GalleryGridCard
+      key={item.id}
+      style={{ height: `${cardHeight}px` }}
+      rowIndex={layout.rowIndices.get(item.id)}
+      item={item}
+      {...(props.navigation ? { navigation: props.navigation } : {})}
+      onPreviewOpen={actions.onPreviewOpen}
+      {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
+      onToggleSelection={actions.onToggleSelection}
+      selected={props.selectedIds.has(item.id)}
+      previewRecoveryAllowed={!props.trashMode}
+      viewMode="list"
+    />
+  );
 
   return (
-    <div className="min-w-[1120px]" role="table" aria-rowcount={layout.rowCount}>
-      <GalleryListHeader />
-      <div
-        style={{ position: 'relative', height: layout.totalHeight - GALLERY_LIST_HEADER_HEIGHT }}
-      >
-        {units.map(({ unit, top, height, headerIndex }) => {
-          if (unit.kind === 'item') {
-            return (
-              <div
-                key={unit.item.id}
-                style={{
-                  position: 'absolute',
-                  top: top - GALLERY_LIST_HEADER_HEIGHT,
-                  width: '100%',
-                }}
-              >
-                <GalleryGridCard
-                  style={{ height: `${GALLERY_LIST_ROW_HEIGHT}px` }}
-                  rowIndex={layout.rowIndices.get(unit.item.id)}
-                  item={unit.item}
-                  {...(props.navigation ? { navigation: props.navigation } : {})}
-                  onPreviewOpen={actions.onPreviewOpen}
-                  {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
-                  onToggleSelection={actions.onToggleSelection}
-                  selected={props.selectedIds.has(unit.item.id)}
-                  previewRecoveryAllowed={!props.trashMode}
-                  viewMode="list"
-                />
-              </div>
-            );
-          }
-          const visibleMembers = unit.items.filter((item) => visible.has(item.id));
-          const firstVisible = unit.items.indexOf(visibleMembers[0]!);
-          const editorItem = unit.items[0];
-          const projectName = unit.items.find(isGalleryMediaItem)?.recordingGroupView?.projectName;
-          const selectableItems = unit.items.filter(isGallerySelectableItem);
-          const allSelected =
-            selectableItems.length > 0 &&
-            selectableItems.every((item) => props.selectedIds.has(item.id));
-
+    <div className="isolate" style={{ position: 'relative', height: layout.totalHeight }}>
+      {units.map(({ unit, top, height, headerIndex }) => {
+        if (unit.kind === 'item') {
           return (
             <div
-              key={unit.groupId}
+              key={unit.item.id}
               style={{
                 position: 'absolute',
-                top: top - GALLERY_LIST_HEADER_HEIGHT + 8,
-                height: height - 16,
+                top,
                 width: '100%',
               }}
-              className={cx(
-                'overflow-hidden rounded-[4px] border',
-                'bg-[var(--sniptale-color-surface-panel)]',
-                allSelected
-                  ? 'border-[var(--sniptale-color-border-accent-strong)]'
-                  : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]'
-              )}
-              role="rowgroup"
             >
-              <div
-                style={GALLERY_LIST_LAYOUT_STYLE}
-                className={cx('grid h-8 min-w-[1120px] items-center gap-3 px-3')}
-                aria-rowindex={headerIndex}
-                role="row"
-              >
-                <div
-                  className="col-span-full flex items-center justify-between gap-3 text-xs"
-                  role="cell"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-semibold text-[var(--sniptale-color-text-primary)]">
-                      {projectName ?? translate('gallery.preview.multiTrackRecording')}
-                    </span>
-                    <span className="shrink-0 text-[var(--sniptale-color-text-muted)]">
-                      {translate('gallery.preview.multiTrackRecording')} ·{' '}
-                      {translate('gallery.preview.recordingGroup')} {unit.memberCount}
-                    </span>
-                  </div>
-                  {!props.trashMode && props.onRecordingGroupOpen && editorItem ? (
-                    <RecordingGroupListActions
-                      groupId={unit.groupId}
-                      item={editorItem}
-                      open={props.onRecordingGroupOpen}
-                    />
-                  ) : null}
-                </div>
-              </div>
-              <div
-                aria-hidden="true"
-                style={{ height: Math.max(0, firstVisible) * GALLERY_LIST_ROW_HEIGHT }}
-              />
-              {visibleMembers.map((item) => (
-                <GalleryGridCard
-                  style={{ height: `${GALLERY_LIST_ROW_HEIGHT}px` }}
-                  key={item.id}
-                  rowIndex={layout.rowIndices.get(item.id)}
-                  item={item}
-                  {...(props.navigation ? { navigation: props.navigation } : {})}
-                  onPreviewOpen={actions.onPreviewOpen}
-                  {...(actions.onProjectOpen ? { onProjectOpen: actions.onProjectOpen } : {})}
-                  onToggleSelection={actions.onToggleSelection}
-                  selected={props.selectedIds.has(item.id)}
-                  previewRecoveryAllowed={!props.trashMode}
-                  viewMode="list"
-                />
-              ))}
-              <div
-                aria-hidden="true"
-                style={{
-                  height:
-                    Math.max(0, unit.items.length - firstVisible - visibleMembers.length) *
-                    GALLERY_LIST_ROW_HEIGHT,
-                }}
-              />
+              {renderListCard(unit.item, height)}
             </div>
           );
-        })}
-      </div>
+        }
+        const visibleMembers = unit.items.filter((item) => visible.has(item.id));
+        const firstVisible = unit.items.indexOf(visibleMembers[0]!);
+        const editorItem = unit.items[0];
+        const projectName = unit.items.find(isGalleryMediaItem)?.recordingGroupView?.projectName;
+        const selectableItems = unit.items.filter(isGallerySelectableItem);
+        const allSelected =
+          selectableItems.length > 0 &&
+          selectableItems.every((item) => props.selectedIds.has(item.id));
+
+        return (
+          <div
+            key={unit.groupId}
+            style={{
+              position: 'absolute',
+              top: top + 8,
+              height: height - 16,
+              width: '100%',
+            }}
+            className={cx(
+              'overflow-hidden rounded-[4px] border',
+              'bg-[var(--sniptale-color-surface-panel)]',
+              allSelected
+                ? 'border-[var(--sniptale-color-border-accent-strong)]'
+                : 'border-[var(--sniptale-color-border-soft)] hover:border-[var(--sniptale-color-border-strong)]'
+            )}
+            role="rowgroup"
+          >
+            <div
+              style={GALLERY_LIST_LAYOUT_STYLE}
+              className={cx(
+                'grid h-8 min-w-0 items-center gap-3 px-3',
+                'border-b border-[var(--sniptale-color-border-soft)]',
+                'bg-[var(--sniptale-color-surface-muted)]'
+              )}
+              aria-rowindex={headerIndex}
+              role="row"
+            >
+              <div
+                className="col-span-full flex items-center justify-between gap-3 text-xs"
+                role="cell"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-semibold text-[var(--sniptale-color-text-primary)]">
+                    {projectName ?? translate('gallery.preview.multiTrackRecording')}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-muted)]">
+                    {projectName ? `${translate('gallery.preview.multiTrackRecording')} · ` : ''}
+                    {translate('gallery.preview.recordingGroup')} {unit.memberCount}
+                  </span>
+                </div>
+                {!props.trashMode && props.onRecordingGroupOpen && editorItem ? (
+                  <RecordingGroupListActions
+                    groupId={unit.groupId}
+                    item={editorItem}
+                    open={props.onRecordingGroupOpen}
+                  />
+                ) : null}
+              </div>
+            </div>
+            <div
+              aria-hidden="true"
+              style={{ height: Math.max(0, firstVisible) * GALLERY_LIST_ROW_HEIGHT }}
+            />
+            {visibleMembers.map((item) => renderListCard(item, GALLERY_LIST_ROW_HEIGHT))}
+            <div
+              aria-hidden="true"
+              style={{
+                height:
+                  Math.max(0, unit.items.length - firstVisible - visibleMembers.length) *
+                  GALLERY_LIST_ROW_HEIGHT,
+              }}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -760,6 +847,7 @@ export function GalleryGridCanvas(
     [props.filteredItems]
   );
   const cardWidth = getGalleryGridCardWidth(gridWidth, gridMetrics.columnCount);
+  const audioOnly = useMemo(() => isAudioCollection(props.filteredItems), [props.filteredItems]);
   const gridMode = viewMode === 'large-grid' ? 'large-grid' : 'compact-grid';
 
   return (
@@ -777,7 +865,7 @@ export function GalleryGridCanvas(
             : undefined;
         const style = resolveGalleryGridCardStyle({
           absoluteIndex,
-          cardHeight: getGalleryGridCardHeight(gridMode, cardWidth),
+          cardHeight: getGalleryGridCardHeight(gridMode, cardWidth, audioOnly),
           cardWidth,
           columnCount: gridMetrics.columnCount,
           rowTops: gridMetrics.rowTops,

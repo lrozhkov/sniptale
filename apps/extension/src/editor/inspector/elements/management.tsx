@@ -1,8 +1,10 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { useEffect } from 'react';
-import { ArrowLeft, Trash2 } from 'lucide-react';
-import { ProductActionButton as ProductButton } from '@sniptale/ui/product-modal/actions';
+import { Trash2 } from 'lucide-react';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { EmptyState } from '../../../ui/compact-inspector-controls';
 import { EditorIconButton } from '../../chrome/ui';
-import { editorVectorErrorMessage } from './catalog';
+import { editorElementsMessage as message, editorVectorErrorMessage } from './catalog';
 import { formatBytes } from '../../../platform/i18n/format-bytes';
 import { EditorDocumentVectorSources } from './document-sources';
 import { EditorElementsSourceSettings } from './source-settings';
@@ -11,10 +13,7 @@ import {
   useEditorVectorLibrarySession,
   useEditorVectorLibrarySnapshot,
 } from '../../application/vector-elements/context';
-import { translate } from '../../../platform/i18n';
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
+
 export function EditorElementsManagement({ onBack }: { onBack(): void }) {
   const session = useEditorVectorLibrarySession(),
     state = useEditorVectorLibrarySnapshot();
@@ -24,9 +23,7 @@ export function EditorElementsManagement({ onBack }: { onBack(): void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-ui="editor.elements.management">
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--sniptale-color-border-soft)] p-2">
-        <EditorIconButton title={message('back')} aria-label={message('back')} onClick={onBack}>
-          <ArrowLeft size={16} />
-        </EditorIconButton>
+        <EditorBackButton label={message('back')} onBack={onBack} />
         <span className="text-sm">{message('manage')}</span>
       </div>
       <div
@@ -59,12 +56,14 @@ export function EditorElementsManagement({ onBack }: { onBack(): void }) {
         <section className="space-y-2">
           <h3 className="font-medium">{message('presets')}</h3>
           {!state.local.presets.length ? (
-            <p className="text-[var(--sniptale-color-text-secondary)]">{message('noPresets')}</p>
+            <EmptyState>{message('noPresets')}</EmptyState>
           ) : (
             state.local.presets.map((preset) => (
               <div key={preset.id} className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 break-words">{preset.name}</span>
                 <EditorIconButton
+                  variant="utility"
+                  danger
                   title={message('removePreset')}
                   aria-label={`${message('removePreset')}: ${preset.name}`}
                   disabled={state.busy}
@@ -87,7 +86,7 @@ export function EditorElementsManagement({ onBack }: { onBack(): void }) {
                   .replace('{budget}', formatBytes(state.cacheUsage.budgetBytes))
               : message('cacheUsageUnknown')}
           </p>
-          <ProductButton
+          <ProductActionButton
             tone="secondary"
             compact
             type="button"
@@ -96,7 +95,7 @@ export function EditorElementsManagement({ onBack }: { onBack(): void }) {
             data-ui="editor.elements.clear-cache"
           >
             {message('clearCache')}
-          </ProductButton>
+          </ProductActionButton>
           <p className="leading-5 text-[var(--sniptale-color-text-secondary)]">
             {message('cacheHint')}
           </p>

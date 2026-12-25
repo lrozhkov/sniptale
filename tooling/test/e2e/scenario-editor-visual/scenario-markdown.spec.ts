@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { ZipReader, Uint8ArrayReader, Uint8ArrayWriter, TextWriter } from '@zip.js/zip.js';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { openScenarioOutput, openVisualHarness } from './scenario-editor-visual.helpers';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`exports Markdown with cropped raster frames in ${theme}`, async ({
@@ -31,7 +31,7 @@ for (const theme of ['light', 'dark'] as const) {
     await frame.focus();
     for (let n = 0; n < 2; n++) await frame.press('ArrowRight');
     await figure.getByRole('button', { name: 'Done', exact: true }).click();
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.evaluate(() => {
       const chunks: number[][] = [];
       Object.defineProperty(window, 'showSaveFilePicker', {

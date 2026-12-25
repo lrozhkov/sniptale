@@ -36,7 +36,8 @@ export function collectCodeFiles(explicitFiles = []) {
     for (const file of collectRecursiveFiles(fromRelativePath(root), {
       baseDir: process.cwd(),
       ignoredSegments: IGNORED_ROOT_SEGMENTS,
-      predicate: isCodeFile,
+      skipDirectory: (dir) => isIgnoredRelativePath(`${dir}/`),
+      predicate: (candidate) => isCodeFile(candidate) && !isIgnoredRelativePath(candidate),
     })) {
       result.push(file);
     }
@@ -53,7 +54,8 @@ export function collectFormattableFiles(explicitFiles = []) {
   for (const file of collectRecursiveFiles(process.cwd(), {
     baseDir: process.cwd(),
     ignoredSegments: IGNORED_ROOT_SEGMENTS,
-    predicate: isFormattableFile,
+    skipDirectory: (dir) => isIgnoredRelativePath(`${dir}/`),
+    predicate: (candidate) => isFormattableFile(candidate) && !isIgnoredRelativePath(candidate),
   })) {
     result.push(file);
   }

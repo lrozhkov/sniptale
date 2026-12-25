@@ -1,5 +1,7 @@
-import { useState, type KeyboardEvent } from 'react';
-import { useCommandPress } from '@sniptale/ui/control-language/press';
+import { Files, Globe, Image } from 'lucide-react';
+import { useState } from 'react';
+import { WorkspaceSectionTabs } from '../../../ui/workspace-inspector-categories';
+import { OverflowHintScope } from '../../../ui/compact-inspector-controls/overflow-hint';
 import type { WebSnapshotViewport } from '@sniptale/runtime-contracts/web-snapshot';
 import type { PagePackageScreenshotCoverage } from '@sniptale/runtime-contracts/page-package';
 import { translate, type AppLocale } from '../../../platform/i18n';
@@ -28,7 +30,7 @@ export function getViewerModeTabId(mode: WebSnapshotViewerMode): string {
 }
 
 export function getViewerModePanelId(mode: WebSnapshotViewerMode): string {
-  return `web-snapshot-mode-${mode}-panel`;
+  return `web-snapshot-mode-${mode}`;
 }
 
 /** Keep inactive panel relationships available without mounting saved document consumers. */
@@ -55,21 +57,7 @@ const partialNoticeStyle = {
   ].join(' '),
 } as const;
 
-/** Activate and focus adjacent tabs within the current viewer tablist. */
-export function handleViewerTabNavigation(event: KeyboardEvent<HTMLDivElement>) {
-  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-  const current = event.target instanceof HTMLButtonElement ? tabs.indexOf(event.target) : -1;
-  if (current < 0) return;
-  let next: number;
-  if (event.key === 'Home') next = 0;
-  else if (event.key === 'End') next = tabs.length - 1;
-  else if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
-  else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
-  else return;
-  event.preventDefault();
-  tabs[next]?.click();
-  tabs[next]?.focus();
-}
+const modeIcons = { 'static-document': Globe, assets: Files, visual: Image };
 
 export function WebSnapshotViewerModeSwitch(props: {
   locale: AppLocale;
@@ -77,66 +65,26 @@ export function WebSnapshotViewerModeSwitch(props: {
   onModeChange: (mode: WebSnapshotViewerMode) => void;
 }) {
   return (
-    <div
-      role="tablist"
-      aria-label={translate('webSnapshotViewer.app.modeLabel', props.locale)}
-      data-ui="web-snapshot-viewer.mode-tabs"
-      className="ml-auto flex min-w-0 max-w-full gap-1 overflow-x-auto"
-      onKeyDown={handleViewerTabNavigation}
-    >
-      <ModeButton
-        active={props.mode === 'static-document'}
-        mode="static-document"
-        label={getViewerModeLabel('static-document', props.locale)}
-        onClick={() => props.onModeChange('static-document')}
-      />
-      <ModeButton
-        active={props.mode === 'assets'}
-        mode="assets"
-        label={getViewerModeLabel('assets', props.locale)}
-        onClick={() => props.onModeChange('assets')}
-      />
-      <ModeButton
-        active={props.mode === 'visual'}
-        mode="visual"
-        label={getViewerModeLabel('visual', props.locale)}
-        onClick={() => props.onModeChange('visual')}
-      />
+    <div className="sniptale-workspace-inspector-tabs w-[336px] max-w-full">
+      <OverflowHintScope>
+        <WorkspaceSectionTabs
+          dataUi="web-snapshot-viewer.mode-tabs"
+          id="web-snapshot-mode"
+          variant="track"
+          label={translate('webSnapshotViewer.app.modeLabel', props.locale)}
+          items={WEB_SNAPSHOT_VIEWER_MODES.map((id) => ({
+            id,
+            label: getViewerModeLabel(id, props.locale),
+            icon: modeIcons[id],
+          }))}
+          value={props.mode}
+          onChange={(value) => {
+            const mode = WEB_SNAPSHOT_VIEWER_MODES.find((id) => id === value);
+            if (mode) props.onModeChange(mode);
+          }}
+        />
+      </OverflowHintScope>
     </div>
-  );
-}
-
-function ModeButton(props: {
-  active: boolean;
-  label: string;
-  mode: WebSnapshotViewerMode;
-  onClick: () => void;
-}) {
-  const press = useCommandPress({ onClick: props.onClick });
-  return (
-    <button
-      {...press.props}
-      type="button"
-      role="tab"
-      id={getViewerModeTabId(props.mode)}
-      aria-controls={getViewerModePanelId(props.mode)}
-      aria-selected={props.active}
-      tabIndex={props.active ? 0 : -1}
-      data-command-press=""
-      data-pressing={press.pressed ? 'true' : undefined}
-      className={[
-        'inline-flex h-8 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap',
-        'rounded-none border-0 border-b-2 border-solid px-2.5 text-[13px] leading-[18px] font-medium',
-        'bg-transparent focus-visible:outline-none focus-visible:ring-2',
-        'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
-        props.active
-          ? 'border-[var(--sniptale-color-accent)] text-[var(--sniptale-color-text-primary)]'
-          : 'border-transparent text-[var(--sniptale-color-text-secondary)]',
-        'hover:text-[var(--sniptale-color-text-primary)]',
-      ].join(' ')}
-    >
-      <span className="sniptale-command-content">{props.label}</span>
-    </button>
   );
 }
 

@@ -1,15 +1,16 @@
+import { useState } from 'react';
 import { Group } from 'fabric';
+import { EmptyState } from '../../../ui/compact-inspector-controls';
+import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { useEditorController } from '../../application/controller-context';
 import { useEditorStore } from '../../state/useEditorStore';
 import { getEditorVectorDefinition } from '../../objects/vector-elements/runtime';
 import type { EditorVectorDefinition } from '../../../features/editor/document/vector-element';
-import { EditorVectorSourceNotice } from './catalog';
-import { translate } from '../../../platform/i18n';
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
+import { EditorVectorSourceNotice, editorElementsMessage as message } from './catalog';
+
 export function EditorDocumentVectorSources() {
   const controller = useEditorController();
+  const [open, setOpen] = useState(false);
   useEditorStore((editor) => editor.layers);
   useEditorStore((editor) => editor.history.index);
   const used = new Map<string, EditorVectorDefinition>();
@@ -21,21 +22,24 @@ export function EditorDocumentVectorSources() {
   for (const object of controller.canvas?.getObjects() ?? [])
     if (object instanceof Group) collect(object);
   return (
-    <details data-ui="editor.elements.used-sources">
-      <summary className="cursor-pointer font-medium">{message('usedSources')}</summary>
-      <div className="mt-2 space-y-3">
-        {used.size ? (
-          [...used.values()].map((definition) => (
-            <EditorVectorSourceNotice
-              key={definition.id}
-              provenance={definition.provenance}
-              name={definition.provenance.name ?? message('localElement')}
-            />
-          ))
-        ) : (
-          <p className="text-[var(--sniptale-color-text-secondary)]">{message('noUsedSources')}</p>
-        )}
-      </div>
-    </details>
+    <InspectorDisclosureView
+      dataUi="editor.elements.used-sources"
+      label={message('usedSources')}
+      open={open}
+      onOpenChange={setOpen}
+      bodyClassName="space-y-3"
+    >
+      {used.size ? (
+        [...used.values()].map((definition) => (
+          <EditorVectorSourceNotice
+            key={definition.id}
+            provenance={definition.provenance}
+            name={definition.provenance.name ?? message('localElement')}
+          />
+        ))
+      ) : (
+        <EmptyState>{message('noUsedSources')}</EmptyState>
+      )}
+    </InspectorDisclosureView>
   );
 }

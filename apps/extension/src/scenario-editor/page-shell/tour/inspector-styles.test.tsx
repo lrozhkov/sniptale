@@ -546,6 +546,11 @@ it('commits global and local marker colors while preserving independent snapshot
   draw();
   await click('Hotspot');
   await changeState(host, 'Marker style');
+  expect(
+    host
+      .querySelector('[data-ui="scenario-editor.marker-pulse-details"]')
+      ?.closest('.sniptale-parameter-stack')
+  ).not.toBeNull();
   await color('Marker color', '#2563eb');
   await color('Pulse color', '#f97316');
   expect(getTourHotspots(current())[0]!.markerAppearance).toEqual({
@@ -587,6 +592,7 @@ it('edits interaction accent without replacing authored marker colors or tour ge
 });
 
 it('edits stage image fit and removal without changing slide resources or authored paint', async () => {
+  project.tour!.stage.background = '#111827';
   project.tour!.stage.image = structuredClone(current().image);
   const before = structuredClone(current());
   scope = 'document';

@@ -1,30 +1,39 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import {
   resolveQuickEditActiveFocusRegions,
   resolveQuickEditFocusLink,
+  reviewFocusTrack,
 } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
-import { ReviewButton, ReviewDetails, reviewTextButtonClassName } from './controls';
+import {
+  ReviewButton,
+  ReviewDetails,
+  reviewIconButtonClassName,
+  reviewTextButtonClassName,
+} from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
 import { useContext, useState, type ComponentProps } from 'react';
 import { formatPreciseTime } from '../library-preview/time-format';
 import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { RemoveVideoTrack, VideoTrackName } from './sequence-clip';
 import { ReviewBackgroundInspector } from './background-inspector';
 import {
   SlidersHorizontal,
-  Clock3,
   Eye,
   EyeOff,
   Crop,
   Palette,
   Stamp,
   AudioLines,
+  Waves,
   Clapperboard,
   Captions,
-  Navigation,
+  Camera,
+  FileAudio,
 } from 'lucide-react';
 import { ReviewCaptionSceneControls } from './caption-controls';
 import { ReviewInspectorSections, type ReviewInspectorSection } from './inspector-sections';
@@ -41,7 +50,13 @@ import { reviewFocusLinkPositions } from '../../features/video/review/focus-edit
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import { ReviewRoleProcessing, ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
-import { useSequenceSounds } from './sequence-audio';
+import {
+  LaneFadeFields,
+  laneFadeItems,
+  SequenceSoundInspector,
+  SequenceSoundSelection,
+  useSequenceSounds,
+} from './sequence-audio';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { SequenceAppearance } from './sequence-appearance';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
@@ -79,13 +94,16 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
   const zoom = useReviewZoomPreview(input.zoom, 'inspector');
   const args = { ...input, zoom };
   const pendingOwners = useContext(PendingFocusOwners);
-  const sequence = useContext(SequenceControlsContext)?.sequence;
+  const sequenceControls = useContext(SequenceControlsContext);
+  const sequence = sequenceControls?.sequence;
   if (args.advanced.ui.mode !== 'advanced') return null;
   const zoomRegion = args.zoom.selected(args.advanced.zoom);
   const trackId =
     sequence && zoomRegion
       ? videoItemOwner(sequence, 'focus', zoomRegion.id, pendingOwners)
       : undefined;
+  const ownerTrack =
+    sequence && trackId ? sequence.tracks.find((item) => item.id === trackId) : undefined;
   const regions =
     sequence && trackId
       ? args.advanced.zoom.regions.filter(
@@ -176,6 +194,16 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           onReset={resetZoomRegion.bind(null, args, zoomRegion.id)}
           onDuplicate={() => args.zoom.duplicate(zoomRegion.id)}
           onDelete={removeZoomRegion.bind(null, args, zoomRegion.id)}
+          timingLocked={Boolean(
+            args.busy ||
+            args.advanced.ui.lockedTracks?.[reviewFocusTrack(zoomRegion)] ||
+            ownerTrack?.locked ||
+            sequenceControls?.blocked
+          )}
+          timingDuration={sequenceControls?.duration}
+          timingGaps={ownerTrack?.gaps}
+          timingMap={args.zoom.linkTimeMap}
+          onCommitTiming={(range, edge) => args.zoom.commitTiming(zoomRegion, range, edge)}
         />
       ) : null}
     </>
@@ -214,18 +242,24 @@ export function ReviewSceneProperties(props: {
         mode: import('../../features/video/project/types/layout').AudioMixMode
       ) => void)
     | undefined;
+  onFadeClip?: ReturnType<typeof import('./use-review-audio').useReviewAudio>['patchClip'];
   onLaneVolume(lane: ReviewAudioRole, volume: number): void;
   busy: boolean;
   pending: boolean;
   failed: boolean;
-  onImportImage(file: File, originMediaId?: string): void;
+  onImportImage(file: BackgroundImageSource, originMediaId?: string): void;
   setBackground(
     update: (current: QuickEditAdvancedState['background']) => QuickEditAdvancedState['background']
   ): void;
 }) {
   const sounds = useSequenceSounds();
+  const soundId = useContext(SequenceSoundSelection)?.id;
+  const selectedSound = soundId
+    ? sounds.find((sound) => sound.id === soundId && sound.lane === props.track)
+    : undefined;
   const sequence = useContext(SequenceControlsContext);
   const track = sequence?.track;
+  const fadeItems = laneFadeItems(sequence, props.track, props.audio, sounds, props.onFadeClip);
   const renderSections =
     props.renderSections ??
     ((sections: readonly ReviewInspectorSection[]) => (
@@ -243,11 +277,15 @@ export function ReviewSceneProperties(props: {
       <fieldset
         disabled={props.busy}
         className={
-          props.renderSections ? 'm-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0' : 'min-w-0'
+          props.renderSections
+            ? 'm-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0'
+            : 'm-0 min-w-0 border-0 p-0'
         }
       >
         {props.failed ? (
-          <p role="alert">{translate('gallery.videoReview.backgroundImportFailed')}</p>
+          <p role="alert" className="review-inspector-notice">
+            {translate('gallery.videoReview.backgroundImportFailed')}
+          </p>
         ) : null}
         {renderSections(
           [
@@ -270,7 +308,9 @@ export function ReviewSceneProperties(props: {
                       <ReviewButton
                         label={translate('gallery.videoReview.sequenceClearCanvasFilters')}
                         disabled={props.busy || props.pending || sequence.blocked}
-                        className={reviewTextButtonClassName}
+                        className={
+                          reviewTextButtonClassName + ' review-inspector-parameter-command'
+                        }
                         onClick={() => props.onSourceFilters?.(undefined)}
                       >
                         {translate('gallery.videoReview.sequenceClearCanvasFilters')}
@@ -317,32 +357,53 @@ export function ReviewSceneProperties(props: {
               ? [
                   {
                     id: 'track-timing',
-                    label: translate('videoEditor.sidebar.inspectorGroupTiming'),
-                    icon: Clock3,
+                    label: translate('gallery.videoReview.trackTab'),
+                    icon: SlidersHorizontal,
                     content: (
-                      <fieldset
-                        disabled={sequence.blocked || track.locked}
-                        className="sniptale-parameter-stack min-w-0"
-                      >
-                        <DraftNumericRow
-                          key={track.id}
-                          label={translate('gallery.videoReview.sequenceShiftTrack')}
-                          value={0}
-                          min={-sequence.duration}
-                          max={86400}
-                          step={0.01}
-                          unit="s"
-                          precision={3}
-                          onChange={(seconds) =>
-                            sequence.apply({ kind: 'shift', trackId: track.id, seconds })
-                          }
-                        />
-                        <TrackVisibility
-                          key={track.id + '-visibility'}
-                          controls={sequence}
-                          track={track}
-                        />
-                      </fieldset>
+                      <div className="sniptale-parameter-stack">
+                        {sequence.failed && (
+                          <p role="alert" className="review-inspector-notice">
+                            {translate('gallery.videoReview.sequenceFailed')}
+                          </p>
+                        )}
+                        <fieldset
+                          disabled={sequence.blocked || track.locked}
+                          className="sniptale-parameter-stack m-0 min-w-0 border-0 p-0"
+                        >
+                          <VideoTrackName
+                            key={JSON.stringify([track.id, track.name])}
+                            controls={sequence}
+                            track={track}
+                          />
+                          <DraftNumericRow
+                            key={track.id}
+                            label={translate('gallery.videoReview.sequenceShiftTrack')}
+                            value={0}
+                            min={-sequence.duration}
+                            max={86400}
+                            step={0.01}
+                            stepperPlacement="sides"
+                            unit="s"
+                            precision={3}
+                            onChange={(seconds) =>
+                              sequence.apply({ kind: 'shift', trackId: track.id, seconds })
+                            }
+                          />
+                          <TrackVisibility
+                            key={track.id + '-visibility'}
+                            controls={sequence}
+                            track={track}
+                          />
+                        </fieldset>
+                        <div className="mt-2 border-t border-[var(--sniptale-color-border-soft)] pt-2">
+                          <RemoveVideoTrack
+                            key={track.id}
+                            controls={sequence}
+                            track={track}
+                            variant="row"
+                          />
+                        </div>
+                      </div>
                     ),
                   },
                 ]
@@ -418,6 +479,21 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
+            ...((props.track === 'originalAudio' ||
+              props.track === 'music' ||
+              props.track === 'voiceover') &&
+            fadeItems.length
+              ? [
+                  {
+                    id: 'audio-fades',
+                    label: translate('gallery.videoReview.audioFades'),
+                    icon: Waves,
+                    content: (
+                      <LaneFadeFields key={props.track} items={fadeItems} disabled={props.busy} />
+                    ),
+                  },
+                ]
+              : []),
             ...(props.onRoleProcessing && (props.track === 'music' || props.track === 'voiceover')
               ? [
                   {
@@ -436,6 +512,16 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
+            ...(selectedSound && sequence
+              ? [
+                  {
+                    id: 'sound-clip',
+                    label: translate('videoEditor.sidebar.audioClipLabel'),
+                    icon: FileAudio,
+                    content: <SequenceSoundInspector lane={selectedSound.lane} />,
+                  },
+                ]
+              : []),
             ...(props.cursorAppearance
               ? [
                   {
@@ -450,8 +536,8 @@ export function ReviewSceneProperties(props: {
               ? [
                   {
                     id: 'cursor-path',
-                    label: translate('videoEditor.sidebar.cursorFocusPathTitle'),
-                    icon: Navigation,
+                    label: translate('gallery.videoReview.cameraMotionGroup'),
+                    icon: Camera,
                     content: props.cursorPath,
                   },
                 ]
@@ -468,7 +554,7 @@ export function ReviewSceneProperties(props: {
                     : props.track === 'voiceover' ||
                         props.track === 'music' ||
                         props.track === 'originalAudio'
-                      ? ['audio', 'role-processing']
+                      ? ['audio', 'audio-fades', 'role-processing', 'sound-clip']
                       : []
               ).includes(section.id)
           )
@@ -489,47 +575,63 @@ export function TrackVisibility({
   const trackId = track.id;
   const range = controls.range;
   const hide = translate('gallery.videoReview.webcamHideRange');
-  const disable =
-    !range || range.start < 0 || range.end > controls.duration || range.start >= range.end;
+  const validRange =
+    !!range && range.start >= 0 && range.end <= controls.duration && range.start < range.end;
   const blocked =
-    !!range &&
+    validRange &&
     track.hidden.some((section) => range.end > section.start && range.start < section.end);
+  if (!validRange && track.hidden.length === 0) return null;
   return (
     <div className="sniptale-parameter-stack">
-      <ReviewButton
-        label={hide}
-        className={reviewTextButtonClassName + ' !w-full justify-start'}
-        disabled={disable}
-        onClick={() => {
-          setFailed(blocked);
-          if (!blocked && range)
-            controls.apply({
-              kind: 'hidden',
-              trackId,
-              before: null,
-              after: { start: range.start, end: range.end },
-            });
-        }}
-      >
-        <EyeOff size={16} aria-hidden />
-        {hide}
-      </ReviewButton>
+      {validRange && (
+        <ReviewButton
+          label={hide}
+          className={
+            reviewTextButtonClassName + ' review-inspector-parameter-command justify-start'
+          }
+          onClick={() => {
+            setFailed(blocked);
+            if (!blocked && range)
+              controls.apply({
+                kind: 'hidden',
+                trackId,
+                before: null,
+                after: { start: range.start, end: range.end },
+              });
+          }}
+        >
+          <EyeOff size={16} aria-hidden />
+          {hide}
+        </ReviewButton>
+      )}
       {failed && blocked && (
-        <span role="alert" className="text-xs">
+        <p role="alert" className="review-inspector-notice">
           {translate('gallery.videoReview.sequenceHiddenOverlap')}
-        </span>
+        </p>
       )}
       {track.hidden.map((hidden) => (
-        <div key={hidden.start} className="flex items-center justify-between gap-1">
+        <div
+          key={hidden.start}
+          className={[
+            'flex min-h-8 items-center justify-between gap-2',
+            'rounded-[var(--sniptale-editor-radius,6px)] px-2',
+            'hover:bg-[var(--sniptale-color-surface-hover)]',
+          ].join(' ')}
+        >
           <button
             type="button"
-            className="min-w-0 truncate text-xs tabular-nums"
+            className={[
+              'min-w-0 truncate rounded-[var(--sniptale-radius-sm)] text-xs tabular-nums',
+              'text-[var(--sniptale-color-text-secondary)]',
+              'hover:text-[var(--sniptale-color-text-primary)]',
+            ].join(' ')}
             onClick={() => controls.seek(hidden.start)}
           >
             {formatPreciseTime(hidden.start)}–{formatPreciseTime(hidden.end)}
           </button>
           <ReviewButton
             label={translate('gallery.videoReview.sequenceShowVideo')}
+            className={reviewIconButtonClassName}
             onClick={() => controls.apply({ kind: 'hidden', trackId, before: hidden, after: null })}
           >
             <Eye size={16} aria-hidden />

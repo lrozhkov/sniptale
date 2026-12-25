@@ -19,6 +19,7 @@ export function AnnotationNumeric(props: {
   min?: number | undefined;
   max?: number | undefined;
   step?: number | undefined;
+  precision?: number | undefined;
   unit?: CompactInspectorUnit | undefined;
   revealScrub?: boolean | undefined;
   rangePresentation?: 'field' | undefined;
@@ -51,6 +52,7 @@ export function AnnotationNumeric(props: {
   };
   return (
     <div
+      className="min-w-0"
       onPointerDownCapture={() => {
         cancelled.current = false;
       }}
@@ -77,7 +79,7 @@ export function AnnotationNumeric(props: {
         min={props.min}
         max={props.max}
         step={props.step}
-        precision={2}
+        precision={props.precision ?? 2}
         unit={props.unit}
         revealScrub={props.revealScrub ?? false}
         rangePresentation={props.rangePresentation}

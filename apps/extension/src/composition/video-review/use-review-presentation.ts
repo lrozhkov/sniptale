@@ -88,8 +88,7 @@ export function useReviewPresentation(args: Arguments) {
     mode: (slot: SlotName, mode: Settings[SlotName]['mode']) => controller.mode(slot, mode),
     choose: (slot: SlotName, kind: Picker['kind'], source: Picker['source']) =>
       controller.choose(slot, kind, source),
-    selectComputer: (request: Picker, file: File) =>
-      request.source === 'computer' ? controller.select(request, { file }) : Promise.resolve(false),
+    selectComputer: (request: Picker, file: File) => controller.select(request, { file }),
     selectLibrary: (request: Picker, mediaId: string) =>
       request.source === 'library'
         ? controller.select(request, { mediaId })

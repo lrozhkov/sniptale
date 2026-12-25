@@ -57,6 +57,11 @@ export const ReviewCatalogContext = createContext<
   (() => Promise<EffectBundleCatalogListItem[]>) | null
 >(null);
 export type ReviewPresentationSource = {
+  importVideo?(
+    file: File | import('./sequence-image').StillInput,
+    copy: boolean,
+    signal: AbortSignal
+  ): Promise<string>;
   list(sequence?: true): Promise<[PresentationCard[], GallerySavedView[]]>;
   thumbnail(id: string, sequence?: true): Promise<string | null>;
 };

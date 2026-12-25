@@ -1,3 +1,4 @@
+import { DEFAULT_COLOR_CANVAS_SELECTION } from '@sniptale/ui/default-colors/constants';
 import { sourceImageFilterTick } from '../../features/image-filters/plan';
 import { useContext } from 'react';
 import { ReviewPreviewRendererContext } from './use-preview-preferences';
@@ -83,7 +84,7 @@ export function ZoomPreviewCanvas(props: ZoomCanvasProps) {
         style={{ touchAction: 'none' }}
         className="relative block w-full rounded-[var(--sniptale-radius-sm)] border
         border-[var(--sniptale-color-border-soft)] outline-none
-        focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-accent)]"
+        focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-canvas-selection)]"
         {...handlers}
         onFocus={() => {
           handlers.onFocus();
@@ -122,7 +123,7 @@ export function ZoomPreviewCanvas(props: ZoomCanvasProps) {
             output={props.output}
             visible={true}
             pointerInteraction={pointerInteraction}
-            borderWidth={2}
+            borderWidth={1}
             center={{
               x: opening.x + opening.width / 2,
               y: opening.y + opening.height / 2,
@@ -495,7 +496,7 @@ export function useZoomPreviewCanvasPaint(
             sourceSize: input.sourceSize,
             spatialRenderer: renderer.current ?? undefined,
             background: input.background,
-            accent: '#4f7cff',
+            accent: DEFAULT_COLOR_CANVAS_SELECTION,
             camera: input.camera,
             cornerRadius: input.cornerRadius,
             previewScale: input.previewScale ?? 1,

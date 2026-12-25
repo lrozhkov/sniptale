@@ -1,3 +1,4 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { useLayoutEffect, useRef, type Ref } from 'react';
 import { LoaderCircle, Sparkles } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
@@ -5,11 +6,7 @@ import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
-import {
-  handleInspectorBackKey,
-  ScenarioInspectorBackButton,
-  ScenarioInspectorHeader,
-} from './panel-header';
+import { handleInspectorBackKey, ScenarioInspectorHeader } from './panel-header';
 import { useGuideAiSession } from './use-ai-session';
 import { GuideAiRequestForm } from './ai-request-form';
 import { GuideAiProposalReview } from './ai-proposal-review';
@@ -101,13 +98,14 @@ export function GuideAiInspector(props: InspectorProps) {
       aria-label={title}
       tabIndex={-1}
       hidden={!open}
-      className="guide-inspector-panel guide-ai-inspector sniptale-inspector-surface sniptale-inspector-fields"
+      className="guide-inspector-panel guide-ai-inspector guide-panel-with-actions
+        sniptale-inspector-surface sniptale-inspector-fields"
       onKeyDown={(event) => handleInspectorBackKey(event, props.onBack)}
     >
       <ScenarioInspectorHeader
         title={title}
         leading={
-          <ScenarioInspectorBackButton
+          <EditorBackButton
             label={t('scenario.editor.guideAiBackInspector')}
             onBack={props.onBack}
           />
@@ -141,10 +139,10 @@ export function GuideAiInspector(props: InspectorProps) {
           )}
         </div>
       </div>
-      <div className="guide-ai-footer">
+      <footer className="guide-ai-footer">
         <GuideAiFeedback session={session} disabled={disabled} onReload={props.onReload} t={t} />
         <GuideAiActions session={session} disabled={disabled} t={t} />
-      </div>
+      </footer>
     </FloatingChromePanel>
   );
 }
@@ -171,6 +169,7 @@ function GuideAiFeedback({
         <ProductActionButton
           tone="secondary"
           compact
+          className="guide-ai-retry"
           disabled={disabled}
           onClick={() => {
             editRequest();
@@ -193,6 +192,7 @@ function GuideAiFeedback({
         )}
         {!phase &&
           session.proposal &&
+          session.proposal.changes.length > 0 &&
           t('scenario.editor.guideAiSuggestionCount').replace(
             '{count}',
             String(session.proposal.changes.length)

@@ -1,13 +1,18 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
+  useReducer,
   useRef,
   useState,
   type ComponentType,
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import { VideoRecordingStatus } from '@sniptale/runtime-contracts/video/types/types';
+import {
+  VideoRecordingStatus,
+  type VideoRecordingRuntimeState,
+} from '@sniptale/runtime-contracts/video/types/types';
 import type { PopupPage } from '../navigation/actions';
 import type { PopupStartupDescriptor } from './descriptor';
 import type { PopupRouteProps } from './resource';
@@ -22,7 +27,11 @@ type CommittedRoute = {
 type RouteLoadError = { descriptor: PopupStartupDescriptor | null };
 
 export function usePopupRouteController() {
-  const [page, setPage] = useState<PopupPage | null>(null);
+  const [{ page, previousPage }, setPage] = useReducer(
+    (current: { page: PopupPage | null; previousPage: PopupPage | null }, next: PopupPage) =>
+      current.page === next ? current : { page: next, previousPage: current.page },
+    { page: null, previousPage: null }
+  );
   const [route, setRoute] = useState<PopupRouteComponent | null>(null);
   const [startup, setStartup] = useState<PopupStartupDescriptor | null>(null);
   const [pendingPage, setPendingPage] = useState<PopupPage | null>(null);
@@ -144,6 +153,7 @@ export function usePopupRouteController() {
     navigateToDescriptor,
     hasCommittedNavigation,
     page,
+    previousPage,
     pendingPage,
     routeLoadError,
     retryRouteLoad: () => {
@@ -175,45 +185,43 @@ function useRecordingNavigationSync(
   setStartup: Dispatch<SetStateAction<PopupStartupDescriptor | null>>
 ): void {
   const hasSyncedActiveRecording = useRef(false);
+  const onRecordingState = useEffectEvent((recordingState: VideoRecordingRuntimeState) => {
+    if (recordingState.status === VideoRecordingStatus.IDLE) {
+      hasSyncedActiveRecording.current = false;
+      if (page === 'video') {
+        void navigateToDescriptor({ page: 'video', recordingSeed: recordingState });
+      }
+      return;
+    }
+    if (page === 'video' || !hasSyncedActiveRecording.current) {
+      hasSyncedActiveRecording.current = true;
+      void navigateToDescriptor({ page: 'video', recordingSeed: recordingState });
+    }
+  });
+  const onRecordingStartFailed = useEffectEvent((error?: string) => {
+    if (page === 'video') {
+      setStartup({
+        page: 'video',
+        recordingStartFailed: true,
+        ...(error ? { startError: error } : {}),
+      });
+    }
+  });
   useEffect(() => {
     let active = true;
     let dispose: (() => void) | undefined;
     void import('../message-sync').then(({ subscribeToRecordingMessages }) => {
-      const unsubscribe = subscribeToRecordingMessages({
-        onRecordingState: (recordingState) => {
-          if (recordingState.status === VideoRecordingStatus.IDLE) {
-            hasSyncedActiveRecording.current = false;
-            if (page === 'video') {
-              void navigateToDescriptor({ page: 'video', recordingSeed: recordingState });
-            }
-            return;
-          }
-          if (page === 'video' || !hasSyncedActiveRecording.current) {
-            hasSyncedActiveRecording.current = true;
-            void navigateToDescriptor({ page: 'video', recordingSeed: recordingState });
-          }
-        },
-        onRecordingStartFailed: (error) => {
-          if (page === 'video') {
-            setStartup({
-              page: 'video',
-              recordingStartFailed: true,
-              ...(error ? { startError: error } : {}),
-            });
-          }
-        },
+      if (!active) return;
+      dispose = subscribeToRecordingMessages({
+        onRecordingState: (state) => onRecordingState(state),
+        onRecordingStartFailed: (error) => onRecordingStartFailed(error),
       });
-      if (!active) {
-        unsubscribe();
-        return;
-      }
-      dispose = unsubscribe;
     });
     return () => {
       active = false;
       dispose?.();
     };
-  }, [navigateToDescriptor, page, setStartup]);
+  }, []);
 }
 
 async function showNavigationPersistenceError(error: unknown): Promise<void> {

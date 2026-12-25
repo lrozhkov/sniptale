@@ -25,6 +25,26 @@
   --sniptale-player-primary-fg: #18181b;
 }
 
+[data-ui='gallery.preview.player.controls'] {
+  --sniptale-player-track: var(--sniptale-color-border-soft);
+  --sniptale-player-hover: color-mix(in srgb, var(--sniptale-color-text-primary) 24%, transparent);
+  --sniptale-player-fill: var(--sniptale-color-accent);
+  --sniptale-player-thumb: var(--sniptale-color-accent);
+  --sniptale-player-thumb-halo: var(--sniptale-color-surface-panel);
+  --sniptale-player-focus: var(--sniptale-color-focus-ring);
+  --sniptale-player-primary-bg: var(--sniptale-color-accent);
+  --sniptale-player-primary-bg-hover: var(--sniptale-color-accent-emphasis);
+  --sniptale-player-primary-fg: var(--sniptale-color-surface-panel);
+  --sniptale-player-primary-radius: var(--sniptale-editor-radius);
+}
+
+[data-ui='gallery.preview.player.controls'][data-fullscreen='true'] {
+  --sniptale-player-primary-fg: light-dark(
+    var(--sniptale-color-text-inverse),
+    var(--sniptale-color-surface-panel)
+  );
+}
+
 [data-ui='gallery.preview.player'][data-fullscreen='true'],
 [data-ui='gallery.preview.player'][data-fullscreen='true'] video {
   background: #000;
@@ -142,20 +162,13 @@
 }
 
 .sniptale-range.sniptale-video-volume::-webkit-slider-thumb {
-  width: var(--sniptale-range-thumb-size);
-  height: var(--sniptale-range-thumb-size);
   border: 0;
-  border-radius: 999px;
   background: var(--sniptale-player-thumb);
   box-shadow: 0 0 0 1.5px var(--sniptale-player-thumb-halo);
-  margin-top: calc((var(--sniptale-range-track-height) - var(--sniptale-range-thumb-size)) / 2);
 }
 
 .sniptale-range.sniptale-video-volume::-moz-range-thumb {
-  width: var(--sniptale-range-thumb-size);
-  height: var(--sniptale-range-thumb-size);
   border: 0;
-  border-radius: 999px;
   background: var(--sniptale-player-thumb);
   box-shadow: 0 0 0 1.5px var(--sniptale-player-thumb-halo);
 }
@@ -329,7 +342,7 @@ dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-title-sm {
     button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn.sniptale-player-btn-primary,
   [data-ui='gallery.preview.player.controls']
     button.sniptale-btn.sniptale-btn-utility.sniptale-player-btn.sniptale-player-btn-primary:focus-visible {
-    border-radius: 9999px !important;
+    border-radius: var(--sniptale-player-primary-radius, 9999px) !important;
     border-color: transparent !important;
     background: var(--sniptale-player-primary-bg) !important;
     color: var(--sniptale-player-primary-fg) !important;
@@ -424,4 +437,9 @@ dialog[data-ui='gallery.videoReview.quickPreview'] .sniptale-modal-title-sm {
   outline: none !important;
   box-shadow: none !important;
   transition: none !important;
+}
+
+/* Reserve the longest rate so a change of speed does not move the audio timeline. */
+[data-ui='gallery.preview.player.controls'][data-surface='audio'] .sniptale-video-select {
+  min-width: 74px;
 }

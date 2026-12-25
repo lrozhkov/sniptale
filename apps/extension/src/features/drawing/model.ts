@@ -166,29 +166,43 @@ export interface DrawingDocumentV2 {
 
 export type DrawingDocument = DrawingDocumentV1 | DrawingDocumentV2;
 
+export const DRAWING_PARAMETER_LIMITS = {
+  pencil: 64,
+  marker: 128,
+  shape: 64,
+  arrow: 96,
+  text: 200,
+  blur: 25,
+} as const;
+
 export interface DrawingToolDefaults {
   readonly simplify: SimplifySettings;
-  readonly pencil: { readonly color: string; readonly width: number };
+  readonly pencil: { readonly manual?: boolean; readonly color: string; readonly width: number };
   readonly marker: {
+    readonly manual?: boolean;
+    readonly manualOpacity?: boolean;
     readonly color: string;
     readonly opacity: number;
     readonly width: number;
   };
   readonly shape: {
+    readonly manual?: boolean;
     readonly color: string;
     readonly fillColor: string | null;
     readonly kind: DrawingCreatableShapeKind;
     readonly width: number;
   };
   readonly arrow: {
+    readonly manual?: boolean;
     readonly color: string;
     readonly design: DrawingArrowDesign;
     readonly drawFromTip: boolean;
     readonly dynamicWidth: boolean;
     readonly width: number;
   };
-  readonly blur: { readonly amount: number; readonly clean?: boolean };
+  readonly blur: { readonly manual?: boolean; readonly amount: number; readonly clean?: boolean };
   readonly text: {
+    readonly manual?: boolean;
     readonly color: string;
     readonly backgroundColor: string | null;
     readonly fontFamily: DrawingFontFamily;
@@ -202,10 +216,10 @@ export type DrawingArrowDesign = 'standard' | 'freehand';
 export const MAX_DRAWING_ARROW_BENDS = 128;
 export type DrawingFontFamily = 'sans' | 'serif' | 'mono' | 'handwritten';
 
-export const DRAWING_PENCIL_WIDTHS = [2, 4, 8, 16] as const;
+export const DRAWING_PENCIL_WIDTHS = [2, 4, 8] as const;
 export const DRAWING_MARKER_WIDTHS = [16, 28, 44] as const;
 export const DRAWING_OUTLINE_WIDTHS = [2, 4, 8] as const;
-export const DRAWING_ARROW_WIDTHS = [8, 12, 18, 24] as const;
+export const DRAWING_ARROW_WIDTHS = [8, 18, 24] as const;
 export const DRAWING_MARKER_OPACITIES = [0.3, 0.6, 1] as const;
 export const DRAWING_TEXT_SIZES = [16, 24, 36] as const;
 export const DRAWING_BLUR_STRENGTHS = [2, 6, 20] as const;

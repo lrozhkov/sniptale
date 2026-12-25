@@ -1,16 +1,21 @@
+import { switchScenarioMode } from './scenario-mode';
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { expect, type Page, type Locator } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { chooseInspectorValue } from '../support/inspector-utilities';
-import { createPageIssueCollector, openVisualHarness } from './scenario-editor-visual.helpers';
+import {
+  openScenarioOutput,
+  createPageIssueCollector,
+  openVisualHarness,
+} from './scenario-editor-visual.helpers';
 
 test('guide HTML downloads directly and preserves reading settings for repeated export', async ({
   page,
   hostOrigin,
 }) => {
   await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1280, height: 560 });
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await openScenarioOutput(page, 'Export');
   await page.getByRole('button', { name: 'Step by step', exact: true }).click();
   for (let attempt = 0; attempt < 2; attempt++) {
     const html = await downloadGuideHtml(page);
@@ -30,7 +35,7 @@ test('guide export opens the shared reader workspace on the first click', async 
 }, testInfo) => {
   const issues = createPageIssueCollector(page);
   await openVisualHarness(page, hostOrigin, 'dark', 'ru', { width: 1280, height: 560 });
-  await page.getByRole('button', { name: 'Экспорт', exact: true }).click();
+  await openScenarioOutput(page, 'Экспорт');
   const reader = page.locator('main.guide-export-workspace');
   await expect(reader).toBeVisible();
   await expect(page.locator('.guide-page-header')).toHaveCount(0);
@@ -63,7 +68,7 @@ test('guide export opens the shared reader workspace on the first click', async 
   });
   await page.keyboard.press('Escape');
   await expect(reader).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Экспорт', exact: true })).toBeFocused();
+  await expect(page.locator('[data-primary-menu]')).toBeFocused();
   issues.assertClean();
 });
 
@@ -73,7 +78,7 @@ test('guide direct HTML export stays in the reader at minimum width', async ({
 }, testInfo) => {
   const issues = createPageIssueCollector(page);
   await openVisualHarness(page, hostOrigin, 'dark', 'ru', { width: 1280, height: 560 });
-  await page.getByRole('button', { name: 'Экспорт', exact: true }).click();
+  await openScenarioOutput(page, 'Экспорт');
   const workspace = page.locator('main.guide-reader');
   const stage = workspace.locator('.guide-export-stage');
   const inspector = workspace.locator('.guide-export-inspector');
@@ -91,7 +96,7 @@ test('guide direct HTML export stays in the reader at minimum width', async ({
   });
   await page.keyboard.press('Escape');
   await expect(workspace).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Экспорт', exact: true })).toBeFocused();
+  await expect(page.locator('[data-primary-menu]')).toBeFocused();
   issues.assertClean();
 });
 
@@ -109,18 +114,18 @@ test('tour HTML export prepares the sandboxed preview inside the shared workspac
     'compare',
     { tourFixture: '1' }
   );
-  await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   const panel = page.locator('#guide-inspector-panel');
   await panel.getByRole('navigation').getByRole('tab', { name: 'Actions', exact: true }).click();
   await panel.getByRole('button', { name: 'Hotspot', exact: true }).click();
-  await page.getByRole('button', { name: 'Export HTML', exact: true }).click();
+  await openScenarioOutput(page, 'Export HTML');
   const workspace = page.locator('main.guide-export-workspace.tour-export');
   await expect(workspace).toBeVisible();
   await expect(workspace.locator('.guide-page-header')).toHaveCount(0);
   const stage = workspace.locator('.guide-export-stage');
   const inspector = workspace.locator('.guide-export-inspector');
   await expect(stage.locator('iframe')).toHaveCount(0);
-  await expect(inspector.getByRole('button', { name: 'Replay animation' })).toBeDisabled();
+  await expect(inspector.getByRole('button', { name: 'Replay animation' })).toHaveCount(0);
   const disclosure = inspector.locator('.guide-inspector-disclosure').first();
   for (const name of ['HTML preview', 'HTML images']) {
     const control = page
@@ -129,18 +134,33 @@ test('tour HTML export prepares the sandboxed preview inside the shared workspac
     const row = inspector.locator('.sniptale-parameter-row').filter({ has: control });
     await expect(row).toHaveCount(1);
     await expect(row.getByText(name, { exact: true })).toHaveCount(0);
+    await control.click();
+    const menu = page.getByRole('listbox');
+    await expect(menu).toBeVisible();
+    const field = (await control.boundingBox())!;
+    const bounds = (await menu.boundingBox())!;
+    const container = (await disclosure.boundingBox())!;
+    expect(container.width - field.width).toBeLessThanOrEqual(32);
+    expect(Math.abs(bounds.x - field.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(bounds.width - field.width)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
   }
+  const restingTitle = await disclosure.evaluate((node) => getComputedStyle(node).color);
   await disclosure.hover();
-  await expect(disclosure).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(disclosure).not.toHaveCSS('color', restingTitle);
+  await expect(
+    disclosure.locator('xpath=ancestor::section[contains(@class,"sniptale-disclosure-shell")][1]')
+  ).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.screenshot({ path: testInfo.outputPath('tour-export-disclosure-hover.png') });
   await expect(
-    stage.getByRole('button', { name: 'Prepare and preview', exact: true })
+    workspace.getByRole('button', { name: 'Prepare and preview', exact: true })
   ).toBeVisible();
   await testInfo.attach('tour-workspace-idle-en-light-minimum', {
     body: await page.screenshot(),
     contentType: 'image/png',
   });
-  await stage.getByRole('button', { name: 'Prepare and preview', exact: true }).click();
+  await inspector.getByRole('button', { name: 'Prepare and preview', exact: true }).click();
   await expect(stage.locator('.tour-export-frame iframe')).toBeVisible();
   await expect(inspector.getByRole('button', { name: 'Save HTML', exact: true })).toBeEnabled();
   await expect(inspector.locator('.guide-export-heading output')).not.toBeEmpty();
@@ -151,7 +171,7 @@ test('tour HTML export prepares the sandboxed preview inside the shared workspac
   });
   await page.keyboard.press('Escape');
   await expect(workspace).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Export HTML', exact: true })).toBeFocused();
+  await expect(page.locator('[data-primary-menu]')).toBeFocused();
   issues.assertClean();
 });
 
@@ -169,7 +189,7 @@ test('tour preview paints the selected slide in the browser', async ({
     'compare',
     { tourFixture: '1' }
   );
-  await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+  await switchScenarioMode(page, 'tour');
   const slides = page.locator('.tour-slide-select:has(img)');
   const inspector = page.locator('#guide-inspector-panel');
   for (const index of [0, 1]) {
@@ -275,21 +295,21 @@ for (const locale of ['ru', 'en'] as const) {
         .first();
       await expect(editingSelect).toHaveCSS('height', '32px');
       await expect(editingSelect).toHaveCSS('border-top-width', '1px');
-      const fieldBackground = await editingSelect.evaluate(
-        (node) => getComputedStyle(node).backgroundColor
-      );
-      await page
-        .getByRole('button', { name: locale === 'ru' ? 'Экспорт' : 'Export', exact: true })
-        .click();
+      await openScenarioOutput(page, locale === 'ru' ? 'Экспорт' : 'Export');
       const inspector = page.locator('.guide-export-inspector');
       const selected = inspector.locator('[role="group"] button[aria-pressed="true"]').first();
-      await expect(selected).toHaveCSS('font-size', '13px');
+      await expect(selected).toHaveCSS('font-size', '12px');
       await selected.hover();
       await expect(selected).toHaveCSS('box-shadow', 'none');
       const exportSelect = inspector
         .locator('[data-ui="shared.ui.compact-select"] > button')
         .first();
-      await expect(exportSelect).toHaveCSS('background-color', fieldBackground);
+      const panelColor = await inspector.evaluate((node) => getComputedStyle(node).backgroundColor);
+      await expect(exportSelect).toHaveCSS('background-color', panelColor);
+      await expect(exportSelect.locator('xpath=ancestor::section[1]')).not.toHaveCSS(
+        'background-color',
+        panelColor
+      );
       await expect(exportSelect).toHaveCSS('height', '32px');
       await expect(exportSelect).toHaveCSS('border-top-width', '1px');
       await downloadGuideHtml(page, locale);
@@ -317,7 +337,8 @@ for (const locale of ['ru', 'en'] as const) {
       const print = page.locator('.guide-print-settings');
       await expect(print).toBeVisible();
       for (const button of await print.locator('[aria-pressed="true"]').all()) {
-        await expect(button).toHaveCSS('font-size', '13px');
+        await expect(button).toHaveCSS('font-size', '12px');
+        await button.hover();
         await expect(button).toHaveCSS('box-shadow', 'none');
       }
       await page.keyboard.press('Escape');
@@ -361,7 +382,7 @@ for (const locale of ['en', 'ru'] as const) {
       width: 1280,
       height: 560,
     });
-    await page.getByRole('button', { name: words.export, exact: true }).click();
+    await openScenarioOutput(page, words.export);
     const formats = page.getByRole('group', { name: words.format, exact: true });
     await expect(formats).toBeInViewport();
     const print = formats.getByRole('button', { name: words.print, exact: true });
@@ -457,7 +478,7 @@ for (const viewport of [
     const fields = page.getByRole('textbox', { name: 'Step title', exact: true });
     for (let index = 0; index < titles.length; index++)
       await fields.nth(index).fill(titles[index]!);
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     const layout = page.locator('.guide-reader-body');
     await expect(layout).toHaveAttribute('data-reading-mode', 'flow');
     await expect(layout).toHaveAttribute('data-navigation', 'top');
@@ -543,7 +564,7 @@ test('direct HTML cancellation keeps the reader available for retry', async ({
   hostOrigin,
 }) => {
   await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1280, height: 560 });
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await openScenarioOutput(page, 'Export');
   await page.getByRole('button', { name: 'Step by step', exact: true }).click();
   await page.evaluate(() => {
     Object.defineProperty(window, 'showSaveFilePicker', {
@@ -601,16 +622,16 @@ for (const variant of [
     const tourExportName = ru ? 'Экспорт HTML' : 'Export HTML';
     for (const mode of ['guide', 'tour'] as const) {
       const exportName = mode === 'guide' ? guideExportName : tourExportName;
-      if (mode === 'tour')
-        await page
-          .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
-          .click();
-      await page.getByRole('button', { name: exportName, exact: true }).click();
+      if (mode === 'tour') await switchScenarioMode(page, 'tour');
+      await openScenarioOutput(page, exportName);
       const workspace = page.locator('main.guide-export-workspace');
       const heading = workspace.locator('.guide-export-heading');
       const back = heading.locator('button');
       await expect(back).toBeFocused();
+      await page.mouse.move(0, 0);
+      await expect(back).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await back.hover();
+      await expect(back).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(back).toBeVisible();
       await page.evaluate(
         () =>
@@ -647,11 +668,11 @@ for (const variant of [
       if (mode === 'guide') await back.click();
       else await page.keyboard.press('Escape');
       await expect(workspace).toHaveCount(0);
-      await expect(page.getByRole('button', { name: exportName, exact: true })).toBeFocused();
+      await expect(page.locator('[data-primary-menu]')).toBeFocused();
     }
     if (variant.width === 1280) {
       await page.setViewportSize({ width: 1100, height: 560 });
-      await page.getByRole('button', { name: tourExportName, exact: true }).click();
+      await openScenarioOutput(page, tourExportName);
       const viewport = page.locator('.guide-editor-viewport');
       expect(
         await viewport.evaluate((node) => node.scrollWidth - node.clientWidth)
@@ -664,3 +685,37 @@ for (const variant of [
     }
   });
 }
+
+test('long tour keeps the seek window stable under the pointer and follows contents navigation', async ({
+  page,
+  hostOrigin,
+}, info) => {
+  await openVisualHarness(page, hostOrigin, 'dark', 'en', { width: 1920, height: 900 }, 'compare', {
+    tourFixture: '1',
+    performanceFixture: '1',
+  });
+  await switchScenarioMode(page, 'tour');
+  await openScenarioOutput(page, 'Export HTML');
+  await page.getByRole('button', { name: 'Prepare and preview', exact: true }).click();
+  const player = page.frameLocator('.tour-export-frame iframe').frameLocator('iframe');
+  const seek = player.locator('[data-tour-seek]');
+  await expect(seek).toHaveAttribute('data-sections', '1–5');
+  await player.locator('[data-tour-contents]').click();
+  await player.locator('.tour-contents-list button').nth(49).click();
+  await expect(seek).toHaveAttribute('data-sections', '48–52');
+  const box = (await seek.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.5, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(box.x + box.width * 0.9, y, { steps: 10 });
+    await expect(seek).toHaveAttribute('data-sections', '48–52');
+    await expect(player.locator('.tour-rail-hint')).toContainText('52 / 100');
+    await page.screenshot({ path: info.outputPath('section-seek.png'), fullPage: false });
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(seek).toHaveAttribute('data-sections', '50–54');
+  await player.locator('[data-tour-next]').click();
+  await expect(seek).toHaveAttribute('data-sections', '51–55');
+});

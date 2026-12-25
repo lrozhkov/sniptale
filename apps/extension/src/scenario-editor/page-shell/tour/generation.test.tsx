@@ -119,3 +119,18 @@ it('retains a ready proposal while an import locks editing, then allows acceptan
   expect(changed).toHaveBeenCalledTimes(1);
   expect(closed).toHaveBeenCalledTimes(1);
 });
+
+it('adds generated slides to an empty tour without replacing its authored settings', async () => {
+  const project = createGuideProject('Original');
+  project.tour = createTourDocument('original-tour');
+  project.tour.playback.minimumHoldSeconds = 12;
+  render(project);
+  await act(async () => resolveProposal(proposal()));
+  expect(host.textContent).not.toContain('Replace tour');
+  act(() => button('From guide').click());
+  const next = changed.mock.calls[0]?.[0];
+  expect(next.tour.id).toBe('original-tour');
+  expect(next.tour.playback).toEqual(project.tour.playback);
+  expect(next.tour.slides[0].id).toBe('generated');
+  expect(next.items).toEqual(project.items);
+});

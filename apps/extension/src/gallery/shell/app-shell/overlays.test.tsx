@@ -176,6 +176,7 @@ function createOpenOverlayProps(onConfirm = vi.fn()) {
 }
 
 type PreviewOverlayProps = {
+  selection?: { selected: boolean; toggle: () => void };
   onBackup: () => Promise<void>;
   item: { id: string };
   navigation?: {
@@ -472,6 +473,9 @@ it('builds bounded previous and next navigation from the filtered media list', (
   });
 
   const previewProps = previewPanelPropsMock.mock.lastCall?.[0] as PreviewOverlayProps;
+  expect(previewProps.selection?.selected).toBe(false);
+  previewProps.selection?.toggle();
+  expect(props.onToggleSelection).toHaveBeenCalledWith('asset-2');
   expect(previewProps.navigation).toMatchObject({
     current: 2,
     total: 3,

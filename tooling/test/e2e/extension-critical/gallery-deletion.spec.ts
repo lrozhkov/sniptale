@@ -214,19 +214,16 @@ test('keeps a file attached to an unselected project', async ({ page, extensionI
     .first();
   await item.focus();
   await page.keyboard.press('Enter');
-  await page
+  const permanent = page
     .locator('[data-ui="gallery.preview.lifecycle-actions"]')
-    .getByRole('button', { name: translate('common.actions.delete', 'en'), exact: true })
-    .click();
-  const menu = page.locator('[data-ui="gallery.deletion.menu"]');
-  await menu
-    .getByRole('menuitem', { name: translate('gallery.app.permanentDelete', 'en'), exact: true })
-    .click();
-  await expect(menu.getByRole('status')).toContainText('Project using the draft');
-  await expect(menu.getByRole('menuitem', { name: 'Delete permanently' })).toBeDisabled();
-  await expect(menu.getByText(translate('gallery.app.confirmPermanentDelete', 'en'))).toHaveCount(
-    0
-  );
+    .getByRole('button', { name: translate('gallery.app.permanentDelete', 'en'), exact: true });
+  await permanent.click();
+  const notice = page.locator('[data-ui="gallery.deletion.notice"]');
+  await expect(notice.getByRole('status')).toContainText('Project using the draft');
+  await expect(permanent).toBeDisabled();
+  await expect(
+    page.getByRole('button', { name: translate('gallery.app.confirmPermanentDelete', 'en') })
+  ).toHaveCount(0);
   await expect.poll(() => countMediaLibraryEntries(page, assetId)).toBe(1);
   await page.screenshot({ path: info.outputPath('referenced-file.png'), fullPage: false });
 });
@@ -267,12 +264,18 @@ for (const [locale, theme] of [
     expect(expiryBox.x + expiryBox.width).toBeLessThanOrEqual(saveBox.x);
     const lifecycle = page.locator('[data-ui="gallery.preview.lifecycle-actions"]');
     const remove = lifecycle.getByRole('button', {
-      name: label('common.actions.delete'),
+      name: label('gallery.app.trashAction'),
       exact: true,
     });
-    expect(
-      Math.abs((await remove.boundingBox())!.width - (await lifecycle.boundingBox())!.width)
-    ).toBeLessThanOrEqual(1);
+    const shred = lifecycle.getByRole('button', {
+      name: label('gallery.app.permanentDelete'),
+      exact: true,
+    });
+    const box = (await lifecycle.boundingBox())!;
+    const left = (await remove.boundingBox())!;
+    const right = (await shred.boundingBox())!;
+    expect(Math.abs(left.x - box.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(right.x + right.width - box.x - box.width)).toBeLessThanOrEqual(1);
     await page.screenshot({ animations: 'disabled', path: info.outputPath(`draft-${locale}.png`) });
     const headingStyles = await preview
       .locator('#preview-actions-heading, h3, label[for]')
@@ -303,24 +306,23 @@ for (const [locale, theme] of [
       .first()
       .focus();
     await page.keyboard.press('Enter');
-    await remove.click();
-    const menu = page.locator('[data-ui="gallery.deletion.menu"]');
-    await expect(menu).toBeVisible();
-    await expect(menu.getByRole('menuitem')).toHaveCount(2);
-    await menu
-      .getByRole('menuitem', { name: label('gallery.app.permanentDelete'), exact: true })
-      .click();
-    await expect(menu.getByRole('status')).toContainText(
+    await shred.dblclick();
+    const notice = page.locator('[data-ui="gallery.deletion.notice"]');
+    const armed = lifecycle.getByRole('button', {
+      name: label('gallery.app.confirmPermanentDelete'),
+      exact: true,
+    });
+    await expect(armed).toBeVisible();
+    await expect(notice.getByRole('status')).toContainText(
       label('gallery.app.permanentDeleteConfirm')
     );
-    await page.screenshot({ animations: 'disabled', path: info.outputPath(`menu-${locale}.png`) });
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect.poll(() => countMediaLibraryEntries(page, assetId)).toBe(1);
+    await page.screenshot({ path: info.outputPath(`confirm-${locale}.png`), fullPage: false });
     await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-    await expect(remove).toBeFocused();
+    await expect(notice).toHaveCount(0);
+    await expect(shred).toBeFocused();
     await remove.click();
-    await menu
-      .getByRole('menuitem', { name: label('gallery.app.moveToTrash'), exact: true })
-      .click();
     await expect(preview).toHaveCount(0);
     await page
       .locator('[data-ui="gallery.sidebar.footer"] button:not([data-ui="gallery.sidebar.toggle"])')
@@ -369,28 +371,21 @@ for (const [locale, theme] of [
       exact: true,
     });
     await permanent.click();
-    const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toBeVisible();
-    await expect(menu).toHaveCount(0);
-    await expect(dialog).toContainText(label('gallery.app.permanentDeleteConfirm'));
-    const cancel = dialog.getByRole('button', {
-      name: label('common.actions.cancel'),
-      exact: true,
-    });
-    await expect(cancel).toBeFocused();
+    await expect(armed).toBeVisible();
+    await expect(notice).toContainText(label('gallery.app.permanentDeleteConfirm'));
     await expect.poll(() => countMediaLibraryEntries(page, assetId)).toBe(1);
     await page.screenshot({
-      animations: 'disabled',
       path: info.outputPath(`trash-confirm-${locale}.png`),
+      fullPage: false,
     });
-    await cancel.click();
-    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(notice).toHaveCount(0);
     await expect(permanent).toBeFocused();
     await permanent.click();
-    await dialog
-      .getByRole('button', { name: label('gallery.app.permanentDelete'), exact: true })
-      .click();
-    await expect(dialog).toHaveCount(0);
+    await expect(armed).toBeVisible();
+    await expect(armed).toBeEnabled();
+    await armed.click();
+    await expect(notice).toHaveCount(0);
     await expect.poll(() => countMediaLibraryEntries(page, assetId)).toBe(0);
     await expect.poll(() => countMediaLibraryEntries(page)).toBe(initialCount - 1);
   });

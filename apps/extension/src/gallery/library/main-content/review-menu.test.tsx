@@ -220,3 +220,72 @@ it('offers no video menu on old montage cards, cameras and trashed materials', (
     expect(trigger()).toBeNull();
   }
 });
+
+it('leaves room around the trigger and flips above it near the bottom edge', () => {
+  render(first, true);
+  const anchor = trigger();
+  vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 40, 28, 28));
+  act(() => anchor.click());
+  const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+  const surface = menu.closest<HTMLElement>('.fixed')!;
+  expect(surface.style.top).toBe('74px');
+  key('Escape');
+  vi.mocked(anchor.getBoundingClientRect).mockReturnValue(
+    new DOMRect(100, window.innerHeight - 28, 28, 28)
+  );
+  act(() => anchor.click());
+  const above = document.querySelector<HTMLElement>('[role=menu]')!.closest<HTMLElement>('.fixed')!;
+  expect(above.style.top).toBe(window.innerHeight - 34 + 'px');
+});
+
+it('closes on a second trigger press without reopening on click', () => {
+  render();
+  act(() => trigger().click());
+  expect(trigger().getAttribute('aria-expanded')).toBe('true');
+  act(() => {
+    trigger().dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  });
+  act(() => trigger().click());
+  expect(trigger().getAttribute('aria-expanded')).toBe('false');
+  expect(document.querySelector('[role=menu]')).toBeNull();
+  expect(document.activeElement).toBe(trigger());
+});
+
+it('closes on external scroll while allowing scroll inside the menu surface', () => {
+  render();
+  act(() => trigger().click());
+  const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+  expect(menu).not.toBeNull();
+
+  act(() => {
+    menu.dispatchEvent(new Event('scroll'));
+  });
+  expect(document.querySelector('[role=menu]')).not.toBeNull();
+  expect(trigger().getAttribute('aria-expanded')).toBe('true');
+
+  act(() => {
+    host.dispatchEvent(new Event('scroll'));
+  });
+  expect(document.querySelector('[role=menu]')).toBeNull();
+  expect(trigger().getAttribute('aria-expanded')).toBe('false');
+});
+
+it('offers a direct new tab instead of repeating the project open action', async () => {
+  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+  const item = createQuickEditProjectGalleryItem({
+    aggregateId: 'original',
+    name: 'Test edit',
+    createdAt: 1,
+    updatedAt: 2,
+    revision: 1,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    source: null,
+    unavailableReason: null,
+  });
+  render(item);
+  expect(trigger()).toBeNull();
+  const tab = host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.newTab"]')!;
+  await act(async () => tab.click());
+  expect(mocks.tab).toHaveBeenCalledWith({ kind: 'workspace', id: item.entityId });
+  expect(mocks.open).not.toHaveBeenCalled();
+});

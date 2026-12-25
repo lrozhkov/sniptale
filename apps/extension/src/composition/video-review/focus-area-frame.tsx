@@ -1,3 +1,4 @@
+import { resizeCursor } from './preview-selection';
 import {
   useLayoutEffect,
   useRef,
@@ -28,6 +29,8 @@ export function ReviewFocusFrame(
     visible: boolean;
     pointerInteraction: boolean;
     borderWidth: 1 | 2;
+    rotation?: number | undefined;
+    activeGrip?: FocusCorner | null | undefined;
     center?: { x: number; y: number };
   }
 ) {
@@ -38,6 +41,8 @@ export function ReviewFocusFrame(
     visible,
     pointerInteraction,
     borderWidth,
+    rotation = 0,
+    activeGrip,
     center,
     ...attributes
   } = props;
@@ -58,7 +63,15 @@ export function ReviewFocusFrame(
       }}
     >
       {corners.map((corner) => (
-        <span key={corner} data-resize={corner} className="review-focus-grip" />
+        <span
+          key={corner}
+          data-resize={corner}
+          data-active={activeGrip === corner || undefined}
+          className="review-focus-grip"
+          style={{
+            cursor: resizeCursor(rotation + (corner === 'nw' || corner === 'se' ? 45 : -45)),
+          }}
+        />
       ))}
       {center ? (
         <span

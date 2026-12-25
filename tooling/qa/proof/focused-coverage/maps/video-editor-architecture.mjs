@@ -26,6 +26,55 @@ const spatialResourceMappings = [
 
 const sequenceOwnerMappings = [
   ...[
+    'apps/extension/src/composition/video-review/clip-owner-field.tsx',
+    'apps/extension/src/composition/video-review/inspector-timing-binding-field.tsx',
+  ].map((productionFile) => ({
+    owner: 'review-clip-bindings',
+    productionFile,
+    reason:
+      'The clip inspector and the individual lane inspectors share timing and owner controls.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-group.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-effects-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-shape-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/interaction-editor.test.tsx',
+      'apps/extension/src/composition/video-review/cursor-motion-editor.test.tsx',
+      'apps/extension/src/composition/video-review/audio-editor.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/video-review/sequence-conflict.tsx',
+    'apps/extension/src/composition/video-review/sequence-drag-preview.tsx',
+    'apps/extension/src/composition/video-review/sequence-motion.ts',
+    'apps/extension/src/composition/video-review/sequence-move.ts',
+    'apps/extension/src/composition/video-review/sequence-operation.tsx',
+    'apps/extension/src/composition/video-review/sequence-sync.tsx',
+    'apps/extension/src/composition/video-review/placement-preferences.ts',
+  ].map((productionFile) => ({
+    owner: 'review-clip-placement',
+    productionFile,
+    reason:
+      'Timeline gestures and placement preferences drive clip geometry, magnets and linked group commands.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-group.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-editing.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-stability.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-magnets.test.tsx',
+      'apps/extension/src/composition/video-review/track-row.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/features/video/review/montage/clips.test.ts',
+      'apps/extension/src/features/video/review/montage/clip-group.test.ts',
+      'apps/extension/src/features/video/review/montage/commands.test.ts',
+      'apps/extension/src/composition/persistence/privacy-erasure/page-local-storage.test.ts',
+    ],
+  })),
+
+  ...[
     'apps/extension/src/composition/video-review/graphic-lane-layout.tsx',
     'apps/extension/src/composition/video-review/track-controls-menu.tsx',
     'apps/extension/src/composition/video-review/sequence-rows.tsx',
@@ -47,6 +96,13 @@ const sequenceOwnerMappings = [
     'apps/extension/src/composition/video-review/replace-source.tsx',
     'apps/extension/src/composition/video-review/review-resources.ts',
     'apps/extension/src/composition/video-review/sequence-library.tsx',
+    'apps/extension/src/composition/video-review/media-browser.tsx',
+    'apps/extension/src/composition/video-review/media-preview.tsx',
+    'apps/extension/src/composition/video-review/sequence-image.ts',
+    'apps/extension/src/composition/video-review/sequence-import.ts',
+    'apps/extension/src/composition/video-review/sequence-insert-preview.tsx',
+    'apps/extension/src/composition/video-review/sequence-placement.tsx',
+    'apps/extension/src/composition/video-review/use-sequence-import.ts',
     'apps/extension/src/composition/video-review/use-presentation-library.ts',
   ].map((productionFile) => ({
     owner: 'review-sequence-library',
@@ -249,6 +305,36 @@ const sequenceStorageMappings = [
 ];
 
 export const VIDEO_EDITOR_ARCHITECTURE_OWNER_MAPPINGS = [
+  {
+    owner: 'video-review-cursor-visibility',
+    productionFile: 'apps/extension/src/composition/video-review/cursor-visibility.ts',
+    reason: 'The stage and sequence overlays clip editable cursor paths to the visible video.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/cursor-motion-overlay.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-overlay.test.tsx',
+      'apps/extension/src/composition/video-review/stage.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-preview-selection',
+    productionFile: 'apps/extension/src/composition/video-review/preview-selection.tsx',
+    reason: 'Preview handles serve annotation transforms, focus frames and stage selection.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/preview-transform.test.ts',
+      'apps/extension/src/composition/video-review/annotation-effects-overlay.test.tsx',
+      'apps/extension/src/composition/video-review/focus-area-frame.test.tsx',
+      'apps/extension/src/composition/video-review/stage.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-use-frame-step',
+    productionFile: 'apps/extension/src/composition/video-review/use-frame-step.ts',
+    reason: 'The ruler and editor shortcuts share frame stepping and held key playback.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/ruler-range.test.tsx',
+      'apps/extension/src/composition/video-review/use-review-shortcuts.test.tsx',
+    ],
+  },
   ...sequenceStorageMappings,
   ...sequenceOwnerMappings,
   {

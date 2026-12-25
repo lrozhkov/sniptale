@@ -28,20 +28,24 @@ import {
   settingsSectionClassName,
   type SettingsCollectionItem,
 } from '../../../section-surface';
+import {
+  settingsCollectionButtonClassName,
+  settingsErrorClassName,
+  settingsPendingControlClassName,
+} from '../../../section-surface/classes';
 import { GlTransitionPreview } from './gl-transition-preview';
 
+const INITIAL_VISIBLE_TRANSITIONS = 24;
+const TRANSITIONS_PAGE_SIZE = 48;
+
 const INLINE_ACTION_BUTTON_CLASS_NAME = [
-  'flex !h-8 !w-8 !p-0 items-center justify-center rounded-[4px]',
+  settingsCollectionButtonClassName,
   'text-[var(--sniptale-color-text-muted)] hover:bg-[var(--sniptale-color-surface-hover)]',
   'focus-visible:outline-none focus-visible:ring-2',
   'focus-visible:ring-[var(--sniptale-color-focus-ring)] disabled:opacity-45',
 ].join(' ');
 
-const INLINE_ALERT_CLASS_NAME = [
-  'flex flex-wrap items-center justify-between gap-2 rounded-[4px] border',
-  'border-[var(--sniptale-color-border-soft)] px-3 py-2 text-[13px] leading-[18px]',
-  'text-[var(--sniptale-color-danger)]',
-].join(' ');
+const INLINE_ALERT_CLASS_NAME = `${settingsErrorClassName} flex flex-wrap items-center justify-between gap-2`;
 
 function resolveGlCatalogTitle(item: GlCatalogItem, locale: AppLocale): string {
   if (!item.builtin) return item.name;
@@ -78,6 +82,7 @@ export function GlCatalogSettings() {
   const catalog = useGlTransitionCatalog(),
     input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(''),
+    [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_TRANSITIONS),
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false);
   const [results, setResults] = useState<EffectFileImportResult[]>([]);
@@ -101,7 +106,8 @@ export function GlCatalogSettings() {
       setBusy(false);
     }
   };
-  const items: SettingsCollectionItem[] = catalog.items
+  const hasQuery = query.trim().length > 0;
+  const filteredItems: SettingsCollectionItem[] = catalog.items
     .map((item) => ({
       item,
       displayTitle: resolveGlCatalogTitle(item, locale),
@@ -114,7 +120,7 @@ export function GlCatalogSettings() {
     .map(({ item, displayTitle }) => ({
       id: item.id,
       title: displayTitle,
-      meta: item.builtin ? translate('videoEditor.effectsLibrary.builtinGl') : item.transitionName,
+      meta: item.builtin ? undefined : item.transitionName,
       enabled: item.enabled,
       isBuiltIn: item.builtin,
       ...(item.status === 'ready'
@@ -145,7 +151,9 @@ export function GlCatalogSettings() {
         <ContentToolbarButton
           tone="utility"
           type="button"
-          className={INLINE_ACTION_BUTTON_CLASS_NAME}
+          className={[INLINE_ACTION_BUTTON_CLASS_NAME, busy ? settingsPendingControlClassName : '']
+            .filter(Boolean)
+            .join(' ')}
           disabled={busy}
           aria-label={translate('videoEditor.effectsLibrary.glDownloadPreset')}
           title={translate('videoEditor.effectsLibrary.glDownloadPreset')}
@@ -167,14 +175,21 @@ export function GlCatalogSettings() {
         </ContentToolbarButton>
       ) : undefined,
     }));
-  const hasQuery = query.trim().length > 0;
+  const customCount = filteredItems.filter((item) => !item.isBuiltIn).length;
+  const effectiveVisibleCount = Math.max(visibleCount, customCount + INITIAL_VISIBLE_TRANSITIONS);
+  const items = hasQuery ? filteredItems : filteredItems.slice(0, effectiveVisibleCount);
+  const remainingCount = hasQuery ? 0 : Math.max(0, filteredItems.length - items.length);
   return (
-    <section className={settingsSectionClassName} data-ui="settings.gl-transitions">
+    <section
+      className={`${settingsSectionClassName} w-full max-w-[960px]`}
+      data-ui="settings.gl-transitions"
+    >
       <input
         ref={input}
         className="sr-only"
         type="file"
         multiple
+        aria-label={translate('videoEditor.effectsLibrary.importMany')}
         accept={[
           '.json',
           '.lottie',
@@ -196,13 +211,22 @@ export function GlCatalogSettings() {
       />
       {failed || (catalog.error && catalog.items.length > 0) ? (
         <div role="alert" className={INLINE_ALERT_CLASS_NAME}>
-          <p>{translate('videoEditor.effectsLibrary.updateFailed')}</p>
+          <p>
+            {translate(
+              failed
+                ? 'videoEditor.effectsLibrary.updateFailed'
+                : 'videoEditor.effectsLibrary.catalogLoadFailed'
+            )}
+          </p>
           <ProductActionButton
             compact
             tone="secondary"
             type="button"
             disabled={busy}
-            onClick={() => void catalog.reload()}
+            onClick={() => {
+              setFailed(false);
+              void catalog.reload();
+            }}
           >
             {translate('common.actions.retry')}
           </ProductActionButton>
@@ -212,7 +236,7 @@ export function GlCatalogSettings() {
       <SettingsCollection
         ariaLabel={translate('videoEditor.effectsLibrary.glCatalog')}
         state={
-          catalog.loading
+          catalog.loading && catalog.items.length === 0
             ? 'loading'
             : catalog.error && catalog.items.length === 0
               ? 'error'
@@ -226,7 +250,6 @@ export function GlCatalogSettings() {
               label={translate('videoEditor.effectsLibrary.searchPlaceholder')}
               placeholder={translate('videoEditor.effectsLibrary.searchPlaceholder')}
               value={query}
-              disabled={busy}
               onChange={setQuery}
             />
           </div>
@@ -281,6 +304,23 @@ export function GlCatalogSettings() {
             void run(() => editTransition(item, action.nextChecked));
         }}
       />
+      {remainingCount > 0 ? (
+        <div className="flex justify-center">
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            className="w-auto"
+            onClick={() =>
+              setVisibleCount(
+                (current) => Math.max(current, effectiveVisibleCount) + TRANSITIONS_PAGE_SIZE
+              )
+            }
+          >
+            {`${translate('settings.editor.backgrounds.showMore')} (${remainingCount})`}
+          </ProductActionButton>
+        </div>
+      ) : null}
       <ProductConfirmDialog
         isOpen={deleting !== null}
         isLoading={busy}

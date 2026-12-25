@@ -1,5 +1,6 @@
 import { translate } from '../../../platform/i18n';
-import { ColorField, cx } from '../../chrome/ui';
+import { BackgroundThumbnails } from '../../../ui/background-thumbnails';
+import { ColorField } from '../../chrome/ui';
 import { WorkspaceDefaultAction } from '../workspace-color/default-action';
 import { PanelSection } from './shared';
 import { SelectionVisibilitySetting } from './selection-visibility';
@@ -56,28 +57,21 @@ function WorkspacePresetSection(props: {
   palette: readonly string[];
   workspaceBackgroundColor: string;
 }) {
+  const label = translate('editor.compact.neutralPresets');
+  const current = props.workspaceBackgroundColor.toLowerCase();
   return (
-    <PanelSection label={translate('editor.compact.neutralPresets')}>
-      <div className="grid grid-cols-4 gap-2">
-        {props.palette.map((color) => (
-          <button
-            key={color}
-            type="button"
-            title={color}
-            aria-label={color}
-            aria-pressed={props.workspaceBackgroundColor.toLowerCase() === color}
-            onClick={() => props.applyWorkspaceColor(color)}
-            className={cx(
-              'h-8 rounded-[4px] border transition-colors',
-              props.workspaceBackgroundColor.toLowerCase() === color
-                ? 'border-[color:var(--sniptale-color-border-strong)] ' +
-                    'shadow-[0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-text-primary)_16%,transparent)]'
-                : 'border-[color:var(--sniptale-color-border-soft)]'
-            )}
-            style={{ backgroundColor: color }}
-          />
-        ))}
-      </div>
+    <PanelSection label={label}>
+      <BackgroundThumbnails
+        label={label}
+        initialCount={props.palette.length}
+        items={props.palette.map((color) => ({
+          id: color,
+          name: color,
+          active: current === color.toLowerCase(),
+          style: { backgroundColor: color },
+        }))}
+        onSelect={(color) => void props.applyWorkspaceColor(color)}
+      />
     </PanelSection>
   );
 }

@@ -51,7 +51,10 @@ it('renders shared side steppers for both browser-window preset dimensions', () 
 
   expect(markup.match(/data-stepper-placement="sides"/gu)).toHaveLength(2);
   expect(markup).toContain('maxLength="80"');
+  expect(markup).toContain('sniptale-input-compact');
+  expect(markup).toContain('data-framed=""');
   expect(markup).not.toContain('sniptale-modal-field-surface');
+  expect(markup).not.toContain('role="alert"');
   expect(selectPropsSpy).not.toHaveBeenCalled();
 
   const inputs = inputPropsSpy.mock.calls.map(([props]) => props);
@@ -59,6 +62,25 @@ it('renders shared side steppers for both browser-window preset dimensions', () 
   expect(setLabel).toHaveBeenCalledWith('Renamed');
   expect(setWidth).not.toHaveBeenCalled();
   expect(setHeight).not.toHaveBeenCalled();
+});
+
+it('renders system preset hint and inline save error alert when applicable', () => {
+  const markup = renderToStaticMarkup(
+    <ViewportPresetEditorContent
+      height={720}
+      isDisabled={false}
+      isSystemPreset
+      label="HD window"
+      saveFailed
+      setHeight={vi.fn()}
+      setLabel={vi.fn()}
+      setWidth={vi.fn()}
+      width={1280}
+    />
+  );
+
+  expect(markup).toContain('role="alert"');
+  expect(markup).toContain('settings-control-description');
 });
 
 it('disables footer actions while saving', () => {

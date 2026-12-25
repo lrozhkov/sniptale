@@ -80,11 +80,19 @@ export function getGalleryUnitRangeEndpoints(
   anchor: number,
   target: number
 ) {
-  const anchorIds = units[anchor]?.selectableIds ?? [];
-  const targetIds = units[target]?.selectableIds ?? [];
+  if (anchor < 0 || target < 0 || anchor >= units.length || target >= units.length) return null;
   const forward = target >= anchor;
-  const anchorId = forward ? anchorIds[0] : anchorIds.at(-1);
-  const targetId = forward ? targetIds.at(-1) : targetIds[0];
+  const start = forward ? anchor : target;
+  const end = forward ? target : anchor;
+  let first = start;
+  let last = end;
+  while (first <= end && !units[first]?.selectableIds.length) first++;
+  if (first > end) return null;
+  while (last > first && !units[last]?.selectableIds.length) last--;
+  const firstId = units[first]?.selectableIds[0];
+  const lastId = units[last]?.selectableIds.at(-1);
+  const anchorId = forward ? firstId : lastId;
+  const targetId = forward ? lastId : firstId;
   return anchorId && targetId ? { anchorId, targetId } : null;
 }
 

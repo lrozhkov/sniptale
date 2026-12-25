@@ -4,6 +4,8 @@ import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Copy, History, MessageSquarePlus, LoaderCircle, RefreshCw, X } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
+import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { ImagePrompt } from './prompt';
 import { translate, useAppLocale, type TranslationKey } from '../../platform/i18n';
 import { AIModelSelector } from '../../features/ai/model-selector';
@@ -333,31 +335,27 @@ export function ImageAIInspector({ session }: { session: ImageEditorSession }) {
               onSelectLayers={() => beginLayerSelection()}
             />
             {localEdit ? (
-              <div
-                className="flex flex-wrap gap-1"
-                role="group"
-                aria-label={translate('editor.ai.editContext')}
-                data-ui="editor.ai.edit-context"
-              >
-                {(['surroundings', 'whole'] as const).map((context) => (
-                  <ProductActionButton
-                    key={context}
-                    compact
-                    tone="toggle"
-                    active={state.draft.context === context}
-                    aria-pressed={state.draft.context === context}
-                    disabled={busy}
-                    className="!h-8 !min-h-8 !rounded-[4px] !px-2 !text-xs"
-                    onClick={() => session.setDraft({ context })}
-                  >
-                    {translate(
-                      context === 'whole'
-                        ? 'editor.ai.contextWholeMask'
-                        : 'editor.ai.contextSurroundings'
-                    )}
-                  </ProductActionButton>
-                ))}
-              </div>
+              <SegmentedSwitch<'surroundings' | 'whole'>
+                activeId={state.draft.context === 'whole' ? 'whole' : 'surroundings'}
+                appearance="property"
+                ariaLabel={translate('editor.ai.editContext')}
+                dataAttribute={{ 'data-ui': 'editor.ai.edit-context' }}
+                density="compact"
+                wrap
+                options={[
+                  {
+                    id: 'surroundings',
+                    label: translate('editor.ai.contextSurroundings'),
+                    disabled: busy,
+                  },
+                  {
+                    id: 'whole',
+                    label: translate('editor.ai.contextWholeMask'),
+                    disabled: busy,
+                  },
+                ]}
+                onChange={(context) => session.setDraft({ context })}
+              />
             ) : null}
             <ImagePrompt
               operationId={state.operationId}
@@ -595,13 +593,7 @@ function ImageRequestControls(props: {
       {props.error ? (
         <div role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
           {props.error}
-          {props.diagnostic ? (
-            <details className="mt-1 text-[var(--sniptale-color-text-secondary)]">
-              <summary>{translate('editor.ai.diagnostics')}</summary>
-              {props.diagnostic.phase} ·{' '}
-              {props.diagnostic.approvalReason ?? props.diagnostic.reason ?? props.diagnostic.code}
-            </details>
-          ) : null}
+          {props.diagnostic ? <ImageRequestDiagnostics diagnostic={props.diagnostic} /> : null}
         </div>
       ) : null}
       <div
@@ -680,6 +672,28 @@ function ImageRequestControls(props: {
         ) : null}
       </div>
     </>
+  );
+}
+
+function ImageRequestDiagnostics({
+  diagnostic,
+}: {
+  diagnostic: NonNullable<ImageSessionState['diagnostic']>;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-1">
+      <InspectorDisclosureView
+        dataUi="editor.ai.diagnostics"
+        variant="information"
+        label={translate('editor.ai.diagnostics')}
+        open={open}
+        onOpenChange={setOpen}
+        bodyClassName="sniptale-information-body"
+      >
+        {diagnostic.phase} · {diagnostic.approvalReason ?? diagnostic.reason ?? diagnostic.code}
+      </InspectorDisclosureView>
+    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+import { switchScenarioMode } from './scenario-mode';
 import { numericControl, openNumericControl } from '../support/inspector-numeric';
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +8,7 @@ import { test } from '../support/extension-fixture';
 import { expectFittedFrame } from './scenario-tour-frame.helpers';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import {
+  openScenarioOutput,
   stateOption,
   openVisualHarness,
   createPageIssueCollector,
@@ -33,7 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
       'compare',
       { tourFixture: '1' }
     );
-    await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const host = page.locator('.tour-canvas .tour-stage-host');
     await expectFittedFrame(host);
     const surface = await page
@@ -78,9 +80,9 @@ for (const theme of ['light', 'dark'] as const) {
       });
     }
     await closeLivePreview(page, 'Return to editing');
-    await page.getByRole('button', { name: 'Export HTML', exact: true }).click();
+    await openScenarioOutput(page, 'Export HTML');
     await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: 'Prepare and preview', exact: true })
       .click();
     const exported = page
@@ -146,7 +148,7 @@ for (const [locale, theme] of [
       'compare',
       { tourFixture: '1' }
     );
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const host = page.locator('.tour-canvas .tour-stage-host');
     await expect(host.locator('.tour-toolbar')).toBeHidden();
     await page.locator('.tour-slide-select').nth(1).click();
@@ -268,11 +270,9 @@ for (const [locale, theme] of [
       contentType: 'application/json',
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     const exported = page
@@ -386,7 +386,7 @@ for (const [locale, theme] of [
       'compare',
       { tourFixture: '1' }
     );
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     await panel
       .getByRole('navigation')
@@ -451,11 +451,9 @@ for (const [locale, theme] of [
       `${t('editor.documentActions.autosaveTitle')}: ${t('common.states.saved')}`
     );
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     const exported = page
@@ -489,7 +487,7 @@ for (const locale of ['en', 'ru'] as const) {
       'compare',
       { tourFixture: '1' }
     );
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const copies =
       locale === 'ru' ? ['Первый шаг', 'Второй шаг'] : ['First explanation', 'Second explanation'];
@@ -549,11 +547,9 @@ for (const locale of ['en', 'ru'] as const) {
     };
     await checkSequence(page.locator('.tour-canvas .tour-stage-host'));
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await checkSequence(
@@ -582,7 +578,7 @@ for (const [locale, theme, viewport] of [
     await openVisualHarness(page, hostOrigin, theme, locale, viewport, 'compare', {
       tourFixture: '1',
     });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
       panel.getByRole('navigation').getByRole('tab', { name, exact: true });
@@ -705,7 +701,7 @@ for (const [locale, theme, viewport] of [
     reopen.searchParams.set('locale', locale);
     reopen.searchParams.set('theme', theme);
     await page.goto(reopen.href, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await page.locator('.tour-slide-select').first().click();
     await expect
       .poll(() => marker.evaluate(markerPaint))
@@ -782,11 +778,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await page.getByRole('button', { name: t('scenario.editor.htmlSave'), exact: true }).click();
@@ -882,7 +876,7 @@ for (const [locale, theme, viewport] of [
     await openVisualHarness(page, hostOrigin, theme, locale, viewport, 'compare', {
       tourFixture: '1',
     });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     await panel
       .getByRole('navigation')
@@ -1019,7 +1013,7 @@ for (const [locale, theme, viewport] of [
     reopen.searchParams.set('theme', theme);
     reopen.searchParams.set('locale', locale);
     await page.goto(reopen.toString(), { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     await expect(stage).toHaveCSS('background-size', 'contain, auto');
     expect(await inspectStageContent(player)).toEqual(original);
     await appearance();
@@ -1078,11 +1072,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await page.getByRole('button', { name: t('scenario.editor.htmlSave'), exact: true }).click();
@@ -1172,7 +1164,7 @@ for (const [locale, theme, viewport] of [
     await openVisualHarness(page, hostOrigin, theme, locale, viewport, 'compare', {
       tourFixture: '1',
     });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
       panel.getByRole('navigation').getByRole('tab', { name, exact: true });
@@ -1402,7 +1394,7 @@ for (const [locale, theme, viewport] of [
     await openVisualHarness(page, hostOrigin, theme, locale, viewport, 'compare', {
       tourFixture: '1',
     });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     for (let index = 0; index < 2; index += 1) {
       await page.locator('.tour-slide-select').nth(index).click();
@@ -1506,11 +1498,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await page.getByRole('button', { name: t('scenario.editor.htmlSave'), exact: true }).click();
@@ -1545,7 +1535,7 @@ for (const [locale, theme, viewport, camera] of [
     await openVisualHarness(page, hostOrigin, theme, locale, viewport, 'compare', {
       tourFixture: '1',
     });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const category = (key: 'tourObjects' | 'tourCamera') =>
       panel
@@ -1701,11 +1691,9 @@ for (const [locale, theme, viewport, camera] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await page.getByRole('button', { name: t('scenario.editor.htmlSave'), exact: true }).click();
@@ -1740,7 +1728,7 @@ for (const [locale, theme, viewport] of [
     await openVisualHarness(page, hostOrigin, theme, locale, viewport, 'compare', {
       tourFixture: '1',
     });
-    await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
+    await switchScenarioMode(page, 'tour');
     const panel = page.locator('#guide-inspector-panel');
     const category = (key: 'tourObjects' | 'appearance') =>
       panel
@@ -1829,11 +1817,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
     await page
-      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
-      .click();
-    await page
-      .locator('.guide-export-stage')
+      .locator('.guide-export-inspector')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
       .click();
     await page.getByRole('button', { name: t('scenario.editor.htmlSave'), exact: true }).click();

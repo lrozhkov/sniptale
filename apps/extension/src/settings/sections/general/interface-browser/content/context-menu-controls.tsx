@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ContextMenuEditor } from './context-menu-editor';
 import { translate } from '../../../../../platform/i18n';
 import { SettingsGroup, SettingsStateChoice } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
 import type { AppearanceSectionState } from './types';
 
 /** Global browser-menu setting and the single command-tree editor. */
@@ -36,13 +37,13 @@ export function ContextMenuControls({
     <div
       data-ui="settings.context-menu.workbench"
       data-context-menu-enabled={String(state.contextMenu.enabled)}
-      className="min-w-0 space-y-4"
+      className="min-w-0 space-y-3"
     >
       <SettingsGroup
         className="sniptale-settings-form"
         title={translate('settings.appearance.contextMenuTitle', state.locale)}
       >
-        <div aria-busy={status === 'saving'} className="max-w-[720px]">
+        <div aria-busy={status === 'saving'}>
           <SettingsStateChoice
             label={enabledLabel}
             value={state.contextMenu.enabled}
@@ -51,12 +52,12 @@ export function ContextMenuControls({
             onChange={(enabled) => void updateEnabled(enabled)}
           />
         </div>
+        {status === 'failed' ? (
+          <p role="alert" className={settingsErrorClassName}>
+            {translate('settings.appearance.contextMenuSaveFailed', state.locale)}
+          </p>
+        ) : null}
       </SettingsGroup>
-      {status === 'failed' ? (
-        <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
-          {translate('settings.appearance.contextMenuSaveFailed', state.locale)}
-        </p>
-      ) : null}
       <ContextMenuEditor state={state} visible={visible} />
     </div>
   );

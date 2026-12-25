@@ -1,4 +1,6 @@
 import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { projectReviewAnnotationEffect } from '../../features/video/review/annotation-effects/timing';
+import { anchorReviewVisual } from '../../features/video/review/visual-anchor';
 import { durationOf } from '../../features/video/review/document';
 import { useReviewRemoval } from './review-removal';
 import type { SpeedInterval } from '../../ui/key-speed';
@@ -87,6 +89,7 @@ type Failure =
 type Choice = {
   catalog: EffectBundleCatalogEntry;
   documentId: string;
+  videoTrackId?: string;
   start: number;
   end?: number;
   endMax?: number;
@@ -168,6 +171,8 @@ function sameInstance(first: ReviewAnnotationEffect, second: ReviewAnnotationEff
   if (first === second) return true;
   return (
     first.id === second.id &&
+    first.graphicTrack === second.graphicTrack &&
+    first.binding === second.binding &&
     first.snapshotId === second.snapshotId &&
     first.enabled === second.enabled &&
     (first.timeDomain === 'result') === (second.timeDomain === 'result') &&
@@ -211,6 +216,7 @@ function sameLane(
 ): boolean {
   if (first === second) return true;
   if (!first || !second) return false;
+  if (JSON.stringify(first.canvasGraphics) !== JSON.stringify(second.canvasGraphics)) return false;
   if (first.enabled !== second.enabled) return false;
   if (first.instances.length !== second.instances.length) return false;
   for (let index = 0; index < first.instances.length; index++) {
@@ -332,6 +338,7 @@ export function createGraphicSelection<T>() {
 export function useReviewAnnotationEffects(
   args: {
     session: Session;
+    selectedGraphic?: string | undefined;
     lane: ReviewAnnotationEffects | undefined;
     readLane(): ReviewAnnotationEffects | undefined;
     setLane(
@@ -363,6 +370,16 @@ export function useReviewAnnotationEffects(
   const requestRemoval = useReviewRemoval();
   const latest = useRef(args);
   latest.current = args;
+  const [canvasSelected, selectCanvas] = useState(false);
+  const selectedTrack = args.selectedGraphic
+    ? findClip(args.lane, args.selectedGraphic)?.graphicTrack
+    : undefined;
+  useEffect(() => {
+    if (args.selectedGraphic) selectCanvas(selectedTrack === null);
+  }, [args.selectedGraphic, selectedTrack]);
+  const canvas = args.lane?.canvasGraphics;
+  const canvasActive =
+    !!canvas?.enabled && (args.selectedGraphic ? selectedTrack === null : canvasSelected);
   const mounted = useRef(true);
   const operation = useRef<AbortController | null>(null);
   const draft = useRef<Gesture | null>(null);
@@ -712,6 +729,7 @@ export function useReviewAnnotationEffects(
     setGesture(null);
   };
   const add = (choice: Choice, context?: ReviewCommandContext): Promise<string | null> => {
+    if (canvasActive && canvas?.locked) return Promise.resolve(null);
     if (draft.current) return Promise.resolve(null);
     let createdId: string | null = null;
     const instanceId = crypto.randomUUID();
@@ -723,6 +741,7 @@ export function useReviewAnnotationEffects(
           const id = await acquire({
             ...choice,
             instanceId,
+            ...(canvasActive ? { canvasGraphic: true } : {}),
             session: owner.session,
             signal: controller.signal,
             ...(context
@@ -775,6 +794,22 @@ export function useReviewAnnotationEffects(
           }
         : {}),
     };
+    if (patch.binding && patch.binding !== item.binding) {
+      const { document, snapshot } = args.session.getSnapshot();
+      const segments = buildReviewTimeMap(
+        durationOf(document, snapshot.workspace.source),
+        document.edits
+      );
+      const slices = projectReviewAnnotationEffect(item, segments).slices;
+      const first = slices[0];
+      const last = slices.at(-1);
+      if (!first || !last) return item;
+      delete next.visualAnchor;
+      next.start = first.start;
+      next.end = last.end;
+      next.timeDomain = 'result';
+      if (patch.binding === 'recording') return anchorReviewVisual(next, segments);
+    }
     if ('phaseTempo' in patch) {
       if (patch.phaseTempo === undefined) delete next.phaseTempo;
       else if (
@@ -901,7 +936,7 @@ export function useReviewAnnotationEffects(
     live?: LiveLayout,
     kind: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind = 'rectangle'
   ) => {
-    if (draft.current) return Promise.resolve(false);
+    if (draft.current || (canvasActive && canvas?.locked)) return Promise.resolve(false);
     return execute(
       async (owner, controller) => {
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
@@ -918,7 +953,11 @@ export function useReviewAnnotationEffects(
                 ),
                 reviewBuiltinTextTemplates.clean
               );
-        const clip = live && 'kind' in created ? startLiveArea(created, live) : created;
+        const placed = live && 'kind' in created ? startLiveArea(created, live) : created;
+        const clip =
+          canvasActive && placed
+            ? { ...placed, graphicTrack: null, binding: 'timeline' as const }
+            : placed;
         if (!clip) {
           setFailure('invalid');
           return false;
@@ -1024,6 +1063,24 @@ export function useReviewAnnotationEffects(
     previewLane,
     add,
     addText: addGraphic,
+    canvasActive,
+    selectCanvas,
+    updateCanvas: (patch: Partial<NonNullable<ReviewAnnotationEffects['canvasGraphics']>>) =>
+      mutate((lane) => ({
+        ...(lane ?? { enabled: true, instances: [] }),
+        canvasGraphics: {
+          enabled: false,
+          visible: true,
+          locked: false,
+          ...lane?.canvasGraphics,
+          ...patch,
+        },
+      })),
+    transfer: (before: ReviewAnnotationEffects, after: ReviewAnnotationEffects, global: boolean) =>
+      stageField(
+        (lane) => (sameLane(lane, before) ? after : false),
+        () => selectCanvas(global)
+      ),
     reorderLayers: (before: readonly string[], after: readonly string[]) => {
       if (draft.current) return;
       void stageField((lane) => lane && reorderGraphicLayers(lane, before, after));
@@ -1151,7 +1208,7 @@ export function useReviewAnnotationEffects(
     beginGesture: (id: string, kind: Gesture['kind'] = 'placement') => {
       if (!args.allowed() || draft.current || operation.current || completion.current) return false;
       const instance = findClip(args.readLane(), id);
-      if (!instance) return false;
+      if (!instance || (instance.graphicTrack === null && canvas?.locked)) return false;
       args.pause();
       const next = {
         session: args.session,

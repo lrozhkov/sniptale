@@ -7,6 +7,7 @@ import { BackupExportModalContent } from '../../library/modals/backup-export-con
 import { ImportConflictModalContent } from '../../library/modals/import-conflict-content';
 import { MediaImportConflictModalContent } from '../../library/modals/media-import-conflict-content';
 import { WebSnapshotImportModalContent } from '../../library/modals/web-snapshot-import-content';
+import { isGallerySelectableItem } from '../../library/items';
 import { PreviewPanel } from '../../library/preview';
 import type { GalleryAppLayoutProps } from './types';
 
@@ -74,6 +75,7 @@ function GalleryBackupExportOverlay(
 
   return (
     <BackupExportModalContent
+      isExporting={props.state.storage.isBusy}
       options={props.state.storage.pendingExport.options}
       summary={props.state.storage.pendingExport.summary}
       {...(props.state.storage.pendingExport.omittedRootCount !== undefined
@@ -118,6 +120,7 @@ type GalleryPreviewOverlayProps = Pick<
   | 'onPreviewClose'
   | 'onPreviewInspectorToggle'
   | 'onPreviewNavigate'
+  | 'onToggleSelection'
   | 'onPreviewCopy'
   | 'onPreviewBackup'
   | 'onPreviewDelete'
@@ -182,6 +185,14 @@ function renderPreviewOverlayPanel(
   return (
     <PreviewPanel
       listFocusReturn
+      selection={
+        isGallerySelectableItem(previewItem) && !props.state.storage.isBusy
+          ? {
+              selected: props.state.selection.selectedIds.has(previewItem.id),
+              toggle: () => props.onToggleSelection(previewItem.id),
+            }
+          : undefined
+      }
       trashMode={Boolean(
         props.state.filters.trashMode || previewItem.lifecycle?.trashedAt !== undefined
       )}
@@ -256,7 +267,11 @@ export function GalleryOverlays(props: GalleryAppLayoutProps) {
   });
   return (
     <>
-      <GalleryConfirmOverlay {...props} />
+      <GalleryPreviewOverlay {...props} />
+      <GalleryBackupExportOverlay {...props} />
+      <GalleryImportOverlay {...props} />
+      <GalleryMediaImportOverlay {...props} />
+      <GalleryWebSnapshotImportOverlay {...props} />
       {props.state.storage.deletionRequest ? (
         <GalleryDeletionMenu
           request={props.state.storage.deletionRequest}
@@ -267,11 +282,7 @@ export function GalleryOverlays(props: GalleryAppLayoutProps) {
           onClose={props.onDeletionRequestClose}
         />
       ) : null}
-      <GalleryBackupExportOverlay {...props} />
-      <GalleryImportOverlay {...props} />
-      <GalleryMediaImportOverlay {...props} />
-      <GalleryWebSnapshotImportOverlay {...props} />
-      <GalleryPreviewOverlay {...props} />
+      <GalleryConfirmOverlay {...props} />
     </>
   );
 }

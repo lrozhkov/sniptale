@@ -13,6 +13,7 @@ it('binds sandbox status to source, opaque origin and nonce; times out and unmou
     root.render(<TourExportPreview title="Guide" mode="guide" blob={new Blob(['html'])} />)
   );
   const frame = host.querySelector('iframe')!;
+  expect(frame.style.visibility).toBe('hidden');
   const nonce = new URL(frame.src).hash.slice(1);
   const post = vi.spyOn(frame.contentWindow!, 'postMessage');
   act(() => frame.dispatchEvent(new Event('load')));
@@ -33,6 +34,7 @@ it('binds sandbox status to source, opaque origin and nonce; times out and unmou
   expect(host.querySelector('[role=status]')).not.toBeNull();
   act(() => send(frame.contentWindow, 'null'));
   expect(host.querySelector('[role=status]')).toBeNull();
+  expect(frame.style.visibility).toBe('visible');
   act(() =>
     root.render(
       <TourExportPreview key="next" title="Guide" mode="guide" blob={new Blob(['html'])} />

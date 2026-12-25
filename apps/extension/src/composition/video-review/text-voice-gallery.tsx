@@ -141,6 +141,7 @@ export function ReviewTextVoiceGallery(props: {
           onSelect={(id) => choose({ kind: 'library', id })}
           onUpload={(file) => choose({ kind: 'file', file })}
           describeSelectionError={describeAudioSelectionError}
+          getPreviewAudio={audition.getPreviewAudio}
           onPreview={audition.audition}
           onStopPreview={audition.stop}
           {...audition.playback}

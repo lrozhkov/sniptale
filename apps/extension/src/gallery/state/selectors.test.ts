@@ -592,7 +592,7 @@ it('computes visible grid rows and resolves storage pressure classes', () => {
     })
   ).toEqual({
     columnCount: 3,
-    rowTops: [0, 202, 404, 606, 808],
+    rowTops: [0, 220, 440, 660, 880],
     startRow: 0,
     totalRows: 4,
     visibleItems: filteredItems,

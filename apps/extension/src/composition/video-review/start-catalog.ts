@@ -16,6 +16,8 @@ type VideoCandidate = Pick<
   | 'lifecycle'
   | 'recordingGroup'
 > & {
+  tags?: string[];
+  sourceUrl?: string | null;
   originalSaveId?: string | undefined;
   savedIndependently?: boolean | undefined;
 };
@@ -38,32 +40,48 @@ export function startVideos(items: readonly VideoCandidate[]): StartVideo[] {
         : []
     )
   );
-  return items.filter(available).map((item) => ({
-    id: item.id,
-    filename: item.filename,
-    width: item.width,
-    height: item.height,
-    duration: item.duration,
-    // The transport revision includes the disposable thumbnail cache.
-    revision: JSON.stringify([
-      item.originalSaveId,
-      item.source,
-      item.createdAt,
-      item.updatedAt,
-      item.size,
-      item.mimeType,
-      item.width,
-      item.height,
-      item.duration,
-      item.recordingGroup?.groupId,
-      item.recordingGroup?.order,
-      item.recordingGroup?.startedAt,
-    ]),
-    ...(item.recordingGroup && {
-      recordingGroup: item.recordingGroup,
-      incompleteGroup: incomplete.has(item.recordingGroup.groupId),
-    }),
-  }));
+  return items
+    .filter(available)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((item) => ({
+      filters: {
+        filename: item.filename,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+        mimeType: item.mimeType,
+        size: item.size,
+        width: item.width,
+        height: item.height,
+        duration: item.duration,
+        tags: item.tags ?? [],
+        sourceUrl: item.sourceUrl ?? null,
+        ...(item.lifecycle && { lifecycle: item.lifecycle }),
+      },
+      id: item.id,
+      filename: item.filename,
+      width: item.width,
+      height: item.height,
+      duration: item.duration,
+      // The transport revision includes the disposable thumbnail cache.
+      revision: JSON.stringify([
+        item.originalSaveId,
+        item.source,
+        item.createdAt,
+        item.updatedAt,
+        item.size,
+        item.mimeType,
+        item.width,
+        item.height,
+        item.duration,
+        item.recordingGroup?.groupId,
+        item.recordingGroup?.order,
+        item.recordingGroup?.startedAt,
+      ]),
+      ...(item.recordingGroup && {
+        recordingGroup: item.recordingGroup,
+        incompleteGroup: incomplete.has(item.recordingGroup.groupId),
+      }),
+    }));
 }
 
 /** A missing or replaced source must not silently select another member of its group. */

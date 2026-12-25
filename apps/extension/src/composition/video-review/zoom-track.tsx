@@ -1,10 +1,13 @@
 import { sequenceRanges } from './graphic-lane-layout';
 import { useSequenceExecution } from './use-sequence';
-import { GraphicLaneLayoutContext, projectGraphicFocusRegion } from './graphic-lane-layout';
 import {
-  anchorReviewVisualDisplay,
+  focusPlacementFromDisplay,
+  GraphicLaneLayoutContext,
+  projectGraphicFocusRegion,
+} from './graphic-lane-layout';
+import {
   displayReviewVisualAnchor,
-  reviewVisualAnchorDuration,
+  focusAnchorDuration,
 } from '../../features/video/review/visual-anchor';
 import { reviewTimelineHint } from './timeline-hints';
 import {
@@ -26,7 +29,7 @@ import {
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
-import { ScanEye, RectangleHorizontal, Search, Box, ZoomIn } from 'lucide-react';
+import { ScanEye, RectangleHorizontal, ScanSearch, Box, ZoomIn } from 'lucide-react';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link2, Focus, Eye, EyeOff } from 'lucide-react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
@@ -424,16 +427,11 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
           incoming.onDragCommit(
             id,
             {
-              ...(incoming.regions.find((region) => region.id === id)?.visualAnchor ||
-              display.parts.some(
-                ({ segment, start, end }) =>
-                  segment.kind === 'cut' && range.start < end && range.end > start
-              )
-                ? anchorReviewVisualDisplay(range, display)
-                : {
-                    start: display.displayToResult(range.start),
-                    end: display.displayToResult(range.end),
-                  }),
+              ...focusPlacementFromDisplay(
+                incoming.regions.find((region) => region.id === id),
+                range,
+                display
+              ),
               timeDomain: 'result',
             },
             edge
@@ -741,14 +739,13 @@ function ReviewZoomGapLink(props: {
           aria-label={label}
           aria-pressed={connected && props.linkSelectedId === region.id}
           className={[
-            'pointer-events-auto absolute z-[6] flex items-center justify-center rounded border',
-            'bg-[var(--sniptale-color-surface-panel)] focus-visible:outline-none focus-visible:ring-1',
+            'pointer-events-auto absolute z-[6] flex items-center justify-center',
+            'focus-visible:outline-none focus-visible:ring-1',
             'focus-visible:ring-[var(--sniptale-color-accent)]',
             reviewTimelineItemTone(
               props.linkSelectedId === region.id,
               reviewFocusTrack(region) === 'zoom' ? 'focus' : 'neutral'
             ),
-            '!text-[var(--sniptale-color-text-secondary)]',
           ].join(' ')}
           style={{
             left: `min(calc(${left * 100}% + 2px), calc(${right * 100}% - 22px))`,
@@ -919,10 +916,9 @@ function ReviewZoomRegionBlock(
   const { region, authoredRegion, displayMap, segments, duration, onPreview, onGuide, onKeyDraft } =
     props;
   const { cutOverlap, kindLabel, label, style } = reviewZoomBlockPresentation(props);
+  const sequence = useSequenceExecution();
   const pieces =
-    useSequenceExecution() && !props.dragging
-      ? sequenceRanges(authoredRegion.visualAnchor)
-      : undefined;
+    sequence && !props.dragging ? sequenceRanges(authoredRegion.visualAnchor) : undefined;
   const locale = useAppLocale();
   const isKeyedZoom =
     quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
@@ -946,7 +942,7 @@ function ReviewZoomRegionBlock(
       ? displayReviewVisualAnchor(
           authoredRegion,
           displayMap,
-          at * reviewVisualAnchorDuration(authoredRegion.visualAnchor)
+          at * focusAnchorDuration(authoredRegion)
         )
       : authoredRegion.sourceAnchor && authoredRegion.timeDomain !== 'result'
         ? displayMap.sourceToDisplay(
@@ -1140,31 +1136,33 @@ function ReviewZoomRegionBlock(
     else applyRegionMove(current, current.latestX, bypass);
   });
   let draftKeyDisplayTime: number | null = null;
-  const keyMarkers = (authoredRegion.keys ?? []).map((key, index) => {
-    const draft = props.keyDraft && props.keyDraft.keyId === key.id ? props.keyDraft : null;
-    const at = draft ? draft.at : key.at;
-    const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, at, segments);
-    const unreachable = presented === null;
-    const displayAt = keyDisplayTime(at, presented);
-    if (draft && !unreachable) draftKeyDisplayTime = displayAt;
-    const boundary = focusKeyBoundaryKind(key);
-    const markerLabel = resolveFocusKeyLabel(authoredRegion, key, index);
-    const title = unreachable
-      ? `${markerLabel} · ${translate('gallery.videoReview.focusKeyHidden')}`
-      : `${markerLabel} · ${reviewTimeLabel(presented)}`;
-    return {
-      id: key.id,
-      positionPercent: displayMap
-        ? ((displayAt - region.start) / Math.max(0.001, region.end - region.start)) * 100
-        : at * 100,
-      label: markerLabel,
-      title,
-      selected: props.selected && props.selectedKeyId === key.id,
-      unreachable,
-      draggable: !unreachable && boundary === null,
-      boundary: boundary ?? undefined,
-    };
-  });
+  const keyMarkers = (authoredRegion.keys ?? [])
+    .map((key, index) => {
+      const draft = props.keyDraft && props.keyDraft.keyId === key.id ? props.keyDraft : null;
+      const at = draft ? draft.at : key.at;
+      const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, at, segments);
+      const unreachable = presented === null;
+      const displayAt = keyDisplayTime(at, presented);
+      if (draft && !unreachable) draftKeyDisplayTime = displayAt;
+      const boundary = focusKeyBoundaryKind(key);
+      const markerLabel = resolveFocusKeyLabel(authoredRegion, key, index);
+      const title = unreachable
+        ? `${markerLabel} · ${translate('gallery.videoReview.focusKeyHidden')}`
+        : `${markerLabel} · ${reviewTimeLabel(presented)}`;
+      return {
+        id: key.id,
+        positionPercent: displayMap
+          ? ((displayAt - region.start) / Math.max(0.001, region.end - region.start)) * 100
+          : at * 100,
+        label: markerLabel,
+        title,
+        selected: props.selected && props.selectedKeyId === key.id,
+        unreachable,
+        draggable: !unreachable && boundary === null,
+        boundary: boundary ?? undefined,
+      };
+    })
+    .filter((marker) => !sequence || !marker.unreachable);
   const keyGesture =
     props.drag.current?.kind === 'key' &&
     props.drag.current.id === region.id &&
@@ -1386,7 +1384,7 @@ function ReviewZoomRegionBlock(
             ) : region.border ? (
               <RectangleHorizontal size={13} aria-hidden="true" />
             ) : region.spotlight?.effect === 'magnify' ? (
-              <Search size={13} aria-hidden="true" />
+              <ScanSearch size={13} aria-hidden="true" />
             ) : region.spotlight ? (
               <ScanEye size={13} />
             ) : (

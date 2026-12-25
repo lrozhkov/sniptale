@@ -217,7 +217,8 @@ it('filters named lanes by identity and keeps original selection independent of 
     expect(host.querySelector('[role="status"]')).toBeTruthy();
     await render(track.id);
     const row = host.querySelector('button')!;
-    expect(row.textContent).toContain('Camera');
+    expect(row.getAttribute('aria-label')).toContain('Camera');
+    expect(row.textContent).not.toContain('Camera');
     await act(async () => row.click());
     expect(open).toHaveBeenCalledWith(row, { keyboard: true });
     const onSelect = vi.fn();

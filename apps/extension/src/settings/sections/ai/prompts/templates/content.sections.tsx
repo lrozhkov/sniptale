@@ -28,6 +28,7 @@ function EmptyState() {
 }
 
 export function TemplatesList(props: {
+  error?: string | null;
   isBusy: boolean;
   isLoading: boolean;
   mutatingTemplateId: string | null;
@@ -68,13 +69,19 @@ export function TemplatesList(props: {
   const onMove = (intent: SettingsCollectionMoveIntent) => {
     return props.onMove(intent.itemId, intent.beforeItemId);
   };
+  const collectionState = props.isLoading
+    ? 'loading'
+    : props.templates.length === 0 && props.error
+      ? 'error'
+      : 'ready';
   return (
     <SettingsCollection
       ariaLabel={translate('templates.section.savedLabel')}
       title={translate('templates.section.savedLabel')}
       items={items}
-      state={props.isLoading ? 'loading' : 'ready'}
+      state={collectionState}
       emptyState={<EmptyState />}
+      errorState={props.error ?? undefined}
       addAction={{
         label: translate('templates.section.addButton'),
         disabled: props.isLoading || props.isBusy,

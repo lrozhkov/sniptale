@@ -25,6 +25,8 @@ export function GuideImageSurfaceTools(props: ToolsProps) {
   return (
     <div
       className="guide-image-tools"
+      role="toolbar"
+      aria-label={t('scenario.editor.guideImageBlock')}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') event.stopPropagation();
@@ -44,6 +46,7 @@ export function GuideImageSurfaceTools(props: ToolsProps) {
           )}
           {props.onEdit && (
             <ContentToolbarButton
+              type="button"
               title={t('scenario.editor.guideEditImage')}
               aria-label={t('scenario.editor.guideEditImage')}
               data-edit-image
@@ -57,6 +60,7 @@ export function GuideImageSurfaceTools(props: ToolsProps) {
       )}
       <ContentToolbarButton
         ref={props.trigger}
+        type="button"
         data-frame-image
         disabled={disabled || !url}
         title={t(
@@ -84,15 +88,17 @@ function FramingTools({ t, bounds, boundsDisabled, disabled, toggleBounds, close
   return (
     <>
       <ContentToolbarButton
+        type="button"
         title={t('scenario.editor.guideCropBounds')}
         aria-label={t('scenario.editor.guideCropBounds')}
         aria-pressed={bounds}
-        disabled={boundsDisabled}
+        disabled={disabled || boundsDisabled}
         onClick={toggleBounds}
       >
         <Magnet size={16} aria-hidden="true" />
       </ContentToolbarButton>
       <ContentToolbarButton
+        type="button"
         title={t('common.actions.cancel')}
         aria-label={t('common.actions.cancel')}
         disabled={disabled}

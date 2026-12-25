@@ -30,6 +30,8 @@ export function AiProvidersFormModalLayout(props: AiProvidersFormModalLayoutProp
     <SettingsEditorDialog
       width="460px"
       maxWidth="calc(100vw - 24px)"
+      footerPlacement="content"
+      closeOnBackdrop={false}
       onClose={close}
       closeDisabled={blockDismiss}
       hasUnsavedChanges={props.hasUnsavedChanges ?? false}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { reviewTimeLabel } from './controls';
 import { formatReviewAriaKeyshortcuts } from './keyboard-context';
@@ -76,7 +76,8 @@ function supportsAriaLabel(node: Element): boolean {
 function getSuppressedTrackContent(target: Element): Element | null {
   const trackContent = target.closest('[data-review-track-content]');
   if (!trackContent || trackContent.closest('[data-review-track="text"]')) return null;
-  if (target.closest('[data-review-markers],[data-review-clip-target]')) return null;
+  if (target.closest('[data-review-markers],[data-structure-marker],[data-review-clip-target]'))
+    return null;
   return trackContent;
 }
 
@@ -278,6 +279,25 @@ function findHintTarget(
 }
 
 function formatReviewTimelineHintText(target: HTMLElement, raw: string): string {
+  if (target.hasAttribute('data-review-video-clip')) {
+    const viewport = target.closest('[data-ui="gallery.videoReview.timelineViewport"]');
+    const frame = viewport?.getBoundingClientRect();
+    const visible = (selector: string) => {
+      const part = target.querySelector<HTMLElement>(selector);
+      if (!part || !frame || !part.clientWidth || part.scrollWidth > part.clientWidth) return false;
+      const rect = part.getBoundingClientRect();
+      return rect.left >= frame.left && rect.right <= frame.right;
+    };
+    const lines = raw.split('\n');
+    if (visible('[data-clip-duration]') && lines[1]) lines[1] = lines[1].split(' · ')[0]!;
+    if (
+      lines.length > 1 &&
+      visible('[data-clip-name]') &&
+      lines[0] === target.querySelector('[data-clip-name]')?.textContent
+    )
+      lines.shift();
+    raw = lines.join('\n');
+  }
   const shortcut = formatReviewAriaKeyshortcuts(target.getAttribute('aria-keyshortcuts'));
   if (!shortcut) return raw;
   const [first, ...rest] = raw.split('\n');
@@ -308,6 +328,36 @@ export function ReviewTimelineHints() {
   const [hint, setHint] = useState<{ text: string; target: HTMLElement; host: Element } | null>(
     null
   );
+  const pointerX = useRef<number | undefined>(undefined);
+  const board = !!hint?.target.closest('.story-board');
+  const clip = !!hint?.target.closest('[data-review-clip-target], [data-fade-edge]');
+  // Position toolbar hints before paint, even if the CSS anchor is not resolved yet.
+  const manual = board || clip || (!!hint && getToolbarForButton(hint.target) !== null);
+  useLayoutEffect(() => {
+    const node = tooltip.current;
+    if (!node || !manual || !hint) return;
+    const rect = hint.target.getBoundingClientRect();
+    const frame = clip
+      ? hint.target
+          .closest('[data-ui="gallery.videoReview.timelineViewport"]')
+          ?.getBoundingClientRect()
+      : undefined;
+    const min = Math.max(0, frame?.left ?? 0) + 8;
+    const max = Math.min(innerWidth, frame?.right ?? innerWidth) - node.offsetWidth - 8;
+    const start = Math.max(min, rect.left);
+    const end = Math.min(max + node.offsetWidth, rect.right);
+    const x = clip && rect.width > 64 ? pointerX.current : undefined;
+    const center = x === undefined ? (start + end) / 2 : Math.max(start, Math.min(end, x));
+    const left = Math.max(min, Math.min(max, center - node.offsetWidth / 2));
+    const top =
+      rect.top >= node.offsetHeight + 8 ? rect.top - node.offsetHeight - 8 : rect.bottom + 8;
+    node.style.left = left + 'px';
+    node.style.top = Math.max(8, Math.min(innerHeight - node.offsetHeight - 8, top)) + 'px';
+    return () => {
+      node.style.removeProperty('left');
+      node.style.removeProperty('top');
+    };
+  }, [manual, clip, hint]);
   useEffect(() => {
     const surface = anchor.current?.closest('[data-ui="gallery.videoReview.timeline"]');
     if (!surface) return;
@@ -512,6 +562,7 @@ export function ReviewTimelineHints() {
       if (target === active && !activeSuppressed) return;
       hide();
       if (!target || !surface.contains(target)) return;
+      pointerX.current = event instanceof MouseEvent ? event.clientX : undefined;
       present(target);
     };
     /** Starts the delayed hint for a hovered or focused target after any previous hint is hidden. */
@@ -560,16 +611,18 @@ export function ReviewTimelineHints() {
           return;
         }
         target.setAttribute('aria-describedby', [describedBy, id].filter(Boolean).join(' '));
-        const previous = target.style.getPropertyValue('anchor-name');
-        const priority = target.style.getPropertyPriority('anchor-name');
-        const names = previous && previous !== 'none' ? `${previous}, ${anchorName}` : anchorName;
-        target.style.setProperty('anchor-name', names, priority);
-        restoreAnchor = () => {
-          if (target.style.getPropertyValue('anchor-name') === names) {
-            if (previous) target.style.setProperty('anchor-name', previous, priority);
-            else target.style.removeProperty('anchor-name');
-          }
-        };
+        if (!isToolbarButton) {
+          const previous = target.style.getPropertyValue('anchor-name');
+          const priority = target.style.getPropertyPriority('anchor-name');
+          const names = previous && previous !== 'none' ? `${previous}, ${anchorName}` : anchorName;
+          target.style.setProperty('anchor-name', names, priority);
+          restoreAnchor = () => {
+            if (target.style.getPropertyValue('anchor-name') === names) {
+              if (previous) target.style.setProperty('anchor-name', previous, priority);
+              else target.style.removeProperty('anchor-name');
+            }
+          };
+        }
         setHint({
           text: formatReviewTimelineHintText(target, raw),
           target,
@@ -624,6 +677,11 @@ export function ReviewTimelineHints() {
         hide();
       }
     };
+    const move = (event: Event) => {
+      if (active && !tooltip.current && event instanceof MouseEvent)
+        pointerX.current = event.clientX;
+    };
+    surface.addEventListener('pointermove', move);
     surface.addEventListener('pointerover', show);
     surface.addEventListener('pointerout', leave);
     surface.addEventListener('pointerleave', leavePressedToolbar, true);
@@ -642,6 +700,7 @@ export function ReviewTimelineHints() {
     window.addEventListener('resize', dismissTransient);
     return () => {
       hide();
+      surface.removeEventListener('pointermove', move);
       surface.removeEventListener('pointerover', show);
       surface.removeEventListener('pointerout', leave);
       surface.removeEventListener('pointerleave', leavePressedToolbar, true);
@@ -667,11 +726,20 @@ export function ReviewTimelineHints() {
               role="tooltip"
               className="review-timeline-hint"
               style={{
-                positionAnchor: anchorName,
+                positionAnchor: manual ? undefined : anchorName,
+                ...(manual
+                  ? {
+                      positionArea: 'none',
+                      positionTryFallbacks: 'none',
+                      justifySelf: 'auto',
+                      margin: 0,
+                    }
+                  : {}),
                 // A focused row can move under the settings button after a keyboard reorder.
-                pointerEvents: hint.target.closest('[data-ui="gallery.videoReview.trackHeader"]')
-                  ? 'none'
-                  : undefined,
+                pointerEvents:
+                  board || hint.target.closest('[data-ui="gallery.videoReview.trackHeader"]')
+                    ? 'none'
+                    : undefined,
               }}
               onPointerEnter={() => clearTimeout(leaveTimer.current)}
               onPointerLeave={(event) => {

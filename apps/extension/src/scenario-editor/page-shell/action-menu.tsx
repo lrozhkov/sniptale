@@ -1,47 +1,101 @@
+import { ArrowRight } from 'lucide-react';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
+import {
+  ProductDropdownDivider,
+  ProductDropdownMenu,
+  ProductDropdownSectionLabel,
+} from '@sniptale/ui/product-menus/dropdown';
 import { useGlassSelectOverlay } from '@sniptale/ui/glass-select/overlay-state';
 import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
 import { useGuideMenuHover } from './menu-hover';
+import {
+  focusGuideMenuEdge,
+  handleGuideMenuBlur,
+  handleGuideMenuKeyDown,
+  handleGuideMenuMouseDown,
+} from './menu-events';
 
 type GuideMenuItem = {
   label: string;
   icon: ReactNode;
   onSelect: () => void;
   danger?: boolean;
+  accent?: boolean;
+  navigate?: boolean;
   disabled?: boolean;
   pressed?: boolean;
+  dividerBefore?: boolean;
+  opensDialog?: boolean | undefined;
+  section?: string;
 };
 
 function GuideMenuItems({
   label,
   items,
   close,
+  primary,
 }: {
+  primary: boolean;
   label: string;
   items: GuideMenuItem[];
-  close: () => void;
+  close: (restoreFocus?: boolean) => void;
 }) {
   return (
-    <ProductDropdownMenu role="group" aria-label={label}>
-      {items.map((item) => (
-        <GuideMenuCommand key={item.label} item={item} close={close} />
-      ))}
+    <ProductDropdownMenu
+      variant="commands"
+      role={primary ? 'menu' : 'group'}
+      aria-label={label}
+      style={{ maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
+    >
+      {items.map((item, index) => {
+        const showDivider =
+          !item.section &&
+          index > 0 &&
+          (item.dividerBefore === true ||
+            (Boolean(item.danger) && !items[index - 1]?.danger && item.dividerBefore !== false));
+        return (
+          <Fragment key={item.label}>
+            {item.section ? (
+              <ProductDropdownSectionLabel>{item.section}</ProductDropdownSectionLabel>
+            ) : showDivider ? (
+              <ProductDropdownDivider />
+            ) : null}
+            <GuideMenuCommand primary={primary} item={item} close={close} />
+          </Fragment>
+        );
+      })}
     </ProductDropdownMenu>
   );
 }
 
-function GuideMenuCommand({ item, close }: { item: GuideMenuItem; close: () => void }) {
+function GuideMenuCommand({
+  item,
+  close,
+  primary,
+}: {
+  primary: boolean;
+  item: GuideMenuItem;
+  close: (restoreFocus?: boolean) => void;
+}) {
   const press = useCommandPress({
     disabled: item.disabled,
     onClick: () => {
-      close();
+      close(!item.opensDialog);
       item.onSelect();
     },
   });
@@ -49,15 +103,23 @@ function GuideMenuCommand({ item, close }: { item: GuideMenuItem; close: () => v
     <button
       type="button"
       {...press.props}
+      role={primary ? 'menuitem' : undefined}
       disabled={item.disabled ?? false}
-      title={item.label}
+      aria-pressed={item.pressed}
+      data-accent={item.accent || undefined}
+      data-navigate={item.navigate || undefined}
       className={`sniptale-dropdown-item${item.danger ? ' danger' : ''}`}
       data-command-press=""
       data-pressing={press.pressed ? 'true' : undefined}
     >
-      <span className="sniptale-command-content">
-        {item.icon}
-        <span>{item.label}</span>
+      <span className="sniptale-command-content guide-action-menu-content">
+        {item.icon ? (
+          <span className="guide-action-menu-icon" aria-hidden="true">
+            {item.icon}
+          </span>
+        ) : null}
+        <span className="guide-action-menu-label">{item.label}</span>
+        {item.navigate && <ArrowRight size={15} aria-hidden="true" />}
       </span>
     </button>
   );
@@ -71,6 +133,8 @@ export function GuideActionMenu({
   disabled = false,
   tone = 'default',
   openOnHover = false,
+  triggerRef,
+  primary = false,
 }: {
   label: string;
   icon: ReactNode;
@@ -78,78 +142,97 @@ export function GuideActionMenu({
   disabled?: boolean;
   tone?: 'default' | 'utility';
   openOnHover?: boolean;
+  triggerRef?: Ref<HTMLButtonElement> | undefined;
+  primary?: boolean | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const focusMenu = useRef(false);
+  const setTrigger = useCallback(
+    (node: HTMLButtonElement | null) => {
+      trigger.current = node;
+      if (typeof triggerRef === 'function') triggerRef(node);
+      else if (triggerRef && 'current' in triggerRef)
+        (triggerRef as { current: HTMLButtonElement | null }).current = node;
+    },
+    [triggerRef]
+  );
+  const focusEdge = useRef<'first' | 'last' | null>(null);
   const id = useId();
   const theme = useResolvedPortalTheme(containerRef.current);
-  const hover = useGuideMenuHover(openOnHover, disabled, menuRef, setOpen);
-  const close = () => {
-    hover.cancel();
-    setOpen(false);
-    trigger.current?.focus();
-  };
-  const { portalStyle } = useGlassSelectOverlay({
+  const { cancel, enter, leave } = useGuideMenuHover(openOnHover, disabled, menuRef, setOpen);
+  const close = useCallback(
+    (restoreFocus = true) => {
+      cancel();
+      setOpen(false);
+      if (restoreFocus) trigger.current?.focus({ preventScroll: true });
+    },
+    [cancel]
+  );
+  const setOpenFromOverlay = useCallback(
+    (value: boolean | ((current: boolean) => boolean)) => {
+      cancel();
+      setOpen(value);
+    },
+    [cancel]
+  );
+  const { portalStyle, menuPosition } = useGlassSelectOverlay({
     portal: true,
     isOpen: open,
-    setIsOpen: setOpen,
+    setIsOpen: setOpenFromOverlay,
     containerRef,
     menuRef,
     menuWidth: 232,
-    onEscapeDismiss: close,
+    onEscapeDismiss: () => close(true),
   });
   useEffect(() => {
-    if (open && focusMenu.current)
-      menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-    focusMenu.current = false;
+    if (open && focusEdge.current) focusGuideMenuEdge(menuRef.current, focusEdge.current);
+    focusEdge.current = null;
   }, [open]);
   useEffect(() => {
-    if (disabled) setOpen(false);
-  }, [disabled]);
+    if (disabled) close(false);
+  }, [close, disabled]);
   return (
     <div
       ref={containerRef}
       className="guide-action-menu-anchor"
-      onMouseLeave={hover.leave}
-      onBlurCapture={(event) => {
-        if (!open) return;
-        const next = event.relatedTarget;
-        if (
-          next instanceof Node &&
-          (containerRef.current?.contains(next) || menuRef.current?.contains(next))
-        )
-          return;
-        setOpen(false);
-      }}
+      onMouseLeave={leave}
+      onBlurCapture={(event) =>
+        handleGuideMenuBlur(event, containerRef.current, menuRef.current, () => close(false), open)
+      }
     >
       <ContentToolbarButton
-        ref={trigger}
+        ref={setTrigger}
         tone={tone}
         type="button"
         title={label}
+        data-primary-menu={primary ? '' : undefined}
+        aria-haspopup={primary ? 'menu' : undefined}
         aria-expanded={open}
-        aria-controls={id}
+        aria-controls={open ? id : undefined}
         disabled={disabled}
-        onMouseEnter={hover.enter}
+        onMouseEnter={enter}
         onClick={() => {
-          focusMenu.current = true;
+          cancel();
+          focusEdge.current = 'first';
           if (open && openOnHover) {
-            menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+            focusGuideMenuEdge(menuRef.current, 'first');
             return;
           }
           setOpen((value) => (openOnHover ? true : !value));
         }}
         onKeyDown={(event) => {
-          if (event.key !== 'ArrowDown') return;
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
+          event.stopPropagation();
+          cancel();
+          const edge = event.key === 'ArrowUp' ? 'last' : 'first';
           if (open) {
-            menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+            focusGuideMenuEdge(menuRef.current, edge);
             return;
           }
-          focusMenu.current = true;
+          focusEdge.current = edge;
           setOpen(true);
         }}
       >
@@ -161,34 +244,25 @@ export function GuideActionMenu({
             ref={menuRef}
             id={id}
             data-theme={theme ?? undefined}
+            data-placement={menuPosition}
             className={[
               'sniptale-compact-workspace sniptale-scenario-workspace sniptale-ai-modal-root',
               'guide-action-menu',
             ].join(' ')}
             style={portalStyle}
-            onMouseEnter={hover.cancel}
-            onMouseLeave={hover.leave}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                close();
-                return;
-              }
-              const buttons = [
-                ...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ??
-                  []),
-              ];
-              const current = buttons.findIndex((button) => button === document.activeElement);
-              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault();
-                buttons[
-                  (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-                ]?.focus();
-              }
-            }}
+            onMouseEnter={cancel}
+            onMouseLeave={leave}
+            onMouseDown={handleGuideMenuMouseDown}
+            onKeyDown={(event) =>
+              handleGuideMenuKeyDown(event, {
+                menu: menuRef.current,
+                orientation: 'vertical',
+                onEscape: () => close(),
+                onTab: () => close(true),
+              })
+            }
           >
-            <GuideMenuItems label={label} items={items} close={close} />
+            <GuideMenuItems primary={primary} label={label} items={items} close={close} />
           </div>,
           resolveThemeSafePortalTarget(containerRef.current)
         )}

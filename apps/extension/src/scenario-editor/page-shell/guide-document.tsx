@@ -225,6 +225,13 @@ function focusGuideTarget(
   );
   if (!field && target.contains(document.activeElement)) return;
   (field ?? target).focus({ preventScroll: true });
+  const next = target.nextElementSibling;
+  if (focusRequest.field && next?.matches('.guide-insertion-item[data-end="true"]')) {
+    // Keep the new field and the next insertion point available for consecutive additions.
+    target.scrollIntoView?.({ block: 'center' });
+    field?.scrollIntoView?.({ block: 'nearest' });
+    return;
+  }
   (field ?? target).scrollIntoView?.({ block: field ? 'nearest' : 'start' });
 }
 

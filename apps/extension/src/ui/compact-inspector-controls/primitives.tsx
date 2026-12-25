@@ -17,19 +17,6 @@ export type { ProductTextareaProps as CompactTextareaProps } from '@sniptale/ui/
 export { CompactSelect } from './select';
 export type { CompactSelectOption, CompactSelectProps } from './select';
 
-const COMPACT_COLOR_OPTION_FOCUS_CLASS_NAME = [
-  'focus-visible:outline-none',
-  'focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-accent)_26%,transparent)]',
-].join(' ');
-const COMPACT_COLOR_OPTION_ACTIVE_CLASS_NAME = [
-  'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_66%,var(--sniptale-color-border-soft)_34%)]',
-  'shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-surface-panel)_52%,transparent)]',
-].join(' ');
-
-export interface CompactColorOptionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  active?: boolean;
-}
-
 export const CompactInput = React.forwardRef<HTMLInputElement, ProductInputProps>(
   function CompactInput({ className, ...props }, ref) {
     return (
@@ -71,28 +58,3 @@ export const CompactRange = React.forwardRef<HTMLInputElement, ProductRangeProps
     );
   }
 );
-
-export function CompactColorOption({
-  active = false,
-  className,
-  type,
-  ...props
-}: CompactColorOptionProps) {
-  return (
-    <button
-      type={type ?? 'button'}
-      {...props}
-      aria-pressed={active}
-      className={cx(
-        'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border transition-transform',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_90%,transparent)]',
-        'bg-[color:var(--sniptale-color-surface-panel)]',
-        'shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-surface-panel)_52%,transparent)]',
-        'hover:-translate-y-px hover:border-[color:var(--sniptale-color-border-strong)]',
-        COMPACT_COLOR_OPTION_FOCUS_CLASS_NAME,
-        active && COMPACT_COLOR_OPTION_ACTIVE_CLASS_NAME,
-        className
-      )}
-    />
-  );
-}

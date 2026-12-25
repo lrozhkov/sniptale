@@ -82,6 +82,13 @@
   border-bottom: 1px solid var(--sniptale-color-border-soft);
 }
 
+.review-preset-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
 .review-preset-footer {
   display: flex;
   align-items: center;
@@ -224,8 +231,10 @@
 }
 
 .review-detail-scroll {
+  container: review-inspector-content / inline-size;
+  scrollbar-gutter: stable both-edges;
   min-inline-size: 0;
-  padding: 8px 12px 12px;
+  padding: 8px 6px 12px;
   overflow-x: hidden;
   overflow-y: auto;
 }
@@ -276,6 +285,16 @@
   gap: 5px;
 }
 
+.review-preset-card,
+.review-audio-library-alert {
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-input);
+  color: var(--sniptale-color-text-primary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
 .review-preset-card {
   position: relative;
   display: grid;
@@ -283,13 +302,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 3px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-sm);
-  background: var(--sniptale-color-surface-input);
-  color: var(--sniptale-color-text-primary);
   text-align: start;
-  font-size: 12px;
-  line-height: 16px;
 }
 
 .review-preset-card:enabled:hover {
@@ -317,7 +330,7 @@
   outline-offset: 1px;
 }
 .review-preset-trigger:focus-visible {
-  outline: 1px solid var(--sniptale-color-field-focus);
+  outline: 2px solid var(--sniptale-color-field-focus);
   outline-offset: 1px;
 }
 
@@ -383,21 +396,26 @@
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: 32px;
-  padding: 2px 8px;
+  padding: 4px 8px;
   border: 1px solid var(--sniptale-color-field-border);
-  border-radius: var(--sniptale-radius-sm);
+  border-radius: var(--sniptale-control-radius, 6px);
   background: var(--sniptale-color-field);
+  color: var(--sniptale-color-text-primary);
+  font-size: 13px;
+  line-height: 1.3;
   text-align: start;
 }
 
 .review-preset-trigger:enabled:hover {
-  background: var(--sniptale-color-field-hover);
+  border-color: var(--sniptale-color-field-focus);
+  background: var(--sniptale-color-surface-hover);
 }
 .review-preset-trigger:disabled {
   opacity: 0.55;
 }
 .review-preset-trigger > span {
   flex: 1;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -405,53 +423,33 @@
 
 .review-preset-trigger > svg {
   flex: none;
-}
-.review-preset-trigger > svg:last-child {
   color: var(--sniptale-color-text-secondary);
 }
 .review-preset-field {
-  padding: 0 8px var(--sniptale-parameter-context-space, 8px);
-}
-.review-preset-trigger-preview {
-  display: grid;
-  grid-template-columns: clamp(52px, 35%, 112px) minmax(0, 1fr) auto;
-  min-block-size: 68px;
-  gap: 8px;
-  padding: 8px;
+  min-inline-size: 0;
 }
 .review-preset-trigger-frame {
   display: grid;
   place-items: center;
+  flex: none;
+  inline-size: 44px;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: var(--sniptale-radius-sm);
+  border-radius: calc(var(--sniptale-control-radius, 6px) - 2px);
   background: var(--sniptale-color-surface-muted);
   color: var(--sniptale-color-text-secondary);
 }
 .review-preset-trigger-frame > .review-preset-sample {
   inline-size: 100%;
 }
-.review-preset-trigger-caption {
-  display: grid;
-  gap: 2px;
+.review-preset-trigger-value {
+  display: block;
+  flex: 1;
   min-inline-size: 0;
-}
-.review-preset-trigger-label {
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--sniptale-color-text-secondary);
-  font-size: 11px;
-  line-height: 14px;
-}
-.review-preset-trigger-value {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 16px;
-  font-weight: var(--sniptale-font-weight-interface-heading);
+  white-space: nowrap;
+  font-weight: 400;
 }
 
 .review-preset-sample {
@@ -903,12 +901,6 @@
   gap: 8px;
   margin: 0 8px 8px;
   padding: 6px 8px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-sm);
-  background: var(--sniptale-color-surface-input);
-  color: var(--sniptale-color-text-primary);
-  font-size: 12px;
-  line-height: 16px;
 }
 
 .review-audio-library-alert > p {

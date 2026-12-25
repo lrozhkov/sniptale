@@ -107,7 +107,7 @@ it('wires edit mode through the modal, form, and footer role contracts', () => {
     isLoading: true,
     isOpen: true,
     onClose,
-    onSave,
+    onSave: expect.any(Function),
     preset,
   });
   expect(mocks.modal).toHaveBeenCalledWith(
@@ -127,21 +127,40 @@ it('wires edit mode through the modal, form, and footer role contracts', () => {
   const dialog = container?.querySelector<HTMLElement>('[role="dialog"]');
   expect(dialog?.getAttribute('aria-labelledby')).toBe(labelledBy);
   expect(document.getElementById(labelledBy ?? '')?.textContent).toBe('Preset title');
-  expect(mocks.content).toHaveBeenCalledWith(expect.objectContaining({ width: 1280, height: 720 }));
+  expect(mocks.content).toHaveBeenCalledWith(
+    expect.objectContaining({ width: 1280, height: 720, isSystemPreset: false, saveFailed: false })
+  );
   expect(mocks.footer).toHaveBeenCalledWith(expect.objectContaining({ preset }));
 });
 
-it('omits optional preset data in create mode', () => {
+it('omits optional preset data in create mode and surfaces inline save errors', async () => {
   const onClose = vi.fn();
-  const onSave = vi.fn();
+  const onSave = vi.fn().mockRejectedValueOnce(new Error('save failed'));
   act(() => root?.render(<ViewportPresetEditor isOpen onClose={onClose} onSave={onSave} />));
 
   expect(mocks.useState).toHaveBeenCalledWith({
     isLoading: false,
     isOpen: true,
     onClose,
-    onSave,
+    onSave: expect.any(Function),
   });
   expect(mocks.resolveTitle).toHaveBeenCalledWith(undefined);
   expect(mocks.footer.mock.calls.at(-1)?.[0]).not.toHaveProperty('preset');
+
+  const wrappedOnSave = mocks.useState.mock.lastCall?.[0]?.onSave as
+    | ((draft: { height: number; name: string; target: 'window'; width: number }) => Promise<void>)
+    | undefined;
+  await act(async () => {
+    await expect(
+      wrappedOnSave?.({ height: 720, name: 'Demo', target: 'window', width: 1280 })
+    ).rejects.toThrow('save failed');
+  });
+
+  expect(onSave).toHaveBeenCalledWith({
+    height: 720,
+    name: 'Demo',
+    target: 'window',
+    width: 1280,
+  });
+  expect(mocks.content.mock.lastCall?.[0]).toMatchObject({ saveFailed: true });
 });

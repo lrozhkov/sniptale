@@ -38,8 +38,8 @@ export const PRODUCT_PREVIEW_COPY_KEYS = [
   'currentViewport',
   'active',
   'defaultLabel',
-  'autoMode',
-  'enabledByDefault',
+  'effectSearch',
+
   'less',
   'more',
   'confirmDeleteTitle',
@@ -56,10 +56,13 @@ export const PRODUCT_PREVIEW_COPY_KEYS = [
 ] as const;
 
 export const PRODUCT_PREVIEW_COPY_VALUES = {
-  modalShellDefaultTitle: ['Основной modal', 'Primary modal'],
-  modalShellDefaultBody: ['Большой shell для длинных flows.', 'Large shell for longer flows.'],
-  modalShellCompactTitle: ['Компактная форма', 'Compact form'],
-  modalShellCompactValue: ['Короткое значение', 'Short value'],
+  modalShellDefaultTitle: ['Заменить стиль?', 'Replace style?'],
+  modalShellDefaultBody: [
+    'На участке 00:04–00:12 уже есть стиль. Его настройки будут заменены.',
+    'A style already exists from 00:04 to 00:12. Its settings will be replaced.',
+  ],
+  modalShellCompactTitle: ['Переименовать клип', 'Rename clip'],
+  modalShellCompactValue: ['Клип 1', 'Clip 1'],
   saveDialogTitle: ['Куда сохранить', 'Where to save'],
   saveDialogSubtitle: [
     'Выбор шаблона или системного диалога.',
@@ -71,7 +74,10 @@ export const PRODUCT_PREVIEW_COPY_VALUES = {
   saveDialogNoPresets: ['Нет доступных шаблонов', 'No presets available'],
   saveDialogOtherFolderLabel: ['Другая папка', 'Other folder'],
   saveDialogOtherFolderHint: ['Открыть системный диалог', 'Open the system dialog'],
-  formTextareaValue: ['Длинный текст для form flow.', 'Long-form text for a form flow.'],
+  formTextareaValue: [
+    'Текст описания или заметки для формы.',
+    'Description or note text for a form.',
+  ],
   formCheckboxLabel: ['Сохранять автоматически', 'Save automatically'],
   formKbdLabel: ['запустить действие', 'run action'],
   cancel: ['Отмена', 'Cancel'],
@@ -87,17 +93,17 @@ export const PRODUCT_PREVIEW_COPY_VALUES = {
   edit: ['Редактировать', 'Edit'],
   delete: ['Удалить', 'Delete'],
   deleteProject: ['Удалить проект', 'Delete project'],
-  viewport: ['Viewport', 'Viewport'],
+  viewport: ['Размер окна', 'Viewport'],
   nativeSize: ['Нативный размер', 'Native size'],
   documentation: ['Документация', 'Documentation'],
   capture: ['Захват', 'Capture'],
   screen: ['Экран', 'Screen'],
   fullArea: ['Полная область', 'Full area'],
-  currentViewport: ['Текущий viewport', 'Current viewport'],
+  currentViewport: ['Текущий размер окна', 'Current viewport'],
   active: ['Активно', 'Active'],
+  effectSearch: ['Поиск эффектов', 'Search effects'],
   defaultLabel: ['Обычный', 'Default'],
-  autoMode: ['Авторежим', 'Auto mode'],
-  enabledByDefault: ['Включено по умолчанию', 'Enabled by default'],
+
   less: ['Меньше', 'Less'],
   more: ['Больше', 'More'],
   confirmDeleteTitle: ['Удалить шаблон?', 'Delete template?'],

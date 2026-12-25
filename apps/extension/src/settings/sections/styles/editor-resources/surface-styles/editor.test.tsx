@@ -72,6 +72,41 @@ it('submits an edited system style atomically with its name and canonical CSS', 
   act(() => root.unmount());
 });
 
+it('shows an inline alert when save fails and submits on Enter from the name field', async () => {
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  const onClose = vi.fn();
+  const onSave = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await act(async () =>
+    root.render(<SurfaceStylePresetEditor onClose={onClose} onSave={onSave} open preset={null} />)
+  );
+  const input = node.querySelector<HTMLInputElement>('input')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(input, 'Новый стиль');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(onSave).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(node.querySelector('[role="alert"]')?.textContent).toContain(
+    'Не удалось сохранить стиль поверхности'
+  );
+  await act(async () => {
+    setter.call(input, 'Новый стиль 2');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(node.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(onSave).toHaveBeenCalledTimes(2);
+  expect(onClose).toHaveBeenCalledOnce();
+  act(() => root.unmount());
+});
+
 it('clears the ordinary preset name without saving and returns focus to the field', async () => {
   const node = document.createElement('div');
   document.body.append(node);

@@ -3,33 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const mocks = vi.hoisted(() => ({
-  pickerSpy: vi.fn(),
-}));
-
-vi.mock('@sniptale/ui/searchable-project-picker', () => ({
-  SearchableProjectPicker: (props: {
-    activeProjectId: string | null;
-    onCreateProject: () => void;
-    onSelectProject: (projectId: string) => void;
-    projects: Array<{ id: string; name: string }>;
-    emptyLabel: string;
-    noResultsLabel: string;
-  }) => {
-    mocks.pickerSpy(props);
-
-    return (
-      <div
-        data-testid={props.activeProjectId ?? 'empty-picker'}
-        data-project-count={String(props.projects.length)}
-      >
-        {props.emptyLabel}
-        {props.noResultsLabel}
-      </div>
-    );
-  },
-}));
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
 
 import { buildSearchableProjectPickerPreviews } from './design-system';
 
@@ -44,13 +18,22 @@ function renderNode(node: React.ReactNode) {
   }
 
   act(() => {
-    root?.render(node);
+    root?.render(<CommandPressScope value={true}>{node}</CommandPressScope>);
+  });
+}
+
+async function updateInput(input: HTMLInputElement | null | undefined, value: string) {
+  const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+  await act(async () => {
+    valueSetter?.call(input, value);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+    await Promise.resolve();
   });
 }
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  mocks.pickerSpy.mockReset();
 });
 
 afterEach(() => {
@@ -64,7 +47,7 @@ afterEach(() => {
 });
 
 describe('buildSearchableProjectPickerPreviews', () => {
-  it('builds localized preview variants from the shared picker surface', () => {
+  it('builds real interactive sidebar-style previews with search, selection, and local creation', async () => {
     const previews = buildSearchableProjectPickerPreviews('en');
 
     expect(previews.map((preview) => preview.previewId)).toEqual([
@@ -79,37 +62,81 @@ describe('buildSearchableProjectPickerPreviews', () => {
       </>
     );
 
-    const defaultProps = mocks.pickerSpy.mock.calls[0]?.[0] as {
-      activeProjectId: string | null;
-      onCreateProject: () => void;
-      onSelectProject: (projectId: string) => void;
-      projects: Array<{ id: string; name: string }>;
-    };
-    const emptyProps = mocks.pickerSpy.mock.calls[1]?.[0] as typeof defaultProps;
+    const defaultFrame = container?.querySelector<HTMLElement>(
+      '[data-ui="design-system.searchable-project-picker.default"]'
+    );
+    const emptyFrame = container?.querySelector<HTMLElement>(
+      '[data-ui="design-system.searchable-project-picker.empty"]'
+    );
 
-    expect(defaultProps.activeProjectId).toBe('release-checklist');
-    expect(defaultProps.projects.map((project) => project.id)).toEqual([
-      'scenario-onboarding',
-      'release-checklist',
-      'support-escalation',
+    expect(defaultFrame?.className).toContain('--sniptale-radius-md');
+    expect(defaultFrame?.className).toContain('--sniptale-control-edge');
+    expect(defaultFrame?.innerHTML).not.toContain('rounded-[24px]');
+    expect(defaultFrame?.innerHTML).not.toContain('rounded-[18px]');
+    expect(defaultFrame?.innerHTML).not.toContain('rounded-[14px]');
+
+    const defaultRows = () =>
+      Array.from(
+        defaultFrame?.querySelectorAll<HTMLButtonElement>(
+          '[data-ui="design-system.searchable-project-picker.default.project"]'
+        ) ?? []
+      );
+    expect(defaultRows().map((row) => row.textContent?.trim())).toEqual([
+      'Team onboarding',
+      'Release checklist',
+      'Support escalation',
     ]);
+    expect(defaultRows()[1]?.getAttribute('aria-pressed')).toBe('true');
 
+    // Real local selection
     act(() => {
-      defaultProps.onCreateProject();
-      defaultProps.onSelectProject('release-checklist');
-      emptyProps.onCreateProject();
-      emptyProps.onSelectProject('empty-picker');
+      defaultRows()[0]?.click();
     });
+    expect(defaultRows()[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(defaultRows()[1]?.getAttribute('aria-pressed')).toBe('false');
 
-    expect(emptyProps.activeProjectId).toBeNull();
-    expect(emptyProps.projects).toEqual([]);
-    expect(
-      container
-        ?.querySelector('[data-testid="release-checklist"]')
-        ?.getAttribute('data-project-count')
-    ).toBe('3');
-    expect(
-      container?.querySelector('[data-testid="empty-picker"]')?.getAttribute('data-project-count')
-    ).toBe('0');
+    // Real local search & creation
+    const defaultInput = defaultFrame?.querySelector<HTMLInputElement>(
+      '[data-ui="design-system.searchable-project-picker.default.search-input"]'
+    );
+    await updateInput(defaultInput, 'Support');
+    expect(defaultRows().map((row) => row.textContent?.trim())).toEqual(['Support escalation']);
+
+    await updateInput(defaultInput, '  QA smoke  ');
+    const defaultCreate = defaultFrame?.querySelector<HTMLButtonElement>(
+      '[data-ui="design-system.searchable-project-picker.default.create-button"]'
+    );
+    expect(defaultCreate).not.toBeNull();
+    act(() => {
+      defaultCreate?.click();
+    });
+    expect(defaultInput?.value).toBe('');
+    expect(defaultRows().map((row) => row.textContent?.trim())).toEqual([
+      'Team onboarding',
+      'Release checklist',
+      'Support escalation',
+      'QA smoke',
+    ]);
+    expect(defaultRows()[3]?.getAttribute('aria-pressed')).toBe('true');
+
+    // Empty variant starts empty and supports creating the first project locally
+    expect(emptyFrame?.textContent).toContain('No projects yet.');
+    const emptyInput = emptyFrame?.querySelector<HTMLInputElement>(
+      '[data-ui="design-system.searchable-project-picker.empty.search-input"]'
+    );
+    await updateInput(emptyInput, 'First scenario');
+    const emptyCreate = emptyFrame?.querySelector<HTMLButtonElement>(
+      '[data-ui="design-system.searchable-project-picker.empty.create-button"]'
+    );
+    act(() => {
+      emptyCreate?.click();
+    });
+    const emptyRows = Array.from(
+      emptyFrame?.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="design-system.searchable-project-picker.empty.project"]'
+      ) ?? []
+    );
+    expect(emptyRows.map((row) => row.textContent?.trim())).toEqual(['First scenario']);
+    expect(emptyRows[0]?.getAttribute('aria-pressed')).toBe('true');
   });
 });

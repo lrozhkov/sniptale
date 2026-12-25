@@ -32,7 +32,6 @@ interface LayerSelectionAction {
   onClick: () => void;
 }
 
-const actionButtonClassName = 'h-8 w-8';
 const actionGroupClassName = 'flex items-center gap-1';
 const massActionGroupClassName =
   'flex items-center gap-1 border-l border-[color:var(--sniptale-color-border-soft)] pl-2';
@@ -120,9 +119,9 @@ function LayerSelectionActionGroup(props: {
       {props.actions.map((action) => (
         <EditorIconButton
           key={action.label}
+          variant="utility"
           title={getLayerActionTitle(action)}
           onClick={action.onClick}
-          className={actionButtonClassName}
           disabled={!action.enabled}
           {...(action.danger === undefined ? {} : { danger: action.danger })}
         >

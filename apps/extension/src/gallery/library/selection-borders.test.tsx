@@ -65,7 +65,11 @@ it.each(['compact-grid', 'large-grid'] as const)(
     const mark = selection?.querySelector('[data-ui="gallery.selection.mark"]');
     expect(mark?.className).toContain('group-hover/gallery-caption:opacity-100');
     expect(mark?.className).toContain('group-focus-within/gallery-caption:opacity-100');
-    expect(selection?.className).toContain('focus-visible:ring-[var(--sniptale-color-focus-ring)]');
+    expect(selection?.className).toContain('focus-visible:outline-2');
+    expect(selection?.className).toContain('focus-visible:outline-offset-[-2px]');
+    expect(selection?.className).toContain(
+      'focus-visible:outline-[var(--sniptale-color-focus-ring)]'
+    );
 
     render(<GalleryGridCanvas {...baseProps} trashMode />);
     expect(container.querySelector('article')?.className).toContain(
@@ -200,12 +204,23 @@ it('borders active folder and saved-view rows while hover and focus remain disti
   const savedViewButton = [...container.querySelectorAll('button')].find((button) =>
     button.textContent?.includes('PNG review')
   );
+  expect(savedViewButton?.getAttribute('aria-pressed')).toBe('true');
   expect(savedViewButton?.parentElement?.className).toContain('border-transparent');
+  expect(savedViewButton?.parentElement?.className).toContain(
+    'bg-[var(--sniptale-color-surface-hover)]'
+  );
+  expect(savedViewButton?.parentElement?.className).toContain(
+    'shadow-[inset_0_0_0_1px_var(--sniptale-color-border-subtle)]'
+  );
   expect(savedViewButton?.className).toContain('focus-visible:ring-2');
   const inactiveFolder = [...container.querySelectorAll('button')].find((button) =>
     button.textContent?.includes(translate('gallery.preview.folderExport'))
   );
-  expect(inactiveFolder?.className).toContain('hover:border-[var(--sniptale-color-border-soft)]');
+  expect(inactiveFolder?.getAttribute('aria-pressed')).toBe('false');
+  expect(inactiveFolder?.className).toContain('hover:bg-[var(--sniptale-color-surface-hover)]');
+  expect(inactiveFolder?.className).not.toContain(
+    'shadow-[inset_0_0_0_1px_var(--sniptale-color-border-subtle)]'
+  );
 
   render(
     <GalleryFolderList
@@ -218,7 +233,12 @@ it('borders active folder and saved-view rows while hover and focus remain disti
   const activeFolder = [...container.querySelectorAll('button')].find((button) =>
     button.textContent?.includes(translate('gallery.preview.folderScreenshot'))
   );
+  expect(activeFolder?.getAttribute('aria-pressed')).toBe('true');
   expect(activeFolder?.className).toContain('border-transparent');
+  expect(activeFolder?.className).toContain('bg-[var(--sniptale-color-surface-hover)]');
+  expect(activeFolder?.className).toContain(
+    'shadow-[inset_0_0_0_1px_var(--sniptale-color-border-subtle)]'
+  );
   expect(activeFolder?.className).toContain('focus-visible:ring-2');
 });
 

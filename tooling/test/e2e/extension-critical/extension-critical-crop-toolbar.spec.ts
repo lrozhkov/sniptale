@@ -322,6 +322,20 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(pair).toBeVisible();
       for (const surface of await pair.locator('.sniptale-drawing-options-popover').all())
         expect((await surface.boundingBox())!.height).toBeCloseTo(before, 0);
+      const size = pair.locator('[data-drawing-parameter="arrow"]');
+      const toggle = size.locator('button').first();
+      const bounds = await pair.boundingBox();
+      const field = size.locator('input');
+      if (await field.isVisible()) await toggle.click();
+      await toggle.click();
+      await expect(field).toBeVisible();
+      await expect.poll(() => pair.boundingBox()).toEqual(bounds);
+      await field.fill('15');
+      await field.press('Enter');
+      await expect(field).toHaveValue('15');
+      await toggle.click();
+      await expect(toggle).toHaveText('15');
+      await expect.poll(() => pair.boundingBox()).toEqual(bounds);
       const actions = pair.locator('[data-ui="drawing.selection.actions"]');
       await expect(actions).toBeVisible();
       await actions.evaluate((node) => {
@@ -1209,6 +1223,133 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     } finally {
       await popup.close();
       await page.close();
+    }
+  });
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`drawing exact values across content and crop ${viewport.name}`, async ({
+    context,
+    extensionId,
+    hostOrigin,
+  }, info) => {
+    const { page, popup } = await openCropWorkspace(
+      context,
+      extensionId,
+      hostOrigin,
+      viewport.size,
+      viewport.size.width === 1280 ? 'light' : 'dark'
+    );
+    const key = 'sniptale_drawing_tool_preferences';
+    const original = await popup.evaluate((key) => chrome.storage.local.get(key), key);
+    try {
+      if (viewport.size.width === 1920) {
+        await page.locator('[data-ui="content.toolbar.settings-button"]').click();
+        const vertical = page.getByRole('menuitemradio', {
+          name: /Vertical view|Вертикальный вид/u,
+        });
+        if (!(await vertical.count()))
+          await page
+            .getByRole('menuitemradio', { name: /Free toolbar placement|Свободное размещение/u })
+            .click();
+        await vertical.click();
+        await expect(page.locator('[data-ui="content.toolbar.root"]')).toHaveAttribute(
+          'data-display-mode',
+          'vertical'
+        );
+      }
+
+      await page.locator('[data-ui="content.toolbar.mode-selector-button"]').click();
+      await page.locator('[data-ui="content.toolbar.mode-option.drawing"]').click();
+      for (const crop of [false, true]) {
+        if (crop) {
+          await selectCrop(page, { x: 200, y: 210, width: 480, height: 205 });
+          const drawing = page.locator('[data-ui="content.crop.mode.drawing"]');
+          if ((await drawing.getAttribute('data-active')) !== 'true') await drawing.click();
+        }
+        const root = page.locator(
+          crop ? '.sniptale-selection-toolbar' : '[data-ui="content.toolbar.root"]'
+        );
+        for (const [tool, value] of [
+          ['pencil', 13],
+          ['marker', 101],
+          ['opacity', 47],
+          ['text', 113],
+          ['shape', 7],
+          ['arrow', 12],
+          ['blur', 11],
+        ] as const) {
+          const group = root.locator(`[data-drawing-parameter="${tool}"]`);
+          if (!(await group.isVisible()))
+            await root
+              .locator(
+                `[data-ui="content.toolbar.drawing.${tool === 'opacity' ? 'marker' : tool}"]`
+              )
+              .click();
+          const toggle = group.locator('button').first();
+          await expect(toggle).toBeVisible();
+          const field = group.locator('input');
+          const panel = root
+            .locator('.sniptale-drawing-options-popover')
+            .filter({ has: page.locator(`[data-drawing-parameter="${tool}"]`) });
+          await panel.evaluate(async (el) => {
+            await Promise.all(el.getAnimations().map((anim) => anim.finished));
+          });
+          const bounds = await panel.boundingBox();
+          if (crop) {
+            await expect(field).toHaveValue(String(value));
+            await toggle.click();
+            await expect(toggle).toHaveText(String(value));
+          }
+          if (!(await field.isVisible())) await toggle.click();
+          await expect(field).toBeVisible();
+          await field.click();
+          await expect
+            .poll(() =>
+              field.evaluate(
+                (el: HTMLInputElement) =>
+                  el.selectionStart === 0 && el.selectionEnd === el.value.length
+              )
+            )
+            .toBe(true);
+          const next = String(crop ? value + 1 : value);
+          await page.keyboard.type(next);
+          await field.press('Enter');
+          await expect(field).toHaveValue(next);
+          await expect.poll(() => panel.boundingBox()).toEqual(bounds);
+          await page.screenshot({
+            path: info.outputPath((crop ? 'crop-' : 'content-') + tool + '.png'),
+            clip: bounds!,
+            fullPage: false,
+          });
+        }
+        await expect
+          .poll(() =>
+            popup.evaluate(
+              async () =>
+                (await chrome.storage.local.get('sniptale_drawing_tool_preferences'))[
+                  'sniptale_drawing_tool_preferences'
+                ]
+            )
+          )
+          .toMatchObject({
+            defaults: {
+              pencil: { width: crop ? 14 : 13, manual: true },
+              marker: { width: crop ? 102 : 101, manualOpacity: true },
+              blur: { amount: crop ? 12 : 11 },
+            },
+          });
+      }
+    } finally {
+      await popup.evaluate(
+        async ({ key, original }) => {
+          if (key in original) await chrome.storage.local.set(original);
+          else await chrome.storage.local.remove(key);
+        },
+        { key, original }
+      );
+      await page.close();
+      await popup.close();
     }
   });
 }

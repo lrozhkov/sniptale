@@ -6,24 +6,38 @@ import type { ScenarioPreviewStep } from '../../../features/scenario/contracts/t
 export function ScenarioPreviewStepCard({ step }: { step: ScenarioPreviewStep }) {
   return (
     <article
-      className="overflow-hidden rounded-[4px] border border-[var(--sniptale-color-border-soft)]
+      className="overflow-hidden rounded-[6px] border border-[var(--sniptale-color-border-soft)]
         bg-[var(--sniptale-color-surface-panel)] shadow-sm"
     >
       {(step.title || step.numberLabel !== null) && (
-        <header className="px-4 py-3">
-          {step.title && (
-            <h3 className="break-words text-[14px] leading-5 font-semibold">{step.title}</h3>
-          )}
+        <header className="border-b border-[var(--sniptale-color-border-subtle)] px-3.5 py-2.5">
           {step.numberLabel !== null && (
-            <div className="mt-2 break-words text-xs text-[var(--sniptale-color-text-muted)]">
+            <div
+              className="break-words text-[11px] leading-4 font-medium tabular-nums
+              text-[var(--sniptale-color-text-secondary)]"
+            >
               {translate('gallery.app.scenarioStepLabel')} {step.numberLabel}
             </div>
           )}
+          {step.title && (
+            <h3
+              className={`break-words text-[13px] leading-[18px] font-semibold
+                text-[var(--sniptale-color-text-primary)]${
+                  step.numberLabel !== null ? ' mt-0.5' : ''
+                }`}
+            >
+              {step.title}
+            </h3>
+          )}
         </header>
       )}
-      {step.images.map((image) => (
-        <ScenarioPreviewImage key={`${image.id}:${image.assetId}`} image={image} />
-      ))}
+      {step.images.length > 0 && (
+        <div className="divide-y divide-[var(--sniptale-color-border-subtle)]">
+          {step.images.map((image) => (
+            <ScenarioPreviewImage key={`${image.id}:${image.assetId}`} image={image} />
+          ))}
+        </div>
+      )}
     </article>
   );
 }
@@ -71,7 +85,7 @@ function ScenarioPreviewImage({ image }: { image: ScenarioPreviewStep['images'][
     <figure className="m-0">
       <div
         ref={frame}
-        className="relative overflow-hidden"
+        className="relative overflow-hidden bg-[var(--sniptale-color-surface-canvas)]"
         style={{ aspectRatio: `${image.frame.width} / ${image.frame.height}` }}
       >
         {url && !failed ? (
@@ -88,14 +102,19 @@ function ScenarioPreviewImage({ image }: { image: ScenarioPreviewStep['images'][
             }}
           />
         ) : (
-          <p role="status" className="p-3 text-sm text-[var(--sniptale-color-text-muted)]">
+          <p
+            role="status"
+            className="flex h-full w-full items-center justify-center p-4 text-center text-xs
+              text-[var(--sniptale-color-text-secondary)]"
+          >
             {translate(failed ? 'gallery.preview.unavailableGuide' : 'gallery.app.loading')}
           </p>
         )}
       </div>
       {image.caption && (
         <figcaption
-          className="break-words px-4 py-2 text-sm"
+          className="break-words border-t border-[var(--sniptale-color-border-subtle)] px-3.5 py-2
+            text-xs leading-[18px] text-[var(--sniptale-color-text-secondary)]"
           style={{ textAlign: image.captionAlignment ?? 'center' }}
         >
           {image.caption}

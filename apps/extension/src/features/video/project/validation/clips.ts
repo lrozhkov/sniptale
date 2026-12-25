@@ -17,7 +17,7 @@ import {
 import { isCameraSplitSide, isCameraScreenBehavior, isCameraSplitFraming } from '../camera/split';
 import { MAX_CAMERA_PROJECT_PHASE_UNITS } from '../camera/transition-phase';
 import { parseColor } from '@sniptale/foundation/color';
-import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
+import { parseWindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 import { isCameraAppearance, isCameraCrop } from '../camera/appearance';
 import type { VideoProjectClip } from '../types/index';
 import {
@@ -418,9 +418,10 @@ function hasMediaVisualFields(value: Record<string, unknown>): boolean {
   return (
     (value['rememberedWindowLayout'] === undefined ||
       isRememberedWindowLayout(value['rememberedWindowLayout'])) &&
-    (value['windowHeader'] === undefined || parseWindowHeader(value['windowHeader']) !== null) &&
+    (value['windowHeader'] === undefined ||
+      parseWindowHeaderPresentation(value['windowHeader']) !== null) &&
     (value['rememberedWindowHeader'] === undefined ||
-      parseWindowHeader(value['rememberedWindowHeader']) !== null) &&
+      parseWindowHeaderPresentation(value['rememberedWindowHeader']) !== null) &&
     isEnumValue(value['fitMode'], VideoMediaFitMode) &&
     (value['fitScalePercent'] === undefined ||
       isBoundedNumber(value['fitScalePercent'], 1, 1000)) &&

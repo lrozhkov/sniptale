@@ -1,7 +1,8 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type ComponentType, useContext, useEffect, useRef, useState } from 'react';
 import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
 import { useInspectorLayout } from '../../ui/compact-inspector-controls/layout';
-import { FolderOpen, Library } from 'lucide-react';
+import { EditorIconButton } from '@sniptale/ui/editor-chrome';
+import { FolderOpen, Library, Trash2 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { BackgroundThumbnails } from '../../ui/background-thumbnails';
 import {
@@ -17,14 +18,33 @@ import {
 } from './acquisition';
 import { BackgroundLibraryDrawer, BackgroundLibraryThumbnail } from './library';
 
-export const backgroundActionClassName = [
+const backgroundActionClassName = [
   'flex min-h-8 min-w-0 items-center justify-center gap-2 rounded border px-2 text-xs',
   'border-[var(--sniptale-color-border-subtle)] text-[var(--sniptale-color-text-secondary)]',
   'hover:bg-[var(--sniptale-color-surface-hover)] disabled:opacity-50',
 ].join(' ');
 
-/** Acquisition lifecycle is disposable; the receiving editor owns placement and history. */
+export type BackgroundImageSource = File | { libraryId: string };
+
+/** Editors can place the library inside their inspector without changing acquisition. */
+export type BackgroundLibraryProps = {
+  anchor: HTMLElement | null;
+  busy: boolean;
+  failed: boolean;
+  onRemoteSelect(id: string): void;
+  onClose(): void;
+  onSelect(id: string): void;
+  onUpload(): void;
+};
+export const BackgroundLibraryContext =
+  createContext<ComponentType<BackgroundLibraryProps>>(BackgroundLibraryDrawer);
+
+type ClearImageAction = { label: string; onClear(): void };
+
+/** Acquisition is disposable. The receiving editor owns placement and history. */
 export function BackgroundImagePicker(props: {
+  clear?: ClearImageAction | undefined;
+  onRemoteSelect?(id: string, signal: AbortSignal): Promise<void> | void;
   onSelect(image: AcquiredBackground, signal: AbortSignal): Promise<void> | void;
   /** Replaces default normalization, admitting original computer and Library bytes. */
   prepareImage?: BackgroundImagePreparation;
@@ -32,6 +52,7 @@ export function BackgroundImagePicker(props: {
   showPresets?: boolean;
   pending?: boolean;
 }) {
+  const LibraryDrawer = useContext(BackgroundLibraryContext);
   const catalog = useBackgroundCatalog();
   const prepareImage = props.prepareImage ?? prepareBackgroundImage;
   const acquireLibrary = (id: string, signal: AbortSignal) =>
@@ -45,11 +66,11 @@ export function BackgroundImagePicker(props: {
   const [pendingId, setPendingId] = useState<string>();
   const isBusy = busy || !!props.pending;
   const [failed, setFailed] = useState(false);
-  const [library, setLibrary] = useState(false);
+  const [library, setLibrary] = useState<HTMLElement | null>(null);
   const [selected, setSelected] = useState<string>();
   useEffect(() => () => running.current?.abort(), []);
   const run = async (
-    acquire: (signal: AbortSignal) => Promise<AcquiredBackground>,
+    acquire: (signal: AbortSignal) => Promise<AcquiredBackground | void>,
     id?: string
   ) => {
     if (running.current || props.pending) return;
@@ -61,10 +82,10 @@ export function BackgroundImagePicker(props: {
     try {
       const result = await acquire(controller.signal);
       controller.signal.throwIfAborted();
-      await props.onSelect(result, controller.signal);
+      if (result) await props.onSelect(result, controller.signal);
       if (!controller.signal.aborted) {
         setSelected(id);
-        setLibrary(false);
+        setLibrary(null);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -125,9 +146,24 @@ export function BackgroundImagePicker(props: {
         }}
       />
       <BackgroundAcquisitionCommands
+        clear={
+          props.clear && {
+            label: props.clear.label,
+            onClear: () => {
+              if (running.current || props.pending) return;
+              props.clear?.onClear();
+              setSelected(undefined);
+              setFailed(false);
+            },
+          }
+        }
         busy={isBusy}
         onUpload={() => input.current?.click()}
-        onLibrary={() => setLibrary(true)}
+        onLibrary={() => {
+          setFailed(false);
+          const active = anchor?.ownerDocument.activeElement;
+          setLibrary(active instanceof HTMLElement && anchor?.contains(active) ? active : anchor);
+        }}
       />
       {(failed || catalog.status === 'failed') && (
         <p role="alert" className="text-xs text-[var(--sniptale-color-text-secondary)]">
@@ -135,14 +171,22 @@ export function BackgroundImagePicker(props: {
         </p>
       )}
       {library && (
-        <BackgroundLibraryDrawer
-          anchor={anchor}
+        <LibraryDrawer
+          anchor={library}
+          failed={failed}
+          onRemoteSelect={(id) =>
+            void run(async (signal) => {
+              if (!props.onRemoteSelect) throw Error('unavailable');
+              await props.onRemoteSelect(id, signal);
+            }, id)
+          }
+          onUpload={() => input.current?.click()}
           busy={isBusy}
           onClose={() => {
             running.current?.abort();
             running.current = null;
             setBusy(false);
-            setLibrary(false);
+            setLibrary(null);
           }}
           onSelect={(id) => void run((signal) => acquireLibrary(id, signal), id)}
         />
@@ -152,6 +196,7 @@ export function BackgroundImagePicker(props: {
 }
 
 function BackgroundAcquisitionCommands(props: {
+  clear?: ClearImageAction | undefined;
   busy: boolean;
   onUpload(): void;
   onLibrary(): void;
@@ -206,6 +251,17 @@ function BackgroundAcquisitionCommands(props: {
           </span>
         </span>
       </button>
+      {props.clear && (
+        <EditorIconButton
+          variant="utility"
+          danger
+          title={props.clear.label}
+          disabled={props.busy}
+          onClick={props.clear.onClear}
+        >
+          <Trash2 size={16} aria-hidden />
+        </EditorIconButton>
+      )}
     </div>
   );
 }

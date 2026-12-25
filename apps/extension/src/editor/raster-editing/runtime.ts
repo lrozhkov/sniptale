@@ -1,3 +1,8 @@
+import {
+  mergeRasterPreferences,
+  type RasterParameter,
+  type RasterPreferences,
+} from '../../features/editor/raster-parameters';
 import type { Canvas } from 'fabric';
 import type { RasterTarget, RasterTargetAdapter } from './adapters';
 import { RasterComputeError, type RasterComputeClient } from './compute';
@@ -8,6 +13,11 @@ import { createRasterSession } from './session';
 import type { RasterPixelData } from './pixels';
 
 interface EditorRasterRuntimeOptions {
+  preferences?: {
+    load: () => Promise<RasterPreferences>;
+    save: (patch: RasterPreferences) => Promise<void>;
+    onError: () => void;
+  };
   canvas: Canvas;
   adapter: RasterTargetAdapter;
   createCompute?: () => RasterComputeClient;
@@ -74,6 +84,36 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
     ...(options.initialColor ? { initialColor: options.initialColor } : {}),
   });
   reportError = session.reportError;
+  const preferences = options.preferences;
+  let earlyChanges: RasterPreferences | null = {};
+  let reported = false;
+  function preferenceFailure() {
+    if (!disposed && !reported) {
+      reported = true;
+      preferences?.onError();
+    }
+  }
+  if (preferences)
+    void preferences
+      .load()
+      .then((saved) => {
+        if (
+          !disposed &&
+          (Object.keys(saved.values ?? {}).length || Object.keys(saved.quick ?? {}).length)
+        )
+          session.applyParameterPreferences(mergeRasterPreferences(saved, earlyChanges ?? {}));
+      })
+      .catch(preferenceFailure)
+      .finally(() => {
+        earlyChanges = null;
+      });
+  function remember(change: RasterPreferences) {
+    if (!preferences) return;
+    if (earlyChanges) earlyChanges = mergeRasterPreferences(earlyChanges, change);
+    void preferences.save(change).then(() => {
+      reported = false;
+    }, preferenceFailure);
+  }
   function releaseIdleWaiters() {
     for (const resolve of idleWaiters) resolve();
     idleWaiters.clear();
@@ -160,6 +200,21 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
   }
   const runtime = {
     ...session,
+    previewSettings: session.updateSettings,
+    setQuickParameter(name: RasterParameter, quick: boolean) {
+      if (disposed) return;
+      const patch = { quick: { [name]: quick } };
+      session.applyParameterPreferences(patch);
+      remember(patch);
+    },
+    updateSettings(change: Parameters<typeof session.updateSettings>[0]) {
+      if (disposed) return;
+      const before = session.getSnapshot().settings;
+      session.updateSettings(change);
+      if (before === session.getSnapshot().settings) return;
+      const { color: _color, ...values } = change;
+      if (Object.keys(values).length) remember({ values });
+    },
     adapter,
     prepareRasterSave() {
       preparingSave ??= prepareRasterSave().finally(() => {

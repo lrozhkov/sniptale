@@ -36,14 +36,11 @@ function applyDrawingSettings(object: FabricObject, settings: EditorToolSettings
   }
   if (!drawing || drawing.kind === 'blur' || drawing.kind === 'simplify') return object;
   let nextDrawing: Exclude<typeof drawing, { kind: 'blur' }>;
-  if (drawing.kind === 'pencil') {
-    nextDrawing = { ...drawing, ...settings.pencil };
-  } else if (drawing.kind === 'marker') {
-    nextDrawing = { ...drawing, ...settings.marker };
-  } else if (drawing.kind === 'arrow') {
-    nextDrawing = resolveUpdatedQuickObject(drawing, settings.arrow);
+  if (drawing.kind === 'pencil' || drawing.kind === 'marker' || drawing.kind === 'arrow') {
+    nextDrawing = resolveUpdatedQuickObject(drawing, settings[drawing.kind]);
   } else if (drawing.kind === 'text') {
-    nextDrawing = { ...drawing, ...settings.text };
+    const { backgroundColor, color, fontFamily, fontSize } = settings.text;
+    nextDrawing = { ...drawing, backgroundColor, color, fontFamily, fontSize };
   } else {
     const kind =
       drawing.kind === 'parallelogram' && settings.shape.kind === 'rectangle'

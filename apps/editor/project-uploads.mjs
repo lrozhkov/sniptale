@@ -14,7 +14,12 @@ export function projectUploads(generation, stream) {
   function issue(opening, size, purpose = 'image', owner) {
     const archive = purpose === 'archive';
     const effect = purpose === 'effect';
-    const media = purpose === 'media' || purpose === 'presentation' || archive || effect;
+    const media =
+      purpose === 'media' ||
+      purpose === 'presentation' ||
+      purpose === 'sequence-video' ||
+      archive ||
+      effect;
     if (media && [...pending.values()].some((entry) => entry.purpose !== 'image'))
       throw Error('busy');
     if (
@@ -56,9 +61,10 @@ export function projectUploads(generation, stream) {
       throw error;
     }
   }
-  function take(opening, id, purpose = 'image') {
+  function take(opening, id, purpose = 'image', owner) {
     const entry = pending.get(id);
     if (!entry?.ready || entry.purpose !== purpose || entry.opening !== opening) return;
+    if (purpose === 'sequence-video' && (!owner || entry.owner !== owner)) return;
     const file = entry.file;
     entry.file = undefined;
     release(id);

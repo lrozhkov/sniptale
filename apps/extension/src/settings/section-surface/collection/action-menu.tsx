@@ -1,9 +1,10 @@
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { Check, ChevronDown, ChevronUp, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react';
+import { ProductDropdownItem, ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
+import { ChevronDown, ChevronUp, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react';
 import { useId } from 'react';
 
 import { translate } from '../../../platform/i18n';
-import { settingsPendingControlClassName } from '../classes';
+import { settingsCollectionButtonClassName, settingsPendingControlClassName } from '../classes';
 import { useSettingsCollectionActionMenuInteraction } from './action-menu-interaction';
 import type {
   SettingsCollectionAction,
@@ -12,7 +13,7 @@ import type {
 } from './types';
 
 type InlineAction = {
-  id: 'set-default' | 'move-up' | 'move-down' | 'reset' | 'delete';
+  id: 'move-up' | 'move-down' | 'reset' | 'delete';
   icon: React.ReactNode;
   label: string;
   supported: boolean;
@@ -23,44 +24,29 @@ type InlineAction = {
 function SettingsCollectionInlineActionButton(props: {
   action: InlineAction;
   busy: boolean;
-  direct?: boolean;
-  revealOnRowInteraction?: boolean;
   onInvoke(): void;
-  tabIndex?: number;
 }) {
   const isDisabled = props.busy || props.action.disabledReason !== undefined;
   return (
     <ContentToolbarButton
-      tone={props.action.id === 'delete' ? 'danger' : 'utility'}
+      tone="utility"
       data-collection-inline-action={props.action.id}
-      data-collection-direct-action={props.direct ? props.action.id : undefined}
+      data-collection-direct-action={props.action.id}
       type="button"
-      tabIndex={props.tabIndex}
       aria-label={props.action.label}
       disabled={isDisabled}
       title={props.action.disabledReason || props.action.label}
       className={[
-        'flex !h-8 !w-8 !p-0 flex-none items-center justify-center rounded-[4px]',
+        settingsCollectionButtonClassName,
         'focus-visible:outline-none focus-visible:ring-2',
         'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
-        props.action.id === 'delete'
-          ? 'text-[var(--sniptale-color-text-danger)]'
-          : 'text-[var(--sniptale-color-text-muted)]',
+        'text-[var(--sniptale-color-text-muted)]',
         props.action.disabledReason !== undefined
-          ? 'cursor-not-allowed opacity-45'
+          ? 'cursor-default opacity-45'
           : 'hover:bg-[var(--sniptale-color-surface-hover)]',
-        props.revealOnRowInteraction
-          ? [
-              'pointer-events-none !opacity-0 transition-opacity',
-              'group-hover:pointer-events-auto group-focus-within:pointer-events-auto',
-              'focus-visible:pointer-events-auto',
-              props.action.disabledReason !== undefined
-                ? 'group-hover:!opacity-45 group-focus-within:!opacity-45 focus-visible:!opacity-45'
-                : 'group-hover:!opacity-100 group-focus-within:!opacity-100 focus-visible:!opacity-100',
-            ].join(' ')
-          : props.busy && props.action.disabledReason === undefined
-            ? settingsPendingControlClassName
-            : '',
+        props.busy && props.action.disabledReason === undefined
+          ? settingsPendingControlClassName
+          : '',
       ].join(' ')}
       onClick={props.onInvoke}
     >
@@ -85,14 +71,6 @@ export function SettingsCollectionActionTray(props: {
   const interaction = useSettingsCollectionActionMenuInteraction(props);
   const disabled = props.item.disabledActions ?? {};
   const actions: readonly InlineAction[] = [
-    {
-      id: 'set-default',
-      icon: <Check size={15} />,
-      label: translate('settings.collection.actions.setDefault'),
-      supported: props.item.capabilities.setDefault === true,
-      disabledReason: disabled['set-default'],
-      invoke: () => props.onAction({ type: 'set-default', itemId: props.item.id }),
-    },
     {
       id: 'move-up',
       icon: <ChevronUp size={15} />,
@@ -134,8 +112,6 @@ export function SettingsCollectionActionTray(props: {
       <SettingsCollectionInlineActionButton
         action={action}
         busy={props.item.busy === true}
-        direct
-        revealOnRowInteraction={action.id === 'set-default'}
         onInvoke={action.invoke}
       />
     );
@@ -147,45 +123,54 @@ export function SettingsCollectionActionTray(props: {
       ref={interaction.rootRef}
       className="flex flex-none items-center"
       onBlur={interaction.onBlur}
-      onPointerEnter={interaction.onPointerEnter}
-      onPointerLeave={interaction.onPointerLeave}
     >
-      <div
-        id={trayId}
-        role="toolbar"
-        aria-hidden={!props.open}
-        aria-label={triggerLabel}
-        className={[
-          'flex overflow-hidden transition-[max-width,opacity,transform] duration-200',
-          'motion-reduce:transition-none',
-          props.open
-            ? 'mr-1 max-w-48 translate-x-0 gap-1 opacity-100'
-            : 'pointer-events-none max-w-0 translate-x-1 gap-0 opacity-0',
-        ].join(' ')}
-      >
-        {supportedActions.map((action) => (
-          <SettingsCollectionInlineActionButton
-            key={action.id}
-            action={action}
-            busy={props.item.busy === true}
-            tabIndex={props.open ? 0 : -1}
-            onInvoke={() => {
-              action.invoke();
-              interaction.closeAndRestoreFocus();
-            }}
-          />
-        ))}
-      </div>
+      {props.open ? (
+        <ProductDropdownMenu
+          variant="commands"
+          id={trayId}
+          role="menu"
+          aria-label={triggerLabel}
+          tabIndex={-1}
+          onKeyDown={interaction.onKeyDown}
+          style={{
+            position: 'fixed',
+            inset: 'auto',
+            margin: 0,
+            overflowY: 'auto',
+            width: 'max-content',
+          }}
+        >
+          {supportedActions.map((action) => (
+            <ProductDropdownItem
+              key={action.id}
+              dataUi={`settings.collection.${action.id}`}
+              role="menuitem"
+              danger={action.id === 'delete'}
+              disabled={props.item.busy || action.disabledReason !== undefined}
+              {...(action.disabledReason ? { title: action.disabledReason } : {})}
+              onClick={() => {
+                interaction.closeAndRestoreFocus();
+                action.invoke();
+              }}
+            >
+              {action.icon}
+              {action.label}
+            </ProductDropdownItem>
+          ))}
+        </ProductDropdownMenu>
+      ) : null}
       <ContentToolbarButton
         tone="utility"
         ref={interaction.triggerRef}
         type="button"
         aria-label={triggerLabel}
         aria-expanded={props.open}
-        aria-controls={trayId}
+        aria-haspopup="menu"
+        aria-controls={props.open ? trayId : undefined}
         title={triggerLabel}
         className={[
-          'flex !h-8 !w-8 !p-0 cursor-pointer items-center justify-center rounded-[4px]',
+          settingsCollectionButtonClassName,
+          'cursor-pointer',
           'focus-visible:outline-none focus-visible:ring-2',
           'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
           props.open

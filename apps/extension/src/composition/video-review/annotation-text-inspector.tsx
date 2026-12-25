@@ -1,11 +1,8 @@
 import { Clapperboard, Copy, Move, Paintbrush, RotateCcw, Trash2, Type } from 'lucide-react';
-import { useRef, useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { type ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
 import { shapeParent } from '../../features/video/project/motion/shape-parent';
-import {
-  bindReviewGraphic,
-  reviewShapeAt,
-} from '../../features/video/review/annotation-effects/shape';
+import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
 import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
 import { graphicName } from './graphic-kind';
 import { translate } from '../../platform/i18n';
@@ -32,11 +29,12 @@ import {
   reviewTextButtonClassName,
 } from './controls';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
-import { InspectorTimingBindingField } from './inspector-timing-binding-field';
+import { ReviewGraphicBindingField } from './inspector-timing-binding-field';
 
 import { ReviewTextPresetPreview } from './preset-preview';
 
 type Props = {
+  trackField?: ReactNode;
   editor: ReturnType<typeof useReviewAnnotationEffects>;
   clip: ReviewAnnotationTextClip;
   history?: Parameters<typeof useReviewAnnotationTextTemplates>[3];
@@ -46,6 +44,7 @@ type Props = {
 };
 
 export function ReviewAnnotationTextInspector({
+  trackField,
   editor,
   clip,
   history,
@@ -91,55 +90,38 @@ export function ReviewAnnotationTextInspector({
       label: translate('gallery.videoReview.annotationText'),
       icon: Type,
       content: (
-        <>
-          {templates.controls}
-          <TextareaField
-            clearable={false}
+        <div className="sniptale-inspector-columns">
+          <div className="min-w-0">{templates.controls}</div>
+          <ReviewDetails
+            preferenceId="annotation.text.content"
             label={translate('gallery.videoReview.annotationText')}
-            disabled={disabled}
-            value={visible.text}
-            onChange={(text) => {
-              if (editor.gestureId === clip.id || editor.beginGesture(clip.id, 'field'))
-                editor.previewGesture({ text: text.slice(0, 4096) });
-            }}
-            onBlur={() => {
-              if (!cancelling.current) void editor.commitGesture();
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                cancelling.current = true;
-                editor.cancelGesture();
-                event.currentTarget.blur();
-                cancelling.current = false;
-              }
-            }}
-          />
-        </>
-      ),
-    },
-    {
-      id: 'placement',
-      label: translate('gallery.videoReview.annotationPlacement'),
-      icon: Move,
-      content: (
-        <>
-          <InspectorTimingBindingField
-            disabled={disabled || !segments?.length}
-            value={visible.binding ?? 'recording'}
-            onChange={(binding) =>
-              change((current) => bindReviewGraphic(current, binding, segments ?? []))
-            }
-          />
-          <ReviewAnnotationTextPlacement
-            editor={editor}
-            clip={visible}
-            time={time}
-            segments={segments}
-            disabled={disabled}
-          />
-        </>
+            initiallyOpen
+          >
+            <TextareaField
+              clearable={false}
+              label={translate('gallery.videoReview.annotationText')}
+              disabled={disabled}
+              value={visible.text}
+              onChange={(text) => {
+                if (editor.gestureId === clip.id || editor.beginGesture(clip.id, 'field'))
+                  editor.previewGesture({ text: text.slice(0, 4096) });
+              }}
+              onBlur={() => {
+                if (!cancelling.current) void editor.commitGesture();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelling.current = true;
+                  editor.cancelGesture();
+                  event.currentTarget.blur();
+                  cancelling.current = false;
+                }
+              }}
+            />
+          </ReviewDetails>
+        </div>
       ),
     },
     {
@@ -158,19 +140,49 @@ export function ReviewAnnotationTextInspector({
       ),
     },
     {
+      id: 'placement',
+      label: translate('gallery.videoReview.annotationPlacement'),
+      icon: Move,
+      content: (
+        <ReviewAnnotationTextPlacement
+          trackField={trackField}
+          editor={editor}
+          clip={visible}
+          time={time}
+          segments={segments}
+          disabled={disabled}
+          binding={
+            <ReviewGraphicBindingField
+              kind="label"
+              clip={visible}
+              disabled={disabled}
+              segments={segments}
+              change={change}
+            />
+          }
+        />
+      ),
+    },
+    {
       id: 'animation',
       label: translate('gallery.videoReview.annotationTextMotion'),
       icon: Clapperboard,
       content: (
-        <AnimatedTitleMotion
-          clip={clip}
-          disabled={disabled}
-          change={change}
-          Preview={ReviewTextPresetPreview}
-          phaseClassName="review-text-motion-phase min-w-0"
-          selectClassName={reviewSelectFieldClassName}
-          dependentClassName="review-annotation-dependent"
-        />
+        <ReviewDetails
+          preferenceId="annotation.text.motion"
+          label={translate('gallery.videoReview.annotationTextMotion')}
+          initiallyOpen
+        >
+          <AnimatedTitleMotion
+            clip={clip}
+            disabled={disabled}
+            change={change}
+            Preview={ReviewTextPresetPreview}
+            phaseClassName="review-text-motion-phase min-w-0"
+            selectClassName={reviewSelectFieldClassName}
+            dependentClassName="review-annotation-dependent"
+          />
+        </ReviewDetails>
       ),
     },
     reviewInspectorActions(
@@ -221,20 +233,27 @@ export function ReviewAnnotationTextInspector({
           />
         </div>
       )}
-      <ReviewInspectorSections sections={sections} rememberSection={true} />
+      <ReviewInspectorSections sectionsOwnDisclosures sections={sections} rememberSection={true} />
     </div>
   );
 }
 
 function ReviewAnnotationTextPlacement({
+  trackField,
   editor,
   clip: authored,
   time = authored.start,
   segments,
   disabled,
-}: Pick<Props, 'editor' | 'clip' | 'time' | 'segments'> & { disabled: boolean }) {
+  binding,
+}: Pick<Props, 'trackField' | 'editor' | 'clip' | 'time' | 'segments'> & {
+  disabled: boolean;
+  binding: ReactNode;
+}) {
   const geometry = useSyncExternalStore(editor.geometry.subscribe, editor.geometry.read);
-  const shapes = editor.previewLane?.shapeClips;
+  const shapes = editor.previewLane?.shapeClips?.filter(
+    (shape) => (shape.graphicTrack === null) === (authored.graphicTrack === null)
+  );
   const placed = reviewTitlePlacement(authored, shapes, time, segments, geometry?.viewport);
   const clip = placed ?? authored;
   const active = !!resolveReviewAnnotationTextTime(clip, time, segments);
@@ -272,121 +291,135 @@ function ReviewAnnotationTextPlacement({
     />
   );
   return (
-    <>
-      <SelectField<string>
-        className={reviewSelectFieldClassName}
-        label={translate('gallery.videoReview.annotationAttachment')}
-        value={clip.parent ? '@' + clip.parent.id : attachment}
-        disabled={disabled || (!!clip.parent && (!placed || !active))}
-        options={[
-          {
-            value: 'content',
-            label: translate('gallery.videoReview.annotationContentAttachment'),
-            disabled: attachment !== 'content' && !converted,
-          },
-          {
-            value: 'viewport',
-            label: translate('gallery.videoReview.annotationViewportAttachment'),
-            disabled: attachment !== 'viewport' && !converted,
-          },
-          ...(shapes ?? []).map((item, index) => ({
-            value: '@' + item.id,
-            label:
-              (item.sourceX === undefined
-                ? graphicName(item.kind)
-                : translate('gallery.videoReview.liftedRegion')) +
-              ' ' +
-              (index + 1),
-            disabled:
-              !active ||
-              !geometry ||
-              !placed ||
-              (attachment === 'content' && !converted) ||
-              !reviewShapeAt(item, time, segments),
-          })),
-        ]}
-        onChange={(nextAttachment) => {
-          editor.changeText(clip.id, (current) => {
-            const accepted = editor.geometry.read();
-            const sampled = reviewTitlePlacement(
-              current,
-              shapes,
-              time,
-              segments,
-              accepted?.viewport
-            );
-            if (!accepted || !sampled) return current;
-            if (
-              (current.parent || nextAttachment.startsWith('@')) &&
-              !resolveReviewAnnotationTextTime(current, time, segments)
-            )
-              return current;
-            const { parent: _, clipToBox: __, ...base } = sampled;
-            const next = convertReviewAnnotationTextAttachment(
-              base,
-              nextAttachment === 'content' ? 'content' : 'viewport',
-              accepted
-            );
-            if (!next) return current;
-            if (nextAttachment === 'content') return next;
-            if (nextAttachment === 'viewport')
-              return current.parent || current.clipToBox ? { ...next, clipToBox: true } : next;
-            const item = shapes?.find((c) => '@' + c.id === nextAttachment);
-            const frame = item && reviewShapeAt(item, time, segments);
-            return item && frame ? { ...next, parent: shapeParent(item.id, frame) } : current;
-          });
-        }}
-      />
-      {!converted && (
-        <div className="review-inspector-notice" role="status">
-          {translate('gallery.videoReview.annotationAttachmentUnavailable')}
-        </div>
-      )}
-      {placementNumber(
-        'x',
-        translate('gallery.videoReview.annotationX'),
-        clip.transform.x * 100,
-        (x) => place({ x: x / 100 }),
-        -1600,
-        1600,
-        '%'
-      )}
-      {placementNumber(
-        'y',
-        translate('gallery.videoReview.annotationY'),
-        clip.transform.y * 100,
-        (y) => place({ y: y / 100 }),
-        -1600,
-        1600,
-        '%'
-      )}
-      {placementNumber(
-        'width',
-        translate('gallery.videoReview.annotationWidth'),
-        clip.transform.width * 100,
-        (width) => place({ width: width / 100 }),
-        0.01,
-        1600,
-        '%'
-      )}
-      {placementNumber(
-        'height',
-        translate('gallery.videoReview.annotationHeight'),
-        clip.transform.height * 100,
-        (height) => place({ height: height / 100 }),
-        0.01,
-        1600,
-        '%'
-      )}
-      {placementNumber(
-        'rotation',
-        translate('gallery.videoReview.annotationRotation'),
-        (clip.transform.rotation * 180) / Math.PI,
-        (rotation) => place({ rotation: (rotation * Math.PI) / 180 }),
-        -360,
-        360,
-        'deg'
-      )}
-    </>
+    <div className="sniptale-inspector-columns">
+      <ReviewDetails
+        preferenceId="annotation.text.attachment"
+        label={translate('gallery.videoReview.clipLinks')}
+        initiallyOpen
+      >
+        {trackField}
+        {binding}
+        <SelectField<string>
+          className={reviewSelectFieldClassName}
+          label={translate('gallery.videoReview.annotationAttachment')}
+          value={clip.parent ? '@' + clip.parent.id : attachment}
+          disabled={disabled || (!!clip.parent && (!placed || !active))}
+          options={[
+            {
+              value: 'content',
+              label: translate('gallery.videoReview.annotationContentAttachment'),
+              disabled: clip.graphicTrack === null || (attachment !== 'content' && !converted),
+            },
+            {
+              value: 'viewport',
+              label: translate('gallery.videoReview.annotationViewportAttachment'),
+              disabled: attachment !== 'viewport' && !converted,
+            },
+            ...(shapes ?? []).map((item, index) => ({
+              value: '@' + item.id,
+              label:
+                (item.sourceX === undefined
+                  ? graphicName(item.kind)
+                  : translate('gallery.videoReview.liftedRegion')) +
+                ' ' +
+                (index + 1),
+              disabled:
+                !active ||
+                !geometry ||
+                !placed ||
+                (attachment === 'content' && !converted) ||
+                !reviewShapeAt(item, time, segments),
+            })),
+          ]}
+          onChange={(nextAttachment) => {
+            editor.changeText(clip.id, (current) => {
+              const accepted = editor.geometry.read();
+              const sampled = reviewTitlePlacement(
+                current,
+                shapes,
+                time,
+                segments,
+                accepted?.viewport
+              );
+              if (!accepted || !sampled) return current;
+              if (
+                (current.parent || nextAttachment.startsWith('@')) &&
+                !resolveReviewAnnotationTextTime(current, time, segments)
+              )
+                return current;
+              const { parent: _, clipToBox: __, ...base } = sampled;
+              const next = convertReviewAnnotationTextAttachment(
+                base,
+                nextAttachment === 'content' ? 'content' : 'viewport',
+                accepted
+              );
+              if (!next) return current;
+              if (nextAttachment === 'content') return next;
+              if (nextAttachment === 'viewport')
+                return current.parent || current.clipToBox ? { ...next, clipToBox: true } : next;
+              const item = shapes?.find((c) => '@' + c.id === nextAttachment);
+              const frame = item && reviewShapeAt(item, time, segments);
+              return item && frame ? { ...next, parent: shapeParent(item.id, frame) } : current;
+            });
+          }}
+        />
+        {clip.graphicTrack !== null && !converted && (
+          <div className="review-inspector-notice" role="status">
+            {translate('gallery.videoReview.annotationAttachmentUnavailable')}
+          </div>
+        )}
+      </ReviewDetails>
+      <ReviewDetails
+        preferenceId="annotation.text.geometry"
+        label={translate('gallery.videoReview.annotationGeometry')}
+        initiallyOpen
+      >
+        {placementNumber(
+          'x',
+          translate('gallery.videoReview.annotationX'),
+          clip.transform.x * 100,
+          (x) => place({ x: x / 100 }),
+          -1600,
+          1600,
+          '%'
+        )}
+        {placementNumber(
+          'y',
+          translate('gallery.videoReview.annotationY'),
+          clip.transform.y * 100,
+          (y) => place({ y: y / 100 }),
+          -1600,
+          1600,
+          '%'
+        )}
+        {placementNumber(
+          'width',
+          translate('gallery.videoReview.annotationWidth'),
+          clip.transform.width * 100,
+          (width) => place({ width: width / 100 }),
+          0.01,
+          1600,
+          '%'
+        )}
+        {placementNumber(
+          'height',
+          translate('gallery.videoReview.annotationHeight'),
+          clip.transform.height * 100,
+          (height) => place({ height: height / 100 }),
+          0.01,
+          1600,
+          '%'
+        )}
+        {placementNumber(
+          'rotation',
+          translate('gallery.videoReview.annotationRotation'),
+          (clip.transform.rotation * 180) / Math.PI,
+          (rotation) => place({ rotation: (rotation * Math.PI) / 180 }),
+          -360,
+          360,
+          'deg'
+        )}
+      </ReviewDetails>
+    </div>
   );
 }

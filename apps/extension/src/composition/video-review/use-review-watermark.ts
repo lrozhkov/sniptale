@@ -1,3 +1,4 @@
+import type { BackgroundImageSource } from '../background-resources/picker';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewWatermarkImageAttachment } from '../../workflows/video-review/watermark-image';
@@ -120,21 +121,25 @@ export function useReviewWatermark(args: {
     setError(null);
     return true;
   };
-  const image = (file: File, originMediaId?: string, acquisitionSignal?: AbortSignal) =>
+  const image = (
+    file: BackgroundImageSource,
+    originMediaId?: string,
+    acquisitionSignal?: AbortSignal
+  ) =>
     run(async (owner, signal) => {
       if (args.upload) {
         await args.flushAdvanced();
         await args.upload({
           kind: 'image',
           target: 'watermark',
-          file,
-          originMediaId,
+          ...('libraryId' in file ? file : { file, originMediaId }),
           signal,
           assertCurrent: () => assertCurrent(owner, signal),
         });
         resources.retry();
         return;
       }
+      if ('libraryId' in file) throw Error('remote-image-required');
       await attachWatermarkImage({
         owner,
         signal,

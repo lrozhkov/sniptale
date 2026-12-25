@@ -21,7 +21,7 @@ export function SettingsSectionHeaderActionsProvider(props: { children: ReactNod
 
 export function SettingsSectionHeaderActionSlot() {
   const { setTarget } = useContext(HeaderActionsContext);
-  return <div ref={setTarget} className="flex min-h-8 shrink-0 items-center" />;
+  return <div ref={setTarget} className="flex min-h-8 shrink-0 items-center empty:hidden" />;
 }
 
 export function SettingsSectionHeaderActions(props: { children: ReactNode }) {

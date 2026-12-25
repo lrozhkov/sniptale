@@ -32,7 +32,7 @@ describe('DesignSystemTokenGroupsSection', () => {
 
   it('renders token group metadata and token items inside the explorer section', async () => {
     await act(async () => {
-      root?.render(<DesignSystemTokenGroupsSection />);
+      root?.render(<DesignSystemTokenGroupsSection locale="en" theme="dark" />);
     });
 
     expect(container?.querySelector('section#tokens')).not.toBeNull();

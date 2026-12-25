@@ -1,6 +1,5 @@
 import { translate } from '../../../platform/i18n';
-import { AspectToggle } from '../sidebar-shared';
-import { SizeControlInput } from './input';
+import { LinkedDimensions } from '../../../ui/compact-inspector-controls/linked-dimensions';
 
 interface SizeControlsRowProps {
   width: number;
@@ -23,38 +22,13 @@ interface SizeControlsRowProps {
  * expanded inspector, and compact popovers while leaving commit semantics to the owning surface.
  */
 export function SizeControlsRow(props: SizeControlsRowProps) {
-  const sizePanelProps = props.dataSizePanelDimensions ? { 'data-size-panel-dimensions': '' } : {};
-  const widthInputProps =
-    props.widthInputDataUi === undefined ? {} : { dataUi: props.widthInputDataUi };
-  const heightInputProps =
-    props.heightInputDataUi === undefined ? {} : { dataUi: props.heightInputDataUi };
-
   return (
-    <div
-      {...sizePanelProps}
-      data-ui={props.dataUi}
-      className={[
-        'grid grid-cols-[minmax(0,1fr)_2rem_minmax(0,1fr)] items-end gap-1',
-        props.className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
-      <SizeControlInput
-        {...widthInputProps}
-        label={translate('editor.compact.widthDimension')}
-        value={props.width}
-        max={props.maxWidth}
-        onChange={props.onWidthChange}
-      />
-      <AspectToggle compact checked={props.locked} onClick={props.onToggleLock} />
-      <SizeControlInput
-        {...heightInputProps}
-        label={translate('editor.compact.heightDimension')}
-        value={props.height}
-        max={props.maxHeight}
-        onChange={props.onHeightChange}
-      />
-    </div>
+    <LinkedDimensions
+      {...props}
+      widthLabel={translate('editor.compact.widthDimension')}
+      heightLabel={translate('editor.compact.heightDimension')}
+      lockLabel={translate('editor.compact.keepAspectRatio')}
+      lockDataUi="editor.size-controls.aspect-toggle"
+    />
   );
 }

@@ -38,11 +38,11 @@ it('keeps AI unenrolled when only WebDAV uses the locked common phrase', () => {
   expect(actions).toHaveLength(2);
   expect(actions[0]?.getAttribute('data-enrollment')).toBe('local');
   expect(actions[0]?.getAttribute('data-secret-protection-tone')).toBe('primary');
-  expect(actions[0]?.className).toContain('sniptale-secret-protection-action');
+  expect(actions[0]?.className).toContain('inline-flex');
   expect(actions[0]?.textContent).toBe(translate('settings.secretProtection.enableTitle'));
   expect(actions[1]?.getAttribute('data-enrollment')).toBe('enrolled');
   expect(actions[1]?.getAttribute('data-secret-protection-tone')).toBe('secondary');
-  expect(actions[1]?.className).toContain('sniptale-secret-protection-action');
+  expect(actions[1]?.className).toContain('inline-flex');
   expect(actions[1]?.textContent).toBe(translate('settings.secretProtection.disableTitle'));
   expect(container.textContent).not.toContain(
     translate('settings.secretProtection.aiParticipantDescription')
@@ -91,15 +91,25 @@ it('omits shared lifecycle commands while disabled and blocks every action while
   const state = createMockSecretProtectionState();
   let markup = renderToStaticMarkup(<SecretProtectionView state={state} />);
   expect(markup).not.toContain(translate('settings.secretProtection.resetAction'));
+  expect(markup.split(translate('settings.secretProtection.transparentMode'))).toHaveLength(2);
   state.status = null;
   state.isLoading = true;
   root = createRoot(container);
   act(() => root?.render(<SecretProtectionView state={state} />));
   expect(Array.from(container.querySelectorAll('button')).every((b) => b.disabled)).toBe(true);
+  expect(container.textContent).not.toContain(translate('settings.secretProtection.unknownStatus'));
   expect(
     container.querySelector('[data-ui="settings.secret-protection.participant-status"]')
       ?.textContent
   ).toBe(translate('settings.secretProtection.loadingStatus'));
+  state.isLoading = false;
+  act(() => root?.render(<SecretProtectionView state={state} />));
+  expect(container.textContent).toContain(translate('settings.secretProtection.unknownStatus'));
+  expect(
+    container.querySelectorAll(
+      '[role="status"]:not([data-ui="settings.secret-protection.participant-status"])'
+    )
+  ).toHaveLength(0);
   state.status = { isEnabled: true, isUnlocked: true, mode: 'passphrase' };
   state.isLoading = false;
   act(() => root?.render(<SecretProtectionView state={state} />));
@@ -139,7 +149,7 @@ it('keeps the local-encryption and shared-phrase explanations attached to the cu
   expect(markup).not.toContain(translate('settings.secretProtection.transparentDescription'));
 });
 
-it('renders participant status in the control row with enrollment and settings actions below', () => {
+it('renders participant status in the control row with its enrollment action and a separate settings action', () => {
   const state = createMockSecretProtectionState();
   state.error = 'status error';
   const onOpenConfiguration = vi.fn();
@@ -162,9 +172,9 @@ it('renders participant status in the control row with enrollment and settings a
     '[data-ui="settings.secret-protection.participant-action"]'
   );
   expect(actionButton?.textContent).toBe(translate('settings.secretProtection.enableTitle'));
-  expect(actionButton?.className).toContain('sniptale-secret-protection-action');
+  expect(actionButton?.className).toContain('inline-flex');
   expect(actionButton?.getAttribute('data-secret-protection-tone')).toBe('primary');
-  expect(valueCell?.contains(actionButton!)).toBe(false);
+  expect(valueCell?.contains(actionButton!)).toBe(true);
   expect(container.textContent).not.toContain(
     translate('settings.secretProtection.webdavParticipantDescription')
   );
@@ -175,7 +185,7 @@ it('renders participant status in the control row with enrollment and settings a
     (b) => b.textContent === translate('settings.secretProtection.openSettingsAction')
   );
   expect(openButton).toBeDefined();
-  expect(openButton?.className).toContain('sniptale-secret-protection-action');
+  expect(openButton?.className).toContain('inline-flex');
   expect(openButton?.getAttribute('data-secret-protection-tone')).toBe('secondary');
   expect(valueCell?.contains(openButton!)).toBe(false);
   act(() => openButton?.click());
@@ -185,7 +195,7 @@ it('renders participant status in the control row with enrollment and settings a
   const retryButton = Array.from(container.querySelectorAll('button')).find(
     (b) => b.textContent === translate('settings.secretProtection.retryAction')
   );
-  expect(retryButton?.className).toContain('sniptale-secret-protection-action');
+  expect(retryButton?.className).toContain('inline-flex');
   act(() => retryButton?.click());
   expect(state.reloadStatus).toHaveBeenCalledOnce();
 });

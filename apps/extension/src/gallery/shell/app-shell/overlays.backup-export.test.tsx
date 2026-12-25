@@ -165,6 +165,7 @@ it('wires backup export overlay to parent app-shell callbacks', async () => {
   });
 
   const backupExportProps = backupExportPropsMock.mock.lastCall?.[0] as {
+    isExporting: boolean;
     onClose: () => void;
     onExport: (options: unknown) => Promise<void>;
     onInspect: (options: unknown) => Promise<unknown>;
@@ -176,9 +177,26 @@ it('wires backup export overlay to parent app-shell callbacks', async () => {
   await backupExportProps.onInspect({ scope: 'all' });
   backupExportProps.onClose();
 
+  expect(backupExportProps.isExporting).toBe(false);
   expect(backupExportProps.summary).toEqual(props.state.storage.pendingExport?.summary);
   expect(backupExportProps.options).toEqual(props.state.storage.pendingExport?.options);
   expect(props.onBackupExportConfirm).toHaveBeenCalledWith({ scope: 'all' });
   expect(props.onBackupExportInspect).toHaveBeenCalledWith({ scope: 'all' });
   expect(props.onPendingExportClose).toHaveBeenCalledTimes(1);
+});
+
+it('forwards active busy state to backup export overlay as isExporting', () => {
+  const props = {
+    ...createLayoutProps(),
+    state: createGalleryState({ pendingExport: createPendingExportState() }),
+  };
+  props.state.storage.isBusy = true;
+
+  act(() => {
+    root?.render(<GalleryOverlays {...props} />);
+  });
+
+  expect(backupExportPropsMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({ isExporting: true })
+  );
 });

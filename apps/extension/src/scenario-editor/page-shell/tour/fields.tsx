@@ -273,7 +273,8 @@ export function TourActionField({
       : []),
   ];
   const commitUrl = () => {
-    if (kind === 'url') setInvalid(!onChange({ kind: 'url', url }));
+    if (kind === 'url' && (value.kind !== 'url' || url !== storedUrl))
+      setInvalid(!onChange({ kind: 'url', url }));
   };
   return (
     <div className="tour-text-field tour-action-field">
@@ -324,7 +325,13 @@ export function TourActionField({
           }}
           onBlur={commitUrl}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') event.preventDefault();
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setInvalid(false);
+              setUrl(storedUrl);
+              setKind(value.kind);
+            }
             if (event.key === 'Enter') {
               event.preventDefault();
               commitUrl();

@@ -1,4 +1,7 @@
-import type { QuickEditAdvancedContent } from '../advanced/types';
+import { transportFollowers } from './clip-followers';
+import { sameReviewValue } from '../history-value';
+import { validateSequence } from './commands';
+import type { QuickEditAdvancedContent, QuickEditUiState } from '../advanced/types';
 import { copyReviewFocus } from '../advanced/zoom';
 import { editRectangleKeys } from '../annotation-effects/shape';
 import {
@@ -6,7 +9,7 @@ import {
   type ReviewAnnotationEffects,
 } from '../annotation-effects/types';
 import { bindingKey, sequenceBindingsFit } from './anchors';
-import { differenceOfSequence } from './history';
+import { differenceOfSequence } from './change';
 import type { ReviewSequence, SequenceBinding, SequenceClip, SequenceIds } from './model';
 
 type Identity = (kind: SequenceBinding['kind'], itemId: string) => string | undefined;
@@ -51,7 +54,12 @@ function copiedGraphics(source: ReviewAnnotationEffects, lookup: Identity) {
 
 type Pair = { source: SequenceClip; copy: SequenceClip };
 
-function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], ids: SequenceIds) {
+export function copyOwners(
+  content: QuickEditAdvancedContent,
+  pairs: readonly Pair[],
+  ids: SequenceIds,
+  extra: readonly Pick<SequenceBinding, 'kind' | 'itemId'>[] = []
+) {
   const replacements = new Map<string, string>();
   function reserve(kind: SequenceBinding['kind'], itemId: string) {
     const key = bindingKey(kind, itemId);
@@ -59,6 +67,7 @@ function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], i
     return replacements.get(key)!;
   }
   const lookup: Identity = (kind, id) => replacements.get(bindingKey(kind, id));
+  for (const entry of extra) reserve(entry.kind, entry.itemId);
   const clips = new Map<string, SequenceClip>();
   const occurrences = new Map<string, Pair[]>();
   for (const pair of pairs) {
@@ -88,7 +97,7 @@ function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], i
     )
       reserve('caption', fragment.id);
   }
-  if (!replacements.size) return { content, clips };
+  if (!replacements.size) return { content, clips, lookup };
   const next = { ...content };
   const regions = content.zoom.regions.flatMap((region) => {
     const id = lookup('focus', region.id);
@@ -130,7 +139,7 @@ function copyOwners(content: QuickEditAdvancedContent, pairs: readonly Pair[], i
     if (phrases.length)
       next.text = { ...content.text, fragments: [...content.text.fragments, ...phrases] };
   }
-  return { content: next, clips };
+  return { content: next, clips, lookup };
 }
 
 /** The saved delta includes every new owner. Undo and redo never re-run the ID generator. */
@@ -139,7 +148,9 @@ export function clipDuplicate(
   after: ReviewSequence,
   content: QuickEditAdvancedContent,
   selected: readonly string[],
-  ids: SequenceIds
+  ids: SequenceIds,
+  locks?: QuickEditUiState['lockedTracks'],
+  independent?: Parameters<typeof transportFollowers>[5]
 ) {
   const clips = before.tracks.flatMap((track) => track.clips);
   const existing = new Set(clips.map((item) => item.occurrenceId));
@@ -161,7 +172,7 @@ export function clipDuplicate(
     return { source, copy };
   });
   const { content: result, clips: replacements } = copyOwners(content, pairs, ids);
-  if (result === content) return { change: differenceOfSequence(before, after) };
+
   const sequence = {
     ...after,
     tracks: after.tracks.map((track) => ({
@@ -169,9 +180,13 @@ export function clipDuplicate(
       clips: track.clips.map((clip) => replacements.get(clip.id) ?? clip),
     })),
   };
-  if (!sequenceBindingsFit(sequence, result)) throw new RangeError('invalid-binding');
+  const moved = transportFollowers(before, sequence, result, locks, { pairs, ids }, independent);
+  validateSequence(moved.sequence, before);
+  if (!sequenceBindingsFit(moved.sequence, moved.content)) throw new RangeError('invalid-binding');
   return {
-    change: differenceOfSequence(before, sequence),
-    content: { before: content, after: result },
+    change: differenceOfSequence(before, moved.sequence),
+    ...(!sameReviewValue(content, moved.content) && {
+      content: { before: content, after: moved.content },
+    }),
   };
 }

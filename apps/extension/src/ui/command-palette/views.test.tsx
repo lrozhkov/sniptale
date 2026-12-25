@@ -95,7 +95,7 @@ function renderSurfaceFixture() {
   return {
     action,
     closeButton: Array.from(container?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(
-      (button) => button.getAttribute('role') !== 'option'
+      (button) => button.classList.contains('sniptale-dismiss-button')
     ),
     dialog: container?.querySelector('[data-ui="shared.ui.command-palette"]'),
     input: container?.querySelector('input'),

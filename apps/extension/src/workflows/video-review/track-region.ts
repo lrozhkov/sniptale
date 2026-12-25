@@ -1,6 +1,6 @@
 import { ALL_FORMATS, Input, VideoSampleSink } from 'mediabunny';
 import { originalSource, type ReviewOriginal } from './original-source';
-import { checkSourceAccess, sourceMasks, sourceFrameSlices } from './source-access';
+import { checkSourceAccess, sourceFrameSlices } from './source-access';
 import {
   regionMatcher,
   sparseRegionPath,
@@ -148,13 +148,8 @@ function prepare(request: Plan) {
   const { lane, clip, frame, times } = schedule(request);
   const documents = [...new Set([content, request.original ?? content])];
   const window = trackingWindow(request, documents, frame);
-  const states = documents.map((state) => ({
-    state,
-    masks: sourceMasks(state, segments),
-  }));
   const check = (slices: { start: number; end: number }[], time: number) => {
-    for (const { state, masks } of states)
-      checkSourceAccess(state, segments, masks, slices, time, id);
+    for (const state of documents) checkSourceAccess(state, segments, [], slices, time, id);
   };
   check([{ start: request.at, end: times.at(-1)!.time }], request.at);
   return { lane, clip, frame, times, check, window };

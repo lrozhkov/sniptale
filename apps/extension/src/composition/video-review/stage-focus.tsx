@@ -127,6 +127,7 @@ export function ReviewStageFocusControl(props: {
     return (
       <div className="pointer-events-none absolute inset-0" style={{ clipPath }}>
         <ReviewRegionFocusArea
+          alwaysVisible
           region={focus.region}
           projection={props.projection}
           output={output}
@@ -154,8 +155,8 @@ export function ReviewStageFocusControl(props: {
           aria-label={translate('gallery.videoReview.focusManualGhost')}
           title={translate('gallery.videoReview.focusManualGhost')}
           className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full
-            border border-dashed border-[var(--sniptale-color-accent)]
-            bg-[color-mix(in_srgb,var(--sniptale-color-accent)_18%,transparent)]"
+            border border-dashed border-[var(--sniptale-color-canvas-selection)]
+            bg-[color-mix(in_srgb,var(--sniptale-color-canvas-selection)_18%,transparent)]"
           style={{ left: ghostX, top: ghostY }}
         />
       </div>
@@ -172,7 +173,7 @@ export function ReviewStageFocusControl(props: {
         aria-label={translate('gallery.videoReview.zoomStageTarget')}
         title={translate('gallery.videoReview.zoomPanHint')}
         className="pointer-events-auto absolute cursor-grab outline-none active:cursor-grabbing
-          focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-accent)]"
+          focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-canvas-selection)]"
         style={{ ...rectStyle(layout.windowRect), touchAction: 'none' }}
         {...gesture.handlers}
       />
@@ -256,8 +257,9 @@ export function ReviewStageFocusTargets(props: {
               aria-label={label}
               title={label}
               className="pointer-events-auto absolute cursor-pointer border-0 bg-transparent p-0 outline-none
-                hover:ring-1 hover:ring-inset hover:ring-[var(--sniptale-color-accent)]
-                focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)]"
+                hover:ring-1 hover:ring-inset hover:ring-[var(--sniptale-color-canvas-selection)]
+                focus-visible:ring-1 focus-visible:ring-inset
+                focus-visible:ring-[var(--sniptale-color-canvas-selection)]"
               style={{
                 left: props.video.x + props.video.width * area.x,
                 top: props.video.y + props.video.height * area.y,

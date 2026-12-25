@@ -17,6 +17,12 @@ import {
 } from '@sniptale/ui/theme/safe-portal';
 import { useGuideMenuHover } from './menu-hover';
 import { useGuideInsertLayout } from './insert-layout';
+import {
+  focusGuideMenuEdge,
+  handleGuideMenuBlur,
+  handleGuideMenuKeyDown,
+  handleGuideMenuMouseDown,
+} from './menu-events';
 
 type InsertAction = {
   label: string;
@@ -31,7 +37,7 @@ function useInsertDisclosure(disabled: boolean, width: number) {
   const anchor = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const focus = useRef<'row' | 'trigger' | null>(null);
+  const focus = useRef<'first' | 'last' | 'trigger' | null>(null);
   const hoverSuppressed = useRef(false);
   const dismissedBounds = useRef<DOMRect[]>([]);
   const dismiss = useCallback((value: boolean) => {
@@ -61,16 +67,14 @@ function useInsertDisclosure(disabled: boolean, width: number) {
     document.addEventListener('mousemove', releaseHover, true);
     return () => document.removeEventListener('mousemove', releaseHover, true);
   }, [open]);
-  const hover = useGuideMenuHover(true, disabled, row, setOpen, true);
-  const cancelHover = useRef(hover.cancel);
-  cancelHover.current = hover.cancel;
+  const { cancel, enter, leave } = useGuideMenuHover(true, disabled, row, setOpen, true);
   const close = useCallback(
     (restore: boolean) => {
-      cancelHover.current();
+      cancel();
       focus.current = restore ? 'trigger' : null;
       dismiss(false);
     },
-    [dismiss]
+    [dismiss, cancel]
   );
   const setOpenFromDismiss = useCallback(
     (value: boolean) => {
@@ -91,36 +95,39 @@ function useInsertDisclosure(disabled: boolean, width: number) {
     anchorRef: anchor,
     menuRef: row,
     width,
-    close: setOpen,
+    close: setOpenFromDismiss,
   });
   useEffect(() => {
-    if (open && focus.current === 'row')
-      row.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-    if (!open && focus.current === 'trigger') trigger.current?.focus();
+    if (open && (focus.current === 'first' || focus.current === 'last'))
+      focusGuideMenuEdge(row.current, focus.current);
+    if (!open && focus.current === 'trigger') trigger.current?.focus({ preventScroll: true });
     focus.current = null;
   }, [open]);
   useEffect(() => {
-    if (disabled) setOpen(false);
-  }, [disabled]);
-  function enterRow() {
+    if (!disabled) return;
+    cancel();
+    hoverSuppressed.current = false;
+    setOpen(false);
+  }, [disabled, cancel]);
+  function enterRow(edge: 'first' | 'last' = 'first') {
     if (disabled) return;
-    hover.cancel();
-    if (open) row.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    cancel();
+    if (open) focusGuideMenuEdge(row.current, edge);
     else {
-      focus.current = 'row';
+      focus.current = edge;
       setOpen(true);
     }
   }
   const boundaryHover = {
-    cancel: hover.cancel,
+    cancel,
     enter: () => {
       if (hoverSuppressed.current) return;
       if (document.activeElement === trigger.current) enterRow();
-      else hover.enter();
+      else enter();
     },
     leave: () => {
       hoverSuppressed.current = false;
-      hover.leave();
+      leave();
     },
   };
   return { open, anchor, row, trigger, hover: boundaryHover, style, enterRow, close, setOpen };
@@ -142,12 +149,13 @@ export function GuideInsertActions({
   const ui = useInsertDisclosure(disabled, width);
   const id = useId();
   const theme = useResolvedPortalTheme(ui.anchor.current);
-  const paper = ui.anchor.current ? getComputedStyle(ui.anchor.current) : null;
+  const paper = ui.open && ui.anchor.current ? getComputedStyle(ui.anchor.current) : null;
   const menuStyle: CSSProperties = {
     ...ui.style,
     '--guide-paper':
-      paper?.getPropertyValue('--guide-paper') || 'var(--sniptale-color-surface-panel)',
-    '--guide-ink': paper?.getPropertyValue('--guide-ink') || 'var(--sniptale-color-text-primary)',
+      paper?.getPropertyValue('--guide-paper').trim() || 'var(--sniptale-color-surface-panel)',
+    '--guide-ink':
+      paper?.getPropertyValue('--guide-ink').trim() || 'var(--sniptale-color-text-primary)',
   } as CSSProperties;
   return (
     <div
@@ -161,15 +169,9 @@ export function GuideInsertActions({
       }}
       data-insert-open={ui.open || undefined}
       onMouseLeave={ui.hover.leave}
-      onBlurCapture={(event) => {
-        const next = event.relatedTarget;
-        if (
-          next instanceof Node &&
-          (ui.anchor.current?.contains(next) || ui.row.current?.contains(next))
-        )
-          return;
-        ui.close(false);
-      }}
+      onBlurCapture={(event) =>
+        handleGuideMenuBlur(event, ui.anchor.current, ui.row.current, () => ui.close(false))
+      }
     >
       <ContentToolbarButton
         ref={ui.trigger}
@@ -177,13 +179,20 @@ export function GuideInsertActions({
         title={label}
         disabled={disabled}
         aria-expanded={ui.open}
-        aria-controls={id}
+        aria-controls={ui.open ? id : undefined}
         aria-hidden={ui.open || undefined}
         tabIndex={ui.open ? -1 : undefined}
         onKeyDown={(event) => {
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowRight') return;
+          if (
+            event.key !== 'ArrowDown' &&
+            event.key !== 'ArrowRight' &&
+            event.key !== 'ArrowUp' &&
+            event.key !== 'ArrowLeft'
+          )
+            return;
           event.preventDefault();
-          ui.enterRow();
+          event.stopPropagation();
+          ui.enterRow(event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? 'last' : 'first');
         }}
       >
         {icon ?? <Plus size={16} aria-hidden="true" />}
@@ -201,23 +210,23 @@ export function GuideInsertActions({
             style={menuStyle}
             onMouseEnter={ui.hover.cancel}
             onMouseLeave={ui.hover.leave}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                ui.close(true);
-                return;
-              }
-              if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(event.key)) return;
-              event.preventDefault();
-              const buttons = [
-                ...(ui.row.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ??
-                  []),
-              ];
-              const current = buttons.findIndex((button) => button === event.target);
-              const delta = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
-              buttons[(current + delta + buttons.length) % buttons.length]?.focus();
-            }}
+            onMouseDown={handleGuideMenuMouseDown}
+            onKeyDown={(event) =>
+              handleGuideMenuKeyDown(event, {
+                menu: ui.row.current,
+                orientation: 'both',
+                matchCurrent: 'target',
+                focusOptions: { preventScroll: true },
+                onEscape: () => ui.close(true),
+                onTab: () => {
+                  if (ui.trigger.current) {
+                    ui.trigger.current.removeAttribute('tabindex');
+                    ui.trigger.current.focus({ preventScroll: true });
+                  }
+                  ui.close(false);
+                },
+              })
+            }
           >
             <div role="group" aria-label={label} className="guide-insert-actions">
               {items.map((item) => (

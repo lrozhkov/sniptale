@@ -1,3 +1,4 @@
+import { screenSequence, webcamAt, webcamTrack } from './webcam';
 import { fragmentClock, type FragmentSample } from './composition-media';
 import { carouselCard, carouselMotion, mixCard } from './carousel';
 import {
@@ -5,6 +6,7 @@ import {
   defaultBackgroundTransition,
   compositionBounds,
   compositionItem,
+  compositionAutomatic,
   compositionSolo,
   compositionTrack,
   compositionTracks,
@@ -16,6 +18,8 @@ import { createTrackJoinSampler, resolveAppearance } from './appearance';
 import { createSequenceAudioPlan } from './audio';
 import {
   previousInstant,
+  clipEnd,
+  clipFadeWindows,
   resultAtAddress,
   sequenceDuration,
   prepareTrackClock,
@@ -23,7 +27,7 @@ import {
 } from './clock';
 import { resolveDecoratedMediaFrame } from '../../project/window-geometry';
 import { interpolateCameraCrop } from '../../project/camera/appearance';
-import { interpolateCameraScreen } from '../../project/camera/split';
+import { FULL_CAMERA_PANEL, interpolateCameraScreen } from '../../project/camera/split';
 import type { CompositionScene, CompositionItem, ReviewSequence, SequenceClip } from './model';
 import { arrangementMembers, sequencePlacementsAt, shrinkPanel } from './placement';
 
@@ -35,7 +39,9 @@ export function createSequenceProjection(
   content?: QuickEditAdvancedContent,
   canvas = { width: sequence.sources[0]?.width ?? 1, height: sequence.sources[0]?.height ?? 1 }
 ) {
-  const composition = sequence.composition;
+  const screens = screenSequence(sequence);
+  const cameras = sequence.tracks.filter((track) => track.webcam?.enabled);
+  const composition = screens.composition;
   const starts = composition?.points.map((point, index) => {
     const previous = composition.points[index - 1];
     const scene = previous ?? composition.initial;
@@ -44,6 +50,7 @@ export function createSequenceProjection(
     const sameLayout =
       sameReviewValue(scene.carousel, point.carousel) &&
       scene.soloId === point.soloId &&
+      scene.automatic === point.automatic &&
       scene.padding === point.padding &&
       scene.gap === point.gap &&
       scene.rowGap === point.rowGap &&
@@ -61,15 +68,22 @@ export function createSequenceProjection(
           : start(background.duration),
     };
   });
-  const participants = compositionTracks(sequence);
-  const arranged = composition
-    ? { ...sequence, tracks: participants.map((track) => compositionTrack(composition, track)) }
-    : sequence;
+  const main = compositionTracks(screens);
+  const cameraIds = new Set(cameras.map((track) => track.id));
+  const participants = [...main, ...cameras];
+  const arranged = {
+    ...screens,
+    tracks: [
+      ...main.map((track) => (composition ? compositionTrack(composition, track) : track)),
+      ...cameras.map(webcamTrack),
+    ],
+  };
   const duration = sequenceDuration(sequence, content?.audio);
   const owners = indexSequenceOwners(content);
   const sources = new Map(sequence.sources.map((source) => [source.id, source]));
   const clips = new Map<string, SequenceClip>();
   const used = new Set(sequence.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+  const fades = new Map(participants.flatMap((track) => [...clipFadeWindows(track)]));
   const tracks = participants.map((track) => {
     for (const clip of track.clips) {
       if (!sources.has(clip.sourceId)) throw new RangeError('missing-source');
@@ -83,7 +97,12 @@ export function createSequenceProjection(
       sample: clock.sample,
       sampleJoin,
       bindings,
-      fragment: fragmentClock(composition, track.id, duration, used),
+      fragment: fragmentClock(
+        track.webcam?.enabled ? undefined : composition,
+        track.id,
+        duration,
+        used
+      ),
     };
   });
   const incomingBindings = new Map<string, typeof tracks>();
@@ -121,6 +140,7 @@ export function createSequenceProjection(
     const style = resolveAppearance(input.track, lane?.clip ?? sample.clip, time);
     return {
       ...sample,
+      eventTrackId: input.track.id,
       ...(fragment
         ? { laneSample: lane ? { ...lane, source: sources.get(lane.clip.sourceId)! } : null }
         : {}),
@@ -136,6 +156,10 @@ export function createSequenceProjection(
     };
   }
 
+  function automaticAt(scene: CompositionScene | undefined) {
+    return !!(composition && scene && compositionAutomatic(composition, scene));
+  }
+
   function cellsAt(
     time: number,
     scene: CompositionScene | undefined,
@@ -143,9 +167,10 @@ export function createSequenceProjection(
     travel = 0
   ) {
     const placements = sequencePlacementsAt(arranged, time, available);
+    const automatic = automaticAt(scene);
     const hidden = new Set<string>();
     if (composition && scene && !scene.carousel)
-      for (const track of participants) {
+      for (const track of main) {
         const position = compositionItem(composition, scene, track.id).position ?? track.position;
         if (position.layout.kind === 'column' && position.columnLimit) {
           for (const id of arrangementMembers(track.id, position.layout).slice(
@@ -165,9 +190,21 @@ export function createSequenceProjection(
     const gap = scene?.gap ?? composition?.initial.gap ?? 0;
     return placements.map((placement) => {
       const { trackId } = placement;
+      if (cameraIds.has(trackId))
+        return {
+          ...placement,
+          ownerId: trackId,
+          card: undefined,
+          shared: false,
+          item: undefined,
+          included: true,
+        };
       const card = scene?.carousel && carouselCard(scene.carousel, trackId, canvas, travel);
-      const box: typeof placement.placement = card?.box ?? placement.placement;
+      const box: typeof placement.placement = automatic
+        ? { x: 0, y: 0, width: 1, height: 1 }
+        : (card?.box ?? placement.placement);
       const shared =
+        !automatic &&
         !scene?.carousel &&
         (placement.ownerId !== trackId ||
           placements.some((other) => other.ownerId === trackId && other.trackId !== trackId));
@@ -191,15 +228,17 @@ export function createSequenceProjection(
           }
         : box;
       const item = composition && scene ? compositionItem(composition, scene, trackId) : undefined;
-      const included = scene?.carousel
-        ? !!card
-        : solo
-          ? solo === trackId
-          : hidden.has(trackId)
-            ? false
-            : grouped
-              ? shared
-              : !item?.hidden;
+      const included = automatic
+        ? !item?.hidden
+        : scene?.carousel
+          ? !!card
+          : solo
+            ? solo === trackId
+            : hidden.has(trackId)
+              ? false
+              : grouped
+                ? shared
+                : !item?.hidden;
       return {
         ...placement,
         ownerId: card ? trackId : placement.ownerId,
@@ -212,7 +251,7 @@ export function createSequenceProjection(
     });
   }
 
-  function frameAt(time: number) {
+  function frameAt(time: number, unavailable?: ReadonlySet<string>) {
     if (!Number.isFinite(time) || time < 0) throw new RangeError('invalid-frame-time');
     const index = composition?.points.findLastIndex((point) => point.time <= time) ?? -1;
     const previous = composition?.points[index];
@@ -230,7 +269,7 @@ export function createSequenceProjection(
     const available = new Set<string>();
     const arriving = new Set<string>();
     const samples = tracks.map(({ track, sample, fragment }) => {
-      if (!incoming && solo && track.id !== solo) return undefined;
+      if (!track.webcam?.enabled && !incoming && solo && track.id !== solo) return undefined;
       const override = fragment(index, time);
       const current = physical(override === undefined ? sample(time) : (override ?? undefined));
       if (!current && incoming) {
@@ -254,9 +293,11 @@ export function createSequenceProjection(
     const eased = motion.blend;
     const placements = cellsAt(time, scene, available, motion.start);
     const targets = incoming && cellsAt(incoming.time, incoming, available, motion.end);
+    const cameraPoses = new Map(cameras.map((track) => [track.id, webcamAt(track.webcam!, time)]));
     const layers = placements.flatMap((cell, index) => {
       const current = samples[index];
-      const target = targets?.[index];
+      const presenter = cameraPoses.get(cell.trackId);
+      const target = presenter ? undefined : targets?.[index];
       if (arriving.has(cell.trackId)) cell.included = false;
       if (!cell.visible || !current || (!cell.included && !target?.included)) return [];
       const input = tracks[index]!;
@@ -271,7 +312,8 @@ export function createSequenceProjection(
             : cell.card;
       const slide = entering ? incoming?.carousel : leaving ? scene?.carousel : undefined;
       const presence = entering ? eased : leaving ? 1 - eased : 1;
-      const opacity = (slide ? 1 : presence) * (card?.opacity ?? 1);
+      const opacity = presenter?.opacity ?? (slide ? 1 : presence) * (card?.opacity ?? 1);
+      if (presenter && (!opacity || unavailable?.has(current.clip.id))) return [];
       if (card && opacity <= 0) return [];
       const value = describe(input, current, time);
       const active = entering ? target! : cell;
@@ -293,12 +335,16 @@ export function createSequenceProjection(
           [axis]: origin + (outside - origin) * (1 - presence),
         };
       }
+      if (presenter) {
+        pose.placement = presenter.placement;
+        pose.crop = presenter.crop;
+      }
       const fitOf = (entry: typeof cell) =>
         entry.item?.fit ??
         (entry.shared || (!entry.card && track.decoration)
           ? ('cover' as const)
           : ('contain' as const));
-      let fit = fitOf(active);
+      let fit = presenter ? ('cover' as const) : fitOf(active);
       if (incoming && target?.included && cell.included) {
         const toFit = fitOf(target);
         // Interpolate the actual painted windows when fit changes, not their empty letterboxes.
@@ -351,18 +397,20 @@ export function createSequenceProjection(
       };
       const left = join && side(join.left);
       const right = join && side(join.right);
-      const element: CompositionItem | undefined =
-        item ??
-        (value.appearance.windowHeader ||
-        value.transition?.from.windowHeader ||
-        value.transition?.to.windowHeader ||
-        left?.appearance.windowHeader ||
-        right?.appearance.windowHeader
-          ? { id: track.id }
-          : undefined);
+      const element: CompositionItem | undefined = presenter
+        ? { id: track.id }
+        : (item ??
+          (value.appearance.windowHeader ||
+          value.transition?.from.windowHeader ||
+          value.transition?.to.windowHeader ||
+          left?.appearance.windowHeader ||
+          right?.appearance.windowHeader
+            ? { id: track.id }
+            : undefined));
       return [
         {
           ...pose,
+          ...(presenter ? { presenter: true } : {}),
           ...(card ? { card } : {}),
           opacity,
           ...(element
@@ -375,12 +423,15 @@ export function createSequenceProjection(
             : {}),
           ...value,
           decoration:
-            item?.decoration === undefined ? track.decoration : (item.decoration ?? undefined),
+            presenter?.decoration ??
+            (item?.decoration === undefined ? track.decoration : (item.decoration ?? undefined)),
           join: join && left && right ? { ...join, left, right } : null,
         },
       ];
     });
-    const order = (solo && incoming ? incoming.order : scene?.order) ?? composition?.initial.order;
+    const order = automaticAt(solo && incoming ? incoming : scene)
+      ? undefined
+      : ((solo && incoming ? incoming.order : scene?.order) ?? composition?.initial.order);
     if (order) {
       const rank = new Map(order.map((id, index) => [id, index]));
       layers.sort(
@@ -396,13 +447,62 @@ export function createSequenceProjection(
       layers.sort((a, b) => Number(a.opacity === 1) - Number(b.opacity === 1));
     if (scene?.carousel || incoming?.carousel)
       layers.sort((a, b) => (a.card?.rank ?? 0) - (b.card?.rank ?? 0));
+    // A clip fade reveals the lower layers without affecting composition stacking or sound.
+    if (fades.size)
+      for (const layer of layers) {
+        const clip = layer.laneSample?.clip ?? layer.clip;
+        const window = fades.get(clip.id);
+        if (!window) continue;
+        const t = Math.max(
+          0,
+          Math.min(
+            1,
+            window.fadeIn ? (time - clip.start) / window.fadeIn : 1,
+            window.fadeOut ? (clipEnd(clip) - time) / window.fadeOut : 1
+          )
+        );
+        layer.opacity *= t * t * (3 - 2 * t);
+      }
+    // Presenter windows stay above the entire scene, even through a carousel transition.
+    let screen: ReturnType<typeof webcamAt>['screen'] | undefined;
+    if (cameraPoses.size) {
+      const rank = new Map(cameras.map((camera, i) => [camera.id, i + 1]));
+      layers.sort((a, b) => (rank.get(a.trackId) ?? 0) - (rank.get(b.trackId) ?? 0));
+      for (const layer of layers) {
+        const pose = cameraPoses.get(layer.trackId);
+        if (pose && (pose.screen.width < 1 || pose.screen.height < 1) && layer.opacity > 0)
+          screen =
+            layer.opacity === pose.opacity
+              ? pose.screen
+              : interpolateCameraScreen(
+                  FULL_CAMERA_PANEL,
+                  pose.screen,
+                  layer.opacity / pose.opacity
+                );
+      }
+      if (screen) {
+        const panel = screen;
+        const map = (box: { x: number; y: number; width: number; height: number }) => ({
+          x: panel.x + box.x * panel.width,
+          y: panel.y + box.y * panel.height,
+          width: box.width * panel.width,
+          height: box.height * panel.height,
+        });
+        for (const layer of layers) {
+          if (cameraPoses.has(layer.trackId)) continue;
+          const box = layer.placement;
+          layer.placement = { ...box, ...map(box), clip: box.clip ? map(box.clip) : panel };
+        }
+      }
+    }
     const canvasBindings = tracks.flatMap(({ track, bindings }) =>
-      solo && track.id !== solo ? [] : bindings.canvas(time)
+      !track.webcam?.enabled && solo && track.id !== solo ? [] : bindings.canvas(time)
     );
     return {
       time,
       layers,
       canvasBindings,
+      ...(screen ? { screen } : {}),
       ...(scene?.background ? { backdrop: scene.background } : {}),
       ...(next && fade > 0
         ? { backdropTransition: { to: next.background, opacity: fade * fade * (3 - 2 * fade) } }

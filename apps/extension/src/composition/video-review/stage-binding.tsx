@@ -1,11 +1,8 @@
+import { videoItemOwner } from '../../features/video/review/montage/links';
 import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
 import { ReviewSequenceContext, useSequenceExecution, useSequenceValue } from './use-sequence';
 import { monitorRegion, PreviewMonitorContext } from './preview-monitor';
 import { liveLayout, useLiveTool } from './live-region-edit';
-import {
-  reviewGraphicsAt,
-  reviewRegionMasked,
-} from '../../features/video/composition/draw/annotation-graphics';
 import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
 import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
@@ -13,15 +10,7 @@ import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import type { ReviewCutPreviewBinding } from './cut-transition-preview';
 import type { RefObject, ReactNode } from 'react';
-import {
-  useContext,
-  useSyncExternalStore,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useContext, useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
@@ -357,28 +346,12 @@ function useLiveAreaView(input: ReviewStageBindingProps): ReviewStageBindingProp
     !input.preview?.preparingPlayback &&
     resolveReviewAnnotationTextTime(clip, binding.time, binding.segments)
   );
-  const blocked = !!(
-    picking &&
-    binding &&
-    lane &&
-    reviewRegionMasked(
-      reviewGraphicsAt(lane, binding.time, binding.segments),
-      input.zoomRegions,
-      binding.time,
-      lane,
-      binding.segments
-    )
-  );
-  useLayoutEffect(() => {
-    if (clip && picking && mode.blocked !== blocked) tool?.update(clip.id, { blocked });
-  }, [tool, clip, picking, mode.blocked, blocked]);
   if (!picking || !binding || !clip) return input;
-  const source = !blocked && !mode.place;
+  const source = !mode.place;
   const annotationEditing = {
     ...binding,
     liveView: {
       source,
-      blocked,
       locked: !mode.free,
       layout: liveLayout(input.source, input.canvas),
     },
@@ -445,26 +418,20 @@ const soloMatte: ReviewStageBindingProps['sourceFilters'] = {
 };
 const idleSolo = () => () => {};
 const noSolo = () => null;
-/** Limit only paused presentation. Source picking and mask admission use the complete scene. */
+/** Limit only paused presentation. Source picking uses the original video. */
 function useGraphicsPreview(input: ReviewStageBindingProps) {
   const binding = input.annotationEditing;
   const scene = input.annotationEffects;
   const solo = binding?.editor.solo;
   const id = useSyncExternalStore(solo?.subscribe ?? idleSolo, solo?.read ?? noSolo)?.id;
   const paused = !input.preview?.playing && !input.preview?.preparingPlayback;
-  const regions = input.zoomRegions;
   const at = binding?.time;
   const styles = input.sourceStyles;
   const preview = useMemo(() => {
     if (!scene?.lane.enabled || !id || !paused || at === undefined) return null;
-    const { lane, segments } = scene;
+    const { lane } = scene;
     const parent = lane.textClips?.find((c) => c.id === id && c.enabled)?.parent?.id ?? id;
     const shape = lane.shapeClips?.find((c) => c.id === parent && c.enabled);
-    if (
-      shape?.sourceX !== undefined &&
-      reviewRegionMasked(reviewGraphicsAt(lane, at, segments), regions, at, lane, segments)
-    )
-      return null;
     const instances = lane.instances.filter((c) => c.enabled && c.id === id);
     const textClips = (lane.textClips ?? []).filter(
       (c) => c.enabled && (c.id === id || (shape && c.parent?.id === parent))
@@ -485,22 +452,46 @@ function useGraphicsPreview(input: ReviewStageBindingProps) {
           }
         : {}),
     };
-  }, [scene, id, paused, at, regions, styles]);
+  }, [scene, id, paused, at, styles]);
   return preview
     ? { ...input, ...preview, annotationEditing: undefined, clickEditing: undefined }
     : input;
 }
 
 function useMonitorScene(input: ReviewStageBindingProps): ReviewStageBindingProps {
-  const view = useContext(PreviewMonitorContext)?.view;
+  const monitor = useContext(PreviewMonitorContext);
+  const view = monitor?.view;
   const zoomRegions = useMemo(
     () =>
       view ? input.zoomRegions.filter((region) => monitorRegion(view, region)) : input.zoomRegions,
     [input.zoomRegions, view]
   );
-  if (!view) return input;
+  if (!monitor || !view) return input;
   const solo = view.trackId !== null;
   const scene = solo ? plainSource(input) : input;
+  const editing = input.annotationEditing;
+  const withoutCanvas = (
+    lane: NonNullable<NonNullable<typeof editing>['editor']['previewLane']>
+  ) => {
+    if (!solo || !lane.canvasGraphics) return lane;
+    return {
+      ...lane,
+      instances: lane.instances.filter((item) => item.graphicTrack !== null),
+      ...(lane.textClips
+        ? { textClips: lane.textClips.filter((item) => item.graphicTrack !== null) }
+        : {}),
+      ...(lane.shapeClips
+        ? { shapeClips: lane.shapeClips.filter((item) => item.graphicTrack !== null) }
+        : {}),
+    };
+  };
+  const focus = input.zoomOverlay;
+  const showFocus =
+    focus &&
+    monitorRegion(view, focus.region) &&
+    (!solo ||
+      !monitor.sequence ||
+      videoItemOwner(monitor.sequence, 'focus', focus.region.id) === view.trackId);
   return {
     ...scene,
     cutPreview: input.cutPreview,
@@ -513,19 +504,28 @@ function useMonitorScene(input: ReviewStageBindingProps): ReviewStageBindingProp
     cursorAppearance: view.actions ? input.cursorAppearance : undefined,
     cursorMotions: view.actions ? input.cursorMotions : undefined,
     recordedCursor: view.actions ? input.recordedCursor : undefined,
-    cursorPath: view.actions ? scene.cursorPath : undefined,
+    cursorPath: view.actions ? input.cursorPath : undefined,
     keyCues: view.actions ? input.keyCues : undefined,
     clickCues: view.actions ? input.clickCues : undefined,
-    clickEditing: view.actions ? scene.clickEditing : undefined,
+    clickEditing: view.actions ? input.clickEditing : undefined,
     zoomRegions,
-    annotationEffects: view.graphics ? input.annotationEffects : undefined,
-    annotationEditing: !solo && view.graphics ? input.annotationEditing : undefined,
-    zoomOverlay:
-      scene.zoomOverlay && monitorRegion(view, scene.zoomOverlay.region)
-        ? scene.zoomOverlay
+    annotationEffects:
+      view.graphics && input.annotationEffects
+        ? { ...input.annotationEffects, lane: withoutCanvas(input.annotationEffects.lane) }
         : undefined,
+    annotationEditing:
+      view.graphics && editing?.editor.previewLane
+        ? {
+            ...editing,
+            editor: { ...editing.editor, previewLane: withoutCanvas(editing.editor.previewLane) },
+          }
+        : view.graphics
+          ? editing
+          : undefined,
+    onAnnotationGeometry: !solo || view.graphics ? input.onAnnotationGeometry : undefined,
+    zoomOverlay: showFocus ? focus : undefined,
     focusPicker: undefined,
-    ...(solo ? { onAnnotationGeometry: undefined, drawing: false, overlaysVisible: false } : {}),
+    ...(solo ? { drawing: false, overlaysVisible: false } : {}),
   };
 }
 

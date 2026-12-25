@@ -438,3 +438,107 @@ it('keeps task numbers independent of sorting, editing and replies in the mounte
     vi.unstubAllGlobals();
   }
 });
+
+it('renders reopen once per card when an inline reopen control is already shown', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:test',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { width: 640, height: 360, duration: 50, size: 10, mimeType: 'video/webm' },
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      history: [],
+      cursor: 0,
+      advanced: createQuickEditAdvancedState(),
+    },
+    draft: null,
+  });
+  const agent = createReviewAgent(session);
+  const version = crypto.randomUUID();
+  await agent.execute(
+    { type: 'review.attach', client: 'codex', version, requestId: crypto.randomUUID() },
+    () => version
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const ledger: ReviewLedger = { clock: 0, jobs: [] };
+  const uncertain = reviewDraft(ledger, 'uncertain');
+  uncertain.state = 'check';
+  uncertain.uncertain = true;
+  const question = reviewDraft(ledger, 'question');
+  question.state = 'question';
+  const finished = reviewDraft(ledger, 'done');
+  finished.state = 'done';
+  finished.completed = 1;
+  const snapshot = session.getSnapshot();
+  const doc = {
+    ...snapshot.document,
+    annotations: [
+      { id: 'uncertain', text: 'Uncertain', anchor: { kind: 'point' as const, time: 1 } },
+      { id: 'question', text: 'Question', anchor: { kind: 'point' as const, time: 2 } },
+      { id: 'done', text: 'Done', anchor: { kind: 'point' as const, time: 3 } },
+    ],
+  };
+  const model = {
+    ...session,
+    getSnapshot: () => ({
+      ...snapshot,
+      snapshot: {
+        ...snapshot.snapshot,
+        workspace: {
+          ...snapshot.snapshot.workspace,
+          advanced: {
+            ...snapshot.snapshot.workspace.advanced,
+            ui: { ...snapshot.snapshot.workspace.advanced.ui, review: ledger },
+          },
+        },
+      },
+    }),
+  };
+  const card = (id: string) =>
+    host.querySelector(`[data-note-row="${id}"]`)!.closest('article.review-entry')!;
+  try {
+    act(() =>
+      root.render(
+        <ReviewInbox
+          value={{
+            agent,
+            connection: agent.getSnapshot(),
+            document: doc,
+            selection: { kind: 'none' },
+            current: () => ({ kind: 'point', time: 0 }),
+            navigation: { shown: 'comments', setSection: vi.fn() },
+            session: model,
+          }}
+          selectedId={null}
+          exit={vi.fn()}
+          onHover={vi.fn()}
+          onSelect={vi.fn()}
+        />
+      )
+    );
+    expect(card('uncertain').querySelectorAll('button[aria-label="reopen"]')).toHaveLength(1);
+    expect(
+      card('uncertain').querySelector('.review-options button[aria-label="reopen"]')
+    ).toBeNull();
+    expect(card('question').querySelectorAll('button[aria-label="reopen"]')).toHaveLength(1);
+    expect(
+      card('question').querySelector('.review-options button[aria-label="reopen"]')
+    ).not.toBeNull();
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[role=tab][aria-selected=false]')!.click();
+    });
+    expect(card('done').querySelectorAll('button[aria-label="reopen"]')).toHaveLength(1);
+    expect(card('done').querySelector('.review-options button[aria-label="reopen"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    agent.detach();
+    await session.dispose();
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

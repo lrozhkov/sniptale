@@ -43,11 +43,12 @@ it('uses ordinary route-navigation semantics and reports the selected destinatio
   expect(nav?.style.backgroundColor).toBe('var(--sniptale-color-surface-canvas)');
   const activeButton = container.querySelector('[aria-current="page"]');
   const inactiveButton = container.querySelectorAll('button')[1];
-  expect(activeButton?.getAttribute('title')).toBe('Images');
+  expect(activeButton?.getAttribute('aria-label')).toBe('Images');
+  expect(activeButton?.hasAttribute('title')).toBe(false);
   expect(activeButton?.hasAttribute('data-command-press')).toBe(true);
   expect(activeButton?.getAttribute('data-command-property')).toBeNull();
   expect(activeButton?.getAttribute('aria-pressed')).toBeNull();
-  expect(inactiveButton?.getAttribute('title')).toBe('Video');
+  expect(inactiveButton?.getAttribute('aria-label')).toBe('Video');
   expect(container.querySelector('[data-property-segments]')).toBeNull();
   expect(container.querySelector('.review-inspector-tabs[data-variant="track"]')).not.toBeNull();
   expect(container.querySelector('nav')?.className).toContain('overflow-x-auto');
@@ -122,7 +123,7 @@ it('overrides track tab padding inside @layer utilities with higher specificity 
     '.review-inspector-tab.review-command.sniptale-settings-subpage-tab:focus-visible'
   );
   expect(utilitiesLayer).toContain(
-    'outline: 1px solid var(--sniptale-color-border-strong) !important;'
+    'outline: 1px solid var(--sniptale-color-focus-ring) !important;'
   );
   expect(utilitiesLayer).toContain('outline-offset: -1px !important;');
 });

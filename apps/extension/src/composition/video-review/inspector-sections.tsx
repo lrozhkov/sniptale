@@ -42,6 +42,10 @@ const PresentationContext = createContext<{
   registerBreadcrumbCandidate?: ((owner: object, eligible: boolean) => void) | undefined;
 }>({ value: 'sections' });
 
+export function useAllInspectorSections() {
+  return useContext(PresentationContext).value === 'all';
+}
+
 /** Presentation stays outside the video document; disclosure choices survive editor sessions. */
 export function ReviewInspectorPresentation(props: {
   value: 'all' | 'sections';
@@ -124,6 +128,8 @@ export type ReviewInspectorSection = {
   /** Null omits a secondary disclosure icon; category navigation retains its meaningful icon. */
   disclosureIcon?: LucideIcon | null;
   content: ReactNode;
+  /** Collections and spatial editors use all available space. Parameter groups reflow as units. */
+  layout?: 'parameters' | 'collection' | 'workspace';
   /** Optional standalone rendering in all-settings view when the section owns its own top-level disclosures. */
   allContent?: ReactNode | undefined;
 };
@@ -189,13 +195,21 @@ function TransientReviewDetails(props: { label: string; children: ReactNode }) {
 /** The same row navigates all item parameters; a single group needs no grouping chrome. */
 export function ReviewInspectorSections({
   sections: suppliedSections,
+  secondColumnFrom,
+  sectionsOwnDisclosures = false,
   beforeContent,
+  selection,
   rememberSection = true,
   rememberDisclosures = true,
 }: {
   sections: readonly ReviewInspectorSection[];
+  /** Keep related groups together when the all-settings view has room for two columns. */
+  secondColumnFrom?: string;
+  /** Reuse the section's own headings in the combined view. */
+  sectionsOwnDisclosures?: boolean;
   /** Shared editing controls below the tabs, or above the complete list in all-settings mode. */
   beforeContent?: ReactNode;
+  selection?: { id: string; onChange(id: string): void };
   rememberSection?: boolean;
   rememberDisclosures?: boolean;
 }) {
@@ -251,8 +265,39 @@ export function ReviewInspectorSections({
   const [local, setLocal] = useState<string>();
   const [activeLabelClipped, setActiveLabelClipped] = useState(false);
   const id = useId();
-  const remembered = rememberSection ? (context.remembered ?? local) : local;
-  const remember = (rememberSection ? context.remember : undefined) ?? setLocal;
+  const remembered = selection?.id ?? (rememberSection ? (context.remembered ?? local) : local);
+  const remember =
+    selection?.onChange ?? (rememberSection ? context.remember : undefined) ?? setLocal;
+  // Keep DOM and tab order stable on resize. Custom groups can opt into a fixed split.
+  const preferred = secondColumnFrom ? sections.findIndex((s) => s.id === secondColumnFrom) : -1;
+  const canSplit =
+    context.value === 'all' &&
+    sections.length >= 3 &&
+    (preferred > 0 ||
+      (!beforeContent && sections.every((section) => section.allContent === undefined)));
+  const boundary = preferred > 0 ? preferred : Math.ceil(sections.length / 2);
+  const renderGroup = (section: ReviewInspectorSection) =>
+    section.allContent !== undefined ? (
+      <Fragment key={section.id}>{section.allContent}</Fragment>
+    ) : sectionsOwnDisclosures ? (
+      <div key={section.id} data-section={section.id} className="min-w-0">
+        {section.content}
+      </div>
+    ) : rememberDisclosures ? (
+      <ReviewDetails
+        key={section.id}
+        level="section"
+        label={section.label}
+        preferenceId={`group:${section.id}`}
+        initiallyOpen
+      >
+        <div data-section={section.id}>{section.content}</div>
+      </ReviewDetails>
+    ) : (
+      <TransientReviewDetails key={section.id} label={section.label}>
+        <div data-section={section.id}>{section.content}</div>
+      </TransientReviewDetails>
+    );
   const current = sections.find((section) => section.id === remembered) ?? sections[0];
   const breadcrumbOverflow = useOverflowTitle<HTMLSpanElement>(current?.label, {
     enabled: Boolean(
@@ -293,35 +338,31 @@ export function ReviewInspectorSections({
       <div
         data-ui="gallery.videoReview.inspectorSections"
         data-presentation={context.value === 'all' ? 'all' : 'tabs'}
-        className="flex min-w-0 max-w-full flex-col"
+        className={
+          context.value === 'all' && sections.length > 1
+            ? 'sniptale-inspector-columns'
+            : 'flex min-w-0 max-w-full flex-col'
+        }
       >
         {context.value === 'all' && sections.length > 1 ? (
           <NestedInspectorSectionsContext value={true}>
-            {beforeContent}
-            {sections.map((section) =>
-              section.allContent !== undefined ? (
-                <Fragment key={section.id}>{section.allContent}</Fragment>
-              ) : rememberDisclosures ? (
-                <ReviewDetails
-                  key={section.id}
-                  level="section"
-                  label={section.label}
-                  preferenceId={`group:${section.id}`}
-                  initiallyOpen
-                >
-                  <div data-section={section.id}>{section.content}</div>
-                </ReviewDetails>
-              ) : (
-                <TransientReviewDetails key={section.id} label={section.label}>
-                  <div data-section={section.id}>{section.content}</div>
-                </TransientReviewDetails>
-              )
+            {beforeContent && <div className="col-span-full min-w-0">{beforeContent}</div>}
+            {canSplit ? (
+              <>
+                <ReviewInspectorColumn>
+                  {sections.slice(0, boundary).map(renderGroup)}
+                </ReviewInspectorColumn>
+                <ReviewInspectorColumn>
+                  {sections.slice(boundary).map(renderGroup)}
+                </ReviewInspectorColumn>
+              </>
+            ) : (
+              sections.map(renderGroup)
             )}
           </NestedInspectorSectionsContext>
         ) : current ? (
           <>
             <ReviewInspectorSectionNavigation
-              requireFullTrackLabels
               id={id}
               value={current.id}
               items={sections}
@@ -333,6 +374,7 @@ export function ReviewInspectorSections({
             <div
               key={current.id}
               className="review-inspector-section-body"
+              data-inspector-layout={current.layout ?? 'parameters'}
               data-section={current.id}
               role="tabpanel"
               id={`${id}-${current.id}`}
@@ -349,6 +391,11 @@ export function ReviewInspectorSections({
       </div>
     </>
   );
+}
+
+/** Stack related disclosures independently of the adjacent column's open state. */
+export function ReviewInspectorColumn({ children }: { children: ReactNode }) {
+  return <div className="review-inspector-section-column">{children}</div>;
 }
 
 /** Each child stays one semantic unit as available inspector space changes. */

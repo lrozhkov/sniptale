@@ -54,7 +54,10 @@ type MusicImportState = {
   busy: boolean;
   canStart(): boolean;
   flushAdvanced(): Promise<void>;
-  audio: { setSelectedId(id: string, lane: ReviewAudioLane, context: ReviewCommandContext): void };
+  audio: {
+    setSelectedId(id: string, lane: ReviewAudioLane, context: ReviewCommandContext): void;
+    onPublished?(assetId: string): void;
+  };
 };
 type Intent = {
   context: ReviewCommandContext;
@@ -175,12 +178,13 @@ export function useReviewMusicImport(state: MusicImportState) {
   const pending = useRef(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { releasePreview, stopPreview, listen, playingId, loadingId } = useMusicLibraryPreview({
-    target: () => intent.current,
-    assertCurrent: (target) => assertCurrent(target),
-    pauseMain: () => current.current.pause(),
-    setError,
-  });
+  const { releasePreview, stopPreview, listen, playingId, loadingId, getPreviewAudio } =
+    useMusicLibraryPreview({
+      target: () => intent.current,
+      assertCurrent: (target) => assertCurrent(target),
+      pauseMain: () => current.current.pause(),
+      setError,
+    });
   const cancel = useCallback(() => {
     intent.current?.controller.abort();
     intent.current = null;
@@ -232,6 +236,10 @@ export function useReviewMusicImport(state: MusicImportState) {
           ...(selection.kind === 'file' ? { file: selection.file } : { libraryId: selection.id }),
         });
         if (intent.current === target) {
+          const clip = target.session
+            .getSnapshot()
+            .document.advancedContent.audio[target.lane].find((item) => item.id === clipId);
+          if (clip) current.current.audio.onPublished?.(clip.assetId);
           current.current.audio.setSelectedId(clipId, target.lane, target.context);
           close();
         }
@@ -248,6 +256,7 @@ export function useReviewMusicImport(state: MusicImportState) {
       assertCurrent(target);
       await restoreAttachedMusic(target, active.clipId, asset.assetId);
       assertCurrent(target);
+      current.current.audio.onPublished?.(asset.assetId);
       current.current.audio.setSelectedId(active.clipId, target.lane, target.context);
       close();
     } catch (failure) {
@@ -298,6 +307,7 @@ export function useReviewMusicImport(state: MusicImportState) {
           onRetry: operation.current ? () => submit(operation.current!.selection) : undefined,
           playingId,
           loadingId,
+          getPreviewAudio,
           error,
           unavailable: (item: MediaLibraryItem) => {
             const reason = reviewAudioRestriction(item);
@@ -416,6 +426,7 @@ function useMusicLibraryPreview(args: {
   const previewGeneration = useRef(0);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const getPreviewAudio = useCallback(() => preview.current?.node ?? null, []);
   const releasePreview = useCallback(() => {
     previewGeneration.current += 1;
     const active = preview.current;
@@ -479,5 +490,5 @@ function useMusicLibraryPreview(args: {
       throw failure;
     }
   };
-  return { releasePreview, stopPreview, listen, playingId, loadingId };
+  return { releasePreview, stopPreview, listen, playingId, loadingId, getPreviewAudio };
 }

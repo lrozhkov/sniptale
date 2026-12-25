@@ -19,7 +19,16 @@ export async function openGuideInsertionMenu(trigger: HTMLButtonElement | null) 
 export async function clickGuideControl(label: string, scope: ParentNode) {
   const menus = [
     [
-      ['Duplicate project', 'Delete project', 'Reload project'],
+      [
+        'Switch to guide',
+        'Switch to tour',
+        'Project media',
+        'Export',
+        'Export HTML',
+        'Duplicate project',
+        'Delete project',
+        'Reload project',
+      ],
       '.guide-page-header .guide-action-menu-anchor',
     ],
     [

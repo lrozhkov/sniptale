@@ -1,8 +1,9 @@
-import { useId, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, Trash2 } from 'lucide-react';
-import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
+import { useState } from 'react';
+import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { EditorIconButton } from '../../chrome/ui';
+import { CompactStateButton } from '../../../ui/compact-inspector-controls';
+import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { PresetDrawerField } from '../../../ui/preset-drawer/drawer';
 import {
   createDefaultEditorRasterEffect,
@@ -14,7 +15,6 @@ import { translate } from '../../../platform/i18n';
 import { EditorRasterEffectForm } from './form';
 import { translateLayerEffectName } from './helpers';
 import type { LayerEffectControls, LayerEffectControlsProps } from './controls';
-import '../../../ui/compact-inspector-controls/disclosure.css';
 
 const definitions = getEditorLayerEffectDefinitionsByCategory('filters');
 const titles = new Map(definitions.map((entry) => [entry.id, entry.titleKey]));
@@ -36,7 +36,6 @@ export function LayerEffectsFilters(
   }
 ) {
   const { controls } = props;
-  const fieldsId = useId();
   const [openFilter, setOpenFilter] = useState<EditorRasterEffectId | null>(null);
   const added = props.layer.effects.filter((entry) => titles.has(entry.id));
   const options = definitions.flatMap((entry) =>
@@ -96,88 +95,100 @@ export function LayerEffectsFilters(
           const titleKey = titles.get(effect.id);
           if (!titleKey) return null;
           const label = translateLayerEffectName(titleKey);
+          const isConfigurable = configurable.has(effect.id);
+          const isOpen = isConfigurable && openFilter === effect.id;
+          const actions = (
+            <div className="flex shrink-0 items-center gap-1" role="group" aria-label={label}>
+              <CompactStateButton
+                aria-label={translate('videoEditor.sidebar.sourceFiltersEnabled')}
+                value={effect.enabled}
+                disabled={controls.pending}
+                onChange={(enabled) => controls.onChange({ ...effect, enabled })}
+              />
+              <EditorIconButton
+                title={translate('videoEditor.sidebar.sourceFiltersUp')}
+                variant="utility"
+                disabled={controls.pending || index === 0}
+                onClick={() =>
+                  void controls.run(() => props.updateLayerEffect(props.layer.id, effect, -1))
+                }
+              >
+                <ArrowUp size={16} aria-hidden />
+              </EditorIconButton>
+              <EditorIconButton
+                title={translate('videoEditor.sidebar.sourceFiltersDown')}
+                variant="utility"
+                disabled={controls.pending || index === added.length - 1}
+                onClick={() =>
+                  void controls.run(() => props.updateLayerEffect(props.layer.id, effect, 1))
+                }
+              >
+                <ArrowDown size={16} aria-hidden />
+              </EditorIconButton>
+              <EditorIconButton
+                title={translate('editor.toolbar.layerEffectsRemove')}
+                variant="utility"
+                danger
+                disabled={controls.pending}
+                onClick={() => {
+                  void controls.run(() => props.removeLayerEffect(props.layer.id, effect.id));
+                  if (openFilter === effect.id) setOpenFilter(null);
+                }}
+              >
+                <Trash2 size={16} aria-hidden />
+              </EditorIconButton>
+            </div>
+          );
           return (
             <div
               key={effect.id}
               className="min-w-0 border-t border-[var(--sniptale-color-border-subtle)] pt-2"
               data-layer-filter={effect.id}
             >
-              <div className="flex min-w-0 flex-wrap items-center gap-1">
-                {configurable.has(effect.id) ? (
-                  <button
-                    type="button"
-                    className="sniptale-disclosure-trigger min-w-0 basis-24 flex-1"
-                    data-local-space-activation="true"
-                    aria-expanded={openFilter === effect.id}
-                    aria-controls={`${fieldsId}-${effect.id}`}
-                    onClick={() => {
-                      controls.stopPreview();
-                      setOpenFilter(openFilter === effect.id ? null : effect.id);
-                    }}
-                  >
-                    <span>{label}</span>
-                    <ChevronDown size={14} aria-hidden />
-                  </button>
-                ) : (
-                  <span className="min-w-0 basis-24 flex-1 text-xs">{label}</span>
-                )}
-                <div className="flex shrink-0 items-center gap-1" role="group" aria-label={label}>
-                  <ProductGlassSwitch
-                    role="switch"
-                    aria-label={translate('videoEditor.sidebar.sourceFiltersEnabled')}
-                    aria-checked={effect.enabled}
-                    on={effect.enabled}
-                    disabled={controls.pending}
-                    onClick={() => controls.onChange({ ...effect, enabled: !effect.enabled })}
-                  />
-                  <EditorIconButton
-                    title={translate('videoEditor.sidebar.sourceFiltersUp')}
-                    variant="utility"
-                    disabled={controls.pending || index === 0}
-                    onClick={() =>
-                      void controls.run(() => props.updateLayerEffect(props.layer.id, effect, -1))
-                    }
-                  >
-                    <ArrowUp size={16} aria-hidden />
-                  </EditorIconButton>
-                  <EditorIconButton
-                    title={translate('videoEditor.sidebar.sourceFiltersDown')}
-                    variant="utility"
-                    disabled={controls.pending || index === added.length - 1}
-                    onClick={() =>
-                      void controls.run(() => props.updateLayerEffect(props.layer.id, effect, 1))
-                    }
-                  >
-                    <ArrowDown size={16} aria-hidden />
-                  </EditorIconButton>
-                  <EditorIconButton
-                    title={translate('editor.toolbar.layerEffectsRemove')}
-                    variant="utility"
-                    danger
-                    disabled={controls.pending}
-                    onClick={() => {
-                      void controls.run(() => props.removeLayerEffect(props.layer.id, effect.id));
-                      if (openFilter === effect.id) setOpenFilter(null);
-                    }}
-                  >
-                    <Trash2 size={16} aria-hidden />
-                  </EditorIconButton>
-                </div>
-              </div>
-              {openFilter === effect.id && configurable.has(effect.id) ? (
-                <fieldset
-                  id={`${fieldsId}-${effect.id}`}
-                  disabled={!effect.enabled || controls.pending}
-                  className="sniptale-parameter-stack sniptale-parameter-dependents pt-2"
+              {isConfigurable ? (
+                <InspectorDisclosureView
+                  dataUi="editor.layer-effects.filter-stage"
+                  variant="structural"
+                  label={label}
+                  atomicToggle
+                  localSpaceActivation
+                  open={isOpen}
+                  onOpenChange={(nextOpen) => {
+                    controls.stopPreview();
+                    setOpenFilter(
+                      nextOpen ? effect.id : openFilter === effect.id ? null : openFilter
+                    );
+                  }}
+                  bodyClassName="sniptale-parameter-stack"
+                  actions={actions}
                 >
-                  <EditorRasterEffectForm
-                    key={controls.failedEdit}
-                    effect={effect}
-                    disabled={!effect.enabled || controls.pending}
-                    {...controls}
-                  />
-                </fieldset>
-              ) : null}
+                  {isOpen ? (
+                    <fieldset
+                      disabled={!effect.enabled || controls.pending}
+                      className="sniptale-parameter-stack sniptale-parameter-dependents"
+                    >
+                      <EditorRasterEffectForm
+                        key={controls.failedEdit}
+                        effect={effect}
+                        disabled={!effect.enabled || controls.pending}
+                        {...controls}
+                      />
+                    </fieldset>
+                  ) : null}
+                </InspectorDisclosureView>
+              ) : (
+                <div className="sniptale-disclosure-header">
+                  <span
+                    className={
+                      'min-w-0 flex-1 px-3 py-1.5 text-[13px] font-semibold leading-5 ' +
+                      'text-[var(--sniptale-color-text-primary)]'
+                    }
+                  >
+                    {label}
+                  </span>
+                  <div className="sniptale-disclosure-actions">{actions}</div>
+                </div>
+              )}
             </div>
           );
         })}

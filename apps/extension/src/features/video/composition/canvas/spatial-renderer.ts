@@ -28,6 +28,8 @@ interface ReviewSpatialDrawRequest {
   projection?: QuickEditHomography;
   planeInverse?: QuickEditHomography;
   sharp?: boolean;
+  /** Linear sampling for live sequence playback only. Depth blur still needs the pyramid. */
+  playback?: boolean;
 }
 
 function validateSpatialSize(
@@ -402,11 +404,9 @@ export function createReviewSpatialRenderer(
           validateSpatialDraw(gl, args);
           const { source, output, base, target, frame, sourceRect, sharp = false } = args;
           if (disposed || gl.isContextLost()) throw new Error('Perspective context was lost.');
-          if (
-            !sharp &&
-            !textures.supportsDepth &&
-            frame.focus.some((focus) => focus.weight * focus.settings.strength > 0)
-          )
+          const depth =
+            !sharp && frame.focus.some((focus) => focus.weight * focus.settings.strength > 0);
+          if (depth && !textures.supportsDepth)
             throw new Error('Depth renderer precision is unavailable.');
           const workingOutput = args.workingOutput ?? output;
           retained.resizeOutput(canvas, workingOutput);
@@ -432,18 +432,21 @@ export function createReviewSpatialRenderer(
             inverse[7] * stepY,
             inverse[8],
           ];
-          const levelCount = resolveReviewSpatialFilterLevels({
-            inverse: filterInverse,
-            output: workingOutput,
-            precision,
-            sourceScale: {
-              x: source.width / sourceRect.width,
-              y: source.height / sourceRect.height,
-            },
-            blurWeights: sharp
-              ? []
-              : frame.focus.map((focus) => focus.settings.strength * focus.weight * stepX),
-          });
+          const levelCount =
+            args.playback && !depth
+              ? 1
+              : resolveReviewSpatialFilterLevels({
+                  inverse: filterInverse,
+                  output: workingOutput,
+                  precision,
+                  sourceScale: {
+                    x: source.width / sourceRect.width,
+                    y: source.height / sourceRect.height,
+                  },
+                  blurWeights: sharp
+                    ? []
+                    : frame.focus.map((focus) => focus.settings.strength * focus.weight * stepX),
+                });
           const pipeline = levelCount === 1 ? baseProgram : filtered;
           const { program, position, uniform } = pipeline;
           gl.useProgram(program);

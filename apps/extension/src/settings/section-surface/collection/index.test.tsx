@@ -145,7 +145,12 @@ describe('SettingsCollection', () => {
     );
     expect(container.textContent).toContain('По умолчанию');
     for (const control of container.querySelectorAll<HTMLButtonElement>('button[aria-label]')) {
-      expect(control.title).not.toBe('');
+      if (control.getAttribute('role') === 'switch') {
+        expect(control.getAttribute('data-full-state-label')).toBe('Включено');
+        expect(control.title).toBe('');
+      } else {
+        expect(control.title).not.toBe('');
+      }
     }
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Редактировать"]')?.click());
     expect(onAction).toHaveBeenCalledWith({ type: 'edit', itemId: 'first' });
@@ -211,9 +216,8 @@ describe('SettingsCollection', () => {
       '[data-collection-direct-action="set-default"]'
     );
     expect(directAction?.title).toBe('Сделать по умолчанию');
-    expect(directAction?.className).toContain('opacity-0');
-    expect(directAction?.className).toContain('group-hover:!opacity-100');
-    expect(directAction?.className).toContain('group-focus-within:!opacity-100');
+    expect(directAction?.className).not.toContain('opacity-0');
+    expect(directAction?.getAttribute('aria-pressed')).toBe('false');
     expect(directAction?.tabIndex).toBe(0);
     act(() => directAction?.click());
     expect(onAction).toHaveBeenCalledWith({ type: 'set-default', itemId: 'profile' });
@@ -324,16 +328,10 @@ describe('SettingsCollection pending and drag controls', () => {
     act(() => getMenuTrigger('first')?.click());
     const labels = [
       ...container.querySelectorAll<HTMLButtonElement>(
-        '[data-settings-collection-item="first"] [data-collection-inline-action]'
+        '[data-settings-collection-item="first"] [role="menuitem"]'
       ),
-    ].map((button) => button.getAttribute('aria-label'));
-    expect(labels).toEqual([
-      'Сделать по умолчанию',
-      'Переместить вверх',
-      'Переместить вниз',
-      'Сбросить',
-      'Удалить',
-    ]);
+    ].map((button) => button.textContent);
+    expect(labels).toEqual(['Переместить вверх', 'Переместить вниз', 'Сбросить', 'Удалить']);
   });
 
   it('translates drag placement to the same insertion contract', () => {

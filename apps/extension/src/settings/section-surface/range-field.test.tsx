@@ -71,6 +71,7 @@ describe('SettingsRangeField', () => {
     expect(container?.textContent).toContain('Balanced output');
     expect(productRangePropsSpy).toHaveBeenCalledWith(
       expect.objectContaining({
+        id: container?.querySelector('label')?.htmlFor,
         min: '1',
         max: '100',
         value: 72,

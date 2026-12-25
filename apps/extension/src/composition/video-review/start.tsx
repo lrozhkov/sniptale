@@ -180,6 +180,7 @@ export function ReviewStart({
       catalog={catalog}
       projects={items}
       status={status}
+      local={!!source.local}
       thumbnail={source.thumbnail}
       action={action}
       onRefresh={reload}

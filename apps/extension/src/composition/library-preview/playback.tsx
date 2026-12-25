@@ -58,6 +58,8 @@ export function useLibraryPlayback(
     setFailed(false);
     latestReady.current?.(false);
     const node = video.current;
+    // React can replay effects on a retained video after cleanup detached its source.
+    if (node && src && !node.hasAttribute('src')) node.src = src;
     return () => {
       node?.pause();
       node?.removeAttribute('src');

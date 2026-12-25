@@ -38,7 +38,6 @@ it('moves the sample on its curve independently of the destination and releases 
       editor: { previewLane: { enabled: true, shapeClips: [clip] }, changeShape },
       liveView: {
         source,
-        blocked: false,
       },
       selectedId: clip.id,
       segments: [],
@@ -131,7 +130,7 @@ it('projects and clips placement handles in split screen while leaving overlay/s
       changeShape: vi.fn(async () => true),
       pending: false,
     },
-    liveView: { source: false, blocked: false },
+    liveView: { source: false },
     selectedId: clip.id,
     segments: [],
     time: 1,

@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ProductActionButton as ProductButton } from '@sniptale/ui/product-modal/actions';
-import { CompactInput } from '../../chrome/ui';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { CheckboxField } from '../../../ui/compact-inspector-controls';
+import { TextField } from '../../chrome/ui';
 import {
   useEditorVectorLibrarySession,
   useEditorVectorLibrarySnapshot,
 } from '../../application/vector-elements/context';
-import { translate } from '../../../platform/i18n';
-const message = (
-  key: keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['elements']
-) => translate(`editor.elements.${key}`);
+import { editorElementsMessage as message } from './catalog';
+
 export function EditorElementsSourceSettings() {
   const session = useEditorVectorLibrarySession(),
     state = useEditorVectorLibrarySnapshot();
@@ -20,9 +19,8 @@ export function EditorElementsSourceSettings() {
   const [consent, setConsent] = useState(false);
   return (
     <section className="space-y-2">
-      <h3 className="font-medium">{message('source')}</h3>
-      <CompactInput
-        aria-label={message('source')}
+      <TextField
+        label={message('source')}
         value={baseUrl}
         onChange={(event) => {
           sourceEdited.current = true;
@@ -35,17 +33,18 @@ export function EditorElementsSourceSettings() {
         {message('networkDisclosure')}
       </p>
       <label className="flex items-start gap-2 leading-5">
-        <input
-          type="checkbox"
-          checked={consent}
-          onChange={(event) => setConsent(event.target.checked)}
+        <CheckboxField
+          standalone
+          label={message('consent')}
+          value={consent}
+          onChange={setConsent}
           disabled={state.busy}
-          data-ui="editor.elements.consent"
+          dataUi="editor.elements.consent"
         />
-        {message('consent')}
+        <span>{message('consent')}</span>
       </label>
       <div className="flex flex-wrap gap-2">
-        <ProductButton
+        <ProductActionButton
           tone="secondary"
           compact
           type="button"
@@ -54,9 +53,9 @@ export function EditorElementsSourceSettings() {
           data-ui="editor.elements.enable-network"
         >
           {message('enable')}
-        </ProductButton>
+        </ProductActionButton>
         {state.settings?.networkEnabled ? (
-          <ProductButton
+          <ProductActionButton
             tone="secondary"
             compact
             type="button"
@@ -64,9 +63,9 @@ export function EditorElementsSourceSettings() {
             onClick={() => void session.saveSettings({ networkEnabled: false })}
           >
             {message('disable')}
-          </ProductButton>
+          </ProductActionButton>
         ) : null}
-        <ProductButton
+        <ProductActionButton
           tone="secondary"
           compact
           type="button"
@@ -75,7 +74,7 @@ export function EditorElementsSourceSettings() {
           data-ui="editor.elements.check-source"
         >
           {message('testConnection')}
-        </ProductButton>
+        </ProductActionButton>
       </div>
       {state.connected ? <p role="status">{message('connected')}</p> : null}
     </section>

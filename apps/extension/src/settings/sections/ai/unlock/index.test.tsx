@@ -131,7 +131,8 @@ it('redacts the unlock response error when submission does not complete', async 
 it('requires a passphrase before submitting the unlock request', async () => {
   const rendered = await renderUnlockPage();
   const form = rendered.querySelector('form');
-  if (!form) {
+  const input = rendered.querySelector('input');
+  if (!form || !input) {
     throw new Error('Expected unlock form');
   }
 
@@ -143,6 +144,14 @@ it('requires a passphrase before submitting the unlock request', async () => {
   expect(rendered.textContent).toContain(
     translate('settings.aiProviders.secretProtectionPassphraseRequired')
   );
+  expect(input.className).toContain('sniptale-input-error');
+
+  await act(async () => {
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    valueSetter?.call(input, 'p');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.className).not.toContain('sniptale-input-error');
 });
 
 it('redacts thrown submission errors from runtime messaging', async () => {
@@ -198,9 +207,10 @@ it('closes locally without runtime messaging when the unlock request id is missi
   });
 
   expect(cancelUnlockRequestMock).not.toHaveBeenCalled();
-  expect(rendered.textContent).toContain(
+  expect(rendered.querySelector('[role="alert"]')?.textContent).toContain(
     translate('settings.aiProviders.secretProtectionMissingUnlockRequest')
   );
+  expect(rendered.querySelector('button[type="submit"]')).toBeNull();
   expect(rendered.textContent).not.toContain('Missing unlock request');
   Object.defineProperty(globalThis, 'close', {
     configurable: true,

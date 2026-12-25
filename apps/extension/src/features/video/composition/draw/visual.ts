@@ -241,7 +241,6 @@ function drawVisualLayerContent(
             filters: owner.clip.sourceFilters,
             time: owner.compositionTime ?? owner.clip.startTime,
             resources: drawable ? source.renderResources : undefined,
-            isolateSample: layer.isolateSample,
             crop: owner.clip.sourceCrop,
             sample: drawable
               ? source

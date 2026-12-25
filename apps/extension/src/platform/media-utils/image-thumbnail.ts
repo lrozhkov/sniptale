@@ -16,10 +16,11 @@ export async function createImageThumbnailBlob(
       throw new Error(translate('shared.runtime.thumbnailContextFailed'));
     }
 
-    context.fillStyle = '#0f172a';
-    context.fillRect(0, 0, width, height);
-
-    const scale = Math.max(width / bitmap.width, height / bitmap.height);
+    // Page captures show the top of the document. Ordinary artwork must keep all edges.
+    const scale =
+      options.verticalAnchor === 'top'
+        ? Math.max(width / bitmap.width, height / bitmap.height)
+        : Math.min(width / bitmap.width, height / bitmap.height);
     const drawWidth = bitmap.width * scale;
     const drawHeight = bitmap.height * scale;
     const offsetX = (width - drawWidth) / 2;

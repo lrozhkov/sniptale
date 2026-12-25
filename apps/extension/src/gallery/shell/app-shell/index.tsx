@@ -2,6 +2,8 @@ import { useCallback, useState } from 'react';
 import { DocumentFloatingFocusOwnerScope } from '../../../composition/frame-annotation-controls/popover/hooks';
 import { usePageLocaleMetadata } from '../../../platform/i18n';
 import { useCommandPaletteHotkey } from '../../../ui/command-palette/hotkey';
+import { hasGalleryKeyboardLayer } from '../../library/keyboard/context';
+import { isGalleryWorkflowIdle } from './list-interaction';
 import { GalleryCommandPalette } from '../command-palette';
 import { useGalleryAppActions } from '../../library/actions/useGalleryAppActions';
 import type { GalleryViewMode } from '../../state/types';
@@ -21,9 +23,16 @@ export function GalleryApp() {
     void controller.actions.storage.refresh();
   }, [controller]);
 
+  const paletteAllowed =
+    isGalleryWorkflowIdle(controller.state) && !controller.state.filters.trashMode;
+  if (commandPaletteOpen && !paletteAllowed) setCommandPaletteOpen(false);
   useCommandPaletteHotkey({
     isOpen: commandPaletteOpen,
-    onOpen: () => setCommandPaletteOpen(true),
+    onOpen: () => {
+      if (!paletteAllowed) return;
+      if (!controller.state.preview.session.item && hasGalleryKeyboardLayer()) return;
+      setCommandPaletteOpen(true);
+    },
     onClose: () => setCommandPaletteOpen(false),
   });
 

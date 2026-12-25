@@ -33,12 +33,16 @@ vi.mock('../../state/useEditorStore', () => ({
   useEditorStore: (selector: (state: typeof mocks.state) => unknown) => selector(mocks.state),
 }));
 vi.mock('../../../platform/i18n', () => ({
-  translate: (key: string) => key,
+  translate: (key: string) => (key === 'shared.ui.numericDecrease' ? '{field} decrease' : key),
   useAppLocale: () => {},
 }));
 vi.mock('../../../ui/color-selector', () => ({
   CompactColorSelector: (props: CompactColorSelectorProps) => (
-    <div>
+    <div
+      className={props.className}
+      data-picker-only={props.pickerOnly ? 'true' : undefined}
+      data-trigger-variant={props.triggerVariant ?? 'value'}
+    >
       <button onClick={() => props.onOpenChange?.(true)}>open color</button>
       <button onClick={() => props.onPreviewChange?.('#00ff00')}>preview color</button>
       <button onClick={() => props.onChange('#00ff00')}>apply color</button>
@@ -285,4 +289,16 @@ it('commits inline opacity on Enter without a subpanel, reset or presets', async
   expect(host.querySelector('input[type="range"]')).toBeNull();
   expect(host.textContent).not.toContain('editor.elements.presets');
   expect(host.textContent).not.toContain('editor.elements.reset');
+});
+
+it('uses shared compact numeric density and picker-only swatch mode for vector toolbar controls', async () => {
+  await renderToolbar();
+  const numericField = host.querySelector(
+    '.editor-vector-numeric [data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+  );
+  expect(numericField?.getAttribute('data-density')).toBe('compact');
+  expect(numericField?.getAttribute('data-stepper-placement')).toBe('sides');
+  const swatch = host.querySelector('.editor-vector-color');
+  expect(swatch?.getAttribute('data-picker-only')).toBe('true');
+  expect(swatch?.getAttribute('data-trigger-variant')).toBe('swatch');
 });

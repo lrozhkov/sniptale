@@ -1,15 +1,15 @@
-import { translate } from '../platform/i18n';
-export function documentAutosaveLabels() {
+import { translate, type AppLocale } from '../platform/i18n';
+export function documentAutosaveLabels(locale?: AppLocale) {
   return {
-    title: translate('editor.documentActions.autosaveTitle'),
-    switch: translate('editor.documentActions.autosaveSwitch'),
-    on: translate('editor.documentActions.autosaveOnDescription'),
-    off: translate('editor.documentActions.autosaveOffDescription'),
-    paused: translate('editor.documentActions.autosaveOffStatus'),
-    dirty: translate('common.states.dirty'),
-    saving: translate('common.states.saving'),
-    saved: translate('common.states.saved'),
-    error: translate('editor.documentActions.saveErrorTitle'),
-    close: translate('common.actions.close'),
+    title: translate('editor.documentActions.autosaveTitle', locale),
+    switch: translate('editor.documentActions.autosaveSwitch', locale),
+    on: translate('editor.documentActions.autosaveOnDescription', locale),
+    off: translate('editor.documentActions.autosaveOffDescription', locale),
+    paused: translate('editor.documentActions.autosaveOffStatus', locale),
+    dirty: translate('common.states.dirty', locale),
+    saving: translate('common.states.saving', locale),
+    saved: translate('common.states.saved', locale),
+    error: translate('editor.documentActions.saveErrorTitle', locale),
+    close: translate('common.actions.close', locale),
   };
 }

@@ -55,7 +55,14 @@ describe('toolbar-transient-menus contract', () => {
     const sharedHoverRule = toolbarTransientMenusStylesheet.match(
       /\.sniptale-toolbar-root\s+\.sniptale-full-page-wrapper:not\(\[data-active='true'\]\):hover\s+\.sniptale-btn:not\(:disabled\)\s*\{[^}]*\}/su
     )?.[0];
-    expect(sharedHoverRule).toContain('background: var(--sniptale-hover-bg);');
+    expect(sharedHoverRule).toContain('background: var(--sniptale-color-surface-hover);');
+    expect(toolbarTransientMenusStylesheet).toContain(
+      'border-color: var(--sniptale-control-focus-edge);'
+    );
+    expect(toolbarTransientMenusStylesheet).toContain(
+      'border-radius: var(--sniptale-control-radius);'
+    );
+    expect(toolbarTransientMenusStylesheet).toContain('height: var(--sniptale-control-height);');
     expect(toolbarTransientMenusStylesheet).toMatch(
       /\.sniptale-toolbar-root \.sniptale-full-page-wrapper > \.sniptale-btn\.sniptale-btn\s*\{[^}]*border-color:\s*transparent;[^}]*box-shadow:\s*none;/su
     );

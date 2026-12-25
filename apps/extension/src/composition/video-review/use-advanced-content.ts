@@ -639,7 +639,23 @@ export function useReviewAdvancedContent(
     () => pendingFocusOwners(documentContent, groups),
     [documentContent, groups]
   );
+  const pendingActions = useMemo(() => {
+    let previous = documentContent;
+    const steps = groups.filter(({ value }) => {
+      const changed =
+        value.interactionTimeline !== previous.interactionTimeline ||
+        value.clickAnimations !== previous.clickAnimations ||
+        value.keyAnimations !== previous.keyAnimations ||
+        value.actionsEnabled !== previous.actionsEnabled;
+      previous = value;
+      return changed;
+    });
+    return steps.length
+      ? steps.map(({ videoTrackId, value }) => ({ videoTrackId, value }))
+      : undefined;
+  }, [documentContent, groups]);
   return {
+    pendingActions,
     pendingFocusOwners: focusOwners,
     content: optimistic.current?.value ?? documentContent,
     readCurrent,

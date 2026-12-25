@@ -4,7 +4,11 @@ import { pathToFileURL } from 'node:url';
 import { test } from '../support/extension-fixture';
 import { chooseInspectorValue } from '../support/inspector-utilities';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
-import { stateOption, openVisualHarness } from './scenario-editor-visual.helpers';
+import {
+  openScenarioOutput,
+  stateOption,
+  openVisualHarness,
+} from './scenario-editor-visual.helpers';
 import { insertGuideBlock } from './scenario-editor-visual.state-steps';
 
 test('exports framed pixels with guide defaults, independent overrides and local inheritance reset', async ({
@@ -52,7 +56,7 @@ test('exports framed pixels with guide defaults, independent overrides and local
     contentType: 'image/png',
   });
   await installSink(page);
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await openScenarioOutput(page, 'Export');
   await page.getByRole('button', { name: 'Save standalone HTML', exact: true }).click();
   await expect(page.locator('.guide-html-export [role=status]')).toHaveText('HTML saved');
   const html = await page.evaluate(() => {
@@ -172,7 +176,7 @@ for (const theme of ['light', 'dark'] as const) {
       fields.getByRole('button', { name: 'Качество WebP', exact: true })
     ).toBeInViewport();
     await installSink(page);
-    await page.getByRole('button', { name: 'Экспорт', exact: true }).click();
+    await openScenarioOutput(page, 'Экспорт');
     const html = page.getByRole('button', { name: 'Сохранить автономный HTML', exact: true });
     await expect(html).toBeInViewport();
     await html.click();
@@ -227,7 +231,7 @@ for (const theme of ['light', 'dark'] as const) {
     );
     await page.goto(guideUrl.href);
     await expect(caption).toHaveCSS('text-align', 'end');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await expect(page.locator('.guide-reader figcaption').first()).toHaveCSS('text-align', 'end');
     await page.getByRole('button', { name: 'Print / PDF', exact: true }).click();
     await page.emulateMedia({ media: 'print' });
@@ -323,11 +327,11 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(document).not.toHaveAttribute('data-show-boundaries');
     expect(await boundaryGeometry(document)).toEqual(before);
     await toggle.press('Space');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await expect(page.locator('[data-show-boundaries]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to editing', exact: true }).click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     await page.getByRole('button', { name: 'Print / PDF', exact: true }).click();
     await page.emulateMedia({ media: 'print' });
     await expect(page.locator('[data-show-boundaries]')).toHaveCount(0);

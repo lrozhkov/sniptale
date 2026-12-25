@@ -48,6 +48,18 @@ export const VideoRowsContext = createContext<{
 export const PendingFocusOwners = createContext<ReadonlyMap<string, string> | undefined>(undefined);
 export const VideoDocumentContext = createContext<ReviewSequence | undefined>(undefined);
 
+type GraphicsCanvas =
+  import('../../features/video/review/annotation-effects/types').ReviewAnnotationEffects['canvasGraphics'];
+export const GraphicsRowContext = createContext<{
+  global: boolean;
+  editor: Pick<
+    ReturnType<typeof import('./annotation-effects-editor').useReviewAnnotationEffects>,
+    'canvasActive' | 'selectCanvas'
+  >;
+  canvas: GraphicsCanvas;
+  updateCanvas: (patch: Partial<NonNullable<GraphicsCanvas>>) => void;
+} | null>(null);
+
 export const VideoOutputBlockedContext = createContext(false);
 export const VideoOwnerContext = createContext<{
   id: string;
@@ -67,11 +79,16 @@ export function useVideoItems<T extends { id: string }>(items: readonly T[], kin
   const sequence = useContext(VideoDocumentContext);
   const pending = useContext(PendingFocusOwners);
   const id = owner?.id;
+  const global = useContext(GraphicsRowContext)?.global;
   return useMemo(() => {
-    if (!sequence) return items;
-    const visible = items.filter((item) => videoItemOwner(sequence, kind, item.id, pending) === id);
+    if (!sequence && global === undefined) return items;
+    const visible = items.filter((item) => {
+      const canvas = 'graphicTrack' in item && item.graphicTrack === null;
+      if (global) return canvas;
+      return !canvas && (!sequence || videoItemOwner(sequence, kind, item.id, pending) === id);
+    });
     return visible.length === items.length ? items : visible;
-  }, [items, sequence, id, kind, pending]);
+  }, [items, sequence, id, kind, pending, global]);
 }
 
 /** Reorder the whole branch. Only commit on release, so cancelling never edits the document. */

@@ -8,11 +8,11 @@ import {
 } from '../items/scenario-document';
 import { canOpenGalleryProject } from '../items/types';
 import { translate } from '../../../platform/i18n';
-import { ArrowUpRight, Clapperboard } from 'lucide-react';
+import { ArrowUpRight, SquarePen, CloudDownload } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
 const PROJECT_ACTION_CLASS_NAME =
-  'gallery-project-open inline-flex items-center justify-start gap-1.5 text-left';
+  'gallery-project-open relative z-20 inline-flex items-center justify-start gap-1.5 text-left';
 
 /** Concise project content and availability, without treating projects as encoded files. */
 export function getGalleryProjectSummary(item: GalleryItem): string | null {
@@ -95,7 +95,7 @@ export function GalleryProjectOpenAction(props: {
   )
     return null;
   const review = props.item.type === 'quick-edit-project';
-  const Icon = review ? Clapperboard : ArrowUpRight;
+  const Icon = isGalleryRemoteItem(props.item) ? CloudDownload : review ? SquarePen : ArrowUpRight;
   const iconOnly = props.layout === 'grid';
   const openLabel = translate(
     isGalleryRemoteItem(props.item)
@@ -122,7 +122,7 @@ export function GalleryProjectOpenAction(props: {
       onClick={() => props.onOpen(props.item)}
       className={
         iconOnly
-          ? `flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--sniptale-radius-md)]
+          ? `relative z-20 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px]
             text-[var(--sniptale-color-text-secondary)] transition-colors
             hover:bg-[var(--sniptale-color-surface-hover)] hover:text-[var(--sniptale-color-text-primary)]
             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]
@@ -159,36 +159,30 @@ export function GalleryProjectDetails(props: {
         isList
           ? 'min-w-0'
           : isCompact
-            ? `group/gallery-caption relative flex h-10 shrink-0 items-center gap-1 border-t
-              border-[var(--sniptale-color-border-soft)] pl-11 pr-2 py-[3px]`
+            ? `group/gallery-caption relative flex h-[58px] shrink-0 items-center gap-1 border-t
+              border-[var(--sniptale-color-border-soft)] py-0.5 pl-11 pr-2`
             : `group/gallery-caption relative grid h-[72px] shrink-0 content-center
               grid-cols-[32px_minmax(0,1fr)_auto] grid-rows-[24px_16px] gap-x-2 gap-y-1 border-t
               border-[var(--sniptale-color-border-soft)] px-3`
       }
     >
+      {!isList ? props.leading : null}
       {!isList ? (
-        <span
-          className={`flex h-8 w-8 items-center justify-center
-          ${isCompact ? 'absolute bottom-1 left-1' : 'relative col-start-1 row-start-1 self-center'}`}
-        >
-          {props.leading}
-        </span>
-      ) : null}
-      {!isList ? (
-        <div className={`${isCompact ? 'flex min-w-0 flex-1 flex-col gap-0.5' : 'contents'}`}>
-          <button
-            type="button"
-            onClick={() => props.onPreviewOpen(props.item)}
-            className={`text-[13px] ${isCompact ? 'leading-[18px]' : 'col-start-2 row-start-1 h-6 leading-6'}
-              min-w-0 truncate text-left font-medium text-[var(--sniptale-color-text-primary)]
-              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]`}
+        <div className={`${isCompact ? 'flex min-w-0 flex-1 flex-col' : 'contents'}`}>
+          <span
+            className={`${isCompact ? 'text-xs leading-4' : 'col-start-2 row-start-1 h-6 text-[13px] leading-6'}
+              min-w-0 truncate text-left font-medium text-[var(--sniptale-color-text-primary)]`}
             title={props.item.filename}
           >
             {props.item.filename}
-          </button>
+          </span>
           <div
-            className={`${isCompact ? 'text-[12px] leading-3' : 'col-start-2 col-span-2 row-start-2 text-xs leading-4'}
-              truncate text-[var(--sniptale-color-text-secondary)]`}
+            className={`${
+              isCompact
+                ? 'text-[11px] leading-[15px]'
+                : 'col-start-2 col-span-2 row-start-2 text-xs leading-4'
+            }
+              truncate tabular-nums text-[var(--sniptale-color-text-secondary)]`}
             title={gridSummary}
           >
             {gridSummary}

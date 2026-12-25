@@ -182,7 +182,14 @@ describe('EditorInspectorPresetHeader empty and disabled states', () => {
 
     expect(container?.textContent).toContain('disabled-overwrite');
     expect(
-      container?.querySelector('[data-testid="action-editor.compact.templateSaveModeOverwrite"]')
+      container?.querySelector(
+        '[data-editor-template-save-mode="true"] [data-ui="shared.ui.compact-inspector.segmented-row"]'
+      )
+    ).not.toBeNull();
+    expect(
+      Array.from(container?.querySelectorAll('button') ?? []).find(
+        (button) => button.textContent === 'editor.compact.templateSaveModeOverwrite'
+      )
     ).toHaveProperty('disabled', true);
   });
 });

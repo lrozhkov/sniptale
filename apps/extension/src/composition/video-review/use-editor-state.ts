@@ -1,9 +1,15 @@
+import { markerWrites, taskExits, taskKeys } from './use-review-shortcuts';
 import {
   pendingVisualSequence,
   projectSequenceVisuals,
 } from '../../features/video/review/montage/materials';
-import { canvasEvents, canvasCursorMotions } from '../../features/video/review/montage/events';
-import { useSequenceExecution } from './use-sequence';
+import { videoItemOwner } from '../../features/video/review/montage/links';
+import {
+  canvasEvents,
+  canvasCursorMotions,
+  retainedActionTracks,
+} from '../../features/video/review/montage/events';
+import { useSequenceExecution, useSequenceActionPreview, useSequenceLayout } from './use-sequence';
 import { useSequenceEvents } from './use-sequence-events';
 import { useReviewRemovalSource } from './review-removal';
 import {
@@ -215,6 +221,8 @@ export function useReviewEditorState(
       seekAuthoredSelectionDisplay(target.time, { time: target.displayTime });
     else if (target) core.seek(target.time, false);
   };
+  const actionPreview = useSequenceActionPreview(advancedState.pendingActions);
+  const eventSequence = actionPreview?.layerContext?.sequence;
   const actionsApplied = useMemo(
     () => resolveQuickEditEffectiveState(advanced).actionsApplied,
     [advanced]
@@ -227,16 +235,54 @@ export function useReviewEditorState(
     actionsApplied &&
     reviewTrackEnabled(advanced.ui, 'keyboard') &&
     reviewTrackOutputVisible(advanced, 'keyboard');
+  // Editing needs the layer's hit targets, but the canvas must not paint them a second time.
+  const layerClicks = useMemo(() => {
+    if (!eventSequence || !mouseApplied || !advanced.clickAnimations?.length) return;
+    const timeline = advanced.interactionTimeline;
+    const owners = retainedActionTracks(eventSequence, timeline);
+    const markers = wiring.projected.markers;
+    const canvas = new Set(canvasEvents(eventSequence, markers, timeline));
+    const local = markers.filter(
+      (marker) => !canvas.has(marker) && !marker.sequenceEvent?.excluded
+    );
+    const tracks = new Map(
+      local.map(
+        (marker) =>
+          [
+            marker.ref.id,
+            marker.sequenceEvent?.trackId ??
+              owners?.get(marker.ref.id) ??
+              videoItemOwner(eventSequence, 'press', marker.ref.id),
+          ] as const
+      )
+    );
+    return scheduleReviewClicks(
+      local,
+      advanced.clickAnimations,
+      core.timeline.timeMap.getSegments()
+    ).flatMap((cue) => {
+      const trackId = cue.id && tracks.get(cue.id);
+      return trackId && !cue.gesture ? [{ ...cue, trackId }] : [];
+    });
+  }, [
+    eventSequence,
+    mouseApplied,
+    advanced.clickAnimations,
+    advanced.interactionTimeline,
+    wiring.projected.markers,
+    core.timeline.timeMap,
+  ]);
   const clickCues = useMemo(
     () =>
       scheduleReviewClicks(
-        canvasEvents(core.eventSequence, wiring.projected.markers),
+        canvasEvents(eventSequence, wiring.projected.markers, advanced.interactionTimeline),
         mouseApplied ? (advanced.clickAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
     [
-      core.eventSequence,
+      eventSequence,
       wiring.projected.markers,
+      advanced.interactionTimeline,
       mouseApplied,
       advanced.clickAnimations,
       core.timeline.timeMap,
@@ -245,13 +291,14 @@ export function useReviewEditorState(
   const keyCues = useMemo(
     () =>
       scheduleReviewKeys(
-        canvasEvents(core.eventSequence, wiring.projected.markers),
+        canvasEvents(eventSequence, wiring.projected.markers, advanced.interactionTimeline),
         keyboardApplied ? (advanced.keyAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
     [
-      core.eventSequence,
+      eventSequence,
       wiring.projected.markers,
+      advanced.interactionTimeline,
       keyboardApplied,
       advanced.keyAnimations,
       core.timeline.timeMap,
@@ -349,6 +396,7 @@ export function useReviewEditorState(
   });
   return {
     ...state,
+    actionPreview,
     advanced: core.canvasAdvanced,
     authoredSelectionDisplay:
       !core.playing &&
@@ -363,6 +411,7 @@ export function useReviewEditorState(
     interactionEditor,
     cursorMotion,
     clickCues,
+    layerClicks,
     keyCues,
   };
 }
@@ -571,9 +620,10 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       base.advanced.ui.mode === 'advanced',
   });
   // Selection and navigation use the track intervals. Rendering uses the composition only.
+  const hasSequence = !!base.layoutSequence;
   const canvasAdvanced = useMemo(
-    () => (base.snapshot.document.sequence ? sequenceCanvasContent(base.advanced) : base.advanced),
-    [base.advanced, base.snapshot.document.sequence]
+    () => (hasSequence ? sequenceCanvasContent(base.advanced) : base.advanced),
+    [base.advanced, hasSequence]
   );
   const features = useMemo(() => {
     const effective = resolveQuickEditEffectiveState(canvasAdvanced, {
@@ -589,6 +639,8 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     {
       commands,
       session: base.session,
+      selectedGraphic:
+        base.activeSelection.kind === 'annotation-effect' ? base.activeSelection.id : undefined,
       lane: base.advanced.annotationEffects,
       readLane: () => {
         const { sequence, advancedContent } = base.session.getSnapshot().document;
@@ -624,13 +676,16 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     },
     resource.acquireAnnotation
   );
-  const beforeAction = (action: () => void) => {
-    if (!annotationEffects.hasPending()) return base.beforeAction(action);
+  const beforeAction = (action: () => void, refused?: () => void) => {
+    if (!annotationEffects.hasPending()) return base.beforeAction(action, refused);
     const wrapped = base.wrapTimelinePointer(action);
     void annotationEffects
       .flush()
-      .then(() => base.admitAction(wrapped))
-      .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
+      .then(() => base.admitAction(wrapped, refused))
+      .catch(() => {
+        refused?.();
+        base.setMessage(translate('gallery.videoReview.saveFailed'));
+      });
   };
   const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) => {
     if (!annotationEffects.hasPending()) return base.beforeNoteSwitch(action, options);
@@ -673,7 +728,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     run: async (
       action: () => Promise<unknown>,
       success?: string,
-      options?: { durableNote: true }
+      options?: { durableNote?: true; deferBusy?: true }
     ): Promise<unknown> => {
       try {
         await annotationEffects.flush();
@@ -709,7 +764,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
 /** Owns the review session and local selection state. */
 function useReviewEditorBase(resource: LoadedReview) {
   const { session, source } = resource;
-  const rawSnapshot = useReviewEditorSnapshot(session);
+  const rawSnapshot = useReviewEditorSnapshot(session, true);
   const previousDocument = useRef<{
     session: LoadedReview['session'];
     value: typeof rawSnapshot.document;
@@ -880,6 +935,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     isBusy,
     setBusy,
     message,
+    messageInfo,
     setMessage,
     run: raw,
     canStart,
@@ -888,16 +944,15 @@ function useReviewEditorBase(resource: LoadedReview) {
     () => setMessage(translate('gallery.videoReview.trackEditBlocked')),
     [setMessage]
   );
-  const sequenceSelection = useSequenceSelection(snapshot.document.sequence);
+  const layoutSequence = useSequenceLayout(snapshot.document.sequence);
+  const sequenceSelection = useSequenceSelection(layoutSequence, exporter.index?.frameRate);
   const sharedAdvanced = useReviewAdvanced(
     session,
     beforeEdit,
     reportLocked,
     sequenceSelection.trackId
   );
-  const styleTrack = snapshot.document.sequence?.tracks.find(
-    (track) => track.id === sequenceSelection.trackId
-  );
+  const styleTrack = layoutSequence?.tracks.find((track) => track.id === sequenceSelection.trackId);
   const { advancedState: styledState, styleState } = useSequenceStyles(
     session,
     sharedAdvanced,
@@ -907,7 +962,7 @@ function useReviewEditorBase(resource: LoadedReview) {
   const { advancedState, sequenceAudio } = useSequenceAudio(
     session,
     styledState,
-    snapshot.document.sequence,
+    layoutSequence,
     sequenceSelection.trackId,
     beforeEdit,
     () => setMessage(translate('gallery.videoReview.sequenceFailed'))
@@ -918,9 +973,9 @@ function useReviewEditorBase(resource: LoadedReview) {
       resolveQuickEditEffectiveState(
         sharedAdvanced.advanced,
         { facts: resource.telemetry, source },
-        snapshot.document.sequence
+        layoutSequence
       ),
-    [sharedAdvanced.advanced, resource.telemetry, source, snapshot.document.sequence]
+    [sharedAdvanced.advanced, resource.telemetry, source, layoutSequence]
   );
   const [selection, publishSelection] = useState<ReviewAnchor>(
     composer.annotation?.anchor.kind === 'point' || composer.annotation?.anchor.kind === 'range'
@@ -1003,12 +1058,21 @@ function useReviewEditorBase(resource: LoadedReview) {
   const speechGuard = speechGuardRef.current;
   const performAction = async (action: () => Promise<boolean>): Promise<boolean | undefined> =>
     await speechGuard.perform(async () => await transitions.perform(action));
-  const admitAction = (action: () => void) =>
-    void speechGuard.perform(() => transitions.beforeAction(action));
+  const admitAction = (action: () => void, refused?: () => void) => {
+    const result = speechGuard.perform(() => {
+      transitions.beforeAction(action, refused);
+      return true;
+    });
+    if (result === undefined) refused?.();
+    else if (result instanceof Promise)
+      void result.then((ok) => {
+        if (!ok) refused?.();
+      });
+  };
   const admitNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) =>
     void speechGuard.perform(() => transitions.performNoteSwitch(action, options));
-  const beforeAction: typeof transitions.beforeAction = (action) =>
-    admitAction(wrapTimelinePointer(action));
+  const beforeAction: typeof transitions.beforeAction = (action, refused) =>
+    admitAction(wrapTimelinePointer(action), refused);
   const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) =>
     admitNoteSwitch(wrapTimelinePointer(action), options);
   const commandAdmission = useRef(beforeAction);
@@ -1046,7 +1110,7 @@ function useReviewEditorBase(resource: LoadedReview) {
           return commandRuntime.current.readPosition();
         },
         pauseAt: (position) => commandRuntime.current?.pauseAt(position) ?? false,
-        beforeAction: (action) => commandAdmission.current(action),
+        beforeAction: (action, refused) => commandAdmission.current(action, refused),
       }),
     [session, resource.file]
   );
@@ -1105,10 +1169,24 @@ function useReviewEditorBase(resource: LoadedReview) {
     Promise.resolve(
       speechGuard.perform(() => {
         if (options?.durableNote) {
-          return raw(async () => {
-            await composer.finishNew({ durable: true });
-            await action();
-          }, success);
+          const finish = () =>
+            raw(async () => {
+              await composer.finishNew({ durable: true });
+              await action();
+            }, success);
+          // Flush independent rail edits before taking the exclusive editor lock.
+          const finishTasks = () => {
+            const pending = taskExits.get(commands)?.(() => raw(() => session.flush()));
+            if (!pending) return finish();
+            return pending.then((ok) =>
+              ok && commandPort.current === commands ? finish() : false
+            );
+          };
+          const markers = markerWrites.get(commands)?.();
+          if (!markers) return finishTasks();
+          return markers.then((ok) =>
+            ok && commandPort.current === commands ? finishTasks() : false
+          );
         }
         const rawOptions =
           options?.deferBusy || options?.resizeGesture
@@ -1148,6 +1226,7 @@ function useReviewEditorBase(resource: LoadedReview) {
   return {
     session,
     sequenceSelection,
+    layoutSequence,
     styleState,
     styleTrack,
     sequenceAudio,
@@ -1195,6 +1274,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     busy,
     setBusy,
     message,
+    messageInfo,
     setMessage,
     run,
     runComposer: raw,
@@ -1588,12 +1668,12 @@ function assembleReviewEditorState(
         });
       }, switchOptions);
     },
-    add: (marker?: ReviewTelemetryMarker) => {
+    add: (marker?: ReviewTelemetryMarker, inline = false) => {
       if (core.busy || wiring.exporter.phase !== 'idle') return;
       const context = core.commands.capture();
       if (!context) return;
       core.beforeNoteSwitch(() => {
-        comments.add(marker, context);
+        comments.add(marker, context, inline ? taskKeys.get(core.commands) : undefined);
       });
     },
     displayRegion: reviewAnnotationDisplayRegion(
@@ -1683,7 +1763,21 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     updateBusy(value);
     setResizeActionBusy(false);
   };
-  const [message, setMessage] = useState<string | null>(null);
+  const [{ message, messageInfo }, setStatus] = useState<{
+    message: string | null;
+    messageInfo: boolean;
+  }>({ message: null, messageInfo: false });
+  const setMessage = useCallback(
+    (value: string | null | ((previous: string | null) => string | null)) => {
+      setStatus((previous) => {
+        const message = typeof value === 'function' ? value(previous.message) : value;
+        if (message === previous.message && (typeof value === 'function' || !previous.messageInfo))
+          return previous;
+        return { message, messageInfo: false };
+      });
+    },
+    []
+  );
   const raw = async (
     action: () => Promise<unknown>,
     success?: string,
@@ -1707,7 +1801,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     setMessage(null);
     try {
       await action();
-      if (success) setMessage(success);
+      if (success) setStatus({ message: success, messageInfo: true });
       return true;
     } catch (error) {
       setMessage(reviewActionFailure(error));
@@ -1730,6 +1824,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     isBusy: () => busyRef.current,
     setBusy,
     message,
+    messageInfo,
     setMessage,
     run: raw,
     canStart,

@@ -303,7 +303,7 @@ it('keeps image import undoable and saves Undo against its new revision', async 
   );
   await render();
   await editField('article#first .guide-step-title', 'Unsaved title');
-  await click('Resources');
+  await click('Project media');
   await click('Image library');
   await click('Library image', document.body);
   await click('Import selected', document.body);

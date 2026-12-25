@@ -21,7 +21,10 @@ export function VoiceModelPreferences({
   const preferences = controller.preferences;
   const models = controller.models;
   return (
-    <div className={`${settingsCompactWorkbenchClassName} space-y-3`}>
+    <div
+      className={`${settingsCompactWorkbenchClassName} space-y-1`}
+      aria-busy={preferences.saving || models.promptSaving}
+    >
       <SettingsControlRow label={translate('settings.voiceInput.backendLabel')}>
         <div data-ui="settings.voice.backend">
           <CompactSegmentedSelector
@@ -76,6 +79,30 @@ export function VoiceModelPreferences({
                   {preferences.transcription?.approvedModelCode}
                 </p>
               )}
+              {models.error ||
+              models.transcriptionUnavailable ||
+              models.correctionUnavailable ||
+              !models.transcription.models.length ||
+              (preferences.correction.enabled && !models.correction.models.length) ? (
+                <div className="grid justify-items-start gap-2 pt-1">
+                  {models.error && (
+                    <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
+                      {translate('settings.voiceInput.modelsError')}
+                    </p>
+                  )}
+                  <ProductActionButton
+                    compact
+                    tone="secondary"
+                    className="w-fit"
+                    disabled={models.loading || models.promptSaving}
+                    onClick={() => {
+                      void models.refresh();
+                    }}
+                  >
+                    {translate('settings.voiceInput.reloadModels')}
+                  </ProductActionButton>
+                </div>
+              ) : null}
             </div>
           </SettingsControlRow>
 
@@ -91,7 +118,7 @@ export function VoiceModelPreferences({
           </div>
           {preferences.correction.enabled ? (
             <>
-              <SettingsControlRow label={translate('settings.voiceInput.correctionModel')}>
+              <SettingsControlRow indented label={translate('settings.voiceInput.correctionModel')}>
                 <div data-ui="settings.voice.correction-model">
                   <AIModelSelector
                     loading={models.loading}
@@ -122,30 +149,6 @@ export function VoiceModelPreferences({
               <VoiceCorrectionPrompt models={models} disabled={disabled} />
             </>
           ) : null}
-          {models.error ||
-          models.transcriptionUnavailable ||
-          models.correctionUnavailable ||
-          !models.transcription.models.length ||
-          (preferences.correction.enabled && !models.correction.models.length) ? (
-            <div className="grid justify-items-start gap-2 px-2">
-              {models.error && (
-                <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
-                  {translate('settings.voiceInput.modelsError')}
-                </p>
-              )}
-              <ProductActionButton
-                compact
-                tone="secondary"
-                className="w-fit"
-                disabled={models.loading || models.promptSaving}
-                onClick={() => {
-                  void models.refresh();
-                }}
-              >
-                {translate('settings.voiceInput.reloadModels')}
-              </ProductActionButton>
-            </div>
-          ) : null}
         </>
       ) : null}
     </div>
@@ -160,7 +163,7 @@ function VoiceCorrectionPrompt({
   disabled: boolean;
 }) {
   return (
-    <div className="grid max-w-[720px] gap-1 px-2">
+    <div className="grid max-w-[600px] gap-1.5 pl-5 pt-1">
       <span
         id="voice-correction-prompt-label"
         className="text-[12px] text-[var(--sniptale-color-text-secondary)]"
@@ -183,7 +186,7 @@ function VoiceCorrectionPrompt({
       <div className="flex flex-wrap gap-2">
         <ProductActionButton
           compact
-          tone="secondary"
+          tone={models.promptDirty ? 'primary' : 'secondary'}
           data-ui="settings.voice.prompt-save"
           disabled={disabled || models.loading || models.promptSaving || !models.promptDirty}
           onClick={() => {

@@ -31,9 +31,12 @@ import {
   rasterSelectionIcons,
   rasterToolIcons,
 } from '../../raster-editing/tool-icons';
-import { NumericValueField } from '../../chrome/ui';
-import { InspectorSurface } from '../../../ui/compact-inspector-controls/layout';
-import './layer-tool-controls.css';
+import {
+  ParameterControl,
+  ParameterSample,
+  QuickOptionButton,
+} from '../../../ui/drawing-tools/parameter';
+import { rasterParameters, type RasterParameter } from '../../../features/editor/raster-parameters';
 import { CompactColorSelector } from '../../../ui/color-selector';
 
 type RasterSnapshot = ReturnType<EditorRasterRuntime['getSnapshot']>;
@@ -70,13 +73,14 @@ function RasterButton(props: {
   active?: boolean;
   disabled?: boolean;
   hint?: string;
+  title?: string;
 }) {
   return (
     <ContentToolbarButton
       type="button"
       tone="property"
       className={BUTTON_CLASS}
-      title={[message(props.name), props.hint].filter(Boolean).join('\n')}
+      title={props.title ?? [message(props.name), props.hint].filter(Boolean).join('\n')}
       aria-label={message(props.name)}
       aria-pressed={props.active}
       active={props.active ?? false}
@@ -109,42 +113,89 @@ function RasterGlyph({
   );
 }
 
-function RasterNumberField(props: {
-  name: 'tolerance' | 'grow' | 'brushSize' | 'hardness';
-  value: number;
-  max: number;
-  min?: number;
-  onChange: (value: number) => void;
-}) {
-  const unit = props.name === 'brushSize' || props.name === 'grow' ? 'px' : '%';
-  const label = message(props.name);
-  return (
-    <InspectorSurface
-      data-ui={`editor.raster.${props.name}`}
-      className="editor-raster-numeric flex h-7 w-28 shrink-0 items-center gap-1"
-    >
-      <span title={label}>
-        <RasterGlyph icon={rasterParameterIcons[props.name]} size={16} />
-      </span>
-      <NumericValueField
-        className="min-w-0 flex-1"
-        label={label}
-        stepperLabels={{
-          decrease: `${label} ${translate('editor.compact.decreaseAriaSuffix')}`,
-          increase: `${label} ${translate('editor.compact.increaseAriaSuffix')}`,
-        }}
-        value={props.value}
-        min={props.min ?? 0}
-        max={props.max}
-        unit={unit}
-        precision={0}
-        step={1}
-        keyboardStep
-        enterBehavior="blur"
-        onPreviewValue={props.onChange}
-        onCommitValue={props.onChange}
+function RasterSample({ name, index }: { name: RasterParameter; index: number }) {
+  const size = 4 + 4 * index;
+  if (name === 'brushSize')
+    return <span className="block rounded-full bg-current" style={{ width: size, height: size }} />;
+  if (name === 'hardness')
+    return (
+      <span
+        className="block rounded-full bg-current"
+        style={{ width: 10, height: 10, filter: `blur(${2 - index}px)` }}
       />
-    </InspectorSurface>
+    );
+  if (name === 'grow')
+    return (
+      <span
+        className="grid place-items-center rounded-[2px] border border-current"
+        style={{ width: 6 + index * 3, height: 6 + index * 3 }}
+      >
+        <span className="block h-1 w-1 bg-current" />
+      </span>
+    );
+  return (
+    <span className="flex gap-px">
+      {[0, 1, 2].map((n) => (
+        <span
+          key={n}
+          className="block h-2.5 w-1 rounded-[1px] bg-current"
+          style={{ opacity: n <= index ? 1 : 0.22 }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function RasterNumberField({
+  name,
+  runtime,
+  snapshot,
+}: {
+  name: RasterParameter;
+  runtime: EditorRasterRuntime;
+  snapshot: RasterSnapshot;
+}) {
+  const { unit, min, max, presets } = rasterParameters[name];
+  const value = snapshot.settings[name];
+  const manual = !snapshot.quickParameters?.[name];
+  const label = message(name);
+  const id = 'editor.raster.' + name;
+  const apply = (next: number) => runtime.updateSettings({ [name]: next });
+  return (
+    <ParameterControl
+      name={name}
+      dataUi={id}
+      modeId={id + '.mode'}
+      min={min}
+      max={max}
+      unit={unit}
+      value={value}
+      icon={<RasterGlyph icon={rasterParameterIcons[name]} size={16} />}
+      manual={manual}
+      onToggle={() => runtime.setQuickParameter(name, manual)}
+      label={label}
+      presets={presets}
+      stepperLabels={{
+        decrease: `${label} ${translate('editor.compact.decreaseAriaSuffix')}`,
+        increase: `${label} ${translate('editor.compact.increaseAriaSuffix')}`,
+      }}
+      onPreview={(next) => runtime.previewSettings({ [name]: next })}
+      onChange={apply}
+    >
+      {presets.map((choice, index) => (
+        <QuickOptionButton
+          key={choice}
+          dataUi={id + '.' + choice}
+          label={`${label}: ${choice}${unit}`}
+          active={choice === value}
+          onClick={() => apply(choice)}
+        >
+          <ParameterSample value={unit === '%' ? `${choice}%` : choice}>
+            <RasterSample name={name} index={index} />
+          </ParameterSample>
+        </QuickOptionButton>
+      ))}
+    </ParameterControl>
   );
 }
 
@@ -192,42 +243,29 @@ function RasterParameters(props: { runtime: EditorRasterRuntime; snapshot: Raste
       ) : null}
       {region ? (
         <div className={OPTIONS_GROUP_CLASS}>
-          <RasterNumberField
-            name="tolerance"
-            value={settings.tolerance}
-            max={100}
-            onChange={(tolerance) => runtime.updateSettings({ tolerance })}
-          />
-          <RasterNumberField
-            name="grow"
-            value={settings.grow}
-            max={32}
-            onChange={(grow) => runtime.updateSettings({ grow })}
-          />
+          <RasterNumberField name="tolerance" runtime={runtime} snapshot={snapshot} />
+          <RasterNumberField name="grow" runtime={runtime} snapshot={snapshot} />
           <RasterButton
             name="contiguous"
             active={settings.contiguous}
+            title={message(settings.contiguous ? 'onlyContiguous' : 'allMatchingAreas')}
             onClick={() => runtime.updateSettings({ contiguous: !settings.contiguous })}
           >
-            <RasterGlyph icon={rasterParameterIcons.contiguous} size={16} />
+            <RasterGlyph
+              icon={
+                settings.contiguous
+                  ? rasterParameterIcons.contiguous
+                  : rasterParameterIcons.disconnected
+              }
+              size={16}
+            />
           </RasterButton>
         </div>
       ) : null}
       {paint ? (
         <div className={OPTIONS_GROUP_CLASS}>
-          <RasterNumberField
-            name="brushSize"
-            value={settings.brushSize}
-            min={1}
-            max={512}
-            onChange={(brushSize) => runtime.updateSettings({ brushSize })}
-          />
-          <RasterNumberField
-            name="hardness"
-            value={settings.hardness}
-            max={100}
-            onChange={(hardness) => runtime.updateSettings({ hardness })}
-          />
+          <RasterNumberField name="brushSize" runtime={runtime} snapshot={snapshot} />
+          <RasterNumberField name="hardness" runtime={runtime} snapshot={snapshot} />
         </div>
       ) : null}
       {tool === 'crop' ? (

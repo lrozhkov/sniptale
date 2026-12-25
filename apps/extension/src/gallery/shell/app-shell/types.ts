@@ -21,9 +21,9 @@ import type {
 } from '../../state/types';
 import type { GalleryItem } from '../../library/items';
 import type { MediaFileImportConflictStrategy } from '../../library/import-types';
-import type { GallerySavedView } from '../../../composition/persistence/gallery-saved-views';
+import type { GallerySavedViewActionHandlers } from '../../library/sidebar/types';
 
-export interface GalleryAppLayoutProps {
+export interface GalleryAppLayoutProps extends GallerySavedViewActionHandlers {
   onTrashModeChange?: (value: boolean) => void;
   onRestoreTrash?: () => void;
   onPreviewRestoreTrash?: (item: GalleryItem) => Promise<boolean>;
@@ -51,7 +51,7 @@ export interface GalleryAppLayoutProps {
   onPendingMediaImportClose: () => void;
   onPendingWebSnapshotImportClose?: () => void;
   onWebSnapshotImportConfirm?: () => Promise<void>;
-  onMediaImportConfirm: (strategy: MediaFileImportConflictStrategy) => void;
+  onMediaImportConfirm: (strategy: MediaFileImportConflictStrategy) => Promise<void>;
   onPendingExportClose: () => void;
   onBackupExportConfirm: (options: MediaHubBackupExportOptions) => void;
   onBackupExportInspect: (
@@ -85,12 +85,6 @@ export interface GalleryAppLayoutProps {
   onScopeChange?: Dispatch<SetStateAction<GalleryScope>>;
   onActiveTagsChange: Dispatch<SetStateAction<string[]>>;
   onFacetFilterChange?: (id: GalleryFacetFilterId, values: string[]) => void;
-  onCreateSavedView?: (name: string) => Promise<GallerySavedView>;
-  onDeleteSavedView?: (view: GallerySavedView) => void;
-  onMoveSavedView?: (id: string, direction: 'down' | 'up') => void;
-  onResetFilters: () => void;
-  onSavedViewSelect?: (id: string) => void;
-  onUpdateSavedView?: () => Promise<void>;
   onSelectAllFiltered: () => void;
   onExportBackup: () => void;
   onImportBackupClick: () => void;

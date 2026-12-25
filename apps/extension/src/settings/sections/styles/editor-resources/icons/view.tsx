@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
@@ -13,16 +13,16 @@ import {
   SettingsGroup,
   SettingsStateChoice,
   settingsModalClassName,
-  settingsSectionClassName,
 } from '../../../../section-surface';
+import { settingsErrorClassName } from '../../../../section-surface/classes';
+import { ResourcePresetNameField } from '../preset-name-field';
 import { useIconsSettingsController } from './controller';
 
 type IconsSettingsState = ReturnType<typeof useIconsSettingsController>;
 
-const INLINE_ALERT_CLASS_NAME = [
-  'flex flex-wrap items-center justify-between gap-2 rounded-[4px] border',
-  'border-[var(--sniptale-color-border-soft)] px-3 py-2 text-[13px] leading-[18px]',
-  'text-[var(--sniptale-color-danger)]',
+const INLINE_ACTION_ALERT_CLASS_NAME = [
+  'flex flex-wrap items-center justify-between gap-2',
+  settingsErrorClassName,
 ].join(' ');
 
 function iconSettingsError(code: string, retryAt: number) {
@@ -47,14 +47,20 @@ function iconSettingsError(code: string, retryAt: number) {
   }
 }
 
-function IconsSourceSettings({ state }: { state: IconsSettingsState }) {
+function IconsSourceSettings({
+  state,
+  suppressError,
+}: {
+  state: IconsSettingsState;
+  suppressError: boolean;
+}) {
   const sourceInputRef = useRef<HTMLInputElement | null>(null);
   const disabled = state.busy || !state.settings;
   const sourceDirty = Boolean(state.url.trim() && state.url !== state.settings?.baseUrl);
   return (
-    <div className="space-y-4">
-      {state.error ? (
-        <div role="alert" className={INLINE_ALERT_CLASS_NAME}>
+    <div className="space-y-3">
+      {state.error && !suppressError ? (
+        <div role="alert" className={INLINE_ACTION_ALERT_CLASS_NAME}>
           <p>{iconSettingsError(state.error, state.retryAt)}</p>
           {state.error === 'load-failed' ? (
             <ProductActionButton
@@ -70,7 +76,18 @@ function IconsSourceSettings({ state }: { state: IconsSettingsState }) {
         </div>
       ) : null}
       <SettingsGroup title={translate('settings.editor.icons.connection')}>
-        <SettingsControlRow label={translate('settings.editor.icons.source')}>
+        <SettingsStateChoice
+          label={translate('settings.editor.icons.network')}
+          hint={translate('settings.editor.icons.networkDescription')}
+          value={state.settings?.networkEnabled ?? false}
+          disabled={disabled}
+          onChange={(next) => {
+            if (next !== (state.settings?.networkEnabled ?? false)) {
+              state.toggleNetwork();
+            }
+          }}
+        />
+        <SettingsControlRow indented label={translate('settings.editor.icons.source')}>
           <div className="flex w-full min-w-0 items-center gap-2">
             <div className="sniptale-text-value min-w-0 flex-1" data-framed="">
               <ProductInput
@@ -105,18 +122,7 @@ function IconsSourceSettings({ state }: { state: IconsSettingsState }) {
             </ProductActionButton>
           </div>
         </SettingsControlRow>
-        <SettingsStateChoice
-          label={translate('settings.editor.icons.network')}
-          description={translate('settings.editor.icons.networkDescription')}
-          value={state.settings?.networkEnabled ?? false}
-          disabled={disabled}
-          onChange={(next) => {
-            if (next !== (state.settings?.networkEnabled ?? false)) {
-              state.toggleNetwork();
-            }
-          }}
-        />
-        <SettingsControlRow label={translate('settings.editor.icons.connectionTest')}>
+        <SettingsControlRow indented label={translate('settings.editor.icons.connectionTest')}>
           <div className="flex flex-wrap items-center gap-2">
             <ProductActionButton
               compact
@@ -168,7 +174,13 @@ function IconsSourceSettings({ state }: { state: IconsSettingsState }) {
   );
 }
 
-function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
+function IconsCollectionSettings({
+  state,
+  onDialogStateChange,
+}: {
+  state: IconsSettingsState;
+  onDialogStateChange: (open: boolean, closedAfterError: boolean) => void;
+}) {
   const collectionNameInputRef = useRef<HTMLInputElement | null>(null);
   const [editing, setEditing] = useState<
     { id: string; incarnation: string; initialName: string } | 'new' | null
@@ -179,22 +191,32 @@ function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
     name: string;
   } | null>(null);
   const [name, setName] = useState('');
+  const [dialogError, setDialogError] = useState(false);
   const disabled = state.busy || !state.settings;
   const initialName = editing && editing !== 'new' ? editing.initialName : '';
   const hasUnsavedChanges = editing !== null && name.trim() !== initialName.trim();
+  const canSave = Boolean(name.trim()) && (editing === 'new' || hasUnsavedChanges);
+  const closeDialog = (closedAfterError = false) => {
+    setDialogError(false);
+    setEditing(null);
+    setName('');
+    onDialogStateChange(false, closedAfterError);
+  };
   const saveCollection = async () => {
-    if (!editing || !name.trim()) return;
+    if (!editing || !canSave) return;
+    setDialogError(false);
     const saved =
       editing === 'new'
         ? await state.createCollection(name.trim())
         : await state.renameCollection(editing.id, editing.incarnation, name.trim());
     if (saved) {
-      setEditing(null);
-      setName('');
+      closeDialog(false);
+    } else {
+      setDialogError(true);
     }
   };
   return (
-    <div className="space-y-3">
+    <>
       <SettingsCollection
         title={translate('settings.editor.icons.collections')}
         ariaLabel={translate('settings.editor.icons.collections')}
@@ -211,8 +233,10 @@ function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
           label: translate('settings.editor.icons.create'),
           disabled,
           onInvoke: () => {
+            setDialogError(false);
             setEditing('new');
             setName('');
+            onDialogStateChange(true, false);
           },
         }}
         onAction={(action) => {
@@ -225,12 +249,14 @@ function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
               name: collection.name,
             });
           if (action.type === 'edit') {
+            setDialogError(false);
             setEditing({
               id: collection.id,
               incarnation: collection.incarnation,
               initialName: collection.name,
             });
             setName(collection.name);
+            onDialogStateChange(true, false);
           }
         }}
       />
@@ -239,10 +265,7 @@ function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
         title={translate(
           editing === 'new' ? 'settings.editor.icons.create' : 'settings.editor.icons.rename'
         )}
-        onClose={() => {
-          setEditing(null);
-          setName('');
-        }}
+        onClose={() => closeDialog(dialogError)}
         closeDisabled={state.busy}
         hasUnsavedChanges={hasUnsavedChanges}
         footerPlacement="content"
@@ -251,43 +274,36 @@ function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
         {({ requestClose }) => (
           <>
             <ProductModalBody compact>
-              <label className="grid gap-1 text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-                {translate('settings.editor.icons.newCollection')}
-                <div className="sniptale-text-value" data-framed="">
-                  <ProductInput
-                    ref={collectionNameInputRef}
-                    autoFocus
-                    className="w-full"
-                    maxLength={120}
-                    disabled={state.busy}
-                    value={name}
-                    aria-label={translate(
-                      editing === 'new'
-                        ? 'settings.editor.icons.newCollection'
-                        : 'settings.editor.icons.rename'
-                    )}
-                    placeholder={translate('settings.editor.icons.newCollection')}
-                    onChange={(event) => setName(event.currentTarget.value)}
-                    onKeyDown={(event) => {
-                      if (event.nativeEvent.isComposing) return;
-                      if (event.key === 'Enter' && name.trim()) {
-                        event.preventDefault();
-                        void saveCollection();
-                      }
-                    }}
-                  />
-                  {!state.busy && name ? (
-                    <InspectorFieldClear
-                      label={translate(
-                        editing === 'new'
-                          ? 'settings.editor.icons.newCollection'
-                          : 'settings.editor.icons.rename'
-                      )}
-                      target={collectionNameInputRef}
-                    />
-                  ) : null}
+              {dialogError && state.error ? (
+                <div role="alert" className={`${settingsErrorClassName} mb-3`}>
+                  <p>{iconSettingsError(state.error, state.retryAt)}</p>
                 </div>
-              </label>
+              ) : null}
+              <ResourcePresetNameField
+                inputRef={collectionNameInputRef}
+                label={translate('settings.editor.icons.newCollection')}
+                ariaLabel={translate(
+                  editing === 'new'
+                    ? 'settings.editor.icons.newCollection'
+                    : 'settings.editor.icons.rename'
+                )}
+                placeholder={translate('settings.editor.icons.newCollection')}
+                autoFocus
+                maxLength={120}
+                disabled={state.busy}
+                value={name}
+                onChange={(nextName) => {
+                  setName(nextName);
+                  setDialogError(false);
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === 'Enter' && canSave) {
+                    event.preventDefault();
+                    void saveCollection();
+                  }
+                }}
+              />
             </ProductModalBody>
             <ProductModalFooter compact>
               <ProductActionButton
@@ -303,7 +319,7 @@ function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
                 compact
                 tone="primary"
                 type="button"
-                disabled={state.busy || !name.trim()}
+                disabled={state.busy || !canSave}
                 onClick={() => void saveCollection()}
               >
                 {translate(
@@ -332,7 +348,7 @@ function IconsCollectionSettings({ state }: { state: IconsSettingsState }) {
           }
         }}
       />
-    </div>
+    </>
   );
 }
 
@@ -392,15 +408,30 @@ function IconsPresetSettings({ state }: { state: IconsSettingsState }) {
 
 export function IconsSettings() {
   const state = useIconsSettingsController();
+  const [collectionDialogOpen, setCollectionDialogOpen] = useState(false);
+  const [suppressedDialogError, setSuppressedDialogError] = useState(false);
+  useEffect(() => {
+    if (state.busy) setSuppressedDialogError(false);
+  }, [state.busy]);
+  const showCatalogCollections = state.catalog !== null || state.error !== 'load-failed';
   return (
-    <section
-      className={settingsSectionClassName}
-      data-ui="settings.editor-resources.icons"
-      aria-busy={state.busy}
-    >
-      <IconsSourceSettings state={state} />
-      <IconsCollectionSettings state={state} />
-      <IconsPresetSettings state={state} />
+    <section className="space-y-4" data-ui="settings.editor-resources.icons" aria-busy={state.busy}>
+      <IconsSourceSettings
+        state={state}
+        suppressError={collectionDialogOpen || suppressedDialogError}
+      />
+      {showCatalogCollections ? (
+        <>
+          <IconsCollectionSettings
+            state={state}
+            onDialogStateChange={(open, closedAfterError) => {
+              setCollectionDialogOpen(open);
+              setSuppressedDialogError(!open && closedAfterError);
+            }}
+          />
+          <IconsPresetSettings state={state} />
+        </>
+      ) : null}
     </section>
   );
 }

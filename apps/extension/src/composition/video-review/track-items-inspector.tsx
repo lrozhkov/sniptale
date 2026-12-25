@@ -1,10 +1,22 @@
 import { GraphicsLayers, type ReorderLayers } from './graphics-layers';
 import { useReviewRemoval } from './review-removal';
 import { useCallback, useMemo, useState, useRef, useLayoutEffect, useContext } from 'react';
-import { ReviewProjectSources } from './project-sources';
+import { ReviewProjectSources, TrackItemBody } from './project-sources';
 import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
 import { SequenceControlsContext } from './sequence-controls';
-import { ChevronRight, Trash2, X } from 'lucide-react';
+import { SequenceSoundSelection } from './sequence-audio';
+import {
+  ChevronRight,
+  Film,
+  Layers,
+  Mic,
+  MousePointerClick,
+  Music,
+  Palette,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import type { LoadedReview } from './use-session';
@@ -13,7 +25,13 @@ import type { QuickEditAdvancedState } from '../../features/video/review/advance
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import type { useReviewAudio } from './use-review-audio';
 import { HistoryCheckbox } from './action-history-list';
-import { ReviewButton, reviewDeleteButtonClassName, reviewTimeLabel } from './controls';
+import {
+  ReviewButton,
+  reviewDeleteButtonClassName,
+  reviewIconButtonClassName,
+  reviewTextButtonClassName,
+  reviewTimeLabel,
+} from './controls';
 import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditPlanConflict,
@@ -22,9 +40,9 @@ import { buildReviewAudioTimeMap } from '../../features/video/review/timeline';
 import { createReviewEditDeleteOperation } from '../../features/video/review/document';
 import { simpleEditConflictMessageKey } from './use-edits';
 import { reviewTrackItems, removeReviewTrackItems, type ReviewTrackItem } from './track-items';
+import { reviewSelectionIcon } from './selected-properties';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { ReviewSearchField } from './search-field';
-import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import './action-history.css';
 import './track-items.css';
 
@@ -39,11 +57,24 @@ type CollectionCommands = {
   setMessage?: ((message: string | null) => void) | undefined;
 };
 
+const EMPTY_MARKERS = [] as const;
+
+function fallbackTrackItemIcon(track: QuickEditTrack, styleLane: boolean | undefined) {
+  if (styleLane) return Palette;
+  if (track === 'source') return Film;
+  if (track === 'originalAudio') return Volume2;
+  if (track === 'voiceover') return Mic;
+  if (track === 'music') return Music;
+  if (track === 'annotationEffects') return Layers;
+  return MousePointerClick;
+}
+
 /** Track collections share History row/checkbox styling and keep batch choice separate from opening. */
 export function ReviewTrackItemsInspector(props: {
   track: QuickEditTrack;
   reorderLayers?: ReorderLayers | undefined;
   styleLane?: boolean;
+  canvasGraphics?: boolean;
   document: ReviewDocument;
   advanced: QuickEditAdvancedState;
   selection: ReviewSelection;
@@ -59,6 +90,8 @@ export function ReviewTrackItemsInspector(props: {
   const sequence = track === 'source' && !props.styleLane ? document.sequence : undefined;
   const pendingOwners = useContext(PendingFocusOwners);
   const controls = useContext(SequenceControlsContext);
+  const soundSelection = useContext(SequenceSoundSelection);
+  const activeSequence = controls?.cuts?.sequence ?? document.sequence;
   const styles = props.styleLane ? controls?.track?.styles : undefined;
   const video = controls?.track?.id;
   const selectLabel = translate('gallery.videoReview.trackItemsSelect');
@@ -69,13 +102,15 @@ export function ReviewTrackItemsInspector(props: {
   const list = useRef<HTMLUListElement>(null);
   // Resolve overlap only among regions owned by the inspected video.
   const saved = document.sequence;
+  const global = track === 'annotationEffects' && !!props.canvasGraphics;
   const content = useMemo(() => {
+    if (global) return { ...advanced, zoom: { ...advanced.zoom, regions: [] } };
     if (!saved || !video || (track !== 'zoom' && track !== 'annotationEffects')) return advanced;
     const regions = advanced.zoom.regions.filter(
       (region) => videoItemOwner(saved, 'focus', region.id, pendingOwners) === video
     );
     return { ...advanced, zoom: { ...advanced.zoom, regions } };
-  }, [advanced, saved, video, track, pendingOwners]);
+  }, [advanced, saved, video, track, pendingOwners, global]);
   const rows = useMemo<ReviewTrackItem[]>(
     () =>
       styles
@@ -98,7 +133,11 @@ export function ReviewTrackItemsInspector(props: {
           }))
         : reviewTrackItems({
             track,
-            document: { ...document, advancedContent: content },
+            document: {
+              ...document,
+              ...(activeSequence ? { sequence: activeSequence } : {}),
+              advancedContent: content,
+            },
             source: resource.source,
             filename: resource.filename,
             assets: props.audio.assets,
@@ -106,8 +145,16 @@ export function ReviewTrackItemsInspector(props: {
             locale,
           }).filter((row) => {
             if (sequence && row.id === 'source' && !row.removable) return false;
-            if (!document.sequence || !video) return true;
             const graphics = advanced.annotationEffects;
+            if (row.selection.kind === 'annotation-effect') {
+              const item =
+                graphics?.shapeClips?.find((item) => item.id === row.id) ??
+                graphics?.textClips?.find((item) => item.id === row.id) ??
+                graphics?.instances.find((item) => item.id === row.id);
+              if (global || item?.graphicTrack === null)
+                return global && item?.graphicTrack === null;
+            }
+            if (!document.sequence || !video) return true;
             const kind =
               row.selection.kind === 'cursor-motion'
                 ? 'cursor'
@@ -122,9 +169,11 @@ export function ReviewTrackItemsInspector(props: {
           }),
     [
       styles,
+      global,
       content,
       video,
       sequence,
+      activeSequence,
       track,
       document,
       snapshots,
@@ -135,13 +184,20 @@ export function ReviewTrackItemsInspector(props: {
       locale,
     ]
   );
-  // Motion and annotation IDs belong to separate namespaces on the same row.
+  // Motion, annotation, and sequence sound IDs belong to separate namespaces on the same row.
   const keyOf = useCallback(
     (row: ReviewTrackItem) =>
-      track === 'zoom' || track === 'annotationEffects' ? row.timelineKey! : row.id,
+      track === 'zoom' ||
+      track === 'annotationEffects' ||
+      track === 'voiceover' ||
+      track === 'music'
+        ? row.timelineKey!
+        : row.id,
     [track]
   );
-  const locked = !!advanced.ui.lockedTracks?.[track];
+  const locked = global
+    ? !!advanced.annotationEffects?.canvasGraphics?.locked
+    : !!advanced.ui.lockedTracks?.[track];
   const available = useMemo(
     () => new Set(rows.filter((row) => row.removable).map(keyOf)),
     [rows, keyOf]
@@ -171,6 +227,18 @@ export function ReviewTrackItemsInspector(props: {
     previous.current = null;
   }, [navigation.shown, track, controls?.clip?.id]);
   const open = (row: ReviewTrackItem, trigger: HTMLElement, keyboard: boolean) => {
+    if (row.sequenceSound) {
+      if (!soundSelection) return;
+      soundSelection.open(row.sequenceSound);
+      requestAnimationFrame(() => {
+        if (!row.timelineKey) return;
+        const target = window.document.querySelector<HTMLElement>(
+          `[data-review-removal-key="${CSS.escape(row.timelineKey)}"]`
+        );
+        target?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      });
+      return;
+    }
     if (row.selection.kind === 'none') return;
     commands.open(row.selection, () => {
       if (navigation.openFromList) navigation.openFromList(trigger, { keyboard });
@@ -274,7 +342,13 @@ export function ReviewTrackItemsInspector(props: {
                 );
             }
           } else {
-            after = removeReviewTrackItems(before, track, ids, duration, audioTimeline);
+            after = removeReviewTrackItems(
+              before,
+              track,
+              new Set(selectedRows.map((row) => row.id)),
+              duration,
+              audioTimeline
+            );
           }
           if (before !== after) {
             await commands.session.commit({
@@ -293,51 +367,90 @@ export function ReviewTrackItemsInspector(props: {
     }
   };
   const activeSelection = selection;
+  const iconLookups = useMemo(() => {
+    const graphics = advanced.annotationEffects;
+    return {
+      edits:
+        track === 'source' ? new Map(document.edits.map((item) => [item.id, item])) : undefined,
+      zoomRegions:
+        track === 'zoom' || track === 'annotationEffects'
+          ? new Map(content.zoom.regions.map((item) => [item.id, item]))
+          : undefined,
+      textClips:
+        track === 'annotationEffects'
+          ? new Set(graphics?.textClips?.map((item) => item.id))
+          : undefined,
+      effectInstances:
+        track === 'annotationEffects'
+          ? new Set(graphics?.instances.map((item) => item.id))
+          : undefined,
+    };
+  }, [track, document.edits, content.zoom.regions, advanced.annotationEffects]);
   const itemRows = useMemo(
     () =>
       filtered.slice(0, limit).map((row) => {
-        const actionable = row.selection.kind !== 'none';
+        const actionable =
+          row.selection.kind !== 'none' || (!!row.sequenceSound && !!soundSelection);
+        const selectable = !locked && row.removable;
+        const active = row.sequenceSound
+          ? soundSelection?.id === row.sequenceSound.id
+          : actionable && JSON.stringify(row.selection) === JSON.stringify(activeSelection);
+        const RowIcon =
+          reviewSelectionIcon({
+            selection: row.selection,
+            markers: EMPTY_MARKERS,
+            advanced,
+            track,
+            editing: {
+              selected:
+                row.selection.kind === 'edit' ? (iconLookups.edits?.get(row.id) ?? null) : null,
+            },
+            ...(row.selection.kind === 'zoom'
+              ? { zoomRegion: iconLookups.zoomRegions?.get(row.id) }
+              : {}),
+            ...(row.selection.kind === 'annotation-effect'
+              ? {
+                  annotation: {
+                    isTextClip: iconLookups.textClips?.has(row.id),
+                    isEffectInstance: iconLookups.effectInstances?.has(row.id),
+                  },
+                }
+              : {}),
+          }) ?? fallbackTrackItemIcon(track, props.styleLane);
         const content = (
-          <span className="review-track-items-body">
-            <TextWithOverflowHint
-              className="review-history-target block truncate"
-              text={row.label}
-            />
-            <span className="review-track-items-meta">
-              <span className="shrink-0 tabular-nums">
-                {reviewTimeLabel(row.start)}
-                {row.end > row.start ? ` – ${reviewTimeLabel(row.end)}` : ''}
-              </span>
-              {row.detail ? <TextWithOverflowHint className="truncate" text={row.detail} /> : null}
-              {row.inactive ? (
-                <span className="review-track-items-status shrink-0">
-                  · {translate('gallery.videoReview.trackItemInactive')}
-                </span>
-              ) : null}
-            </span>
-          </span>
+          <TrackItemBody
+            label={row.label}
+            time={
+              reviewTimeLabel(row.start) +
+              (row.end > row.start ? ' – ' + reviewTimeLabel(row.end) : '')
+            }
+            detail={row.detail}
+            status={row.inactive ? translate('gallery.videoReview.trackItemInactive') : undefined}
+          />
         );
         return (
           <li
             key={keyOf(row)}
             className="review-history-row"
             data-static={!actionable || undefined}
-            data-active={
-              (actionable && JSON.stringify(row.selection) === JSON.stringify(activeSelection)) ||
-              undefined
-            }
+            data-active={active || undefined}
             data-selected={checked.includes(keyOf(row)) || undefined}
             data-track-item={row.id}
           >
-            {!locked && row.removable ? (
-              <HistoryCheckbox
-                label={[selectLabel, row.label, reviewTimeLabel(row.start)].join(' ')}
-                checked={checked.includes(keyOf(row))}
-                onChange={(value) => toggleRow(keyOf(row), value)}
-              />
-            ) : (
-              <span className="w-4 shrink-0" aria-hidden="true" />
-            )}
+            <span
+              className="review-list-row-lead"
+              data-selectable={selectable || undefined}
+              aria-hidden={!selectable || undefined}
+            >
+              <RowIcon size={16} aria-hidden="true" className="review-list-row-icon" />
+              {selectable ? (
+                <HistoryCheckbox
+                  label={[selectLabel, row.label, reviewTimeLabel(row.start)].join(' ')}
+                  checked={checked.includes(keyOf(row))}
+                  onChange={(value) => toggleRow(keyOf(row), value)}
+                />
+              ) : null}
+            </span>
             {actionable ? (
               <button
                 type="button"
@@ -353,7 +466,22 @@ export function ReviewTrackItemsInspector(props: {
           </li>
         );
       }),
-    [locked, filtered, limit, checked, activeSelection, selectLabel, openRow, toggleRow, keyOf]
+    [
+      locked,
+      track,
+      props.styleLane,
+      advanced,
+      iconLookups,
+      filtered,
+      limit,
+      checked,
+      activeSelection,
+      soundSelection,
+      selectLabel,
+      openRow,
+      toggleRow,
+      keyOf,
+    ]
   );
   if (props.reorderLayers)
     return (
@@ -361,11 +489,14 @@ export function ReviewTrackItemsInspector(props: {
         key={video}
         rows={rows}
         disabled={disabled}
-        locked={locked || !!controls?.track?.locked}
+        locked={locked || (!global && !!controls?.track?.locked)}
         onOpen={openRow}
         onReorder={props.reorderLayers}
       />
     );
+  const effectiveSequence = sequence ? (controls?.cuts?.sequence ?? sequence) : undefined;
+  const showToolbar = rows.length > 0 || !!effectiveSequence?.sources.length || query.length > 0;
+  const showSelection = (!locked && matching.length > 0) || checked.length > 0;
   return (
     <fieldset
       disabled={disabled}
@@ -373,63 +504,66 @@ export function ReviewTrackItemsInspector(props: {
       data-ui="gallery.videoReview.trackItems"
       data-track={track}
     >
-      <div className="review-track-items-toolbar">
-        <ReviewSearchField
-          label={translate('gallery.videoReview.trackItemsSearch')}
-          query={query}
-          onChange={(query) => {
-            setQuery(query);
-            setLimit(50);
-          }}
-        />
-        {!sequence || available.size > 0 ? (
-          <div className="review-history-selection">
-            <HistoryCheckbox
-              label={translate('gallery.videoReview.trackItemsSelectAll')}
-              checked={!!matching.length && count === matching.length}
-              mixed={count > 0 && count < matching.length}
-              disabled={locked || disabled || !matching.length}
-              onChange={(value) =>
-                setSelected(
-                  value
-                    ? [...new Set([...checked, ...matching])]
-                    : checked.filter((id) => !matching.includes(id))
-                )
-              }
-            />
-            <span className="min-w-0 flex-1 text-xs tabular-nums">
-              {translate('gallery.videoReview.historySelected')}: {checked.length}
-            </span>
-            {checked.length ? (
-              <>
-                <ReviewButton
-                  label={translate('gallery.videoReview.trackItemsClearSelection')}
-                  onClick={() => setSelected([])}
-                >
-                  <X size={15} aria-hidden="true" />
-                </ReviewButton>
-                <ReviewButton
-                  label={translate('gallery.videoReview.trackItemsDeleteSelected')}
-                  className={reviewDeleteButtonClassName}
-                  disabled={locked}
-                  onClick={() => void remove()}
-                >
-                  <Trash2 size={15} aria-hidden="true" />
-                </ReviewButton>
-              </>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      {showToolbar ? (
+        <div className="review-track-items-toolbar" data-query={query !== '' || undefined}>
+          <ReviewSearchField
+            label={translate('gallery.videoReview.trackItemsSearch')}
+            query={query}
+            onChange={(query) => {
+              setQuery(query);
+              setLimit(50);
+            }}
+          />
+          {showSelection ? (
+            <div className="review-history-selection" data-empty={!checked.length || undefined}>
+              <HistoryCheckbox
+                label={translate('gallery.videoReview.trackItemsSelectAll')}
+                checked={!!matching.length && count === matching.length}
+                mixed={count > 0 && count < matching.length}
+                disabled={locked || disabled || !matching.length}
+                onChange={(value) =>
+                  setSelected(
+                    value
+                      ? [...new Set([...checked, ...matching])]
+                      : checked.filter((id) => !matching.includes(id))
+                  )
+                }
+              />
+              <span className="min-w-0 flex-1 text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
+                {translate('gallery.videoReview.historySelected')}: {checked.length}
+              </span>
+              {checked.length ? (
+                <>
+                  <ReviewButton
+                    label={translate('gallery.videoReview.trackItemsClearSelection')}
+                    className={reviewIconButtonClassName}
+                    onClick={() => setSelected([])}
+                  >
+                    <X size={15} aria-hidden="true" />
+                  </ReviewButton>
+                  <ReviewButton
+                    label={translate('gallery.videoReview.trackItemsDeleteSelected')}
+                    className={reviewDeleteButtonClassName}
+                    disabled={locked}
+                    onClick={() => void remove()}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </ReviewButton>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <ul
         ref={list}
         className="review-track-items-results"
         aria-label={translate('gallery.videoReview.trackItemsList')}
       >
-        {sequence && (
+        {effectiveSequence && (
           <ReviewProjectSources
             trackId={video}
-            sequence={controls?.cuts?.sequence ?? sequence}
+            sequence={effectiveSequence}
             controls={controls}
             onOpen={navigation.openFromList}
             locale={locale}
@@ -438,11 +572,8 @@ export function ReviewTrackItemsInspector(props: {
           />
         )}
         {itemRows}
-        {!sequence && !filtered.length ? (
-          <li
-            className="px-2 py-4 text-xs text-[var(--sniptale-color-text-secondary)]"
-            role="status"
-          >
+        {!effectiveSequence && !filtered.length ? (
+          <li className="review-track-items-empty" role="status">
             {translate(
               rows.length
                 ? 'gallery.videoReview.trackItemsNoMatches'
@@ -453,6 +584,7 @@ export function ReviewTrackItemsInspector(props: {
       </ul>
       {filtered.length > limit ? (
         <ReviewButton
+          className={reviewTextButtonClassName}
           label={translate('gallery.videoReview.trackItemsMore')}
           onClick={() => setLimit(limit + 50)}
         />

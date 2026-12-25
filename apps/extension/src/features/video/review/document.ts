@@ -1,3 +1,4 @@
+import { followTasks } from './montage/structure';
 import {
   reviewTransitionPlacementOccupied,
   sameReviewTransitionPlacement,
@@ -407,6 +408,15 @@ export function applyReviewOperation(
   legacyGaps?: 'none' | 'empty' | 'focus'
 ): ReviewDocument {
   let next = applyOperation(document, operation, source);
+  if (operation.target === 'sequence' && document.sequence && next.sequence) {
+    const annotations = followTasks(
+      document.sequence,
+      next.sequence,
+      document.annotations,
+      durationOf(next, source)
+    );
+    if (annotations !== document.annotations) next = { ...next, annotations };
+  }
   // A targeted content edit already carries its accepted bindings in the sequence delta.
   const targeted =
     legacyGaps === undefined &&

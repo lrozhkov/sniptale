@@ -1,10 +1,10 @@
 import { renderEditorPresetPreview } from '../../../../../features/editor/presets/preview';
 import { getEditorPresetDisplayName } from '../../../../../features/editor/presets/display';
 import { translate } from '../../../../../platform/i18n';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
 import {
   SettingsCollection,
-  settingsPanelClassName,
+  settingsSectionClassName,
   type SettingsCollectionAction,
   type SettingsCollectionItem,
   type SettingsCollectionMoveIntent,
@@ -50,33 +50,29 @@ export function ToolPresetsSettings() {
   };
 
   return (
-    <div className={settingsPanelClassName}>
-      <section className="space-y-3">
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {TOOL_PRESET_OWNERS.map((owner) => (
-            <ProductActionButton
-              key={owner}
-              compact
-              tone="toggle"
-              active={selection.owner === owner}
-              aria-pressed={selection.owner === owner}
-              onClick={() => selection.setOwner(owner)}
-            >
-              {getToolPresetOwnerLabel(owner)}
-            </ProductActionButton>
-          ))}
-        </div>
-        <SettingsCollection
+    <section className={settingsSectionClassName}>
+      <div className="w-full max-w-[360px]">
+        <CompactSegmentedSelector
           ariaLabel={translate('settings.editor.toolPresetsTitle')}
-          title={translate('settings.editor.toolPresetsTitle')}
-          items={items}
-          onAction={onAction}
-          onMove={onMove}
+          columns={2}
+          value={selection.owner}
+          options={TOOL_PRESET_OWNERS.map((owner) => ({
+            value: owner,
+            label: getToolPresetOwnerLabel(owner),
+          }))}
+          onChange={(owner) => selection.setOwner(owner)}
         />
-        <p className="text-xs text-[var(--sniptale-color-text-dim)]">
-          {translate('settings.editor.createInEditorHint')}
-        </p>
-      </section>
-    </div>
+      </div>
+      <SettingsCollection
+        ariaLabel={translate('settings.editor.toolPresetsTitle')}
+        title={translate('settings.editor.toolPresetsTitle')}
+        items={items}
+        onAction={onAction}
+        onMove={onMove}
+      />
+      <p className="text-xs text-[var(--sniptale-color-text-dim)]">
+        {translate('settings.editor.createInEditorHint')}
+      </p>
+    </section>
   );
 }

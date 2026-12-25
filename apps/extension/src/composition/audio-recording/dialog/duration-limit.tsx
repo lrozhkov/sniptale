@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
-import { ProductInput, ProductToggle } from '@sniptale/ui/product-form-controls';
+import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { translate } from '../../../platform/i18n';
+import { CompactStateButton } from '../../../ui/compact-inspector-controls';
 
 /** Number inputs use ASCII seconds; the presentation never becomes the capture authority. */
 function durationText(value: number) {
@@ -44,13 +45,12 @@ export function RecordingDurationLimit(props: {
   return (
     <div className="grid gap-1 text-xs" data-ui="audio-recording.duration-options">
       <div className="flex min-h-10 items-center gap-2">
-        <ProductToggle
-          size="sm"
-          checked={value.enabled}
+        <CompactStateButton
           data-ui="audio-recording.duration-limit"
+          value={value.enabled}
           aria-labelledby={labelId}
           disabled={props.disabled}
-          onClick={() => value.setEnabled(!value.enabled)}
+          onChange={value.setEnabled}
         />
         <span id={labelId} className="min-w-0 flex-1">
           {label}

@@ -94,6 +94,14 @@ export function differenceOfSequence(before: ReviewSequence, after: ReviewSequen
     if (changed && !equal(track, changed)) updates.push(trackDifference(track, changed));
   }
   return {
+    ...(before.structure || after.structure
+      ? {
+          structure: difference(
+            before.structure ? [before.structure] : [],
+            after.structure ? [after.structure] : []
+          ),
+        }
+      : {}),
     ...(before.composition !== after.composition
       ? {
           composition: difference(
@@ -146,6 +154,12 @@ export function replaySequenceChange(
     if (!track) throw new RangeError('missing-track');
     return track;
   });
+  const structure = replace(
+    sequence.structure ? [sequence.structure] : [],
+    change.structure ?? null,
+    direction
+  );
+  if (structure.length > 1) throw new RangeError('before-mismatch');
   const unplaced = replace(sequence.unplaced ?? [], change.unplaced ?? null, direction);
   const composition = replace(
     sequence.composition ? [sequence.composition] : [],
@@ -154,6 +168,7 @@ export function replaySequenceChange(
   );
   if (composition.length > 1) throw new RangeError('before-mismatch');
   const result = {
+    ...(structure[0] ? { structure: structure[0] } : {}),
     ...(composition[0] ? { composition: composition[0] } : {}),
     ...(unplaced.length ? { unplaced } : {}),
     tracks,

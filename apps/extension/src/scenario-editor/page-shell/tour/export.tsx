@@ -2,10 +2,10 @@ import { SelectField } from '../../../ui/compact-inspector-controls/controls';
 import { TourExportPreview } from './export-preview';
 import { useState } from 'react';
 import { Download, Image, MonitorSmartphone, Play, RotateCcw, X } from 'lucide-react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { GuideExportWorkspace } from '../export-workspace';
 import { GuideInspectorGroup } from '../inspector';
+import { ScenarioInspectorActionButton } from '../inspector-actions';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../../platform/i18n';
 import { formatBytes } from '../../../platform/i18n/format-bytes';
@@ -29,6 +29,7 @@ export function TourHtmlExport({
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [replay, setReplay] = useState(0);
   const busy = job.status === 'preparing' || job.status === 'saving';
+  const isError = job.status === 'failed' || job.status === 'history-failed';
   return (
     <GuideExportWorkspace
       preferenceScope="tour-html"
@@ -55,13 +56,7 @@ export function TourHtmlExport({
             </p>
           ) : (
             <div className="tour-export-idle">
-              <ProductActionButton
-                title={t('scenario.editor.tourHtmlPrepare')}
-                onClick={() => void job.prepare()}
-              >
-                <Play size={16} aria-hidden="true" />
-                {t('scenario.editor.tourHtmlPrepare')}
-              </ProductActionButton>
+              <MonitorSmartphone size={32} aria-hidden="true" />
               <p>{t('scenario.editor.tourHtmlPrepareHint')}</p>
             </div>
           )}
@@ -77,6 +72,7 @@ export function TourHtmlExport({
             <SelectField
               label={t('scenario.editor.tourHtmlPreview')}
               hideLabel
+              className="tour-export-choice"
               value={viewport}
               options={[
                 { value: 'desktop', label: t('scenario.editor.tourHtmlDesktop') },
@@ -84,15 +80,15 @@ export function TourHtmlExport({
               ]}
               onChange={setViewport}
             />
-            <ContentToolbarButton
-              className="guide-labeled-action"
-              title={t('scenario.editor.tourCameraReplay')}
-              disabled={!job.ready}
-              onClick={() => setReplay((value) => value + 1)}
-            >
-              <RotateCcw size={16} aria-hidden="true" />
-              <span>{t('scenario.editor.tourCameraReplay')}</span>
-            </ContentToolbarButton>
+            {job.ready && (
+              <ScenarioInspectorActionButton
+                title={t('scenario.editor.tourCameraReplay')}
+                onClick={() => setReplay((value) => value + 1)}
+              >
+                <RotateCcw size={16} aria-hidden="true" />
+                <span>{t('scenario.editor.tourCameraReplay')}</span>
+              </ScenarioInspectorActionButton>
+            )}
           </GuideInspectorGroup>
           <GuideInspectorGroup id="htmlImages" icon={Image} title={t('scenario.editor.htmlImages')}>
             <TourImageSettings t={t} options={options} busy={busy} onChange={setOptions} />
@@ -106,12 +102,10 @@ export function TourHtmlExport({
       status={
         job.status === 'idle' || job.status === 'preparing' ? undefined : (
           <p
-            role="status"
-            aria-live="polite"
+            role={isError ? 'alert' : 'status'}
+            aria-live={isError ? undefined : 'polite'}
             className="guide-export-status"
-            data-tone={
-              job.status === 'failed' || job.status === 'history-failed' ? 'error' : undefined
-            }
+            data-tone={isError ? 'error' : undefined}
           >
             {job.status === 'saving' ? (
               t('scenario.editor.guideHtmlPreparing')
@@ -128,30 +122,34 @@ export function TourHtmlExport({
       actions={
         <>
           <ProductActionButton
-            tone="secondary"
+            tone={job.ready ? 'secondary' : 'primary'}
+            data-command-layout="multiline"
             title={t('scenario.editor.tourHtmlPrepare')}
             disabled={busy}
             onClick={() => void job.prepare()}
           >
             <Play size={16} aria-hidden="true" />
-            {t('scenario.editor.tourHtmlPrepare')}
+            <span>{t('scenario.editor.tourHtmlPrepare')}</span>
           </ProductActionButton>
           <ProductActionButton
+            tone={job.ready ? 'primary' : 'secondary'}
+            data-command-layout="multiline"
             title={t('scenario.editor.htmlSave')}
             disabled={busy || !job.ready}
             onClick={() => void job.save()}
           >
             <Download size={16} aria-hidden="true" />
-            {t('scenario.editor.htmlSave')}
+            <span>{t('scenario.editor.htmlSave')}</span>
           </ProductActionButton>
           {busy && (
             <ProductActionButton
               tone="secondary"
+              data-command-layout="multiline"
               title={t('common.actions.cancel')}
               onClick={job.cancel}
             >
               <X size={16} aria-hidden="true" />
-              {t('common.actions.cancel')}
+              <span>{t('common.actions.cancel')}</span>
             </ProductActionButton>
           )}
         </>
@@ -177,6 +175,7 @@ function TourImageSettings({
       <SelectField
         label={t('scenario.editor.htmlImages')}
         hideLabel
+        className="tour-export-choice"
         value={options.optimize ? 'optimized' : 'original'}
         disabled={busy}
         options={[
@@ -187,30 +186,26 @@ function TourImageSettings({
       />
       {options.optimize && (
         <>
-          <div className="tour-export-field">
-            <SelectField
-              label={t('scenario.editor.tourHtmlResolution')}
-              value={String(options.maxEdge)}
-              disabled={busy}
-              options={[1280, 1920, 2560, 3840].map((value) => ({
-                value: String(value),
-                label: `${value} px`,
-              }))}
-              onChange={(maxEdge) => onChange({ ...options, maxEdge: Number(maxEdge) })}
-            />
-          </div>
-          <div className="tour-export-field">
-            <SelectField
-              label={t('scenario.editor.tourHtmlQuality')}
-              value={String(options.quality)}
-              disabled={busy}
-              options={[0.75, 0.85, 0.95].map((value) => ({
-                value: String(value),
-                label: `${Math.round(value * 100)}%`,
-              }))}
-              onChange={(quality) => onChange({ ...options, quality: Number(quality) })}
-            />
-          </div>
+          <SelectField
+            label={t('scenario.editor.tourHtmlResolution')}
+            value={String(options.maxEdge)}
+            disabled={busy}
+            options={[1280, 1920, 2560, 3840].map((value) => ({
+              value: String(value),
+              label: `${value} px`,
+            }))}
+            onChange={(maxEdge) => onChange({ ...options, maxEdge: Number(maxEdge) })}
+          />
+          <SelectField
+            label={t('scenario.editor.tourHtmlQuality')}
+            value={String(options.quality)}
+            disabled={busy}
+            options={[0.75, 0.85, 0.95].map((value) => ({
+              value: String(value),
+              label: `${Math.round(value * 100)}%`,
+            }))}
+            onChange={(quality) => onChange({ ...options, quality: Number(quality) })}
+          />
         </>
       )}
     </>

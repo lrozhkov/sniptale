@@ -1,3 +1,4 @@
+import { openProjectMedia, switchScenarioMode } from './scenario-mode';
 import { checkInspectorUtility } from '../support/inspector-utilities';
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
@@ -17,14 +18,8 @@ for (const theme of ['light', 'dark'] as const) {
         'compare',
         { tourFixture: '1' }
       );
-      const choices = page.locator('.tour-representation-switch');
-      const selected = choices.locator('[aria-pressed="true"]');
-      await expect
-        .configure({ soft: true, timeout: 1000 })(selected)
-        .toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-      await expect
-        .configure({ soft: true, timeout: 1000 })(selected)
-        .not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(page.locator('.tour-representation-switch')).toHaveCount(0);
+      await expect(page.locator('[data-primary-menu]')).toBeVisible();
       const appearance = page
         .locator('.guide-page-header')
         .getByRole('button', { name: t('scenario.editor.appearance'), exact: true });
@@ -47,22 +42,14 @@ for (const theme of ['light', 'dark'] as const) {
       await expect
         .configure({ soft: true, timeout: 1000 })(row)
         .toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-      const inactive = choices.locator('[aria-pressed="false"]');
-      await page.mouse.move(0, 0);
-      const idleColor = await inactive.evaluate((node) => getComputedStyle(node).color);
-      await inactive.hover();
-      await expect(inactive).not.toHaveCSS('color', idleColor);
-      await expect(inactive).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      const resourceTab = page
-        .locator('.guide-left-navigation')
-        .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true });
-      await page.mouse.move(0, 0);
-      const resourceIdleColor = await resourceTab.evaluate((node) => getComputedStyle(node).color);
-      await resourceTab.hover();
-      await expect(resourceTab).not.toHaveCSS('color', resourceIdleColor);
-      await expect(resourceTab).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(resourceTab).toHaveAttribute('aria-selected', 'false');
-      await expect(inactive).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.locator('#guide-library-panel').getByRole('tablist')).toHaveCount(0);
+      await expect(page.locator('#guide-library-panel .guide-inspector-heading h2')).toHaveText(
+        t('scenario.editor.outline')
+      );
+      await expect(
+        page.locator('#guide-library-panel [data-ui="shared.workspace-panel.actions"] > button')
+      ).toHaveCount(1);
+
       const rows = page.locator('.guide-outline-row');
       const firstLink = rows.first().locator('a');
       const firstId = await firstLink.getAttribute('href');
@@ -88,11 +75,9 @@ for (const theme of ['light', 'dark'] as const) {
       for (const button of await panel
         .locator('[data-ui="shared.workspace-panel.actions"] > button')
         .all())
-        await checkInspectorUtility(page, button, '4px', 'secondary');
+        await checkInspectorUtility(page, button, '6px', 'secondary', '1px');
       await page.screenshot({ path: info.outputPath('guide-navigation.png'), fullPage: false });
-      await choices
-        .getByRole('button', { name: t('scenario.editor.tourMode'), exact: true })
-        .click();
+      await switchScenarioMode(page, 'tour');
       await appearance.click();
       await expect(appearance).toHaveAttribute('aria-pressed', 'true');
       await expect(
@@ -123,13 +108,11 @@ for (const theme of ['light', 'dark'] as const) {
       for (const button of await panel
         .locator('[data-ui="shared.workspace-panel.actions"] > button')
         .all())
-        await checkInspectorUtility(page, button, '4px', 'secondary');
-      await checkInspectorUtility(
-        page,
-        page.locator('#guide-library-panel [data-ui="shared.workspace-panel.actions"] > button'),
-        '4px',
-        'secondary'
-      );
+        await checkInspectorUtility(page, button, '6px', 'secondary', '1px');
+      for (const button of await page
+        .locator('#guide-library-panel [data-ui="shared.workspace-panel.actions"] > button')
+        .all())
+        await checkInspectorUtility(page, button, '6px', 'secondary', '1px');
       await appearance.click();
       await panel.locator('[data-ui="shared.workspace-panel.actions"] > button').last().click();
       await expect(appearance).toHaveAttribute('aria-pressed', 'false');
@@ -155,15 +138,14 @@ for (const theme of ['light', 'dark'] as const) {
         { tourFixture: '1' }
       );
       const library = page.locator('#guide-library-panel');
-      await library.locator('[data-ui="shared.workspace-panel.actions"] > button').click();
+      await library
+        .locator('.guide-panel-heading button[aria-controls="guide-library-panel"]')
+        .click();
       const reopen = page.locator('.guide-collapsed-sections');
       await expect(
         reopen.getByRole('button', { name: t('scenario.editor.outline'), exact: true })
       ).toBeVisible();
-      await page
-        .locator('.tour-representation-switch')
-        .getByRole('button', { name: t('scenario.editor.tourMode'), exact: true })
-        .click();
+      await switchScenarioMode(page, 'tour');
       const slides = reopen.getByRole('button', {
         name: t('scenario.editor.tourSlides'),
         exact: true,
@@ -179,7 +161,6 @@ for (const theme of ['light', 'dark'] as const) {
 for (const theme of ['light', 'dark'] as const) {
   for (const locale of ['ru', 'en'] as const) {
     test(`scenario resource headings ${locale} ${theme}`, async ({ page, hostOrigin }, info) => {
-      const t = createTranslator(locale);
       await openVisualHarness(
         page,
         hostOrigin,
@@ -190,22 +171,18 @@ for (const theme of ['light', 'dark'] as const) {
         { tourFixture: '1' }
       );
       for (const mode of ['scenario.editor.referenceMode', 'scenario.editor.tourMode'] as const) {
-        await page
-          .locator('.tour-representation-switch')
-          .getByRole('button', { name: t(mode), exact: true })
-          .click();
-        const library = page.locator('#guide-library-panel');
-        await library
-          .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
-          .click();
+        await switchScenarioMode(page, mode === 'scenario.editor.tourMode' ? 'tour' : 'guide');
+        await openProjectMedia(page);
+        const materials = page.locator('#guide-project-materials');
+        await expect(materials).toBeVisible();
         await info.attach(`resources-${mode}`, {
-          body: await library.screenshot(),
+          body: await materials.screenshot(),
           contentType: 'image/png',
         });
         await expect(
-          library.locator('.guide-image-resources h3, .tour-audio-resources h3')
+          materials.locator('.guide-image-resources h3, .tour-audio-resources h3')
         ).toHaveCount(mode === 'scenario.editor.referenceMode' ? 1 : 2);
-        for (const heading of await library
+        for (const heading of await materials
           .locator('.guide-image-resources h3, .tour-audio-resources h3')
           .all()) {
           await expect(heading).toHaveCSS('line-height', '20px');
@@ -217,6 +194,9 @@ for (const theme of ['light', 'dark'] as const) {
           });
           expect(delta).toBeLessThanOrEqual(1);
         }
+        await page.keyboard.press('Escape');
+        await expect(materials).toHaveCount(0);
+        await expect(page.locator('[data-primary-menu]')).toBeFocused();
       }
     });
   }
@@ -224,7 +204,6 @@ for (const theme of ['light', 'dark'] as const) {
 
 for (const theme of ['light', 'dark'] as const) {
   test(`scenario narrow navigation ${theme}`, async ({ page, hostOrigin }, info) => {
-    const t = createTranslator('ru');
     await openVisualHarness(
       page,
       hostOrigin,
@@ -240,11 +219,10 @@ for (const theme of ['light', 'dark'] as const) {
     for (let index = 0; index < 9; index++) await page.keyboard.press('ArrowLeft');
     await expect(resize).toHaveAttribute('aria-valuenow', '180');
     for (const mode of ['scenario.editor.referenceMode', 'scenario.editor.tourMode'] as const) {
-      const choice = page
-        .locator('.tour-representation-switch')
-        .getByRole('button', { name: t(mode), exact: true });
-      await choice.click();
-      await expect(choice).toHaveCSS('transition-duration', '0s');
+      await switchScenarioMode(page, mode === 'scenario.editor.tourMode' ? 'tour' : 'guide');
+      await expect(
+        page.locator('#guide-library-panel .guide-panel-heading button').first()
+      ).toHaveCSS('transition-duration', /^0s(?:, 0s)*$/);
       const library = page.locator('#guide-library-panel');
       const titles = library.locator('.guide-outline-row a > span:last-child, .tour-slide-title');
       expect(await titles.count()).toBeGreaterThan(0);
@@ -291,20 +269,17 @@ for (const theme of ['light', 'dark'] as const) {
         exact: true,
       });
       const drawing = toggle.locator('xpath=following-sibling::span');
-      await expect.poll(async () => (await drawing.boundingBox())!.width).toBe(40);
-      await expect(drawing).toHaveCSS('height', '28px');
-      expect(await drawing.evaluate((node) => getComputedStyle(node, '::before').height)).toBe(
-        '2px'
-      );
-      expect(await drawing.evaluate((node) => getComputedStyle(node, '::after').width)).toBe(
-        '16px'
-      );
+      await expect(drawing).toHaveCSS('width', '20px');
+      await expect(drawing).toHaveCSS('height', '20px');
+      await expect(drawing.locator('svg')).toBeVisible();
       await page.screenshot({ path: info.outputPath('autosave-compact.png'), fullPage: false });
       const enabled = await toggle.isChecked();
       await toggle.press('Space');
       await expect(toggle).toBeChecked({ checked: !enabled });
+      await expect(drawing).toHaveCSS('opacity', !enabled ? '1' : '0');
       await toggle.press('Space');
       await expect(toggle).toBeChecked({ checked: enabled });
+      await expect(drawing).toHaveCSS('opacity', enabled ? '1' : '0');
       await toggle.press('Escape');
       await expect(trigger).toBeFocused();
     });

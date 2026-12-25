@@ -1,6 +1,6 @@
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { GalleryKeyboardHelp } from './keyboard-help';
+import { GalleryKeyboardHelpDialog } from './keyboard-help';
 import type { GalleryDeletionOpening } from '../deletion/types';
 import {
   useEffect,
@@ -15,27 +15,28 @@ import {
   Download,
   Grid2X2,
   Globe2,
-  HardDrive,
-  Images,
+  Menu,
+  Keyboard,
+  Trash,
+  ImagePlus,
+  ArrowLeft,
   Library,
   LayoutGrid,
-  Settings2,
   ShieldAlert,
   Trash2,
-  Upload,
+  ArchiveRestore,
 } from 'lucide-react';
 import type { StorageEstimateInfo } from '../../../features/media-hub/storage-capacity';
 import { translate } from '../../../platform/i18n';
 import { formatBytes } from '../../../platform/i18n/format-bytes';
-import { INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS } from '@sniptale/ui/inspector-shell';
+import {
+  ProductDropdownMenu,
+  ProductDropdownSectionLabel,
+} from '@sniptale/ui/product-menus/dropdown';
+import { useMenuKeyboardNavigation } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import type { GalleryViewMode } from '../types';
 import type { GalleryMainContentProps } from './types';
-import {
-  GalleryFoundResultsBar,
-  GallerySelectionBar,
-  type GalleryFoundResultsProps,
-} from './selection-bar';
 import { GalleryHeaderSearchField, type GallerySearchNavigation } from './header-search';
 
 function cx(...values: Array<string | false | null | undefined>) {
@@ -50,6 +51,8 @@ const viewModeButtonClassName = [
 ].join(' ');
 
 interface GalleryHeaderStorageProps {
+  trashMode?: boolean;
+  onTrashModeChange?: (active: boolean) => void;
   activeStorageBarClass: string;
   importTriggerRef: RefObject<HTMLButtonElement | null>;
   mediaImportTriggerRef: RefObject<HTMLButtonElement | null>;
@@ -87,7 +90,7 @@ function GalleryStorageMenuAction(props: {
         `flex h-9 w-full items-center gap-1.5 rounded-[4px] px-2 text-left text-[13px] leading-[18px]
           transition-colors`,
         props.danger
-          ? 'text-[var(--sniptale-color-danger)] hover:bg-[var(--sniptale-color-danger-soft)]'
+          ? 'gallery-trash-danger hover:bg-[var(--sniptale-color-danger-soft)]'
           : [
               'text-[var(--sniptale-color-text-secondary)]',
               'hover:bg-[var(--sniptale-color-surface-canvas)]',
@@ -123,7 +126,6 @@ function getStoragePresentation(storageInfo: StorageEstimateInfo | null) {
 function useGalleryStorageMenu() {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     if (!isOpen) {
       return;
@@ -136,6 +138,7 @@ function useGalleryStorageMenu() {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        rootRef.current?.querySelector('button')?.focus({ preventScroll: true });
         setIsOpen(false);
       }
     };
@@ -149,6 +152,7 @@ function useGalleryStorageMenu() {
   }, [isOpen]);
 
   const closeAndRun = (action: () => void) => {
+    rootRef.current?.querySelector('button')?.focus({ preventScroll: true });
     setIsOpen(false);
     action();
   };
@@ -158,7 +162,7 @@ function useGalleryStorageMenu() {
 
 function GalleryStorageSummary(props: ReturnType<typeof getStoragePresentation>) {
   return (
-    <div className="grid grid-cols-2 gap-2 px-2.5 pb-2 pt-1">
+    <div title={props.title} className="grid grid-cols-2 gap-2 px-2.5 pb-2 pt-1">
       {[
         [translate('gallery.app.storageUsed'), props.used],
         [translate('gallery.app.storageAvailable'), props.available],
@@ -183,157 +187,187 @@ function GalleryStorageSummary(props: ReturnType<typeof getStoragePresentation>)
 
 function GalleryStorageMenu(
   props: GalleryHeaderStorageProps & {
+    onHelp: () => void;
     closeAndRun: (action: () => void) => void;
     presentation: ReturnType<typeof getStoragePresentation>;
   }
 ) {
+  const itemsRef = useRef<HTMLDivElement>(null);
+  useMenuKeyboardNavigation({
+    containerRef: itemsRef,
+    enabled: true,
+    itemSelector: 'button[role="menuitem"]:not(:disabled)',
+    autoFocusFirst: true,
+  });
+
   return (
-    <div
-      role="menu"
-      aria-label={translate('gallery.app.storageTools')}
+    <ProductDropdownMenu
+      variant="commands"
       data-ui="gallery.header.storage-menu"
-      className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-72 rounded-[4px] border
-        border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-canvas)]
-        bg-[linear-gradient(var(--sniptale-color-surface-panel),var(--sniptale-color-surface-panel))]
-        p-2 shadow-xl"
+      className="absolute right-0 top-[calc(100%+0.375rem)] z-50 w-72"
     >
-      <GalleryStorageSummary {...props.presentation} />
-      <div className="border-t border-[var(--sniptale-color-border-soft)] pt-1.5">
-        <GalleryStorageMenuAction
-          disabled={props.isBusy}
-          icon={Download}
-          label={translate('gallery.app.exportBackup')}
-          onClick={() => props.closeAndRun(props.onExportBackup)}
-        />
-        <div
-          className="px-2.5 pb-1 pt-2 text-[12px] leading-4 font-normal
-          text-[var(--sniptale-color-text-muted)]"
-        >
-          {translate('gallery.app.importSection')}
-        </div>
-        <GalleryStorageMenuAction
-          buttonRef={props.mediaImportTriggerRef}
-          disabled={props.isBusy}
-          icon={Images}
-          label={translate('gallery.app.importMediaFiles')}
-          onClick={() => props.closeAndRun(props.onImportMediaClick)}
-        />
-        {props.onImportWebSnapshotClick ? (
+      <div
+        role="menu"
+        aria-label={translate('gallery.app.storageTools')}
+        ref={itemsRef}
+        onFocus={(event) => event.target.scrollIntoView?.({ block: 'nearest' })}
+      >
+        <GalleryStorageSummary {...props.presentation} />
+        {props.presentation.ratio >= 0.25 && (
+          <div
+            data-ui="gallery.header.storage-progress"
+            className="mx-2.5 mb-2 h-1 overflow-hidden rounded-full bg-[var(--sniptale-color-surface-canvas)]"
+            aria-hidden="true"
+          >
+            <div
+              className={cx('h-full', props.activeStorageBarClass)}
+              style={{ width: Math.round(props.presentation.ratio * 100) + '%' }}
+            />
+          </div>
+        )}
+        <div className="border-t border-[var(--sniptale-color-border-soft)] pt-1.5">
+          {!props.trashMode && (
+            <>
+              <ProductDropdownSectionLabel>
+                {translate('gallery.app.importSection')}
+              </ProductDropdownSectionLabel>
+              <GalleryStorageMenuAction
+                buttonRef={props.mediaImportTriggerRef}
+                disabled={props.isBusy}
+                icon={ImagePlus}
+                label={translate('gallery.app.importMediaFiles')}
+                onClick={() => props.closeAndRun(props.onImportMediaClick)}
+              />
+              {props.onImportWebSnapshotClick ? (
+                <GalleryStorageMenuAction
+                  {...(props.webSnapshotImportTriggerRef
+                    ? { buttonRef: props.webSnapshotImportTriggerRef }
+                    : {})}
+                  disabled={props.isBusy}
+                  icon={Globe2}
+                  label={translate('gallery.app.importWebSnapshot')}
+                  onClick={() => props.closeAndRun(() => props.onImportWebSnapshotClick?.())}
+                />
+              ) : null}
+              <ProductDropdownSectionLabel>
+                {translate('gallery.app.selectionBackup')}
+              </ProductDropdownSectionLabel>
+              <GalleryStorageMenuAction
+                disabled={props.isBusy}
+                icon={Download}
+                label={translate('gallery.app.exportBackup')}
+                onClick={() => props.closeAndRun(props.onExportBackup)}
+              />
+              <GalleryStorageMenuAction
+                buttonRef={props.importTriggerRef}
+                disabled={props.isBusy}
+                icon={ArchiveRestore}
+                label={translate('gallery.app.importBackup')}
+                onClick={() => props.closeAndRun(props.onImportBackupClick)}
+              />
+            </>
+          )}
+          <ProductDropdownSectionLabel>
+            {translate('gallery.app.title')}
+          </ProductDropdownSectionLabel>
+          {props.onTrashModeChange && (
+            <GalleryStorageMenuAction
+              disabled={props.isBusy}
+              icon={props.trashMode ? ArrowLeft : Trash2}
+              label={translate(
+                props.trashMode ? 'gallery.app.returnToLibrary' : 'gallery.app.trashTitle'
+              )}
+              onClick={() => props.closeAndRun(() => props.onTrashModeChange?.(!props.trashMode))}
+            />
+          )}
           <GalleryStorageMenuAction
-            {...(props.webSnapshotImportTriggerRef
-              ? { buttonRef: props.webSnapshotImportTriggerRef }
-              : {})}
-            disabled={props.isBusy}
-            icon={Globe2}
-            label={translate('gallery.app.importWebSnapshot')}
-            onClick={() => props.closeAndRun(() => props.onImportWebSnapshotClick?.())}
+            disabled={false}
+            icon={Keyboard}
+            label={translate('gallery.keyboard.title')}
+            onClick={() => props.closeAndRun(props.onHelp)}
           />
-        ) : null}
-        <GalleryStorageMenuAction
-          buttonRef={props.importTriggerRef}
-          disabled={props.isBusy}
-          icon={Upload}
-          label={translate('gallery.app.importBackup')}
-          onClick={() => props.closeAndRun(props.onImportBackupClick)}
-        />
-        <div
-          role="separator"
-          data-ui="gallery.header.storage-menu-danger-separator"
-          className="mx-2.5 my-1.5 border-t border-[var(--sniptale-color-border-soft)]"
-        />
-        <GalleryStorageMenuAction
-          danger
-          disabled={props.isBusy}
-          icon={Trash2}
-          label={translate('gallery.app.deleteAll')}
-          onClick={(event) => {
-            const anchor =
-              event.currentTarget
-                .closest('[data-ui="gallery.header.storage"]')
-                ?.querySelector<HTMLButtonElement>('button') ?? null;
-            const keyboard = event.detail === 0;
-            props.closeAndRun(() => props.onDeleteAll({ anchor, keyboard }));
-          }}
-        />
-      </div>
-      {props.isBusy ? (
-        <div
-          className="px-2.5 pb-1 pt-2 text-xs text-[var(--sniptale-color-text-secondary)]"
-          aria-live="polite"
-        >
-          {translate('gallery.app.backupOperationRunning')}
+          {!props.trashMode && (
+            <>
+              <div
+                role="separator"
+                data-ui="gallery.header.storage-menu-danger-separator"
+                className="mx-2.5 my-1.5 border-t border-[var(--sniptale-color-border-soft)]"
+              />
+              <GalleryStorageMenuAction
+                danger
+                disabled={props.isBusy}
+                icon={Trash}
+                label={translate('gallery.app.deleteAll')}
+                onClick={(event) => {
+                  const anchor =
+                    event.currentTarget
+                      .closest('[data-ui="gallery.header.storage"]')
+                      ?.querySelector<HTMLButtonElement>('button') ?? null;
+                  const keyboard = event.detail === 0;
+                  props.closeAndRun(() => props.onDeleteAll({ anchor, keyboard, intent: 'all' }));
+                }}
+              />
+            </>
+          )}
         </div>
-      ) : null}
-    </div>
+        {props.isBusy ? (
+          <div
+            className="px-2.5 pb-1 pt-2 text-xs text-[var(--sniptale-color-text-secondary)]"
+            aria-live="polite"
+          >
+            {translate('gallery.app.backupOperationRunning')}
+          </div>
+        ) : null}
+      </div>
+    </ProductDropdownMenu>
   );
 }
 
-function GalleryHeaderStorage(props: GalleryHeaderStorageProps) {
+export function GalleryHeaderStorage(props: GalleryHeaderStorageProps) {
   const menu = useGalleryStorageMenu();
   const presentation = getStoragePresentation(props.storageInfo);
-  const showProgress = presentation.ratio >= 0.25;
+  const [helpOpen, setHelpOpen] = useState(false);
 
   return (
-    <div ref={menu.rootRef} className="relative shrink-0" data-ui="gallery.header.storage">
+    <div
+      ref={menu.rootRef}
+      className="relative shrink-0"
+      data-ui="gallery.header.storage"
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          menu.setIsOpen(false);
+      }}
+    >
       <ProductActionButton
-        tone="secondary"
+        tone="primary"
         compact
         type="button"
+        data-primary-menu=""
         aria-expanded={menu.isOpen}
         aria-haspopup="menu"
         aria-label={translate('gallery.app.storageTools')}
-        title={presentation.title}
+        title={translate('gallery.app.storageTools')}
         onClick={() => menu.setIsOpen((value) => !value)}
-        className={[
-          'flex h-8 w-40 items-center gap-2 rounded-[4px] border px-2 text-left transition-colors',
-          'border-[var(--sniptale-color-border-soft)]',
-          'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_62%,transparent)]',
-          'hover:border-[var(--sniptale-color-border-strong)]',
-          'hover:bg-[var(--sniptale-color-surface-input)]',
-          'focus-visible:outline-none focus-visible:ring-2',
-          'focus-visible:ring-[var(--sniptale-color-border-accent-strong)]',
-        ].join(' ')}
+        className="sniptale-btn h-8 w-8 !min-w-8 !p-0"
       >
-        <HardDrive
-          className="h-4 w-4 shrink-0 text-[var(--sniptale-color-text-secondary)]"
-          aria-hidden="true"
-        />
-        <span
-          data-ui="gallery.header.storage-usage"
-          className={cx(
-            'min-w-0 flex-1',
-            showProgress ? 'block' : 'flex h-full items-center justify-center'
-          )}
-        >
-          <span
-            className={cx(
-              'block truncate text-[12px] font-normal leading-4',
-              'text-[var(--sniptale-color-text-secondary)]',
-              !showProgress && 'text-center'
-            )}
-          >
-            {presentation.usage}
-          </span>
-          {showProgress ? (
-            <span
-              data-ui="gallery.header.storage-progress"
-              className="mt-1 block h-1 overflow-hidden rounded-full
-                bg-[var(--sniptale-color-surface-canvas)]"
-              aria-hidden="true"
-            >
-              <span
-                className={cx('block h-full transition-[width]', props.activeStorageBarClass)}
-                style={{ width: `${Math.round(presentation.ratio * 100)}%` }}
-              />
-            </span>
-          ) : null}
-        </span>
-        <Settings2 className="h-3.5 w-3.5 shrink-0 text-[var(--sniptale-color-text-muted)]" />
+        <Menu size={16} aria-hidden="true" />
       </ProductActionButton>
-
-      {menu.isOpen ? (
-        <GalleryStorageMenu {...props} closeAndRun={menu.closeAndRun} presentation={presentation} />
-      ) : null}
+      {menu.isOpen && (
+        <GalleryStorageMenu
+          {...props}
+          closeAndRun={menu.closeAndRun}
+          presentation={presentation}
+          onHelp={() => setHelpOpen(true)}
+        />
+      )}
+      {helpOpen && (
+        <GalleryKeyboardHelpDialog
+          onClose={() => {
+            setHelpOpen(false);
+            menu.rootRef.current?.querySelector('button')?.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -355,7 +389,7 @@ function GalleryHeaderSortControl(
         { value: 'oldest', label: translate('gallery.app.sortOldest') },
         { value: 'name-asc', label: translate('gallery.app.sortNameAsc') },
         { value: 'name-desc', label: translate('gallery.app.sortNameDesc') },
-        ...(props.folderFilter === 'scenario'
+        ...(props.folderFilter === 'scenario' && props.sortMode !== 'size-desc'
           ? []
           : [{ value: 'size-desc' as const, label: translate('gallery.app.sortSizeDesc') }]),
         { value: 'recently-modified', label: translate('gallery.app.sortRecentlyModified') },
@@ -453,7 +487,7 @@ function GalleryHeaderControls(
 ) {
   return (
     <div
-      className="ml-auto flex min-w-max shrink-0 flex-nowrap items-center justify-end gap-2"
+      className="flex min-w-0 w-full flex-nowrap items-center gap-2"
       data-ui="gallery.header.controls"
     >
       <GalleryHeaderSearchField
@@ -470,8 +504,7 @@ function GalleryHeaderControls(
         onSortModeChange={props.onSortModeChange}
       />
       <GalleryViewModeToggle viewMode={props.viewMode} onViewModeChange={props.onViewModeChange} />
-      {!props.trashMode ? <GalleryHeaderStorage {...props} /> : null}
-      <GalleryKeyboardHelp />
+      <GalleryHeaderStorage {...props} />
     </div>
   );
 }
@@ -510,21 +543,11 @@ export function GalleryHeaderBanner(
 export function GalleryHeader(
   props: Pick<
     GalleryMainContentProps,
-    | 'allTags'
     | 'folderFilter'
-    | 'onApplySelectionTag'
-    | 'onClearSelection'
-    | 'onDeleteMany'
     | 'onSearchChange'
-    | 'onSelectionTagDraftChange'
-    | 'onSelectionBackup'
-    | 'onSelectionZip'
     | 'onSortModeChange'
     | 'onViewModeChange'
     | 'search'
-    | 'selectedItems'
-    | 'selectedSize'
-    | 'selectionTagDraft'
     | 'sortMode'
     | 'trashMode'
     | 'viewMode'
@@ -532,28 +555,16 @@ export function GalleryHeader(
     GalleryHeaderStorageProps & {
       onSearchCommit: (value: string) => void;
       searchNavigation?: GallerySearchNavigation;
-      resultActions: GalleryFoundResultsProps & { visible: boolean };
       titleAction?: ReactNode;
     }
 ) {
-  const hasSelection = !props.trashMode && props.selectedItems.length > 0;
-  const hasWorkspaceActions = hasSelection || (!props.trashMode && props.resultActions.visible);
-
   return (
     <header
       aria-busy={props.isBusy}
-      className={cx(
-        'relative z-30 flex h-12 min-h-12 shrink-0 items-center gap-4',
-        'rounded-[4px] border py-1.5',
-        'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)] ',
-        hasWorkspaceActions && 'h-auto'
-      )}
+      className="relative z-30 flex min-h-12 shrink-0 items-start gap-2 py-2"
     >
       <div
-        className={cx(
-          INSPECTOR_SHELL_EXPANDED_WIDTH_CLASS,
-          'flex min-w-0 shrink-0 items-center px-3'
-        )}
+        className="flex h-8 w-[var(--gallery-rail-width)] min-w-0 shrink-0 items-center px-3"
         data-ui="gallery.header.segment"
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -571,26 +582,9 @@ export function GalleryHeader(
         </div>
       </div>
       <div
-        className={cx(
-          'flex min-w-0 flex-1 flex-nowrap items-center gap-2 pr-3',
-          hasWorkspaceActions && 'flex-wrap-reverse gap-y-2'
-        )}
+        className="flex min-w-0 flex-1 flex-col items-start gap-2"
         data-ui="gallery.header.workspace"
       >
-        {!props.trashMode ? (
-          <div
-            className={cx(
-              'min-w-0 flex-1',
-              hasWorkspaceActions && 'min-w-max shrink-0 basis-auto overflow-visible'
-            )}
-          >
-            {hasSelection ? (
-              <GallerySelectionBar {...props} />
-            ) : props.resultActions.visible ? (
-              <GalleryFoundResultsBar {...props.resultActions} />
-            ) : null}
-          </div>
-        ) : null}
         <GalleryHeaderControls {...props} />
       </div>
     </header>

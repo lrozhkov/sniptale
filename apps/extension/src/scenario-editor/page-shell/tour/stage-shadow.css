@@ -64,10 +64,6 @@
   outline-offset: 4px;
 }
 
-.tour-controls [data-tour-contents] {
-  margin-inline-start: auto;
-}
-
 :host([data-view='preview']) .tour-navigation {
   inset-block: 12px;
   inset-inline: auto 12px;

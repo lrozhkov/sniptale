@@ -67,6 +67,7 @@ function useSecretProtectionDialogFields(id: number | undefined) {
 
 function SecretProtectionPassphraseField(props: {
   autoFocus?: boolean;
+  disabled?: boolean;
   label: string;
   onChange: (value: string) => void;
   value: string;
@@ -75,6 +76,7 @@ function SecretProtectionPassphraseField(props: {
     <ProductField label={props.label}>
       <ProductInput
         autoComplete="off"
+        disabled={props.disabled}
         placeholder={props.label}
         aria-label={props.label}
         autoFocus={props.autoFocus}
@@ -87,6 +89,7 @@ function SecretProtectionPassphraseField(props: {
 }
 
 function SecretProtectionEnableFields(props: {
+  disabled: boolean;
   fields: DialogFields;
   setters: DialogFieldSetters;
 }) {
@@ -94,11 +97,13 @@ function SecretProtectionEnableFields(props: {
     <>
       <SecretProtectionPassphraseField
         autoFocus
+        disabled={props.disabled}
         label={translate('settings.secretProtection.passphraseLabel')}
         onChange={props.setters.setPassphrase}
         value={props.fields.passphrase}
       />
       <SecretProtectionPassphraseField
+        disabled={props.disabled}
         label={translate('settings.secretProtection.confirmPassphraseLabel')}
         onChange={props.setters.setConfirmPassphrase}
         value={props.fields.confirmPassphrase}
@@ -108,6 +113,7 @@ function SecretProtectionEnableFields(props: {
 }
 
 function SecretProtectionChangeFields(props: {
+  disabled: boolean;
   fields: DialogFields;
   setters: DialogFieldSetters;
 }) {
@@ -115,16 +121,19 @@ function SecretProtectionChangeFields(props: {
     <>
       <SecretProtectionPassphraseField
         autoFocus
+        disabled={props.disabled}
         label={translate('settings.secretProtection.currentPassphraseLabel')}
         onChange={props.setters.setCurrentPassphrase}
         value={props.fields.currentPassphrase}
       />
       <SecretProtectionPassphraseField
+        disabled={props.disabled}
         label={translate('settings.secretProtection.newPassphraseLabel')}
         onChange={props.setters.setNextPassphrase}
         value={props.fields.nextPassphrase}
       />
       <SecretProtectionPassphraseField
+        disabled={props.disabled}
         label={translate('settings.secretProtection.confirmPassphraseLabel')}
         onChange={props.setters.setConfirmPassphrase}
         value={props.fields.confirmPassphrase}
@@ -147,24 +156,47 @@ function SecretProtectionDialogFields(props: {
     );
   }
   if (props.dialog.mode === 'enable' && props.dialog.createsProfile) {
-    return <SecretProtectionEnableFields fields={props.fields} setters={props.setters} />;
+    return (
+      <SecretProtectionEnableFields
+        disabled={props.dialog.isSubmitting}
+        fields={props.fields}
+        setters={props.setters}
+      />
+    );
   }
   if (props.dialog.mode === 'change') {
-    return <SecretProtectionChangeFields fields={props.fields} setters={props.setters} />;
+    return (
+      <SecretProtectionChangeFields
+        disabled={props.dialog.isSubmitting}
+        fields={props.fields}
+        setters={props.setters}
+      />
+    );
   }
   if (
     (props.dialog.mode === 'enable' || props.dialog.mode === 'disable') &&
     !props.dialog.requiresPassphrase
-  )
+  ) {
+    if (!props.isSessionKnownUnlocked) {
+      return (
+        <p className="text-sm leading-5 text-[var(--sniptale-color-text-secondary)]">
+          {translate('settings.secretProtection.unknownStatus')}
+        </p>
+      );
+    }
     return (
-      <p className="text-sm">
-        {translate(
-          props.isSessionKnownUnlocked
-            ? 'settings.secretProtection.sessionUnlocked'
-            : 'settings.secretProtection.unknownStatus'
-        )}
-      </p>
+      <div className="space-y-2 text-sm leading-5 text-[var(--sniptale-color-text-secondary)]">
+        <p className="m-0">
+          {translate(
+            props.dialog.mode === 'enable'
+              ? 'settings.secretProtection.joinDescription'
+              : 'settings.secretProtection.offStatus'
+          )}
+        </p>
+        <p className="m-0">{translate('settings.secretProtection.unlockedStatus')}</p>
+      </div>
     );
+  }
   return (
     <>
       {props.dialog.mode === 'enable' ? (
@@ -172,6 +204,7 @@ function SecretProtectionDialogFields(props: {
       ) : null}
       <SecretProtectionPassphraseField
         autoFocus
+        disabled={props.dialog.isSubmitting}
         label={translate('settings.secretProtection.passphraseLabel')}
         onChange={props.setters.setPassphrase}
         value={props.fields.passphrase}

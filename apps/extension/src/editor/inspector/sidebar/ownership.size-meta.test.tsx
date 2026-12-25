@@ -107,7 +107,7 @@ async function expectMetaInspectorUsesController(
   await renderSidebarForInspector(controller, { activeTool: 'select', inspector: 'meta' });
 
   const technicalDataOptions = Array.from(
-    document.querySelectorAll<HTMLInputElement>('[data-ui^="editor.technical-data.field-"]')
+    document.querySelectorAll<HTMLButtonElement>('[data-ui^="editor.technical-data.field-"]')
   );
   const insertTechnicalDataButton = getButtonWithText(
     translate('editor.compact.technicalDataInsert')

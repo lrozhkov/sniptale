@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Copy,
   Crosshair,
   ChevronRight,
   MessageSquare,
@@ -42,10 +43,27 @@ export function TourImageObjects({
 }) {
   const [dragged, setDragged] = useState<string | null>(null);
   const [before, setBefore] = useState<string | null>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const emptyActionsRef = useRef<HTMLFieldSetElement>(null);
+  const pendingFocusRef = useRef<{ kind: 'object'; id: string } | { kind: 'empty' } | null>(null);
   const numbers = new Map(
     buildTourPlaybackPlan(tour).entries.map((entry) => [entry.actionId, entry.ordinal])
   );
-  const move = (id: string, beforeId: string | null) => {
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+    if (pending.kind === 'object') {
+      Array.from(
+        listRef.current?.querySelectorAll<HTMLButtonElement>('[data-inspector-object]') ?? []
+      )
+        .find((node) => node.dataset['inspectorObject'] === pending.id)
+        ?.focus();
+    } else {
+      emptyActionsRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    }
+  }, [slide.actions]);
+  const move = (id: string, beforeId: string | null, restoreFocus = false) => {
     const entry = slide.actions.find((item) => item.object.id === id);
     if (!entry || id === beforeId) return;
     const actions = slide.actions.filter((item) => item.object.id !== id);
@@ -53,116 +71,204 @@ export function TourImageObjects({
       ? actions.findIndex((item) => item.object.id === beforeId)
       : actions.length;
     actions.splice(index < 0 ? actions.length : index, 0, entry);
-    onChange({ ...slide, actions });
+    if (restoreFocus) pendingFocusRef.current = { kind: 'object', id };
+    if (!onChange({ ...slide, actions }) && restoreFocus) {
+      pendingFocusRef.current = null;
+    }
+  };
+  const canDuplicate = (entry: TourImageSlide['actions'][number]) =>
+    entry.type === 'hotspot'
+      ? getTourHotspots(slide).length < TOUR_LIMITS.maxHotspots
+      : getTourAnnotations(slide).length < TOUR_LIMITS.maxAnnotations;
+  const duplicate = (entry: TourImageSlide['actions'][number], actionIndex: number) => {
+    if (disabled || !canDuplicate(entry)) return;
+    const id = crypto.randomUUID();
+    const cloned = structuredClone(entry);
+    cloned.object.id = id;
+    const actions = [...slide.actions];
+    actions.splice(actionIndex + 1, 0, cloned);
+    pendingFocusRef.current = { kind: 'object', id };
+    if (!onChange({ ...slide, actions })) {
+      pendingFocusRef.current = null;
+    }
+  };
+  const remove = (id: string, actionIndex: number) => {
+    if (disabled) return;
+    const actions = slide.actions.filter((item) => item.object.id !== id);
+    const nextTarget =
+      actions[actionIndex]?.object.id ?? actions[actionIndex - 1]?.object.id ?? null;
+    pendingFocusRef.current = nextTarget ? { kind: 'object', id: nextTarget } : { kind: 'empty' };
+    if (!onChange({ ...slide, actions })) {
+      pendingFocusRef.current = null;
+    }
   };
   const add = (kind: 'hotspot' | 'annotation') =>
     commitTourImageObject(slide, kind, t, onChange, onSelect);
   return (
-    <GuideInspectorGroup
-      id="objects"
-      icon={MousePointer2}
-      title={t('scenario.editor.tourObjects')}
-      action={
-        slide.actions.length ? (
-          <TourAddObjectMenu slide={slide} disabled={disabled} onAdd={add} t={t} />
-        ) : undefined
-      }
-    >
+    <GuideInspectorGroup id="objects" icon={MousePointer2} title={t('scenario.editor.tourObjects')}>
       {!slide.actions.length && (
         <p className="guide-inspector-hint">{t('scenario.editor.tourNoActions')}</p>
       )}
       {!slide.actions.length && (
-        <TourImageObjectActions slide={slide} disabled={disabled} onAdd={add} t={t} />
+        <TourImageObjectActions
+          fieldsetRef={emptyActionsRef}
+          slide={slide}
+          disabled={disabled}
+          onAdd={add}
+          t={t}
+        />
       )}
-      <ol
-        className="tour-object-list"
-        aria-label={t('scenario.editor.tourObjects')}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          if (dragged && !disabled) move(dragged, before);
-          setDragged(null);
-          setBefore(null);
-        }}
-      >
-        {slide.actions.map((entry) => {
-          const { label, Icon } = tourSlideObjectLabel(entry, t);
-          const actionIndex = slide.actions.findIndex((item) => item.object.id === entry.object.id);
-          return (
-            <li
-              className="tour-object-item"
-              key={entry.object.id}
-              data-action-before={entry.object.id}
-              data-drop-before={before === entry.object.id || undefined}
-              onDragOver={(event) => {
-                event.preventDefault();
-                setBefore(entry.object.id);
-              }}
-            >
-              <button
-                type="button"
-                className="tour-object-row"
-                data-inspector-object={entry.object.id}
-                onClick={() => onSelect(entry.object.id)}
-                title={label}
-                draggable={!disabled}
-                onDragStart={(event) => {
-                  setDragged(entry.object.id);
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', entry.object.id);
-                }}
-                onDragEnd={() => {
-                  setDragged(null);
-                  setBefore(null);
-                }}
-              >
-                <Icon size={15} aria-hidden="true" />
-                <span>
-                  <span className="tour-action-number">{numbers.get(entry.object.id)}. </span>
-                  {label}
-                </span>
-                <ChevronRight className="tour-object-row-chevron" size={16} aria-hidden="true" />
-              </button>
-              <div className="tour-object-item-actions">
-                <>
-                  <ContentToolbarButton
-                    title={t('scenario.editor.tourMoveObjectUp')}
-                    disabled={disabled || actionIndex === 0}
-                    onClick={() =>
-                      move(entry.object.id, slide.actions[actionIndex - 1]?.object.id ?? null)
-                    }
-                  >
-                    <ArrowUp size={14} />
-                  </ContentToolbarButton>
-                  <ContentToolbarButton
-                    title={t('scenario.editor.tourMoveObjectDown')}
-                    disabled={disabled || actionIndex === slide.actions.length - 1}
-                    onClick={() =>
-                      move(entry.object.id, slide.actions[actionIndex + 2]?.object.id ?? null)
-                    }
-                  >
-                    <ArrowDown size={14} />
-                  </ContentToolbarButton>
-                </>
-                <ContentToolbarButton
-                  className="tour-object-delete"
-                  tone="danger"
-                  title={t('common.actions.delete')}
-                  disabled={disabled}
-                  onClick={() =>
-                    onChange({
-                      ...slide,
-                      actions: slide.actions.filter((item) => item.object.id !== entry.object.id),
-                    })
-                  }
+      {slide.actions.length > 0 && (
+        <>
+          <ol
+            ref={listRef}
+            className="tour-object-list"
+            aria-label={t('scenario.editor.tourObjects')}
+            onDragOver={(event) => event.preventDefault()}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                setBefore(null);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              if (dragged && !disabled) move(dragged, before);
+              setDragged(null);
+              setBefore(null);
+            }}
+          >
+            {slide.actions.map((entry, actionIndex) => {
+              const { label, Icon } = tourSlideObjectLabel(entry, t);
+              const duplicateDisabled = disabled || !canDuplicate(entry);
+              return (
+                <li
+                  className="tour-object-item"
+                  key={entry.object.id}
+                  data-action-before={entry.object.id}
+                  data-dragging={dragged === entry.object.id || undefined}
+                  data-drop-before={before === entry.object.id || undefined}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setBefore(entry.object.id);
+                  }}
                 >
-                  <Trash2 size={14} />
-                </ContentToolbarButton>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+                  <button
+                    type="button"
+                    className="tour-object-row"
+                    data-inspector-object={entry.object.id}
+                    onClick={() => onSelect(entry.object.id)}
+                    title={label}
+                    draggable={!disabled}
+                    onDragStart={(event) => {
+                      setDragged(entry.object.id);
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', entry.object.id);
+                    }}
+                    onDragEnd={() => {
+                      setDragged(null);
+                      setBefore(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (disabled) return;
+                      if (event.repeat && ['Delete', 'Backspace', 'd', 'D'].includes(event.key)) {
+                        event.preventDefault();
+                        return;
+                      }
+                      if (event.altKey && event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        if (actionIndex > 0) {
+                          move(
+                            entry.object.id,
+                            slide.actions[actionIndex - 1]?.object.id ?? null,
+                            true
+                          );
+                        }
+                        return;
+                      }
+                      if (event.altKey && event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        if (actionIndex < slide.actions.length - 1) {
+                          move(
+                            entry.object.id,
+                            slide.actions[actionIndex + 2]?.object.id ?? null,
+                            true
+                          );
+                        }
+                        return;
+                      }
+                      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'd') {
+                        event.preventDefault();
+                        duplicate(entry, actionIndex);
+                        return;
+                      }
+                      if (
+                        (event.key === 'Delete' || event.key === 'Backspace') &&
+                        !event.metaKey &&
+                        !event.ctrlKey &&
+                        !event.altKey
+                      ) {
+                        event.preventDefault();
+                        remove(entry.object.id, actionIndex);
+                      }
+                    }}
+                  >
+                    <Icon size={15} aria-hidden="true" />
+                    <span>
+                      <span className="tour-action-number">{numbers.get(entry.object.id)}. </span>
+                      {label}
+                    </span>
+                    <ChevronRight
+                      className="tour-object-row-chevron"
+                      size={16}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <div className="tour-object-item-actions">
+                    <ContentToolbarButton
+                      tone="utility"
+                      title={t('scenario.editor.tourMoveObjectUp')}
+                      disabled={disabled || actionIndex === 0}
+                      onClick={() =>
+                        move(entry.object.id, slide.actions[actionIndex - 1]?.object.id ?? null)
+                      }
+                    >
+                      <ArrowUp size={14} aria-hidden="true" />
+                    </ContentToolbarButton>
+                    <ContentToolbarButton
+                      tone="utility"
+                      title={t('scenario.editor.tourMoveObjectDown')}
+                      disabled={disabled || actionIndex === slide.actions.length - 1}
+                      onClick={() =>
+                        move(entry.object.id, slide.actions[actionIndex + 2]?.object.id ?? null)
+                      }
+                    >
+                      <ArrowDown size={14} aria-hidden="true" />
+                    </ContentToolbarButton>
+                    <ContentToolbarButton
+                      className="tour-object-duplicate"
+                      tone="utility"
+                      title={t('scenario.editor.guideDuplicateItem')}
+                      disabled={duplicateDisabled}
+                      onClick={() => duplicate(entry, actionIndex)}
+                    >
+                      <Copy size={14} aria-hidden="true" />
+                    </ContentToolbarButton>
+                    <ContentToolbarButton
+                      className="tour-object-delete"
+                      tone="danger"
+                      title={t('common.actions.delete')}
+                      disabled={disabled}
+                      onClick={() => remove(entry.object.id, actionIndex)}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </ContentToolbarButton>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          <TourAddObjectFooter slide={slide} disabled={disabled} onAdd={add} t={t} />
+        </>
+      )}
     </GuideInspectorGroup>
   );
 }
@@ -183,7 +289,7 @@ function tourSlideObjectLabel(entry: TourImageSlide['actions'][number], t: Trans
 }
 
 /** Adds one object then selects it; the single path shared by the Add menu and empty-state actions. */
-export function commitTourImageObject(
+function commitTourImageObject(
   slide: TourImageSlide,
   kind: 'hotspot' | 'annotation',
   t: Translate,
@@ -242,8 +348,8 @@ function tourAddObjectOptions(slide: TourImageSlide, t: Translate) {
   ];
 }
 
-/** One localized Add menu rendered at the objects heading seam in both inspector presentations. */
-export function TourAddObjectMenu({
+/** One localized Add menu rendered beneath the action list in both inspector presentations. */
+function TourAddObjectFooter({
   slide,
   disabled,
   onAdd,
@@ -258,7 +364,13 @@ export function TourAddObjectMenu({
     <div className="tour-object-add">
       <GuideActionMenu
         label={t('scenario.editor.tourAddObject')}
-        icon={<Plus size={16} aria-hidden="true" />}
+        tone="utility"
+        icon={
+          <>
+            <Plus size={15} aria-hidden="true" />
+            <span>{t('scenario.editor.tourAddAction')}</span>
+          </>
+        }
         disabled={disabled || !slide.image}
         items={tourAddObjectOptions(slide, t).map((option) => ({
           label: option.label,
@@ -271,20 +383,22 @@ export function TourAddObjectMenu({
   );
 }
 
-/** Empty-state direct creation actions; the heading Add menu replaces them once objects exist. */
+/** Empty-state direct creation actions; the under-list Add menu replaces them once objects exist. */
 function TourImageObjectActions({
+  fieldsetRef,
   slide,
   disabled,
   onAdd,
   t,
 }: {
+  fieldsetRef?: RefObject<HTMLFieldSetElement | null>;
   slide: TourImageSlide;
   disabled: boolean;
   onAdd: (kind: 'hotspot' | 'annotation') => void;
   t: Translate;
 }) {
   return (
-    <fieldset className="tour-object-actions">
+    <fieldset ref={fieldsetRef} className="tour-object-actions">
       <legend>{t('scenario.editor.tourAddAction')}</legend>
       {tourAddObjectOptions(slide, t).map((option) => (
         <ScenarioInspectorActionButton
@@ -293,7 +407,7 @@ function TourImageObjectActions({
           title={option.label}
           onClick={() => onAdd(option.value)}
         >
-          <Plus size={15} aria-hidden="true" />
+          {option.icon}
           {option.label}
         </ScenarioInspectorActionButton>
       ))}

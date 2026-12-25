@@ -104,10 +104,12 @@ it('supports merge and confirmed deletion and renders loading, error, and empty 
   controller.isLoading = true;
   await act(async () => root.render(<AnnotationTemplateTagsSettings />));
   expect(host.textContent).toContain('Загрузка');
+  expect(host.textContent).not.toContain('Создать тег');
   controller.isLoading = false;
   controller.error = true;
   await act(async () => root.render(<AnnotationTemplateTagsSettings />));
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).not.toContain('Создать тег');
   controller.error = false;
   controller.state.tags = [];
   await act(async () => root.render(<AnnotationTemplateTagsSettings />));

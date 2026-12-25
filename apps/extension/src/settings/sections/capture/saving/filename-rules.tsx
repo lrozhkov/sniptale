@@ -19,12 +19,6 @@ import {
   type FilenameRuleKey,
 } from './filename-rules-editor';
 
-const DEFAULT_SUMMARY_CARD_CLASS_NAME = [
-  'rounded-[4px] border border-solid border-[var(--sniptale-color-border-soft)]',
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_36%,var(--sniptale-color-surface-panel)_64%)]',
-  'px-3 py-2.5 space-y-1.5',
-].join(' ');
-
 /** Read-only summary of active filename rules with right-edge drawer editing. */
 export function FilenameRulesSettings() {
   useAppLocale();
@@ -45,7 +39,7 @@ export function FilenameRulesSettings() {
   };
 
   return (
-    <>
+    <div className={settingsCompactWorkbenchClassName}>
       <SettingsGroup
         title={translate('settings.filenameRules.heading')}
         description={
@@ -66,14 +60,13 @@ export function FilenameRulesSettings() {
             {translate('settings.filenameRules.edit')}
           </ProductActionButton>
         }
-        className={settingsCompactWorkbenchClassName}
       >
-        <div className="space-y-4 px-2" data-ui="settings.filename-rules.summary">
+        <div className="w-full space-y-2.5 px-2" data-ui="settings.filename-rules.summary">
           <div
             data-ui="settings.filename-rules.default-summary"
-            className={DEFAULT_SUMMARY_CARD_CLASS_NAME}
+            className="grid grid-cols-1 items-baseline gap-x-4 gap-y-1 sm:grid-cols-[minmax(160px,184px)_minmax(0,1fr)]"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <span className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]">
                 {translate('settings.filenameRules.template')}
               </span>
@@ -83,43 +76,45 @@ export function FilenameRulesSettings() {
                   : translate('settings.filenameRules.standard')}
               </span>
             </div>
-            <p className="break-all font-mono text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
-              {hasCustomDefault ? effectiveRules.template : DEFAULT_FILENAME_TEMPLATE}
-            </p>
-            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[12px] leading-4">
-              <span className="text-[var(--sniptale-color-text-secondary)]">
-                {translate('settings.filenameRules.result')}:
-              </span>
-              <output className="break-all font-mono select-text text-[var(--sniptale-color-text-primary)]">
-                {defaultPreview.filename}
-              </output>
-            </div>
-            {defaultPreview.fallback ? (
-              <p className="text-xs leading-4 text-[var(--sniptale-color-warning)]">
-                {translate('settings.filenameRules.fallback')}
+            <div className="min-w-0 space-y-0.5">
+              <p className="break-all font-mono text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
+                {hasCustomDefault ? effectiveRules.template : DEFAULT_FILENAME_TEMPLATE}
               </p>
-            ) : null}
+              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[12px] leading-4">
+                <span className="text-[var(--sniptale-color-text-secondary)]">
+                  {translate('settings.filenameRules.result')}:
+                </span>
+                <output className="break-all font-mono select-text text-[var(--sniptale-color-text-primary)]">
+                  {defaultPreview.filename}
+                </output>
+              </div>
+              {defaultPreview.fallback ? (
+                <p className="text-xs leading-4 text-[var(--sniptale-color-warning)]">
+                  {translate('settings.filenameRules.fallback')}
+                </p>
+              ) : null}
+            </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div
+            className={[
+              '-mx-2 space-y-1 rounded-[var(--sniptale-control-radius)]',
+              'bg-[var(--sniptale-color-surface-panel)] p-2',
+            ].join(' ')}
+          >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[12px] leading-4 font-medium text-[var(--sniptale-color-text-secondary)]">
+              <h3 className="text-[13px] leading-5 font-medium text-[var(--sniptale-color-text-primary)]">
                 {customOverrideCount > 0
                   ? `${translate('settings.filenameRules.overrides')} (${customOverrideCount})`
                   : translate('settings.filenameRules.overrides')}
               </h3>
               {customOverrideCount < FILENAME_CATEGORIES.length ? (
-                <span className="text-[11px] leading-4 text-[var(--sniptale-color-text-dim)]">
+                <span className="text-[11px] leading-4 text-[var(--sniptale-color-text-secondary)]">
                   {translate('settings.filenameRules.inherited')}
                 </span>
               ) : null}
             </div>
-            <dl
-              className={[
-                'm-0 divide-y divide-[var(--sniptale-color-border-soft)]',
-                'border-t border-b border-[var(--sniptale-color-border-soft)]',
-              ].join(' ')}
-            >
+            <dl className="m-0 space-y-0.5">
               {FILENAME_CATEGORIES.map((category) => {
                 const rawOverride = effectiveRules[category] ?? '';
                 const hasCustomOverride = Boolean(rawOverride.trim());
@@ -129,7 +124,10 @@ export function FilenameRulesSettings() {
                     key={category}
                     data-ui="settings.filename-rules.category-row"
                     data-custom={hasCustomOverride ? 'true' : 'false'}
-                    className="grid grid-cols-[minmax(130px,180px)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-0.5 py-2"
+                    className={[
+                      'grid grid-cols-1 sm:grid-cols-[minmax(160px,184px)_minmax(0,1fr)]',
+                      'items-baseline gap-x-4 gap-y-0.5 py-1',
+                    ].join(' ')}
                   >
                     <dt className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] leading-[18px]">
                       <span
@@ -153,7 +151,7 @@ export function FilenameRulesSettings() {
                       {hasCustomOverride ? (
                         <p
                           className={[
-                            'break-all font-mono text-[11px] leading-4',
+                            '[overflow-wrap:anywhere] font-mono text-[11px] leading-4',
                             'text-[var(--sniptale-color-text-secondary)]',
                           ].join(' ')}
                         >
@@ -162,7 +160,7 @@ export function FilenameRulesSettings() {
                       ) : null}
                       <output
                         className={[
-                          'block break-all font-mono text-[12px] leading-4 select-text',
+                          'block [overflow-wrap:anywhere] font-mono text-[12px] leading-4 select-text',
                           hasCustomOverride
                             ? 'text-[var(--sniptale-color-text-primary)]'
                             : 'text-[var(--sniptale-color-text-secondary)]',
@@ -193,6 +191,6 @@ export function FilenameRulesSettings() {
           savedRules={savedRules}
         />
       ) : null}
-    </>
+    </div>
   );
 }

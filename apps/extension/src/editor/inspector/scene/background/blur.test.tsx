@@ -22,9 +22,8 @@ it('shows the localized bounded blur control and applies its value', () => {
     )
   );
   const label = translate('editor.scene.backgroundBlurAmount');
-  const range = host.querySelector<HTMLInputElement>(
-    `.opacity-field input[aria-label="${label}"][type="range"]`
-  )!;
+  const range = host.querySelector<HTMLInputElement>(`input[type="range"]`)!;
+  expect(range.getAttribute('aria-label')).toContain(label);
   expect(range.getAttribute('aria-valuetext')).toBe('6 px');
   expect(range.min).toBe('0');
   expect(range.max).toBe('25');

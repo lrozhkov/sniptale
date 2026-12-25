@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import {
   ArrowDownRight,
   ArrowDownToLine,
@@ -154,6 +161,8 @@ async function playAudioExample(
 
 function AudioPresetField<T extends ReviewPresetOption>(props: {
   label: string;
+  emptyLabel?: string | undefined;
+  emptyIcon?: ReactNode;
   value: string | null;
   disabled: boolean;
   options: readonly T[];
@@ -274,9 +283,12 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
   return (
     <ReviewPresetField
       label={props.label}
+      emptyLabel={props.emptyLabel}
+      emptyIcon={props.emptyIcon}
       disabled={props.disabled}
       value={props.value}
       options={props.options}
+      layout="list"
       action={props.action ?? false}
       reapply={props.reapply ?? false}
       onChange={props.choose}
@@ -308,14 +320,27 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
         footerStart: (
           <button
             type="button"
-            className="review-preset-audio-reference"
+            className={[
+              'review-preset-audio-reference',
+              active === '' && ready
+                ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
             aria-label={referenceLabel}
             data-popup-hint={referenceLabel}
             aria-busy={active === '' && !ready}
             onClick={() => listen()}
             data-audio-preview={active === '' ? (ready ? 'playing' : 'loading') : undefined}
           >
-            <Play size={13} aria-hidden />
+            {active === '' && !ready ? (
+              <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
+            ) : active === '' ? (
+              <Pause size={13} aria-hidden />
+            ) : (
+              <Play size={13} aria-hidden />
+            )}
             <span className="review-preset-audio-reference-label">{referenceLabel}</span>
           </button>
         ),
@@ -336,7 +361,14 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
               aria-label={label}
               title={label}
               type="button"
-              className="review-preset-listen"
+              className={[
+                'review-preset-listen',
+                playing && ready
+                  ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
               data-audio-preview={playing ? (ready ? 'playing' : 'loading') : undefined}
               aria-busy={playing && !ready}
               onClick={() => listen(option)}
@@ -438,6 +470,8 @@ export function ReviewAudioPresetControls(
         <AudioPresetField
           audition={props.audition}
           label={translate('audioProcessing.presets.title')}
+          emptyLabel={translate('audioProcessing.presets.title')}
+          emptyIcon={<AudioLines size={15} aria-hidden />}
           value={value || null}
           reapply={props.modified}
           disabled={disabled}

@@ -359,9 +359,31 @@ it('keeps every image field and bottom action available across inspector present
       input.getAttribute('aria-label')
     );
   await render();
+  const columns = [
+    ...host.querySelectorAll<HTMLElement>(
+      '[data-ui="scenario-editor.inspector-columns"] > .guide-inspector-column'
+    ),
+  ];
+  expect(columns).toHaveLength(2);
+  expect(
+    [
+      ...columns[0]!.querySelectorAll<HTMLElement>(':scope > .guide-inspector-section > section'),
+    ].map((section) => section.getAttribute('aria-label'))
+  ).toEqual(['Placement', 'Framing']);
+  expect(
+    [
+      ...columns[1]!.querySelectorAll<HTMLElement>(':scope > .guide-inspector-section > section'),
+    ].map((section) => section.getAttribute('aria-label'))
+  ).toEqual(['Description', 'HTML images']);
+  expect(
+    host.querySelector(
+      '.guide-inspector-group-heading > button[aria-label="Reset frame and position"]'
+    )
+  ).not.toBeNull();
   const allLabels = new Set(labels());
   await render('blob:image', false, block, false, 'sections');
   const nav = host.querySelector('nav')!;
+  expect(nav.getAttribute('aria-label')).toBe('Show settings sections');
   const names = [...nav.querySelectorAll('button')].map((button) =>
     button.getAttribute('aria-label')!
   );

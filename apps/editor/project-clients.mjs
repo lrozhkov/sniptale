@@ -14,7 +14,7 @@ const edit = z.strictObject({
 /** A reply can be recovered after disconnect while the same opening still owns the project. */
 export function projectRequests(run) {
   const calls = new Map();
-  return async (raw, owner) => {
+  return async (raw, owner, socket) => {
     const { recover, ...packet } = edit.parse(raw);
     const { generation, requestId } = packet;
     const digest = createHash('sha256').update(JSON.stringify(packet)).digest('hex');
@@ -31,7 +31,7 @@ export function projectRequests(run) {
     }
     const entry = { digest, done: false };
     const result = Promise.resolve()
-      .then(() => run(packet, owner))
+      .then(() => run(packet, owner, socket))
       .catch(() => ({ error: 'unknown-result' }))
       .then((reply) => ({ requestId, generation, ...reply }))
       .finally(() => {
@@ -430,18 +430,20 @@ export async function connectProjects(page, media, uploads, downloads, settings)
       }
       if (query.kind === 'upload') {
         const purpose = z
-          .enum(['media', 'image', 'archive', 'effect', 'audio', 'presentation'])
+          .enum(['media', 'image', 'archive', 'effect', 'audio', 'presentation', 'sequence-video'])
           .default('image')
           .parse(query.purpose);
         const active = await page.evaluate((purpose) => {
           const library = globalThis.sniptaleLibraryCommand;
           return purpose === 'effect' ||
-            library.inLibrary() === !['image', 'audio', 'presentation'].includes(purpose)
+            library.inLibrary() ===
+              !['image', 'audio', 'presentation', 'sequence-video'].includes(purpose)
             ? library.session()
             : null;
         }, purpose);
         if (active !== generation) throw Error('stale');
-        const owner = purpose === 'presentation' ? socket : undefined;
+        const owner =
+          purpose === 'presentation' || purpose === 'sequence-video' ? socket : undefined;
         if (owner && owner.readyState !== 1) throw Error('closed');
         return {
           generation,
@@ -512,7 +514,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
     }),
     z.strictObject({ kind: z.literal('create'), id: z.string().min(1).max(1024) }),
   ]);
-  const submit = projectRequests(async (packet, owner) => {
+  const submit = projectRequests(async (packet, owner, socket) => {
     if (packet.change.kind === 'voice') {
       const { generation, version, change } = packet;
       const file = change.upload ? uploads.take(generation, change.upload, 'audio') : undefined;
@@ -729,8 +731,8 @@ export async function connectProjects(page, media, uploads, downloads, settings)
         { generation: packet.generation, version: packet.version, change }
       );
     }
-    const file = ['image', 'audio', 'presentation'].includes(packet.change.kind)
-      ? uploads.take(packet.generation, packet.change.upload, packet.change.kind)
+    const file = ['image', 'audio', 'presentation', 'sequence-video'].includes(packet.change.kind)
+      ? uploads.take(packet.generation, packet.change.upload, packet.change.kind, socket)
       : undefined;
     try {
       return await page.evaluate(
@@ -813,7 +815,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
           await file.dispose().catch(() => undefined);
         }
       }
-      return submit(packet, claim.owner);
+      return submit(packet, claim.owner, socket);
     },
     disconnect(socket) {
       uploads?.disconnect?.(socket);

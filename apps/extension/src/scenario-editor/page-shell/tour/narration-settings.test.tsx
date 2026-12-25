@@ -289,7 +289,10 @@ it('chooses a reusable material while preserving the selected object trigger', a
   act(() =>
     [...host.querySelectorAll('button')].find((b) => b.textContent === 'From resources')!.click()
   );
-  act(() => host.querySelector<HTMLButtonElement>('.tour-audio-picker .tour-audio-name')!.click());
+  expect(host.querySelector('[data-ui="tour.audio.picker"]')).not.toBeNull();
+  act(() =>
+    host.querySelector<HTMLButtonElement>('.tour-audio-picker [data-tour-audio-choice]')!.click()
+  );
   expect(onChange).toHaveBeenCalledWith(
     expect.objectContaining({
       narration: null,

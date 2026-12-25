@@ -96,13 +96,42 @@ it('previews a picker item without choosing it, then attaches on its named butto
   document.body.append(host);
   root = createRoot(host);
   const onChoose = vi.fn();
+  const onClose = vi.fn();
+  const second = { assetId: 'music', duration: 8, name: 'Ambient.wav' };
   act(() =>
     root.render(
-      <TourAudioPicker resources={[resource]} disabled={false} onChoose={onChoose} t={t} />
+      <TourAudioPicker
+        resources={[resource, second]}
+        disabled={false}
+        selectedAssetId={resource.assetId}
+        parentTitle="Music"
+        onChoose={onChoose}
+        onClose={onClose}
+        t={t}
+      />
     )
   );
+  expect(host.querySelector('[data-ui="tour.audio.picker"]')).not.toBeNull();
+  expect(
+    host
+      .querySelector<HTMLButtonElement>('[data-tour-audio-choice="voice"]')
+      ?.getAttribute('aria-pressed')
+  ).toBe('true');
   click('Preview audio material');
   expect(onChoose).not.toHaveBeenCalled();
-  act(() => host.querySelector<HTMLButtonElement>('.tour-audio-name')!.click());
-  expect(onChoose).toHaveBeenCalledWith(resource);
+  expect(host.querySelector('[data-preview]')).not.toBeNull();
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'amb');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.querySelectorAll('[data-tour-audio-choice]')).toHaveLength(1);
+  act(() => host.querySelector<HTMLButtonElement>('[data-tour-audio-choice="music"]')!.click());
+  expect(onChoose).toHaveBeenCalledWith(second);
+  act(() =>
+    host
+      .querySelector('[data-ui="tour.audio.picker"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  );
+  expect(onClose).toHaveBeenCalledOnce();
 });

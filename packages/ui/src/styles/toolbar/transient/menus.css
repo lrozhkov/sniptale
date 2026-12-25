@@ -44,8 +44,8 @@
   border-radius: inherit;
   pointer-events: none;
   transition:
-    border-color 120ms ease,
-    box-shadow 120ms ease;
+    border-color var(--sniptale-control-hover-duration, 120ms) ease,
+    box-shadow var(--sniptale-control-hover-duration, 120ms) ease;
 }
 
 .sniptale-toolbar-root .sniptale-full-page-wrapper > .sniptale-btn.sniptale-btn {
@@ -54,11 +54,7 @@
 }
 
 .sniptale-toolbar-root .sniptale-full-page-wrapper[data-active='true']::after {
-  border-color: color-mix(
-    in srgb,
-    var(--sniptale-color-accent) 55%,
-    var(--sniptale-color-border-soft) 45%
-  );
+  border-color: var(--sniptale-control-focus-edge);
 }
 
 .sniptale-toolbar-root .sniptale-full-page-wrapper[data-active='true'] .sniptale-btn {
@@ -75,26 +71,22 @@
 
 .sniptale-toolbar-root
   .sniptale-full-page-wrapper[data-active='true']:has(.sniptale-btn:not(:disabled)):hover::after {
-  border-color: color-mix(
-    in srgb,
-    var(--sniptale-color-accent) 72%,
-    var(--sniptale-color-border-soft) 28%
-  );
+  border-color: var(--sniptale-color-accent);
 }
 
 .sniptale-toolbar-root
   .sniptale-full-page-wrapper:not([data-active='true']):hover
   .sniptale-btn:not(:disabled) {
   border-color: transparent;
-  background: var(--sniptale-hover-bg);
-  color: var(--sniptale-text-main);
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-primary);
 }
 
 .sniptale-toolbar-root
   .sniptale-full-page-wrapper:not([data-active='true']):has(
     .sniptale-btn:not(:disabled)
   ):hover::after {
-  border-color: color-mix(in srgb, var(--sniptale-color-border-soft) 74%, transparent);
+  border-color: var(--sniptale-control-edge);
 }
 
 .sniptale-toolbar-root
@@ -293,14 +285,14 @@
 
 .sniptale-capture-action-icons .sniptale-capture-action-icon {
   display: inline-flex;
-  flex: 0 0 32px;
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
+  flex: 0 0 var(--sniptale-control-height);
+  width: var(--sniptale-control-height);
+  min-width: var(--sniptale-control-height);
+  height: var(--sniptale-control-height);
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: var(--sniptale-radius-sm, 4px);
+  border-radius: var(--sniptale-control-radius);
 }
 
 .sniptale-capture-action-icon svg {
@@ -320,7 +312,7 @@
 .sniptale-selection-capture-menu.sniptale-content-menu-adopted
   .sniptale-capture-action-icons
   .sniptale-capture-action-icon {
-  min-height: 32px;
+  min-height: var(--sniptale-control-height);
   padding: 0;
   justify-content: center;
 }

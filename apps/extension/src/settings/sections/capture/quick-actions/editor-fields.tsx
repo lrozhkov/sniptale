@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { Icon, ChevronDown, ChevronUp } from 'lucide-react';
 
@@ -17,13 +17,7 @@ import { type QuickActionsSectionState } from './controller';
 import { getViewportPresetDisplayName } from '../../../../features/viewport-presets/display-name';
 import { formatViewportPresetDimensions } from '../../../../features/viewport-presets/format';
 
-const iconPickerClassName = ['flex min-h-9 flex-wrap items-center gap-1'].join(' ');
-
-const activeIconButtonClassName = [
-  'border border-[var(--sniptale-color-border-strong)]',
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_16%,transparent)]',
-  'text-[var(--sniptale-color-text-primary)]',
-].join(' ');
+const iconPickerClassName = 'grid min-h-9 grid-cols-[repeat(auto-fill,minmax(32px,1fr))] gap-1';
 
 function DynamicIcon(props: { className?: string; name: string }) {
   return (
@@ -54,9 +48,18 @@ function buildViewportPresetOptions(viewportPresets: ViewportPreset[] | undefine
   ];
 }
 
-export function QuickActionsEditorIdentityFields(props: { state: QuickActionsSectionState }) {
+export function QuickActionsEditorIdentityFields(props: {
+  nameFocusToken?: number | undefined;
+  nameInvalid?: boolean | undefined;
+  state: QuickActionsSectionState;
+}) {
   const [expanded, setExpanded] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (props.nameInvalid && props.nameFocusToken) {
+      nameInput.current?.focus();
+    }
+  }, [props.nameFocusToken, props.nameInvalid]);
   const initialIcons: readonly string[] = allowedQuickActionIcons.slice(0, 24);
   const selected = props.state.editForm?.icon;
   const visibleIcons = expanded
@@ -66,12 +69,22 @@ export function QuickActionsEditorIdentityFields(props: { state: QuickActionsSec
       : initialIcons;
   return (
     <div className="sniptale-parameter-stack">
-      <SettingsControlRow label={translate('settings.quickActions.nameLabel')}>
+      <SettingsControlRow
+        label={translate('settings.quickActions.nameLabel')}
+        description={
+          props.nameInvalid ? (
+            <span role="alert" className="text-[var(--sniptale-color-danger)]">
+              {translate('settings.quickActions.validationNameRequired')}
+            </span>
+          ) : undefined
+        }
+      >
         <div className="sniptale-text-value">
           <ProductInput
             ref={nameInput}
             autoFocus
             aria-label={translate('settings.quickActions.nameLabel')}
+            aria-invalid={props.nameInvalid || undefined}
             type="text"
             value={props.state.editForm?.name ?? ''}
             onChange={(event) => props.state.updateFormField('name', event.target.value)}
@@ -86,17 +99,28 @@ export function QuickActionsEditorIdentityFields(props: { state: QuickActionsSec
         </div>
       </SettingsControlRow>
 
-      <div>
-        <label className={`mb-1.5 block ${settingsMetaLabelClassName}`}>
-          {translate('settings.quickActions.iconLabel')}
-        </label>
+      <div className="px-2 py-1">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className={settingsMetaLabelClassName}>
+            {translate('settings.quickActions.iconLabel')}
+          </span>
+          <ProductActionButton
+            compact
+            tone="secondary"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            {translate(
+              expanded ? 'settings.quickActions.fewerIcons' : 'settings.quickActions.moreIcons'
+            )}
+          </ProductActionButton>
+        </div>
         <div
           data-ui="settings.quick-actions.icons"
-          className={[
-            iconPickerClassName,
-            'max-h-[72px] overflow-y-hidden',
-            expanded ? '!max-h-40 !overflow-y-auto' : '',
-          ].join(' ')}
+          className={[iconPickerClassName, expanded ? 'max-h-40 overflow-y-auto pr-0.5' : '']
+            .filter(Boolean)
+            .join(' ')}
         >
           {visibleIcons.map((iconName) => (
             <ProductActionButton
@@ -107,15 +131,7 @@ export function QuickActionsEditorIdentityFields(props: { state: QuickActionsSec
               key={iconName}
               type="button"
               onClick={() => props.state.updateFormField('icon', iconName)}
-              className={`flex h-8 w-8 items-center justify-center rounded transition-all ${
-                props.state.editForm?.icon === iconName
-                  ? activeIconButtonClassName
-                  : [
-                      'border border-transparent text-[var(--sniptale-color-text-dim)]',
-                      'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-border-subtle)_64%,transparent)]',
-                      'hover:text-[var(--sniptale-color-text-primary)]',
-                    ].join(' ')
-              }`}
+              className="flex h-8 w-8 items-center justify-center !p-0"
               title={iconName}
               aria-label={iconName}
             >
@@ -123,18 +139,6 @@ export function QuickActionsEditorIdentityFields(props: { state: QuickActionsSec
             </ProductActionButton>
           ))}
         </div>
-        <ProductActionButton
-          compact
-          tone="secondary"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-          className="mt-1"
-        >
-          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          {translate(
-            expanded ? 'settings.quickActions.fewerIcons' : 'settings.quickActions.moreIcons'
-          )}
-        </ProductActionButton>
       </div>
     </div>
   );
@@ -145,6 +149,7 @@ export function QuickActionsEditorPrimaryCaptureFields(props: { state: QuickActi
     <div className="sniptale-parameter-stack">
       <SettingsControlRow label={translate('settings.quickActions.hotkeyLabel')}>
         <HotkeyInput
+          ariaLabel={translate('settings.quickActions.hotkeyLabel')}
           value={props.state.editForm?.hotkey ?? null}
           onChange={(hotkey) => props.state.updateFormField('hotkey', hotkey)}
           onError={props.state.handleHotkeyError}
@@ -154,6 +159,7 @@ export function QuickActionsEditorPrimaryCaptureFields(props: { state: QuickActi
 
       <SettingsControlRow label={translate('settings.quickActions.screenshotModeLabel')}>
         <ProductSelect
+          aria-label={translate('settings.quickActions.screenshotModeLabel')}
           controlSize="sm"
           containerClassName="settings-compact-select-shell"
           value={props.state.editForm?.screenshotMode ?? 'visible'}
@@ -195,11 +201,11 @@ export function QuickActionsEditorSecondaryCaptureFields(props: {
     <div className="sniptale-parameter-stack">
       <SettingsControlRow label={translate('settings.quickActions.screenEmulationLabel')}>
         <ProductSelect
+          aria-label={translate('settings.quickActions.screenEmulationLabel')}
           controlSize="sm"
           containerClassName="settings-compact-select-shell"
           menuClassName="settings-viewport-preset-options !max-h-52"
           menuPlacement="auto"
-          menuWidth={304}
           menuScrollable
           value={props.state.editForm?.viewportPresetId ?? ''}
           onChange={(value) => props.state.updateFormField('viewportPresetId', value || null)}
@@ -209,6 +215,7 @@ export function QuickActionsEditorSecondaryCaptureFields(props: {
 
       <SettingsControlRow label={translate('settings.quickActions.delayLabel')}>
         <ProductSelect
+          aria-label={translate('settings.quickActions.delayLabel')}
           controlSize="sm"
           containerClassName="settings-compact-select-shell"
           value={props.state.editForm?.delay === null ? '' : String(props.state.editForm?.delay)}

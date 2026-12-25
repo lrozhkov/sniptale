@@ -110,6 +110,34 @@ function binding(lease: PreviewSourceLease | null, id = 'frame') {
 }
 afterEach(() => vi.restoreAllMocks());
 
+it('keeps the outgoing decoder when a pending speed read reaches the retained join endpoint', async () => {
+  const gate = Promise.withResolvers<void>();
+  let opens = 0;
+  const provider = createPreviewSourceProvider({
+    open: async () => ({
+      end: 1,
+      dispose: vi.fn(),
+      async *samples() {
+        opens++;
+        yield sample(0);
+        yield sample(0.1);
+        await gate.promise;
+        yield sample(0.2);
+      },
+    }),
+  });
+  const base = { ...demand(0.05), cursor: 'clip', rangeStart: 0, rangeEnd: 0.15 };
+  const lease = await provider.acquire([{ ...base, readAhead: true }], signal());
+  lease?.release();
+  const next = provider.acquire([{ ...base, time: 0.15, endpoint: 'retained-end' }], signal());
+  gate.resolve();
+  const end = await next;
+  expect(binding(end).timestamp).toBe(0.1);
+  expect(opens).toBe(1);
+  end?.release();
+  provider.dispose();
+});
+
 it('uses successor PTS instead of nominal duration and reuses one stream across logical clip requests', async () => {
   const f = fixture([39.15, 39.183333, 39.216667, 39.283333, 39.316667, 39.35], 40);
   const lease = await f.provider.acquire([demand(39.292117233, 'incoming-speed')], signal());

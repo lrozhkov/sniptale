@@ -1,13 +1,13 @@
+import { useMediaPreview } from './media-preview';
+import { useMediaBrowser } from './media-browser';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { NativeDrawer } from '@sniptale/ui/product-modal/native-drawer';
-import { ProductModalHeader } from '@sniptale/ui/product-modal';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { Film, X } from 'lucide-react';
+import { matchesLibraryFilters } from '../../features/media-hub/library-filters';
+import { MediaDuration, ReviewSequenceLibrary } from './sequence-library';
+import { Film } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { translate } from '../../platform/i18n';
 import type { EditorStartItem } from '../../ui/editor-start';
 import { EditorStartThumbnail } from '../../ui/editor-start/thumbnail';
-import { DebouncedMediaLibraryHeader } from '../../ui/media-library-header';
 import { MediaLibraryList } from '../../ui/media-library-list';
 import type { ReviewStartSource, StartCatalog, StartVideo } from './start-source';
 import { reviewPlacementLabel } from './start-source';
@@ -16,6 +16,7 @@ import { formatTime } from '../library-preview/time-format';
 interface VideoPickerProps {
   anchor: HTMLElement | null;
   groupId?: string;
+  local?: boolean;
   catalog: StartCatalog;
   projects: EditorStartItem[];
   status: 'loading' | 'ready' | 'error';
@@ -53,56 +54,10 @@ function VideoThumbnail({
     [video.id, video.filename, load]
   );
   return (
-    <span className="block h-full [&>span]:h-full [&>span]:w-full">
+    <span className="relative block h-full [&>span:first-child]:h-full [&>span:first-child]:w-full">
       <EditorStartThumbnail item={item} fallback={<Film size={24} />} />
+      <MediaDuration seconds={video.duration} />
     </span>
-  );
-}
-
-function PickerHeader(
-  props: Pick<VideoPickerProps, 'action' | 'onClose'> & {
-    title: string;
-    view: string;
-    setView(view: string): void;
-    setQuery(query: string): void;
-  }
-) {
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <DebouncedMediaLibraryHeader
-      title={props.title}
-      dataUi="video.start.videos"
-      searchLabel={translate('gallery.videoReview.presentationSearchVideo')}
-      filterLabel={translate('settings.editor.backgrounds.filter')}
-      viewId={props.view}
-      options={[
-        { value: 'all', label: translate('gallery.videoReview.presentationLibraryVideos') },
-        { value: 'groups', label: translate('gallery.videoReview.startGroups') },
-      ]}
-      onViewChange={props.setView}
-      onQuery={props.setQuery}
-      onClose={props.onClose}
-    >
-      <input
-        type="file"
-        hidden
-        ref={input}
-        accept="video/webm,video/mp4,video/quicktime"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) props.action.importVideo(file);
-        }}
-      />
-      <ProductActionButton
-        compact
-        tone="secondary"
-        disabled={props.action.pending}
-        onClick={() => input.current?.click()}
-      >
-        {translate('gallery.videoReview.presentationComputer')}
-      </ProductActionButton>
-    </DebouncedMediaLibraryHeader>
   );
 }
 
@@ -241,50 +196,24 @@ export function ReviewStartVideos(props: VideoPickerProps) {
   const error =
     action.error ??
     (selected && !active ? translate('gallery.videoReview.startUnavailable') : null);
-  return (
-    <NativeDrawer
-      anchor={props.anchor}
-      title={title}
-      onClose={props.onClose}
-      dataUi="video.start.picker"
-      containKeys
-    >
-      <div hidden={!!group || !!selected} inert={action.opening}>
-        <PickerHeader
-          action={action}
-          onClose={props.onClose}
-          title={translate('gallery.videoReview.startChooseVideo')}
-          view={view}
-          setView={setView}
-          setQuery={setQuery}
-        />
-      </div>
-      {(group || selected) && (
-        <ProductModalHeader
-          title={title}
-          actions={
-            <div className="flex items-center gap-3">
-              <ProductActionButton
-                compact
-                tone="secondary"
-                disabled={action.pending}
-                onClick={back}
-              >
-                {translate('gallery.videoReview.startBack')}
-              </ProductActionButton>
-              <ContentToolbarButton
-                tone="utility"
-                disabled={action.opening}
-                onClick={props.onClose}
-                title={translate('common.actions.close')}
-                aria-label={translate('common.actions.close')}
-              >
-                <X size={16} aria-hidden="true" />
-              </ContentToolbarButton>
-            </div>
-          }
-        />
-      )}
+  const input = useRef<HTMLInputElement>(null);
+  const views = (catalog.views ?? []).filter(
+    (entry) => entry.folderFilter === 'all' || entry.folderFilter === 'recording'
+  );
+  const filter = views.find((entry) => view === 'view:' + entry.id);
+  const videos =
+    filter && !group
+      ? catalog.videos.filter(
+          (video) =>
+            video.filters && matchesLibraryFilters(video.filters, filter.filters, Date.now())
+        )
+      : catalog.videos;
+  const browser = useMediaBrowser(videos, (item) => item.filters, true);
+  const shown = visibleVideos(group ? videos : browser.rows, group, query, view);
+  const preview = useMediaPreview(shown, (item) => item.filters, !!props.local);
+  const thumbnail = (video: StartVideo) => <VideoThumbnail video={video} load={props.thumbnail} />;
+  const content = (
+    <>
       {action.opening && (
         <p role="status" className="px-5 pt-4 text-sm">
           {translate('common.states.loading')}
@@ -328,7 +257,9 @@ export function ReviewStartVideos(props: VideoPickerProps) {
       ) : !selected || status !== 'ready' ? (
         <MediaLibraryList
           label={title}
-          items={visibleVideos(catalog.videos, group, query, view)}
+          items={shown}
+          renderCard={preview.card}
+          details={preview.details}
           total={
             group
               ? catalog.videos.filter((v) => v.recordingGroup?.groupId === group).length
@@ -338,10 +269,64 @@ export function ReviewStartVideos(props: VideoPickerProps) {
           busy={action.pending}
           onRetry={props.onRefresh}
           onSelect={select}
-          emptyLabel={translate('gallery.videoReview.presentationLibraryEmpty')}
+          emptyLabel={translate('gallery.videoReview.noVideos')}
           thumbnail={(video) => <VideoThumbnail video={video} load={props.thumbnail} />}
         />
       ) : null}
-    </NativeDrawer>
+    </>
+  );
+  return (
+    <ReviewSequenceLibrary
+      controls={browser.controls}
+      standalone="video.start.picker"
+      anchor={props.anchor}
+      title={title}
+      onClose={props.onClose}
+      choosePreview={
+        preview.item
+          ? () => {
+              if (!preview.item) return;
+              preview.close();
+              select(preview.item.id);
+            }
+          : undefined
+      }
+      onBack={preview.item ? preview.close : back}
+      confirming={action.opening || (!!(group || selected) && action.pending)}
+      query={query}
+      onQuery={setQuery}
+      searchLabel={translate('gallery.videoReview.presentationSearchVideo')}
+      viewId={filter || view === 'groups' ? view : 'all'}
+      options={[
+        { value: 'all', label: translate('gallery.videoReview.presentationLibraryVideos') },
+        { value: 'groups', label: translate('gallery.videoReview.startGroups') },
+        ...views.map((entry) => ({ value: 'view:' + entry.id, label: entry.name })),
+      ]}
+      onViewChange={setView}
+      busy={action.pending}
+      onUpload={() => input.current?.click()}
+      step={
+        preview.item ? (
+          preview.render(thumbnail)
+        ) : group || selected ? (
+          <div className="review-media-results flex-col" data-size="medium">
+            {content}
+          </div>
+        ) : null
+      }
+    >
+      <input
+        type="file"
+        hidden
+        ref={input}
+        accept="video/webm,video/mp4,video/quicktime"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) action.importVideo(file);
+        }}
+      />
+      {!group && !selected && <div className="flex min-h-0 flex-1 flex-col">{content}</div>}
+    </ReviewSequenceLibrary>
   );
 }

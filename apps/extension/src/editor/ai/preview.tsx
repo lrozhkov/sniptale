@@ -14,6 +14,7 @@ import { createPortal } from 'react-dom';
 import { Blend, Columns2, X } from 'lucide-react';
 import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
@@ -215,17 +216,9 @@ export function ImagePreviewWorkspace(
                       : 'editor.ai.compareUnavailable'
                   )}
                   data-ui="editor.ai.preview.compare"
+                  active={comparison === 'split'}
                   aria-pressed={comparison === 'split'}
                   disabled={!ready || !prepared.original}
-                  className={[
-                    '!border-transparent',
-                    comparison === 'split'
-                      ? '!bg-[var(--sniptale-color-surface-hover)]'
-                      : '!bg-transparent',
-                    comparison === 'split'
-                      ? '!text-[var(--sniptale-color-text-primary-strong)]'
-                      : 'hover:!text-[var(--sniptale-color-text-primary-strong)]',
-                  ].join(' ')}
                   onClick={() => {
                     setComparison(comparison === 'split' ? 'none' : 'split');
                     setView('result');
@@ -240,17 +233,9 @@ export function ImagePreviewWorkspace(
                       : 'editor.ai.compareUnavailable'
                   )}
                   data-ui="editor.ai.preview.blend"
+                  active={comparison === 'opacity'}
                   aria-pressed={comparison === 'opacity'}
                   disabled={!ready || !prepared.original}
-                  className={[
-                    '!border-transparent',
-                    comparison === 'opacity'
-                      ? '!bg-[var(--sniptale-color-surface-hover)]'
-                      : '!bg-transparent',
-                    comparison === 'opacity'
-                      ? '!text-[var(--sniptale-color-text-primary-strong)]'
-                      : 'hover:!text-[var(--sniptale-color-text-primary-strong)]',
-                  ].join(' ')}
                   onClick={() => {
                     setComparison(comparison === 'opacity' ? 'none' : 'opacity');
                     setView('result');
@@ -259,40 +244,27 @@ export function ImagePreviewWorkspace(
                   <Blend size={16} />
                 </EditorIconButton>
                 {step?.snapshot.intention === 'source' ? (
-                  <div
-                    className="flex min-w-0 flex-1 flex-wrap justify-end gap-1"
-                    role="group"
-                    aria-label={translate('editor.ai.resultPlacement')}
-                  >
-                    {(
-                      [
-                        'exact',
-                        'cover',
-                        ...(step?.snapshot.intention === 'source' ? [] : ['free']),
-                      ] as const
-                    ).map((value) => (
-                      <ProductActionButton
-                        key={value}
-                        compact
-                        tone="toggle"
-                        active={fitting === value}
-                        aria-pressed={fitting === value}
-                        disabled={props.state.status !== 'idle'}
-                        className="!h-8 !min-h-8 !rounded-[4px] !px-2 !text-xs"
-                        onClick={() => {
-                          if (value === 'exact' || value === 'cover' || value === 'free')
-                            setFitting(value);
-                        }}
-                      >
-                        {translate(
-                          value === 'exact'
-                            ? 'editor.ai.fitExact'
-                            : value === 'cover'
-                              ? 'editor.ai.fitCover'
-                              : 'editor.ai.fitFree'
-                        )}
-                      </ProductActionButton>
-                    ))}
+                  <div className="ml-auto min-w-0">
+                    <SegmentedSwitch<'exact' | 'cover'>
+                      activeId={fitting === 'cover' ? 'cover' : 'exact'}
+                      appearance="property"
+                      ariaLabel={translate('editor.ai.resultPlacement')}
+                      density="compact"
+                      wrap
+                      options={[
+                        {
+                          id: 'exact',
+                          label: translate('editor.ai.fitExact'),
+                          disabled: props.state.status !== 'idle',
+                        },
+                        {
+                          id: 'cover',
+                          label: translate('editor.ai.fitCover'),
+                          disabled: props.state.status !== 'idle',
+                        },
+                      ]}
+                      onChange={setFitting}
+                    />
                   </div>
                 ) : step?.snapshot.intention === 'region' ||
                   step?.snapshot.intention === 'layers' ? (
@@ -523,33 +495,21 @@ function ImagePreviewToolbar(props: {
       data-ui="editor.ai.preview.header"
     >
       {props.view ? (
-        <div
-          className="flex items-center gap-1"
-          role="group"
-          aria-label={translate('editor.ai.previewView')}
-        >
-          {(['result', 'raw', ...(props.hasOriginal ? ['original'] : [])] as const).map((view) => (
-            <ProductActionButton
-              key={view}
-              compact
-              tone="toggle"
-              active={props.view === view}
-              aria-pressed={props.view === view}
-              className="!h-8 !min-h-8 !rounded-[4px] !px-2 !text-xs"
-              onClick={() => {
-                if (view === 'result' || view === 'raw' || view === 'original') props.onView(view);
-              }}
-            >
-              {translate(
-                view === 'result'
-                  ? 'editor.ai.result'
-                  : view === 'raw'
-                    ? 'editor.ai.rawResponse'
-                    : 'editor.ai.original'
-              )}
-            </ProductActionButton>
-          ))}
-        </div>
+        <SegmentedSwitch<ResultView>
+          activeId={props.view}
+          appearance="property"
+          ariaLabel={translate('editor.ai.previewView')}
+          density="compact"
+          wrap
+          options={[
+            { id: 'result', label: translate('editor.ai.result') },
+            { id: 'raw', label: translate('editor.ai.rawResponse') },
+            ...(props.hasOriginal
+              ? [{ id: 'original' as const, label: translate('editor.ai.original') }]
+              : []),
+          ]}
+          onChange={props.onView}
+        />
       ) : (
         <span className="text-xs">{props.title}</span>
       )}

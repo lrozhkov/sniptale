@@ -265,7 +265,7 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
   const operationParentTitle =
     sourceFragmentIndex >= 0
       ? `${translate('gallery.videoReview.textFragment')} ${formatNumber(sourceFragmentIndex + 1, {}, locale)}`
-      : translate('gallery.videoReview.trackTab');
+      : translate('gallery.videoReview.subtitlesTitle');
 
   const countLabel = translate('gallery.videoReview.textFragmentCount')
     .replace('{found}', String(query.found.length))
@@ -402,80 +402,84 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
       onKeyDown={(event) => event.stopPropagation()}
     >
       <div className="review-text-master">
-        <div className="review-text-chrome">
-          <div className="review-text-search-row">
-            <ReviewSearchField
-              query={filters.query}
-              label={translate('gallery.videoReview.textFragmentSearch')}
-              onChange={(query) => {
-                setFilters((current) => ({ ...current, query }));
-                setLimit(50);
-              }}
-            />
-            <ContentToolbarButton
-              tone="utility"
-              size="compact"
-              active={showFilters}
-              className="review-history-filter-toggle"
-              aria-description={
-                filtered ? translate('gallery.videoReview.historyFiltersActive') : undefined
-              }
-              aria-expanded={showFilters}
-              aria-label={translate('gallery.videoReview.textFragmentFilters')}
-              onClick={() => setShowFilters((value) => !value)}
-            >
-              <SlidersHorizontal size={16} aria-hidden="true" />
-              {filtered ? <span className="review-history-filter-dot" aria-hidden="true" /> : null}
-            </ContentToolbarButton>
-            <TextDocumentCommands
-              props={props}
-              mode={voiceMode}
-              fragments={fragments}
-              onAdd={handleAdd}
-            />
-          </div>
-          <div data-ui="text-document.commands" className="review-text-view-strip">
-            <SegmentedRow
-              columns={2}
-              ariaLabel={translate('gallery.videoReview.textView')}
-              value={view}
-              options={[
-                { value: 'document', label: translate('gallery.videoReview.textViewDocument') },
-                { value: 'list', label: translate('gallery.videoReview.textViewList') },
-              ]}
-              onChange={(value: 'document' | 'list') => {
-                props.editor.endTyping();
-                setView(value);
-              }}
-            />
-            <span
-              className="review-text-count"
-              aria-label={countLabel}
-              title={countLabel}
-              aria-live="polite"
-            >
-              {compactCount}
-            </span>
-            {view === 'list' && (
+        {(fragments.length > 0 || filtered) && (
+          <div className="review-text-chrome">
+            <div className="review-text-search-row">
+              <ReviewSearchField
+                query={filters.query}
+                label={translate('gallery.videoReview.textFragmentSearch')}
+                onChange={(query) => {
+                  setFilters((current) => ({ ...current, query }));
+                  setLimit(50);
+                }}
+              />
               <ContentToolbarButton
-                type="button"
                 tone="utility"
                 size="compact"
-                active={batch}
-                aria-pressed={batch}
-                aria-label={translate('gallery.videoReview.speechBatch')}
-                title={translate('gallery.videoReview.speechBatch')}
-                disabled={props.busy || !fragments.length}
-                onClick={() => setBatch((value) => !value)}
+                active={showFilters}
+                className="review-history-filter-toggle"
+                aria-description={
+                  filtered ? translate('gallery.videoReview.historyFiltersActive') : undefined
+                }
+                aria-expanded={showFilters}
+                aria-label={translate('gallery.videoReview.textFragmentFilters')}
+                onClick={() => setShowFilters((value) => !value)}
               >
-                <ListChecks size={16} aria-hidden="true" />
+                <SlidersHorizontal size={16} aria-hidden="true" />
+                {filtered ? (
+                  <span className="review-history-filter-dot" aria-hidden="true" />
+                ) : null}
               </ContentToolbarButton>
-            )}
+              <TextDocumentCommands
+                props={props}
+                mode={voiceMode}
+                fragments={fragments}
+                onAdd={handleAdd}
+              />
+            </div>
+            <div data-ui="text-document.commands" className="review-text-view-strip">
+              <SegmentedRow
+                columns={2}
+                ariaLabel={translate('gallery.videoReview.textView')}
+                value={view}
+                options={[
+                  { value: 'document', label: translate('gallery.videoReview.textViewDocument') },
+                  { value: 'list', label: translate('gallery.videoReview.textViewList') },
+                ]}
+                onChange={(value: 'document' | 'list') => {
+                  props.editor.endTyping();
+                  setView(value);
+                }}
+              />
+              <span
+                className="review-text-count"
+                aria-label={countLabel}
+                title={countLabel}
+                aria-live="polite"
+              >
+                {compactCount}
+              </span>
+              {view === 'list' && (
+                <ContentToolbarButton
+                  type="button"
+                  tone="utility"
+                  size="compact"
+                  active={batch}
+                  aria-pressed={batch}
+                  aria-label={translate('gallery.videoReview.speechBatch')}
+                  title={translate('gallery.videoReview.speechBatch')}
+                  disabled={props.busy || !fragments.length}
+                  onClick={() => setBatch((value) => !value)}
+                >
+                  <ListChecks size={16} aria-hidden="true" />
+                </ContentToolbarButton>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         <div ref={bodyRef} className="review-text-body">
-          {showFilters && (
+          {showFilters && (fragments.length > 0 || filtered) && (
             <TextDocumentFilters
               filters={filters}
               filtered={filtered}
@@ -508,6 +512,7 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
               ) : (
                 props.editor.projection.resultDuration > 0 && (
                   <ReviewButton
+                    data-text-add-trigger=""
                     label={translate('gallery.videoReview.textFragmentAdd')}
                     className={buttonClass}
                     disabled={props.busy}
@@ -1187,7 +1192,7 @@ function TextDocumentCommands({
     <div className="review-text-document-commands flex shrink-0 items-center gap-1">
       <ReviewButton
         data-text-voice-trigger="subtitles:all"
-        label={translate('gallery.videoReview.subtitlesTitle')}
+        label={translate('gallery.videoReview.subtitlesDownload')}
         className={`${reviewTextButtonClassName} !w-8 !px-0`}
         disabled={props.busy || !fragments.length}
         onClick={() =>

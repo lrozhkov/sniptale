@@ -2,6 +2,7 @@ import arrowsMaximizeIcon from '@iconify-icons/tabler/arrows-maximize';
 import brushIcon from '@iconify-icons/tabler/brush';
 import circleIcon from '@iconify-icons/tabler/circle';
 import linkIcon from '@iconify-icons/tabler/link';
+import linkOffIcon from '@iconify-icons/tabler/link-off';
 import colorSwatchIcon from '@iconify-icons/tabler/color-swatch';
 import contrastIcon from '@iconify-icons/tabler/contrast';
 import bucketDropletIcon from '@iconify-icons/tabler/bucket-droplet';
@@ -62,4 +63,5 @@ export const rasterParameterIcons = {
   brushSize: circleIcon,
   hardness: contrastIcon,
   contiguous: linkIcon,
+  disconnected: linkOffIcon,
 };

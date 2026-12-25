@@ -327,3 +327,40 @@ it('does not start a direct preparation for an already stale selection context',
   expect(request.preparePermanent).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
 });
+
+it('separates Delete all from the menu and requires a distinct confirmation after preparation', async () => {
+  vi.useFakeTimers();
+  try {
+    request.intent = 'all';
+    await render();
+    const modal = document.querySelector('[data-ui="gallery.deletion.all"]')!;
+    const [cancel, permanent, trash] = modal.querySelectorAll('button');
+    expect(document.activeElement).toBe(cancel);
+    expect(document.querySelector('[role=menu]')).toBeNull();
+    await click(permanent!);
+    expect(request.preparePermanent).toHaveBeenCalledOnce();
+    await click(permanent!);
+    expect(confirm).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(450));
+    await click(permanent!, 2);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(trash?.disabled).toBe(false);
+    await click(permanent!);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(request.moveToTrash).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('allows moving everything to the bin without preparing permanent deletion', async () => {
+  request.intent = 'all';
+  await render();
+  const buttons = document.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.deletion.all"] button'
+  );
+  await click(buttons[2]!);
+  expect(request.moveToTrash).toHaveBeenCalledOnce();
+  expect(request.preparePermanent).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});

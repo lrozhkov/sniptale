@@ -1,3 +1,4 @@
+import { DelayedSettingsCardLoadingState } from '../loading-state';
 import { isValidElement } from 'react';
 import { translate } from '../../../platform/i18n';
 import { settingsEmptyStateClassName } from '../classes';
@@ -18,12 +19,9 @@ export function SettingsCollectionContent(props: {
   const pointerDragging = reorder.draggingItemId !== null;
   if (collection.state === 'loading') {
     return (
-      <div
-        className={settingsEmptyStateClassName}
-        aria-busy="true"
-        data-testid="settings-card-loading"
-      >
-        {translate('common.states.loading')}
+      <div aria-busy="true" data-testid="settings-card-loading">
+        <span className="sr-only">{translate('common.states.loading')}</span>
+        <DelayedSettingsCardLoadingState />
       </div>
     );
   }
@@ -62,9 +60,9 @@ export function SettingsCollectionContent(props: {
         pointerDragging
           ? 'cursor-grabbing select-none [&_*]:!cursor-grabbing [&_button]:pointer-events-none'
           : '',
-        collection.layout === 'tiles' ? '!border-0 !bg-transparent' : 'rounded-[4px] border',
-        'border-[var(--sniptale-color-border-soft)]',
-        'bg-[var(--sniptale-color-surface)]',
+        collection.layout === 'tiles'
+          ? ''
+          : 'rounded-[var(--sniptale-control-radius)] bg-[var(--sniptale-disclosure-fill)] p-1',
       ].join(' ')}
     >
       {groups.map((group) => (
@@ -77,7 +75,7 @@ export function SettingsCollectionContent(props: {
           }
         >
           {group.label === undefined && group.description === undefined ? null : (
-            <div className="border-b border-[var(--sniptale-color-border-subtle)] px-3 py-2">
+            <div className="px-2 py-2">
               {group.label === undefined ? null : (
                 <div className="text-[14px] leading-5 font-semibold">{group.label}</div>
               )}

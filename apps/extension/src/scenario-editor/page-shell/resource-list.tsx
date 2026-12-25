@@ -58,7 +58,10 @@ export function GuideResources({
   const theme = useResolvedPortalTheme(anchor.current);
   const preview = groups.find((group) => group.assetId === previewId);
   const name = (use: ResourceUse) =>
-    use.block.caption || use.block.alt || use.item.title || t('scenario.editor.untitledStep');
+    use.block.caption.trim() ||
+    use.block.alt.trim() ||
+    use.item.title.trim() ||
+    t('scenario.editor.untitledStep');
   const showUse = ({ item, block }: ResourceUse) => {
     onSelect(item.id);
     requestAnimationFrame(() => {
@@ -125,7 +128,7 @@ export function GuideResources({
               icon={<ArrowRight size={16} aria-hidden="true" />}
               disabled={disabled}
               items={uses.map((use, index) => ({
-                label: `${use.item.title || t('scenario.editor.untitledStep')} · ${index + 1}`,
+                label: `${use.item.title.trim() || t('scenario.editor.untitledStep')} · ${index + 1}`,
                 icon: <FileText size={14} aria-hidden="true" />,
                 onSelect: () => showUse(use),
               }))}

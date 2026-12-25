@@ -163,10 +163,19 @@ async function renderPanel(props: HighlighterPresetsPanelProps = createProps()) 
 
 function queryPanelControls() {
   const buttons = Array.from(container?.querySelectorAll('button') ?? []);
+  const defaultRow = container?.querySelector<HTMLElement>(
+    '[data-settings-collection-item="preset-default"]'
+  );
+  const customRow = container?.querySelector<HTMLElement>(
+    '[data-settings-collection-item="preset-custom"]'
+  );
 
   return {
     addButton: buttons.find((button) =>
       button.textContent?.includes('highlighter.section.addButton')
+    ),
+    defaultPresetDefaultButton: defaultRow?.querySelector<HTMLButtonElement>(
+      '[data-collection-direct-action="set-default"]'
     ),
     disabledEditButton: buttons.find((button) =>
       button.getAttribute('title')?.includes('highlighter.section.systemPresetEditDisabled')
@@ -174,24 +183,65 @@ function queryPanelControls() {
     editButton: buttons.find(
       (button) => button.getAttribute('aria-label') === 'settings.collection.actions.edit'
     ),
-    makeDefaultButton: buttons.find(
-      (button) => button.textContent === 'settings.collection.actions.setDefault'
+    makeDefaultButton: customRow?.querySelector<HTMLButtonElement>(
+      '[data-collection-direct-action="set-default"]'
     ),
-    moveUpButton: buttons.filter(
-      (button) => button.textContent === 'settings.collection.actions.moveUp'
-    )[1],
   };
+}
+
+async function openRowMenu(itemId: string) {
+  const row = container?.querySelector<HTMLElement>(`[data-settings-collection-item="${itemId}"]`);
+  const trigger = row?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+  expect(trigger).not.toBeNull();
+  expect(trigger?.getAttribute('aria-label')).toBe('settings.collection.actions.menu');
+  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+  expect(row?.querySelector('[role="menu"]')).toBeNull();
+
+  await act(async () => {
+    trigger?.click();
+  });
+
+  expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+  const menu = row?.querySelector<HTMLElement>('[role="menu"]') ?? null;
+  expect(menu).not.toBeNull();
+  return { row: row!, trigger: trigger!, menu: menu! };
 }
 
 async function triggerPanelInteractions() {
   const controls = queryPanelControls();
 
+  expect(controls.defaultPresetDefaultButton?.getAttribute('aria-label')).toBe(
+    'settings.collection.defaultBadge'
+  );
+  expect(controls.defaultPresetDefaultButton?.getAttribute('aria-pressed')).toBe('true');
+  expect(controls.defaultPresetDefaultButton?.getAttribute('aria-disabled')).toBe('true');
+  expect(controls.makeDefaultButton?.getAttribute('aria-label')).toBe(
+    'settings.collection.actions.setDefault'
+  );
+  expect(controls.makeDefaultButton?.getAttribute('aria-pressed')).toBe('false');
+  expect(container?.querySelector('[data-ui="settings.collection.move-up"]')).toBeNull();
+
   await act(async () => {
     controls.addButton?.click();
+    controls.defaultPresetDefaultButton?.click();
     controls.makeDefaultButton?.click();
     controls.editButton?.click();
-    controls.moveUpButton?.click();
   });
+
+  const { row, trigger, menu } = await openRowMenu('preset-custom');
+  const moveUpItem = menu.querySelector<HTMLButtonElement>(
+    '[role="menuitem"][data-ui="settings.collection.move-up"]'
+  );
+  expect(moveUpItem).not.toBeNull();
+  expect(moveUpItem?.disabled).toBe(false);
+  expect(moveUpItem?.textContent?.trim()).toBe('settings.collection.actions.moveUp');
+
+  await act(async () => {
+    moveUpItem?.click();
+  });
+
+  expect(row.querySelector('[role="menu"]')).toBeNull();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
 
   return controls;
 }
@@ -248,13 +298,23 @@ describe('HighlighterPresetsPanel', () => {
     const toggle = container?.querySelector<HTMLButtonElement>(
       'button[title="highlighter.section.lastEnabledPresetDisabled"]'
     );
-    const reset = [...(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
-      (button) => button.textContent === 'settings.collection.actions.reset'
-    );
     expect(toggle?.disabled).toBe(true);
+    expect(container?.querySelector('[data-ui="settings.collection.reset"]')).toBeNull();
+
+    const { row, trigger, menu } = await openRowMenu('system-default');
+    const reset = menu.querySelector<HTMLButtonElement>(
+      '[role="menuitem"][data-ui="settings.collection.reset"]'
+    );
+    expect(reset).not.toBeNull();
+    expect(reset?.disabled).toBe(false);
+    expect(reset?.textContent?.trim()).toBe('settings.collection.actions.reset');
+    expect(menu.querySelector('[data-ui="settings.collection.delete"]')).toBeNull();
+    expect(menu.textContent).not.toContain('settings.collection.actions.delete');
     expect(container?.textContent).not.toContain('settings.collection.actions.delete');
 
     await act(async () => reset?.click());
+    expect(row.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
     expect(presets.handleResetPreset).toHaveBeenCalledWith('system-default');
   });
 

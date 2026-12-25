@@ -1,44 +1,3 @@
-/* One scoped neutral focus paint for the workspace, its owned portals, and toolbar. */
-[data-sniptale-input-modality='pointer'],
-:host([data-sniptale-input-modality='pointer']) {
-  --sniptale-review-root-focus-outline: none;
-}
-[data-sniptale-input-modality='keyboard'],
-:host([data-sniptale-input-modality='keyboard']) {
-  --sniptale-review-root-focus-outline: 1px solid var(--sniptale-color-field-focus);
-}
-
-:is(
-  .sniptale-design-review-chrome,
-  .sniptale-design-review-focus-layer,
-  [data-ui='content.toolbar.design-review-controls'],
-  [data-ui='content.toolbar.annotation-export-menu'],
-  [data-ui='content.annotation-markers']
-) {
-  --sniptale-color-focus-ring: var(--sniptale-color-field-focus);
-  --sniptale-review-focus-outline: var(
-    --sniptale-review-root-focus-outline,
-    1px solid var(--sniptale-color-focus-ring)
-  );
-}
-
-/* Local modality supports standalone surfaces; the content host also covers owned portals. */
-[data-ui='content.design-review.settings'][data-focus-modality='keyboard'],
-[data-ui='content.design-review.tool-panel'][data-focus-modality='keyboard'],
-[data-ui='content.design-review.move-hud'][data-focus-modality='keyboard'],
-.sniptale-design-review-comment-field[data-focus-modality='keyboard'] {
-  --sniptale-review-focus-outline: var(
-    --sniptale-review-root-focus-outline,
-    1px solid var(--sniptale-color-focus-ring)
-  );
-}
-[data-ui='content.design-review.settings'][data-focus-modality='pointer'],
-[data-ui='content.design-review.tool-panel'][data-focus-modality='pointer'],
-[data-ui='content.design-review.move-hud'][data-focus-modality='pointer'],
-.sniptale-design-review-comment-field[data-focus-modality='pointer'] {
-  --sniptale-review-focus-outline: var(--sniptale-review-root-focus-outline, none);
-}
-
 :is(
     .sniptale-design-review-chrome,
     .sniptale-design-review-focus-layer,
@@ -47,11 +6,8 @@
     [data-ui='content.annotation-markers']
   )
   :is(button, a[href], input, textarea, select, summary, [tabindex]):focus-visible {
-  outline: var(
-    --sniptale-review-forced-focus-outline,
-    var(--sniptale-review-focus-outline)
-  ) !important;
-  outline-offset: var(--sniptale-review-forced-focus-offset, -1px) !important;
+  outline: var(--sniptale-inspector-focus-outline) !important;
+  outline-offset: var(--sniptale-inspector-focus-outline-offset) !important;
   box-shadow: none !important;
 }
 
@@ -67,40 +23,11 @@
   box-shadow: none !important;
 }
 
-/* Keep the focus indicator on the complete numeric frame, not the inner value entry. */
-.sniptale-design-review-chrome
-  .sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible),
-.sniptale-design-review-chrome
-  .sniptale-numeric-value:not(.sniptale-framed-stepper)
-  .sniptale-numeric-entry:has(> input:focus-visible),
-.sniptale-design-review-chrome
-  [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible) {
-  outline: var(--sniptale-review-focus-outline) !important;
-  outline-offset: -1px !important;
-  box-shadow: none !important;
-}
 .sniptale-design-review-comment-field[data-keyboard-focus='true'] {
   outline: 1px solid var(--sniptale-color-field-focus) !important;
   outline-offset: -1px !important;
   box-shadow: none !important;
 }
-.sniptale-design-review-chrome .sniptale-framed-stepper .sniptale-numeric-entry:focus-within {
-  outline: none !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-}
-/* Keyboard focus on the individual stepper buttons stays visible even during a modality transition. */
-.sniptale-design-review-chrome
-  .sniptale-framed-stepper
-  [data-ui='shared.ui.compact-inspector.numeric-stepper']
-  > button:focus {
-  outline: var(--sniptale-review-focus-outline) !important;
-  outline-offset: -1px !important;
-  box-shadow: none !important;
-}
-.sniptale-design-review-chrome
-  :is(.sniptale-numeric-entry, [data-ui='shared.ui.color-selector.value-editor'])
-  > input:focus,
 .sniptale-design-review-chrome .sniptale-design-review-comment-field > textarea:focus {
   outline: none !important;
   box-shadow: none !important;
@@ -109,14 +36,6 @@
   :is(input, textarea):not([aria-invalid='true']):not(.sniptale-input-error):focus {
   border-color: var(--sniptale-color-field-focus);
   box-shadow: none !important;
-}
-
-@media (forced-colors: active) {
-  :root,
-  :host {
-    --sniptale-review-forced-focus-outline: 2px solid Highlight;
-    --sniptale-review-forced-focus-offset: 1px;
-  }
 }
 
 /* Only Design Review chrome owns this interface role; source nodes stay outside it. */
@@ -220,20 +139,6 @@
   margin-inline-start: 0;
 }
 
-[data-ui='content.design-review.settings']
-  .sniptale-design-review-pair
-  .sniptale-framed-stepper[data-stepper-placement='sides'] {
-  padding-inline: 20px;
-}
-
-[data-ui='content.design-review.settings']
-  .sniptale-design-review-pair
-  .sniptale-framed-stepper
-  [data-placement='sides']
-  > button {
-  width: 20px;
-}
-
 @container inspector-surface (max-width: 220px) {
   [data-ui='content.design-review.settings'] .sniptale-design-review-pair {
     grid-template-columns: minmax(0, 1fr);
@@ -254,22 +159,6 @@
   flex: 1 1 auto;
   width: 100%;
   text-align: start;
-}
-
-[data-ui='content.design-review.settings']
-  .sniptale-framed-stepper.sniptale-design-review-stepper-compact:not(
-    .sniptale-design-review-pair *
-  )[data-stepper-placement='sides'] {
-  padding-inline: 24px;
-}
-
-[data-ui='content.design-review.settings']
-  .sniptale-framed-stepper.sniptale-design-review-stepper-compact:not(
-    .sniptale-design-review-pair *
-  )
-  [data-placement='sides']
-  > button {
-  width: 24px;
 }
 
 [data-ui='content.design-review.settings'] .sniptale-design-review-z-index-auto {
@@ -456,19 +345,6 @@
 
 .sniptale-design-review-chrome .sniptale-feedback-resume-button:hover:not(:disabled) {
   background: var(--sniptale-color-surface-hover) !important;
-}
-
-/* Move layer follows the number's visible width, leaving room for both compact steppers. */
-[data-ui='content.design-review.move-layer']
-  .sniptale-design-review-move-z-index[data-stepper-placement='sides'] {
-  padding-inline: 20px;
-  font-variant-numeric: tabular-nums;
-}
-[data-ui='content.design-review.move-layer']
-  .sniptale-design-review-move-z-index
-  [data-placement='sides']
-  > button {
-  width: 20px;
 }
 
 /* Footer actions are framed commands, unlike the transparent utility chrome in panel headers.

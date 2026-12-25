@@ -1,5 +1,7 @@
+import { Plus } from 'lucide-react';
 import { translate, type AppLocale } from '../../../../../platform/i18n';
 import type { ContextMenuTree } from '../../../../../contracts/settings/context-menu-layout';
+import { settingsSectionGroupClassName } from '../../../../section-surface';
 import {
   addContextMenuCommand,
   contextMenuNodePosition,
@@ -8,6 +10,7 @@ import {
   reactivateContextMenuCommand,
 } from './context-menu-tree-model';
 import type { ContextMenuCatalogItem } from './context-menu-catalog';
+import { CommandIcon } from './context-menu-tree-row';
 
 type CatalogPanelProps = {
   tree: ContextMenuTree;
@@ -29,6 +32,16 @@ export function ContextMenuCatalogPanel(props: CatalogPanelProps) {
   const unused = props.catalog.filter(
     (item) => item.available && !isContextMenuCommandActive(props.tree, item.command)
   );
+  const grouped = unused.reduce<Array<{ group: string; items: ContextMenuCatalogItem[] }>>(
+    (acc, item) => {
+      const existing = acc.find((entry) => entry.group === item.group);
+      if (existing) existing.items.push(item);
+      else acc.push({ group: item.group, items: [item] });
+      return acc;
+    },
+    []
+  );
+  const showGroupHeadings = grouped.length > 1;
   const add = (command: string) => {
     const selected = props.selectedKey ? findContextMenuNode(props.tree, props.selectedKey) : null;
     const position = props.selectedKey
@@ -80,26 +93,46 @@ export function ContextMenuCatalogPanel(props: CatalogPanelProps) {
       </h3>
       <div data-context-menu-scroll className="min-h-0 flex-1 overflow-y-auto p-2">
         {unused.length === 0 ? (
-          <p className="text-[13px] text-[var(--sniptale-color-text-muted)]">
+          <p className="p-3 text-[13px] text-[var(--sniptale-color-text-muted)]">
             {t('settings.appearance.contextMenuEmptyCatalog')}
           </p>
         ) : null}
-        {unused.map((item) => (
-          <button
-            key={item.command}
-            type="button"
-            data-settings-reorder-handle
-            data-context-menu-source="catalog"
-            data-command-key={`command:${item.command}`}
-            className="touch-pan-y block h-10 w-full truncate rounded-[4px] px-3 text-left text-[13px]
-              hover:bg-[var(--sniptale-color-surface-hover)] focus-visible:outline-none
-              focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-focus-ring)]"
-            title={item.label}
-            aria-label={`${t('settings.appearance.contextMenuAddCommand')}: ${item.label}`}
-            onClick={() => add(item.command)}
-          >
-            {item.label}
-          </button>
+        {grouped.map((section, index) => (
+          <div key={section.group} className={index > 0 ? 'mt-2' : undefined}>
+            {showGroupHeadings ? (
+              <div className={`${settingsSectionGroupClassName} px-2.5 pb-1 pt-1`}>
+                {section.group}
+              </div>
+            ) : null}
+            {section.items.map((item) => (
+              <button
+                key={item.command}
+                type="button"
+                data-settings-reorder-handle
+                data-context-menu-source="catalog"
+                data-command-key={`command:${item.command}`}
+                className="group touch-pan-y flex h-[38px] w-full items-center gap-2
+                  rounded-[4px] px-2.5 text-left text-[13px]
+                  hover:bg-[var(--sniptale-color-surface-hover)] focus-visible:outline-none
+                  focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-focus-ring)]"
+                title={item.label}
+                aria-label={`${t('settings.appearance.contextMenuAddCommand')}: ${item.label}`}
+                onClick={() => add(item.command)}
+              >
+                <span className="shrink-0 text-[var(--sniptale-color-text-muted)]">
+                  <CommandIcon command={item.command} />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                <Plus
+                  size={14}
+                  aria-hidden="true"
+                  className="shrink-0 text-[var(--sniptale-color-text-muted)] transition-colors
+                    group-hover:text-[var(--sniptale-color-text-primary)]
+                    group-focus-visible:text-[var(--sniptale-color-text-primary)]"
+                />
+              </button>
+            ))}
+          </div>
         ))}
       </div>
     </section>

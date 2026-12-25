@@ -9,7 +9,7 @@ import { reviewPresentedGeometry } from './gpu-preview-geometry';
 import { prepareReviewGpuScene } from './prepared-gpu-scene';
 import type { PreviewScene } from './preview-scene';
 
-it('rechecks source separation on each bind of the same prepared scene', async () => {
+it('keeps sampling video through an overlapping label on each bind of the same prepared scene', async () => {
   const source = { width: 640, height: 360 };
   const dimensions = { canonical: source, backing: source };
   const shape = createReviewRectangle(0, 4, 0, true);
@@ -41,14 +41,17 @@ it('rechecks source separation on each bind of the same prepared scene', async (
         enabled: true,
         instances: [],
         shapeClips: [shape],
-        textClips: [label, createReviewAnnotationTextClip('earlier', 'Earlier', 0, 0.5, 2)],
+        textClips: [
+          label,
+          { ...createReviewAnnotationTextClip('earlier', 'Earlier', 0, 0.5, 2), clipToBox: true },
+        ],
       },
       segments: [],
       snapshots: [],
     },
   };
   const picture = {};
-  const frame = (at: number, flatSample: boolean) => {
+  const frame = (at: number) => {
     const geometry = reviewPresentedGeometry(scene, dimensions, at);
     return {
       scene,
@@ -61,28 +64,14 @@ it('rechecks source separation on each bind of the same prepared scene', async (
       artwork: { background: {}, decoration: null },
       radius: 0,
       header: null,
-      flatSample,
       primitives: { raster: vi.fn(() => ({ source: {} })) },
       signal: new AbortController().signal,
     } as unknown as Parameters<typeof prepareReviewGpuScene>[0];
   };
-  const prepared = prepareReviewGpuScene(frame(1, true));
-  for (const [at, flat, expected] of [
-    [1, true, 2],
-    [2, true, 1],
-    [1, false, 1],
-    [3, true, 1],
-    [1, true, 2],
-  ] as const) {
-    const output = await prepared.bind(frame(at, flat));
-    expect(output?.layers.filter((l) => l.source === picture)).toHaveLength(at === 3 ? 2 : 1);
-    const isolated = output?.layers.filter(
-      ({ source }) =>
-        'kind' in source &&
-        source.kind === 'group' &&
-        source.layers.some((l) => l.source === picture)
-    );
-    expect(isolated).toHaveLength(expected - 1);
+  const prepared = prepareReviewGpuScene(frame(1));
+  for (const at of [1, 2, 0.25, 3, 1]) {
+    const output = await prepared.bind(frame(at));
+    expect(output?.layers.filter((l) => l.source === picture)).toHaveLength(2);
     prepared.releaseFrame();
   }
 });
@@ -133,7 +122,6 @@ it('separates stationary background from foreground layers for split frames whil
       },
       radius: 12,
       header: headerBitmap,
-      flatSample: !options?.omitBackground,
       ...options,
       primitives: { raster: vi.fn(() => ({})), spotlight, retain },
       signal: new AbortController().signal,

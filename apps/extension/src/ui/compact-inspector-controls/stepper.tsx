@@ -2,6 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { useStepperRepeat } from '@sniptale/ui/compact-inspector-controls/stepper-repeat';
+import { translate } from '../../platform/i18n';
 import { cx } from './shared';
 
 export interface NumericStepperLabels {
@@ -37,7 +38,7 @@ export function NumericStepper({
   const mounted = useRef(true);
   const release = useRef<(() => void) | null>(null);
   const repeat = useStepperRepeat((direction) => {
-    if (!disabled) onStep(direction);
+    if (!disabled && !(direction === 1 ? disableIncrease : disableDecrease)) onStep(direction);
   });
   const stopRepeat = useRef(repeat.stop);
   stopRepeat.current = repeat.stop;
@@ -70,14 +71,7 @@ export function NumericStepper({
 
   const directions = [-1, 1] as const;
   return (
-    <span
-      data-ui="shared.ui.compact-inspector.numeric-stepper"
-      data-placement="sides"
-      className={cx(
-        'flex shrink-0 flex-col opacity-0 transition-opacity',
-        'group-hover/compact-numeric:opacity-100 group-focus-within/compact-numeric:opacity-100'
-      )}
-    >
+    <span data-ui="shared.ui.compact-inspector.numeric-stepper" data-placement="sides">
       {directions.map((direction) => {
         const increase = direction === 1;
         const action = increase ? 'increase' : 'decrease';
@@ -87,10 +81,15 @@ export function NumericStepper({
           <button
             key={direction}
             type="button"
-            aria-label={labels?.[action] ?? `${label} ${action}`}
+            aria-label={
+              labels?.[action] ??
+              translate(
+                increase ? 'shared.ui.numericIncrease' : 'shared.ui.numericDecrease'
+              ).replace('{field}', label)
+            }
             disabled={actionDisabled}
             className={cx(
-              'flex h-3.5 w-5 items-center justify-center rounded-[4px]',
+              'flex items-center justify-center rounded-[var(--sniptale-control-inner-radius)]',
               'bg-transparent text-[color:var(--sniptale-color-text-secondary)]',
               'hover:text-[color:var(--sniptale-color-text-primary)]'
             )}

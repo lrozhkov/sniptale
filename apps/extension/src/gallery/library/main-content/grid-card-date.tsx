@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { Hourglass } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import type { GalleryItem } from '../items';
 import { formatDate } from '../ui';
@@ -34,16 +34,16 @@ export function GalleryGridCardDate({
   const expiry = expirationHint(items);
   return (
     <span
-      className="flex min-w-0 flex-col"
+      className="flex min-w-0 flex-col leading-4 tabular-nums"
       title={`${translate('gallery.app.createdLabel')} ${created}`}
     >
       <span className="truncate">{created}</span>
       {presentation === 'list' && expiry ? (
         <span
-          className="mt-0.5 flex min-w-0 items-center gap-1 text-[var(--sniptale-color-warning)]"
+          className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] leading-4 text-[var(--sniptale-color-warning)]"
           title={expiry.hint}
         >
-          <Trash2 size={12} className="shrink-0" aria-hidden="true" />
+          <Hourglass size={12} className="shrink-0" aria-hidden="true" />
           {expiry.date ? (
             <span className="sr-only">{translate('gallery.app.draftExpires')} </span>
           ) : null}
@@ -65,11 +65,12 @@ export function GalleryCardExpiration({ items }: { items: GalleryItem[] }) {
       title={hint}
       aria-label={hint}
       role="img"
-      className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-[4px]
-        bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_80%,transparent)]
-        text-[var(--sniptale-color-warning)]"
+      className="absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-[4px]
+        border border-[var(--sniptale-color-border-soft)]
+        bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_88%,transparent)]
+        text-[var(--sniptale-color-warning)] backdrop-blur-[2px]"
     >
-      <Trash2 size={16} aria-hidden="true" />
+      <Hourglass size={14} aria-hidden="true" />
     </span>
   );
 }

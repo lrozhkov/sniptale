@@ -1,9 +1,9 @@
-import { Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MousePointer2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   CameraFollowMovementChoice,
   CameraFollowZoneChoice,
 } from '../../ui/camera-follow-segment-controls';
-import type { ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import {
   resolveCameraFollowPolicy,
   type CameraFollowSettings,
@@ -23,14 +23,13 @@ import {
   compareCursorFocusKeys,
 } from '../../features/video/project/cursor-focus-path/authoring';
 import { evaluateReviewCursorFocus } from '../../features/video/review/advanced/cursor-focus-path';
-import { MousePointer2, SlidersHorizontal } from 'lucide-react';
-import { SegmentedRow, SelectField, ToggleField } from '../../ui/compact-inspector-controls';
+import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow as ReviewNumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
-import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
+import { ReviewInspectorSections } from './inspector-sections';
 import {
   ReviewButton,
   ReviewDetails,
-  reviewSelectFieldClassName,
+  reviewDeleteButtonClassName,
   reviewTextButtonClassName,
 } from './controls';
 
@@ -108,11 +107,204 @@ function cursorEditorState(props: CursorPathEditorProps) {
       max={bounds.max ?? 1}
       step={0.01}
       precision={4}
+      rangePresentation="field"
     />
   );
   return { keys, select, segment, selected, constrained, controls, editable, change, field };
 }
 type CursorEditorState = ReturnType<typeof cursorEditorState>;
+
+function clampUnit(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+/** Projects normalized [0, 1] cursor coordinates into the 184x72 schematic SVG space. */
+export function projectCursorSchematicPoint(point: { x: number; y: number }): {
+  x: number;
+  y: number;
+} {
+  return {
+    x: 12 + 160 * clampUnit(point.x),
+    y: 8 + 56 * clampUnit(point.y),
+  };
+}
+
+// Match readCoords across the full viewport while keeping marker radii in CSS pixels.
+function schematicPosition(point: { x: number; y: number }) {
+  const { x, y } = projectCursorSchematicPoint(point);
+  return { x: `${(x / 184) * 100}%`, y: `${(y / 72) * 100}%` };
+}
+
+/** Shared interactive 2D point schematic for cursor focus and cursor motion inspectors. */
+export function CursorPointSchematic({
+  x,
+  y,
+  prev,
+  next,
+  disabled,
+  dataUi,
+  onCommit,
+}: {
+  x: number;
+  y: number;
+  prev: { x: number; y: number };
+  next?: { x: number; y: number } | undefined;
+  disabled: boolean;
+  dataUi: string;
+  onCommit(point: { x: number; y: number }): void;
+}) {
+  const [draft, setDraft] = useState<{ x: number; y: number } | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    current: { x: number; y: number };
+  } | null>(null);
+  useEffect(() => {
+    setDraft(null);
+    dragRef.current = null;
+  }, [x, y, disabled]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && dragRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        dragRef.current = null;
+        setDraft(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+  const readCoords = (event: PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const svgX = ((event.clientX - rect.left) / rect.width) * 184;
+    const svgY = ((event.clientY - rect.top) / rect.height) * 72;
+    return {
+      x: Math.round(clampUnit((svgX - 12) / 160) * 1000) / 1000,
+      y: Math.round(clampUnit((svgY - 8) / 56) * 1000) / 1000,
+    };
+  };
+  const active = schematicPosition(draft ?? { x, y });
+  const from = schematicPosition(prev);
+  const to = next ? schematicPosition(next) : null;
+  return (
+    <svg
+      aria-hidden="true"
+      data-ui={dataUi}
+      className={[
+        'block h-[66px] w-full rounded-[var(--sniptale-editor-radius,6px)]',
+        'bg-[var(--sniptale-color-field)] text-[var(--sniptale-color-accent)]',
+        disabled ? '' : 'cursor-grab active:cursor-grabbing',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      onPointerDown={(event) => {
+        if (disabled || event.button !== 0) return;
+        const point = readCoords(event);
+        if (!point) return;
+        dragRef.current = { startX: x, startY: y, current: point };
+        setDraft(point);
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        if (!dragRef.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const point = readCoords(event);
+        if (!point) return;
+        dragRef.current.current = point;
+        setDraft(point);
+      }}
+      onPointerUp={(event) => {
+        const activeDrag = dragRef.current;
+        if (!activeDrag) return;
+        dragRef.current = null;
+        setDraft(null);
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        if (
+          activeDrag.current.x !== activeDrag.startX ||
+          activeDrag.current.y !== activeDrag.startY
+        ) {
+          onCommit(activeDrag.current);
+        }
+      }}
+      onPointerCancel={() => {
+        dragRef.current = null;
+        setDraft(null);
+      }}
+    >
+      <g stroke="currentColor" strokeWidth="2" strokeDasharray="4 3">
+        <line x1={from.x} y1={from.y} x2={active.x} y2={active.y} />
+        {to ? <line x1={active.x} y1={active.y} x2={to.x} y2={to.y} /> : null}
+      </g>
+      <circle cx={from.x} cy={from.y} r="3" fill="currentColor" opacity="0.6" />
+      {to ? <circle cx={to.x} cy={to.y} r="3" fill="currentColor" opacity="0.6" /> : null}
+      <circle
+        cx={active.x}
+        cy={active.y}
+        r="5.5"
+        fill="currentColor"
+        stroke="var(--sniptale-color-surface-panel)"
+        strokeWidth="2"
+      />
+    </svg>
+  );
+}
+
+const SMOOTH_CURVE_MID_Y = (() => {
+  // Exact y at x = 100 for M4 50 Q18 6 196 6: 164t^2 + 28t - 96 = 0 => 41t^2 + 7t - 24 = 0.
+  const t = (-7 + Math.sqrt(3985)) / 82;
+  return 6 + 44 * (1 - t) * (1 - t);
+})();
+
+/** Shared interpolation curve schematic for cursor focus and cursor motion inspectors. */
+export function CursorCurveSchematic({ curve }: { curve: 'linear' | 'smooth' | 'hold' }) {
+  const pathD =
+    curve === 'linear' ? 'M4 50 L196 6' : curve === 'hold' ? 'M4 50 H196 V6' : 'M4 50 Q18 6 196 6';
+  const dotY = curve === 'linear' ? 28 : curve === 'hold' ? 50 : SMOOTH_CURVE_MID_Y;
+  return (
+    <div
+      aria-hidden="true"
+      className={[
+        'relative h-[52px] w-full rounded-[var(--sniptale-editor-radius,6px)]',
+        'bg-[var(--sniptale-color-field)] text-[var(--sniptale-color-accent)]',
+      ].join(' ')}
+    >
+      <svg viewBox="0 0 200 56" preserveAspectRatio="none" className="block h-full w-full">
+        <path
+          d="M4 50 L196 6"
+          stroke="currentColor"
+          opacity="0.28"
+          strokeDasharray="3 3"
+          strokeWidth="1.2"
+          fill="none"
+        />
+        <path
+          d={pathD}
+          vectorEffect="non-scaling-stroke"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          fill="none"
+        />
+      </svg>
+      <span
+        className={[
+          'pointer-events-none absolute box-border -translate-x-1/2 -translate-y-1/2',
+          'rounded-full border-solid bg-current',
+        ].join(' ')}
+        style={{
+          left: '50%',
+          top: `${(dotY / 56) * 100}%`,
+          width: '10.8px',
+          height: '10.8px',
+          borderWidth: '1.8px',
+          borderColor: 'var(--sniptale-color-surface-panel)',
+        }}
+      />
+    </div>
+  );
+}
 
 export function ReviewCursorPathEditor(props: CursorPathEditorProps) {
   const state = cursorEditorState(props);
@@ -128,9 +320,8 @@ export function ReviewCursorPathEditor(props: CursorPathEditorProps) {
             id: 'position',
             label: translate('videoEditor.sidebar.cursorFocusKey'),
             icon: MousePointer2,
-            content: <CursorPositionFields state={state} />,
+            content: <CursorPositionFields state={state} props={props} />,
           },
-          reviewInspectorActions(<CursorKeyActions state={state} props={props} />),
         ]}
       />
     </fieldset>
@@ -145,31 +336,30 @@ function CursorKeyActions({
   props: CursorPathEditorProps;
 }) {
   const { keys, selected, segment, select } = state;
+  const previous = adjacentCursorFocusKey(
+    keys.filter((key) => key.anchor === 'manual' || key.authored),
+    selected?.id,
+    props.time,
+    -1
+  );
+  const next = adjacentCursorFocusKey(
+    keys.filter((key) => key.anchor === 'manual' || key.authored),
+    selected?.id,
+    props.time,
+    1
+  );
   return (
-    <>
-      {([-1, 1] as const).map((direction) => {
-        const next = adjacentCursorFocusKey(
-          keys.filter((key) => key.anchor === 'manual' || key.authored),
-          selected?.id,
-          props.time,
-          direction
-        );
-        return (
-          <ReviewButton
-            key={direction}
-            className={reviewTextButtonClassName}
-            label={translate(
-              direction === -1
-                ? 'videoEditor.sidebar.cursorFocusPrevious'
-                : 'videoEditor.sidebar.cursorFocusNext'
-            )}
-            disabled={!next || props.disabled}
-            onClick={() => next && select(next.id, next.sourceTime)}
-          />
-        );
-      })}
+    <div className="grid grid-cols-4 gap-1">
       <ReviewButton
-        className={reviewTextButtonClassName}
+        className={`${reviewTextButtonClassName} !w-full justify-center`}
+        label={translate('videoEditor.sidebar.cursorFocusPrevious')}
+        disabled={!previous || props.disabled}
+        onClick={() => previous && select(previous.id, previous.sourceTime)}
+      >
+        <ChevronLeft size={15} aria-hidden="true" />
+      </ReviewButton>
+      <ReviewButton
+        className={`${reviewTextButtonClassName} !w-full justify-center`}
         label={translate('videoEditor.sidebar.cursorFocusAdd')}
         disabled={props.disabled || (!segment && props.duration === undefined)}
         onClick={() => {
@@ -180,106 +370,179 @@ function CursorKeyActions({
           select(id, props.time);
         }}
       >
-        <Plus size={16} aria-hidden="true" />
+        <Plus size={15} aria-hidden="true" />
       </ReviewButton>
       <ReviewButton
-        className={reviewTextButtonClassName}
-        selectionAction="delete"
+        className={`${reviewDeleteButtonClassName} !w-full justify-center`}
         label={translate('common.actions.delete')}
         disabled={props.disabled || selected?.anchor !== 'manual'}
         onClick={() => selected && props.onChange(deleteCursorFocusKey(props.path, selected.id))}
       >
-        <Trash2 size={16} aria-hidden="true" />
+        <Trash2 size={15} aria-hidden="true" />
       </ReviewButton>
-    </>
+      <ReviewButton
+        className={`${reviewTextButtonClassName} !w-full justify-center`}
+        label={translate('videoEditor.sidebar.cursorFocusNext')}
+        disabled={!next || props.disabled}
+        onClick={() => next && select(next.id, next.sourceTime)}
+      >
+        <ChevronRight size={15} aria-hidden="true" />
+      </ReviewButton>
+    </div>
   );
 }
-function CursorPositionFields({ state }: { state: CursorEditorState }) {
+function CursorPositionFields({
+  state,
+  props,
+}: {
+  state: CursorEditorState;
+  props: CursorPathEditorProps;
+}) {
   const { selected, keys, select, field, editable, change, constrained, controls } = state;
-  return selected ? (
-    <>
-      <SelectField
-        className={reviewSelectFieldClassName}
-        label={translate('videoEditor.sidebar.cursorFocusKey')}
-        value={selected.id}
-        options={keys.map((key) => {
-          const kind = translate(
-            key.anchor === 'manual' || key.authored
-              ? 'videoEditor.sidebar.cursorFocusManualKey'
-              : 'videoEditor.sidebar.cursorFocusRecordedKey'
-          );
-          return {
-            value: key.id,
-            label: `${kind} · ${formatNumber(key.sourceTime, { maximumFractionDigits: 3 })}`,
-          };
-        })}
-        onChange={(id) => {
-          const key = keys.find((item) => item.id === id);
-          if (key) select(key.id, key.sourceTime);
-        }}
-      />
-      {field('X', selected.x, (x) => change({ x }), !editable)}
-      {field('Y', selected.y, (y) => change({ y }), !editable)}
-      <SelectField
-        className={reviewSelectFieldClassName}
-        label={translate('videoEditor.sidebar.cursorFocusCurve')}
-        value={selected.interpolation}
-        options={(['linear', 'smooth', 'hold'] as const).map((value) => ({
-          value,
-          label: translate(
-            value === 'linear'
-              ? 'videoEditor.sidebar.cursorFocusLinear'
-              : value === 'smooth'
-                ? 'videoEditor.sidebar.cursorFocusSmooth'
-                : 'videoEditor.sidebar.cursorFocusHold'
-          ),
-        }))}
-        onChange={(interpolation) => change({ interpolation })}
-      />
-      {constrained ? (
-        <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
-          {translate('videoEditor.sidebar.cursorFocusConstrained')}
-        </p>
-      ) : null}
+  const selectedIndex = selected ? keys.findIndex((key) => key.id === selected.id) : -1;
+  const prevKey = selectedIndex > 0 ? keys[selectedIndex - 1] : undefined;
+  return (
+    <div className="sniptale-parameter-stack">
       <ReviewDetails
-        preferenceId="cursor-focus-handles"
-        label={translate('videoEditor.sidebar.cursorFocusHandles')}
-        icon={SlidersHorizontal}
+        level="group"
+        preferenceId="cursor-focus-position"
+        label={translate('videoEditor.sidebar.cursorFocusKey')}
+        initiallyOpen
       >
-        {(['incoming', 'outgoing'] as const).map((handle) => (
-          <div key={handle} className="sniptale-parameter-stack">
-            {(['x', 'y'] as const).map((axis) => (
-              <div key={axis}>
-                {field(
-                  [
-                    translate(
-                      handle === 'incoming'
-                        ? 'videoEditor.sidebar.cursorFocusIncoming'
-                        : 'videoEditor.sidebar.cursorFocusOutgoing'
-                    ),
-                    axis.toUpperCase(),
-                  ].join(' '),
-                  controls[handle]?.[axis] ?? selected[axis],
-                  (value) =>
-                    change({
-                      [handle]: {
-                        ...(controls[handle] ?? { x: selected.x, y: selected.y }),
-                        [axis]: value,
-                      },
-                    }),
-                  false,
-                  { min: -4, max: 5 }
-                )}
-              </div>
-            ))}
+        {selected ? (
+          <div className="sniptale-parameter-stack">
+            <CursorPointSchematic
+              x={selected.x}
+              y={selected.y}
+              prev={prevKey ?? { x: 0.1, y: 0.85 }}
+              disabled={!editable || props.disabled}
+              dataUi="cursorFocusPath.pointSchematic"
+              onCommit={(point) => change(point)}
+            />
+            {field('X', selected.x, (x) => change({ x }), !editable)}
+            {field('Y', selected.y, (y) => change({ y }), !editable)}
+            <CursorCurveSchematic curve={selected.interpolation} />
+            <SegmentedRow<'linear' | 'smooth' | 'hold'>
+              columns={3}
+              layout="stacked"
+              ariaLabel={translate('videoEditor.sidebar.cursorFocusCurve')}
+              label={translate('videoEditor.sidebar.cursorFocusCurve')}
+              value={selected.interpolation}
+              options={(['linear', 'smooth', 'hold'] as const).map((value) => ({
+                value,
+                label: translate(
+                  value === 'linear'
+                    ? 'videoEditor.sidebar.cursorFocusLinear'
+                    : value === 'smooth'
+                      ? 'videoEditor.sidebar.cursorFocusSmooth'
+                      : 'videoEditor.sidebar.cursorFocusHold'
+                ),
+              }))}
+              onChange={(interpolation) => change({ interpolation })}
+            />
+            {constrained ? (
+              <p role="status" className="review-inspector-notice">
+                {translate('videoEditor.sidebar.cursorFocusConstrained')}
+              </p>
+            ) : null}
           </div>
-        ))}
+        ) : (
+          <p className="review-inspector-notice">
+            {translate('videoEditor.sidebar.cursorFocusUnavailable')}
+          </p>
+        )}
       </ReviewDetails>
-    </>
-  ) : (
-    <p className="text-xs text-[var(--sniptale-color-text-muted)]">
-      {translate('videoEditor.sidebar.cursorFocusUnavailable')}
-    </p>
+      <ReviewDetails
+        level="group"
+        preferenceId="cursor-focus-keys"
+        label={translate('gallery.videoReview.focusPoints')}
+        initiallyOpen
+      >
+        <div className="sniptale-parameter-stack">
+          <CursorKeyActions state={state} props={props} />
+          {keys.length > 0 ? (
+            <div
+              className="flex max-h-[168px] flex-col gap-1 overflow-y-auto"
+              role="group"
+              aria-label={translate('videoEditor.sidebar.cursorFocusKey')}
+            >
+              {keys.map((key, index) => {
+                const kind = translate(
+                  key.anchor === 'manual' || key.authored
+                    ? 'videoEditor.sidebar.cursorFocusManualKey'
+                    : 'videoEditor.sidebar.cursorFocusRecordedKey'
+                );
+                const isSelected = selected?.id === key.id;
+                return (
+                  <button
+                    key={key.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    disabled={props.disabled}
+                    onClick={() => select(key.id, key.sourceTime)}
+                    className={[
+                      'flex min-h-8 w-full items-center justify-between gap-2',
+                      'rounded-[var(--sniptale-radius-sm)] px-2 py-1 text-left text-xs',
+                      'tabular-nums transition-colors',
+                      ...(isSelected
+                        ? [
+                            'bg-[var(--sniptale-color-accent-soft,var(--sniptale-color-surface-hover))]',
+                            'font-medium text-[var(--sniptale-color-accent)]',
+                          ]
+                        : [
+                            'text-[var(--sniptale-color-text-primary)]',
+                            'hover:bg-[var(--sniptale-color-surface-hover)]',
+                          ]),
+                    ].join(' ')}
+                  >
+                    <span className="truncate">
+                      {index + 1} · {kind} ·{' '}
+                      {formatNumber(key.sourceTime, { maximumFractionDigits: 3 })}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      </ReviewDetails>
+      {selected ? (
+        <ReviewDetails
+          level="group"
+          preferenceId="cursor-focus-handles"
+          label={translate('videoEditor.sidebar.cursorFocusHandles')}
+        >
+          {(['incoming', 'outgoing'] as const).map((handle) => (
+            <div key={handle} className="sniptale-parameter-stack">
+              {(['x', 'y'] as const).map((axis) => (
+                <Fragment key={axis}>
+                  {field(
+                    [
+                      translate(
+                        handle === 'incoming'
+                          ? 'videoEditor.sidebar.cursorFocusIncoming'
+                          : 'videoEditor.sidebar.cursorFocusOutgoing'
+                      ),
+                      axis.toUpperCase(),
+                    ].join(' '),
+                    controls[handle]?.[axis] ?? selected[axis],
+                    (value) =>
+                      change({
+                        [handle]: {
+                          ...(controls[handle] ?? { x: selected.x, y: selected.y }),
+                          [axis]: value,
+                        },
+                      }),
+                    false,
+                    { min: -4, max: 5 }
+                  )}
+                </Fragment>
+              ))}
+            </div>
+          ))}
+        </ReviewDetails>
+      ) : null}
+    </div>
   );
 }
 
@@ -341,10 +604,13 @@ export function ReviewCursorPathSettings(props: {
 
       <ReviewButton
         label={translate('videoEditor.sidebar.cursorFocusReset')}
-        className={reviewTextButtonClassName}
+        className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
         disabled={props.disabled}
         onClick={() => props.onChange(undefined)}
-      />
+      >
+        <RotateCcw size={14} aria-hidden />
+        {translate('videoEditor.sidebar.cursorFocusReset')}
+      </ReviewButton>
     </fieldset>
   );
 }
@@ -385,6 +651,7 @@ export function ReviewCameraFollowSettings(props: {
       max={max}
       step={factor === 100 ? 1 : 0.05}
       precision={factor === 100 ? 0 : 2}
+      rangePresentation="field"
       unit={unit}
       disabled={props.disabled ?? false}
       onChange={(value) => update({ [name]: value / factor })}
@@ -418,8 +685,8 @@ export function ReviewCameraFollowSettings(props: {
         showLabel
       />
       <ReviewDetails
+        level="group"
         label={label('videoEditor.sidebar.framingFineTune')}
-        icon={SlidersHorizontal}
         preferenceId="camera-follow-advanced"
       >
         {props.children}
@@ -430,6 +697,7 @@ export function ReviewCameraFollowSettings(props: {
           min={10}
           max={100}
           step={1}
+          rangePresentation="field"
           disabled={props.disabled ?? false}
           onChange={(value) => update({ zoneSize: value / 100 })}
         />
@@ -450,16 +718,18 @@ export function ReviewCameraFollowSettings(props: {
           ? number('minimumScale', 'videoEditor.sidebar.cameraMinimumScale', 1, 4)
           : null}
       </ReviewDetails>
-      <ReviewButton
-        label={label(
-          props.global
-            ? 'videoEditor.sidebar.cameraResetDefaults'
-            : 'videoEditor.sidebar.cameraResetPolicy'
-        )}
-        className={reviewTextButtonClassName}
-        disabled={props.inherited || props.disabled}
-        onClick={props.onReset}
-      />
+      {(!props.global || !props.inherited) && (
+        <ReviewButton
+          label={label(
+            props.global
+              ? 'videoEditor.sidebar.cameraResetDefaults'
+              : 'videoEditor.sidebar.cameraResetPolicy'
+          )}
+          className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
+          disabled={props.inherited || props.disabled}
+          onClick={props.onReset}
+        />
+      )}
     </fieldset>
   );
 }

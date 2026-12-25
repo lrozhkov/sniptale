@@ -1,5 +1,143 @@
 export const LOCAL_OWNER_MAPPINGS = [
   {
+    owner: 'video-review-graphics-picker',
+    productionFile: 'apps/extension/src/composition/video-review/graphics-picker.tsx',
+    reason:
+      'Overlapping graphic selection and picker repositioning use the mounted annotation track.',
+    testFiles: ['apps/extension/src/composition/video-review/annotation-effects-track.test.tsx'],
+  },
+  {
+    owner: 'video-review-history-reset-choices',
+    productionFile: 'apps/extension/src/composition/video-review/history-reset-choices.tsx',
+    reason: 'The reset controls check scope choice, confirmation and recovery.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/reset-control.test.tsx',
+      'apps/extension/src/composition/video-review/review-reset.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-inspector-keyframe-panel',
+    productionFile: 'apps/extension/src/composition/video-review/inspector-keyframe-panel.tsx',
+    reason: 'Camera and shape inspectors expose editing and navigation for keyframes.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/zoom-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-shape-inspector.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-preset-drawer',
+    productionFile: 'apps/extension/src/composition/video-review/preset-drawer.tsx',
+    reason: 'The inspector, audio and text suites open and dismiss the shared drawer.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/inspector.test.tsx',
+      'apps/extension/src/composition/video-review/audio-library-drawer.test.tsx',
+      'apps/extension/src/composition/video-review/audio-preset-drawer.test.tsx',
+      'apps/extension/src/composition/video-review/text-panel.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-project-structure',
+    productionFile: 'apps/extension/src/composition/video-review/project-structure.tsx',
+    reason: 'The mounted structure provider handles scene edits and marker shortcuts.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/timeline.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-chrome.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-structure-panel',
+    productionFile: 'apps/extension/src/composition/video-review/structure-panel.tsx',
+    reason: 'Timeline marker forms and inspector panels share navigation and edits.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/timeline.test.tsx',
+      'apps/extension/src/composition/video-review/inspector.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-structure-strip',
+    productionFile: 'apps/extension/src/composition/video-review/structure-strip.tsx',
+    reason: 'The timeline mounts the scene strip, marker rail and structure tools.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/timeline.test.tsx',
+      'apps/extension/src/composition/video-review/timeline-chrome.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-text-inspector-form',
+    productionFile: 'apps/extension/src/composition/video-review/text-inspector-form.tsx',
+    reason: 'Voice, rewrite and subtitle forms exercise shared navigation and footer actions.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/text-voice-panel.test.tsx',
+      'apps/extension/src/composition/video-review/text-rewrite-panel.test.tsx',
+      'apps/extension/src/composition/video-review/text-subtitles-panel.test.tsx',
+      'apps/extension/src/composition/video-review/text-panel.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-review-track-metrics',
+    productionFile: 'apps/extension/src/composition/video-review/track-metrics.ts',
+    reason: 'Track height, pitch and insets serve compact and expanded lanes.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/track-row.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-position.test.tsx',
+      'apps/extension/src/composition/video-review/audio-track.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-track.test.tsx',
+      'apps/extension/src/composition/video-review/timeline.test.tsx',
+    ],
+  },
+  {
+    owner: 'content-overlay-design-review-settings-numeric-field',
+    productionFile: 'apps/extension/src/content/overlay/design-review/settings/numeric-field.tsx',
+    reason: 'CSS length fields handle numeric edits in the frame and text sections.',
+    testFiles: [
+      'apps/extension/src/content/overlay/design-review/settings/view.test.tsx',
+      'apps/extension/src/content/overlay/design-review/settings/appearance-fields.test.tsx',
+    ],
+  },
+  {
+    owner: 'ui-color-selector-inspector-color-value',
+    productionFile: 'apps/extension/src/ui/color-selector/inspector-color-value.tsx',
+    reason: 'The trigger suite checks inline input, picker activation and cancellation.',
+    testFiles: ['apps/extension/src/ui/color-selector/trigger.test.tsx'],
+  },
+  {
+    owner: 'ui-compact-inspector-controls-control-renderers',
+    productionFile: 'apps/extension/src/ui/compact-inspector-controls/control-renderers.tsx',
+    reason: 'The parameter layout exercises compact segmented selection.',
+    testFiles: ['apps/extension/src/ui/compact-inspector-controls/parameter-layout.test.tsx'],
+  },
+  {
+    owner: 'ui-compact-inspector-controls-inspector-numeric-fields',
+    productionFile: 'apps/extension/src/ui/compact-inspector-controls/inspector-numeric-fields.tsx',
+    reason: 'Numeric interactions exercise precise opacity input and range changes.',
+    testFiles: [
+      'apps/extension/src/ui/compact-inspector-controls/numeric-interactions.test.tsx',
+      'apps/extension/src/ui/compact-inspector-controls/numeric-edge.test.tsx',
+    ],
+  },
+  {
+    owner: 'ui-compact-inspector-controls-layout',
+    productionFile: 'apps/extension/src/ui/compact-inspector-controls/layout.tsx',
+    reason: 'The parameter suite mounts the layout, surface and parameter rows.',
+    testFiles: [
+      'apps/extension/src/ui/compact-inspector-controls/parameter-layout.test.tsx',
+      'apps/extension/src/ui/compact-inspector-controls/surfaces.test.tsx',
+    ],
+  },
+  {
+    owner: 'ui-compact-inspector-controls-numeric-range-scrub',
+    productionFile: 'apps/extension/src/ui/compact-inspector-controls/numeric-range-scrub.tsx',
+    reason: 'The range suite checks snapping and keyboard proposals.',
+    testFiles: ['apps/extension/src/ui/compact-inspector-controls/numeric-range.test.tsx'],
+  },
+  {
+    owner: 'ui-effect-control-presentation-groups',
+    productionFile: 'apps/extension/src/ui/effect-control-presentation/groups.tsx',
+    reason: 'The control tree suite checks grouped effects and retained fields.',
+    testFiles: ['apps/extension/src/ui/effect-control-presentation/controls.test.tsx'],
+  },
+  {
     owner: 'video-review-timeline-geometry',
     productionFile: 'apps/extension/src/composition/video-review/timeline-geometry.ts',
     reason: 'Timeline tests exercise the geometry of the ruler, scrolling and duration.',

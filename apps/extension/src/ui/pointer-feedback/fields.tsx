@@ -1,5 +1,6 @@
+import { Ban, Check, MousePointer2 } from 'lucide-react';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
-import { useEffect, useState, type ReactNode, type ComponentType } from 'react';
+import { useEffect, useState, type CSSProperties, type ComponentType, type ReactNode } from 'react';
 import {
   ColorField,
   NumericRow,
@@ -7,8 +8,10 @@ import {
   ToggleField,
   type NumericRowProps,
 } from '../compact-inspector-controls';
-import { InspectorParameterRow } from '../compact-inspector-controls/layout';
-import { CompactSegmentedSelector } from '../compact-inspector-controls/control-renderers';
+import {
+  CompactSegmentedChoiceRow,
+  handleRadioChoiceKeyDown,
+} from '../compact-inspector-controls/control-renderers';
 import type { InspectorDisclosureProps } from '../compact-inspector-controls/shared';
 import { translate, useAppLocale } from '../../platform/i18n';
 import { reviewGestureAreaBounds } from '../../features/video/project/action-feedback/validation';
@@ -16,6 +19,7 @@ import {
   REVIEW_CLICK_BOUNDS,
   type ReviewClickStyle,
 } from '../../features/video/review/advanced/click-animation';
+import './fields.css';
 
 /** Controlled pointer fields leave section composition, commands and disclosure preferences with each runtime. */
 interface PointerFeedbackFieldsProps {
@@ -55,7 +59,9 @@ export function PointerFeedbackFields(props: PointerFeedbackFieldsProps) {
   let content: ReactNode;
   switch (props.part) {
     case 'animation':
-      content = <ClickAnimation props={{ ...props, onChange }} common={common} />;
+      content = (
+        <ClickAnimation props={{ ...props, onChange }} common={common} sampleColor={color} />
+      );
       break;
     case 'appearance':
       content = (
@@ -114,18 +120,13 @@ function PointerChoice<T extends string>(props: {
   onChange(value: T): void;
 }) {
   return (
-    <InspectorParameterRow label={props.label}>
-      <CompactSegmentedSelector
-        ariaLabel={props.label}
-        value={props.value}
-        columns={props.options.length > 3 ? 5 : props.options.length > 2 ? 3 : 2}
-        options={props.options}
-        onChange={(value) => {
-          const selected = props.options.find((option) => option.value === value);
-          if (selected) props.onChange(selected.value);
-        }}
-      />
-    </InspectorParameterRow>
+    <CompactSegmentedChoiceRow
+      label={props.label}
+      columns={props.options.length > 3 ? 5 : props.options.length > 2 ? 3 : 2}
+      value={props.value}
+      options={props.options}
+      onChange={props.onChange}
+    />
   );
 }
 
@@ -183,7 +184,7 @@ function ClickTiming({
         onChange={(easing: ReviewClickStyle['easing']) => onChange({ easing })}
       />
       {easing === null ? (
-        <p className="text-right text-xs italic text-[var(--sniptale-color-text-muted)]">
+        <p className="text-right text-xs text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.clickMixed')}
         </p>
       ) : null}
@@ -268,7 +269,7 @@ function ClickAppearance({
             onChange={(lensShape: 'circle' | 'rounded') => onChange({ lensShape })}
           />
           {lensShape === null ? (
-            <p className="text-right text-xs italic text-[var(--sniptale-color-text-muted)]">
+            <p className="text-right text-xs text-[var(--sniptale-color-text-muted)]">
               {translate('gallery.videoReview.clickMixed')}
             </p>
           ) : null}
@@ -308,14 +309,15 @@ function ClickSettingNumber(props: {
   const { field: key, value, label, factor, unit } = props;
   const min = CLICK_BOUNDS[key][0] * factor;
   const max = CLICK_BOUNDS[key][1] * factor;
-  const shadow = key === 'lensShadow' && typeof value === 'number';
+  const dial =
+    typeof value === 'number' &&
+    (key === 'magnification' || key === 'lensShadow' || key === 'x' || key === 'y');
   return (
     <>
       <ClickNumberRow
         key={key}
         appearance="plain"
         focusAppearance="accent-box"
-
         label={translate(label)}
         value={value === null || value === undefined ? null : value * factor}
         min={min}
@@ -334,17 +336,19 @@ function ClickSettingNumber(props: {
         }
         unit={unit}
         scrub={
-          key === 'magnification'
-            ? { min: 1, max: 2.5, step: 0.1 }
-            : shadow
-              ? { min, max, step: 1 }
-              : undefined
+          dial
+            ? {
+                min,
+                max,
+                step: key === 'magnification' ? 0.1 : 1,
+              }
+            : undefined
         }
-        rangePresentation={shadow ? 'field' : undefined}
+        rangePresentation={dial ? 'field' : undefined}
         onCommitValue={(next) => props.onChange({ [key]: next / factor })}
       />
       {value === null || value === undefined ? (
-        <p className="text-right text-xs italic text-[var(--sniptale-color-text-muted)]">
+        <p className="text-right text-xs text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.clickMixed')}
         </p>
       ) : null}
@@ -352,12 +356,94 @@ function ClickSettingNumber(props: {
   );
 }
 
+function ClickEffectChoice({
+  props,
+  value,
+  sampleColor,
+}: {
+  props: PointerFeedbackFieldsProps;
+  value: ReviewClickStyle['effect'] | '';
+  sampleColor: string | undefined;
+}) {
+  const label = translate('gallery.videoReview.clickEffect');
+  const options = (['ripple', 'press', 'glow', 'magnify', 'off'] as const).map((effect) => ({
+    value: effect,
+    label: translate(`gallery.videoReview.click_${effect}`),
+  }));
+  function select(effect: ReviewClickStyle['effect']) {
+    props.onChange(
+      effect === 'magnify'
+        ? { effect, radius: 100, before: 0.45, after: 0.6, easing: 'ease-in-out' }
+        : { effect }
+    );
+  }
+  if (props.values.length > 1)
+    return <PointerChoice label={label} options={options} value={value} onChange={select} />;
+
+  const demoStyle = {
+    '--sample-color': sampleColor ?? props.values[0]?.color ?? '#ffffff',
+  } as CSSProperties;
+
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      aria-orientation="vertical"
+      className="sniptale-example-choices"
+      data-ui="shared.ui.pointer-feedback.examples"
+    >
+      {options.map((option, index) => {
+        const selected = value === option.value;
+        const tabbable = selected || (!value && index === 0);
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            data-effect={option.value}
+            tabIndex={tabbable ? 0 : -1}
+            className="sniptale-example-choice"
+            onClick={() => {
+              if (!selected) select(option.value);
+            }}
+            onKeyDown={(event) =>
+              handleRadioChoiceKeyDown(event, {
+                disabled: props.disabled,
+                index,
+                items: options,
+                current: value,
+                onSelect: select,
+              })
+            }
+          >
+            <span className="sniptale-example-choice-demo" aria-hidden="true" style={demoStyle}>
+              {option.value === 'off' ? (
+                <Ban size={16} aria-hidden="true" />
+              ) : (
+                <>
+                  <i />
+                  <MousePointer2 size={16} aria-hidden="true" />
+                </>
+              )}
+            </span>
+            <span className="sniptale-example-choice-label">{option.label}</span>
+            <Check size={16} aria-hidden="true" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function ClickAnimation({
   props,
   common,
+  sampleColor,
 }: {
   props: PointerFeedbackFieldsProps;
   common: ReturnType<typeof clickFieldValues>['common'];
+  sampleColor: string | undefined;
 }) {
   return (
     <>
@@ -378,22 +464,7 @@ function ClickAnimation({
           />
         )
       ) : (
-        <PointerChoice
-          label={translate('gallery.videoReview.clickEffect')}
-          value={common('effect') ?? ''}
-
-          options={(['off', 'ripple', 'press', 'glow', 'magnify'] as const).map((value) => ({
-            value,
-            label: translate(`gallery.videoReview.click_${value}`),
-          }))}
-          onChange={(effect: ReviewClickStyle['effect']) =>
-            props.onChange(
-              effect === 'magnify'
-                ? { effect, radius: 100, before: 0.45, after: 0.6, easing: 'ease-in-out' }
-                : { effect }
-            )
-          }
-        />
+        <ClickEffectChoice props={props} value={common('effect') ?? ''} sampleColor={sampleColor} />
       )}
       {props.gesture ? (
         <>
@@ -423,7 +494,6 @@ function ClickAnimation({
                     key={key}
                     appearance="plain"
                     focusAppearance="accent-box"
-
                     label={translate(`gallery.videoReview.gestureArea_${key}`)}
                     value={area[key] * 100}
                     min={min}
@@ -431,6 +501,8 @@ function ClickAnimation({
                     step={0.1}
                     precision={1}
                     unit="%"
+                    scrub={{ min, max, step: 0.1 }}
+                    rangePresentation="field"
                     onCommitValue={(value) =>
                       props.onChange({ gestureArea: { ...area, [key]: value / 100 } })
                     }
@@ -442,7 +514,7 @@ function ClickAnimation({
         </>
       ) : null}
       {common('effect') === null ? (
-        <p className="text-right text-xs italic text-[var(--sniptale-color-text-muted)]">
+        <p className="text-right text-xs text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.clickMixed')}
         </p>
       ) : null}

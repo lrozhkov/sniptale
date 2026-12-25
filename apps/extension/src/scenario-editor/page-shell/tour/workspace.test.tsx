@@ -66,7 +66,14 @@ function Probe({
       project={project}
       images={{ image: 'data:image/png;base64,aA==' }}
       panels={panels}
-      header={(controls: ReactNode) => <header>Project header {controls}</header>}
+      header={(controls: ReactNode) => (
+        <header>
+          Project header {controls}
+          <button title="Project media" onClick={() => panels.setMaterials(true)}>
+            Project media
+          </button>
+        </header>
+      )}
       disabled={locked}
       t={createTranslator('en')}
       onChange={(next) => {
@@ -203,7 +210,7 @@ it('keeps slide actions inside the selectable card and selection on the card', a
 
 it('shows unique resources, previews them and cycles through their usages without editing', async () => {
   await render();
-  await click('Resources');
+  await click('Project media');
   expect(host.querySelectorAll('.tour-resource-row')).toHaveLength(1);
   const previewTrigger = host.querySelector<HTMLButtonElement>('[title="View image"]')!;
   await act(async () => previewTrigger.focus());
@@ -212,11 +219,10 @@ it('shows unique resources, previews them and cycles through their usages withou
   expect(host.querySelector('#tour-resource-preview')).toBeNull();
   expect(host.querySelector('.guide-image-resources')?.getAttribute('aria-label')).toBe('Images');
   expect(host.querySelector('.guide-image-upload-compact [aria-expanded]')).not.toBeNull();
-  await click('Close', document.querySelector('[role=dialog]')!);
+  await click('Close', document.querySelector('#tour-resource-preview')!);
   expect(document.activeElement).toBe(previewTrigger);
   await click('Used in slides: 2');
-  expect(host.querySelector('.tour-slide-select[aria-current]')).toBeNull();
-  await click('Slides');
+  expect(host.querySelector('#guide-project-materials')).toBeNull();
   expect(host.querySelector('.tour-slide-select[aria-current]')?.textContent).toContain('Second');
   expect(changed).not.toHaveBeenCalled();
 });
@@ -346,7 +352,7 @@ it('keeps resource payloads identity-only', async () => {
     Object.defineProperty(event, 'dataTransfer', { value: transfer });
     await act(async () => node.dispatchEvent(event));
   };
-  await click('Resources');
+  await click('Project media');
   await event(host.querySelector('.tour-resource-row')!, 'dragstart');
   const payload = JSON.parse(transfer.setData.mock.calls.at(-1)?.[1] as string);
   expect(Object.keys(payload).sort()).toEqual(['projectId', 'slideId']);
@@ -372,16 +378,16 @@ it('lists navigation backgrounds and keeps missing image previews disabled', asy
     },
   ];
   await render(project);
-  await click('Resources');
+  await click('Project media');
   const rows = host.querySelectorAll('.tour-resource-row');
   expect(rows).toHaveLength(2);
   const unavailable = rows[0]!.querySelector<HTMLButtonElement>('[title="View image"]')!;
   expect(unavailable.disabled).toBe(true);
   await click('View image', rows[1]!);
   expect(document.querySelector('[role=dialog] img')).not.toBeNull();
-  await click('Close', document.querySelector('[role=dialog]')!);
+  await click('Close', document.querySelector('#tour-resource-preview')!);
   await click('Used in slides: 1', rows[1]!);
-  await click('Slides');
+  expect(host.querySelector('#guide-project-materials')).toBeNull();
   expect(host.querySelector('.tour-slide-select[aria-current]')?.textContent).toContain('Untitled');
   expect(changed).not.toHaveBeenCalled();
 });
@@ -668,13 +674,16 @@ it('returns from end selection to the exact audio usage and retains grouped reso
   ];
   await render(project);
   await click('End of tour');
-  await click('Resources');
-  const library = host.querySelector('#guide-library-panel')!;
-  expect(library.querySelector('.guide-resource-footer')).toBeNull();
+  await click('Project media');
+  let library = host.querySelector('#guide-project-materials')!;
+  expect(host.querySelector('.guide-resource-footer')).not.toBeNull();
   expect(library.querySelector<HTMLButtonElement>('[title="Attach to selection"]')?.disabled).toBe(
     true
   );
   await click('Bindings: 1', library);
+  expect(library.isConnected).toBe(false);
+  await click('Project media');
+  library = host.querySelector('#guide-project-materials')!;
   expect(panelState.rightScope).toBe('selection');
   expect(panelState.rightOpen).toBe(true);
   expect(host.querySelector('#guide-inspector-panel')?.textContent).toContain('Listen');
@@ -850,7 +859,9 @@ it('returns batch AI to the document category and original trigger focus', async
   );
   expect(panelState.rightScope).toBe('document');
   expect(host.querySelector<HTMLButtonElement>('[data-ai-generate]')!.disabled).toBe(true);
-  await click('Back to slide settings', host.querySelector('#guide-inspector-panel')!);
+  await act(async () => {
+    form.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
   await act(async () => frames.splice(0).forEach((callback) => callback(0)));
   expect(host.querySelector('[data-tour-narration-ai]')).toBeNull();
   expect(host.querySelector('#guide-inspector-panel')!.getAttribute('aria-label')).toBe(
@@ -895,7 +906,7 @@ it('restores the single-action AI trigger after closing its form', async () => {
   );
   expect(host.querySelector<HTMLButtonElement>('[data-ai-generate]')!.disabled).toBe(true);
   expect(panelState.rightScope).toBe('selection');
-  await click('Back to slide settings', host.querySelector('#guide-inspector-panel')!);
+  await click('Back to inspector', host.querySelector('#guide-inspector-panel')!);
   await act(async () => frames.splice(0).forEach((callback) => callback(0)));
   const restored = host.querySelector<HTMLButtonElement>('[data-ai-single]')!;
   expect(restored).not.toBe(trigger);

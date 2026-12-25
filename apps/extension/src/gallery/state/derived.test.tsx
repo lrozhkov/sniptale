@@ -127,6 +127,7 @@ function createProbeProps(
     },
     viewMode: 'list',
     viewport: {
+      subscribeScroll: vi.fn(),
       gridViewportRef: { current: null },
       gridWidth: 800,
       importInputRef: { current: null },
@@ -394,6 +395,9 @@ it('shows result actions only for committed Library result contexts', () => {
 it('prepares grid geometry only when items, width or mode change', () => {
   const props = createProbeProps('healthy');
   act(() => root?.render(<HookProbe {...props} />));
+  expect(latestValue?.gridWindow.getSnapshot()).toBe(latestValue?.gridMetrics);
+  selectorMocks.getGalleryGridMetrics.mockReturnValueOnce({ startRow: 4 });
+  expect(latestValue?.gridWindow.getSnapshot()).not.toBe(latestValue?.gridMetrics);
   act(() =>
     root?.render(<HookProbe {...props} viewport={{ ...props.viewport, scrollTop: 220 }} />)
   );

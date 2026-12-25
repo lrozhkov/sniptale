@@ -121,7 +121,7 @@ export type SequenceAudition = ReturnType<typeof useSequenceAudition>['controls'
 export interface SequenceAudioControls {
   track: SequenceTrack;
   set(audio: QuickEditOriginalAudio): void;
-  gain(range: QuickEditOriginalAudioRange, accepted?: () => void): void;
+  gain(range: QuickEditOriginalAudioRange, accepted?: () => void, refused?: () => void): void;
   remove(id: string, accepted: () => void): void;
 }
 
@@ -196,7 +196,11 @@ export function useSequenceAudio(
     };
   }, [session, track, shown, readBase]);
   if (!track || !shown) return { advancedState: base, sequenceAudio: undefined };
-  const publish = (command: SequenceCommand, accepted?: () => void) => {
+  const publish = (command: SequenceCommand, accepted?: () => void, refused?: () => void) => {
+    const reject = () => {
+      refused?.();
+      fail();
+    };
     if (
       track.locked ||
       selected.current?.id !== track.id ||
@@ -206,14 +210,22 @@ export function useSequenceAudio(
         track
       )
     )
-      return fail();
+      return reject();
     stop();
     base.endTyping();
     void session
       .commitSequence(command, { available: () => selected.current?.id === track.id })
       .then(() => {
+        if (
+          refused &&
+          sameReviewValue(
+            session.getSnapshot().document.sequence?.tracks.find((item) => item.id === track.id),
+            track
+          )
+        )
+          refused();
         if (selected.current?.id === track.id) accepted?.();
-      }, fail);
+      }, reject);
   };
   const trackId = track.id;
   const sequenceAudio: SequenceAudioControls = {
@@ -225,8 +237,12 @@ export function useSequenceAudio(
         audio: { muted, volume, ...(audioProcessing ? { audioProcessing } : {}) },
       });
     },
-    gain(range, accepted) {
-      publish({ kind: 'gain', trackId, gain: authoredGain(track, shown, range) }, accepted);
+    gain(range, accepted, refused) {
+      publish(
+        { kind: 'gain', trackId, gain: authoredGain(track, shown, range) },
+        accepted,
+        refused
+      );
     },
     remove(gainId, accepted) {
       publish({ kind: 'remove-gain', trackId, gainId }, accepted);

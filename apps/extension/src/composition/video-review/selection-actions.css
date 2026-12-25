@@ -1,27 +1,17 @@
 .review-timeline-selection-actions {
-  --review-selection-scrollbar-size: 4px;
   display: flex;
   position: relative;
   flex: 0 0 auto;
-  width: var(--review-selection-width, calc(170px + var(--review-selection-extra-width, 54px)));
-  justify-content: flex-start;
-  align-items: flex-start;
+  width: max-content;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
   gap: 2px;
-  min-width: var(
-    --review-selection-min-width,
-    var(--review-selection-width, calc(170px + var(--review-selection-extra-width, 54px)))
-  );
   margin-block: 0;
   margin-inline: 0;
   padding: 0;
   border: 0;
   pointer-events: none;
-}
-.review-timeline-selection-actions[data-video-context] {
-  width: max-content;
-  min-width: 0;
-  justify-content: flex-end;
-  align-items: center;
 }
 .review-timeline-selection-actions[hidden] {
   display: none;
@@ -35,45 +25,16 @@
 .review-selection-specific-actions {
   pointer-events: auto;
   box-sizing: border-box;
-  overflow-x: auto;
-  overflow-y: hidden;
   display: flex;
-  flex: 0 1 var(--review-selection-extra-width, 54px);
-  align-items: flex-start;
-  justify-content: safe flex-end;
+  align-items: center;
   gap: 2px;
-  width: var(--review-selection-extra-width, 54px);
-  max-width: var(--review-selection-extra-width, 54px);
-  min-width: 0;
   min-inline-size: 0;
-  height: calc(var(--review-toolbar-size, 32px) + var(--review-selection-scrollbar-size, 4px));
-  margin-block: 0 calc(-1 * var(--review-selection-scrollbar-size, 4px));
-  margin-inline: 0;
+  margin: 0;
   padding: 0;
   border: 0;
 }
-.review-selection-specific-actions::-webkit-scrollbar {
-  height: var(--review-selection-scrollbar-size, 4px);
-}
-.review-selection-specific-actions::-webkit-scrollbar-track {
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sniptale-color-border-soft) 55%, transparent);
-}
-.review-selection-specific-actions::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: var(--sniptale-color-border-strong);
-}
-.review-selection-specific-actions::-webkit-scrollbar-thumb:hover {
-  background: var(--sniptale-color-text-muted);
-}
-.review-selection-specific-actions::-webkit-scrollbar-button,
-.review-selection-specific-actions::-webkit-scrollbar-corner {
-  display: none;
-  background: transparent;
-}
-.review-selection-specific-actions:empty,
 .review-selection-specific-actions:not(:has(button, input, select, .review-selection-count)) {
-  pointer-events: none;
+  display: none;
 }
 .review-timeline-selection-actions .review-inspector-actions,
 .review-timeline-selection-actions .review-inspector-actions > div {
@@ -187,27 +148,22 @@
 }
 
 /* Utility commands use the same compact rhythm as the timeline toolbar. */
-.review-utility-menu.sniptale-dropdown-menu {
-  padding: 4px;
-  border-radius: 8px;
+/* Animate the inner menu only. The portal measures its unscaled outer box. */
+.review-track-menu.sniptale-dropdown-menu {
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: inherit;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: review-menu-enter var(--sniptale-control-hover-duration, 120ms) ease-out;
+  }
 }
-.review-utility-menu .sniptale-dropdown-item {
-  min-height: 32px;
-  padding: 6px 8px;
-  border-radius: 5px;
-  font-weight: 500;
-  text-align: left;
+@keyframes review-menu-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
 }
-.review-utility-menu .sniptale-dropdown-item svg {
-  flex: none;
-  color: var(--sniptale-color-text-secondary);
-}
-.review-utility-menu .sniptale-dropdown-item:focus-visible {
-  outline: none;
-  background: var(--sniptale-color-surface-hover);
-  box-shadow: inset 0 0 0 1px var(--sniptale-color-border-soft);
-}
-
 .review-timeline-selection-actions
   .review-selection-action-slot:has(> [data-selection-action])
   > .review-selection-action-fallback,

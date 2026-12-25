@@ -1,6 +1,18 @@
 import './inspector-select.css';
 import type React from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
+import {
+  ArrowUpLeft,
+  ArrowUp,
+  ArrowUpRight,
+  ArrowLeft,
+  Dot,
+  ArrowRight,
+  ArrowDownLeft,
+  ArrowDown,
+  ArrowDownRight,
+} from 'lucide-react';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CompactColorSelector, type CompactColorSelectorProps } from '../color-selector';
 import { CompactSelect, type CompactSelectOption } from './primitives';
 import { CompactSegmentedSelector } from './control-renderers';
@@ -10,6 +22,29 @@ import { TextWithOverflowHint, useOverflowHintScope, useOverflowTitle } from './
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import { translate } from '../../platform/i18n';
 import { StateChoiceField, type StateChoiceLabels } from './state-choice';
+
+export function CompactStateButton({
+  value,
+  onChange,
+  showStatus,
+  ...button
+}: Pick<ToggleFieldProps, 'value' | 'onChange' | 'disabled' | 'showStatus'> &
+  Pick<
+    React.ComponentPropsWithRef<'button'>,
+    'ref' | 'aria-label' | 'aria-labelledby' | 'aria-describedby'
+  >) {
+  const label = value ? 'shared.ui.stateChoice.shortOn' : 'shared.ui.stateChoice.shortOff';
+  return (
+    <ProductGlassSwitch
+      {...button}
+      data-state-label={showStatus ? undefined : translate(label)}
+      role="switch"
+      aria-checked={value}
+      on={value}
+      onClick={() => onChange(!value)}
+    />
+  );
+}
 
 /** Immediate boolean parameters retain the shared name/value construction. */
 type ToggleFieldProps = {
@@ -24,6 +59,7 @@ export function ToggleField(
   props: ToggleFieldProps & {
     presentation?: 'segments' | 'switch';
     allowSwitchFallback?: boolean | undefined;
+    labelAccessory?: React.ReactNode;
     choiceLabels?: StateChoiceLabels | undefined;
     hideLabel?: boolean | undefined;
     description?: string | undefined;
@@ -39,15 +75,13 @@ export function ToggleField(
     describedBy?: string;
   }) {
     return (
-      <ProductGlassSwitch
-        role="switch"
+      <CompactStateButton
         aria-label={labelledBy ? undefined : props.label}
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
-        aria-checked={props.value}
-        on={props.value}
+        value={props.value}
         disabled={props.disabled}
-        onClick={() => props.onChange(!props.value)}
+        onChange={props.onChange}
       />
     );
   }
@@ -56,6 +90,7 @@ export function ToggleField(
       label={props.label}
       value={props.value}
       disabled={props.disabled}
+      labelAccessory={props.labelAccessory}
       hideLabel={props.hideLabel}
       description={props.description}
       onChange={props.onChange}
@@ -81,14 +116,13 @@ export function ToggleField(
 function SwitchField(props: ToggleFieldProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const control = (
-    <ProductGlassSwitch
+    <CompactStateButton
       ref={trigger}
-      role="switch"
+      showStatus={!!props.showStatus}
       aria-label={props.label}
-      aria-checked={props.value}
-      on={props.value}
+      value={props.value}
       disabled={props.disabled}
-      onClick={() => props.onChange(!props.value)}
+      onChange={props.onChange}
     />
   );
   return (
@@ -118,6 +152,9 @@ export function CheckboxField(props: {
   value: boolean;
   indeterminate?: boolean | undefined;
   shape?: 'square' | 'round';
+  standalone?: boolean | undefined;
+  className?: string | undefined;
+  title?: string | undefined;
   dataUi?: string | undefined;
   disabled?: boolean | undefined;
   onChange(value: boolean): void;
@@ -126,28 +163,34 @@ export function CheckboxField(props: {
   useLayoutEffect(() => {
     if (input.current) input.current.indeterminate = props.indeterminate ?? false;
   });
+  const control = (
+    <input
+      ref={input}
+      data-ui={props.dataUi}
+      type="checkbox"
+      className={cx(
+        'sniptale-parameter-check',
+        props.shape === 'round' && 'sniptale-parameter-check--round',
+        props.standalone && props.className
+      )}
+      aria-label={props.label}
+      title={props.title}
+      checked={props.value}
+      disabled={props.disabled}
+      onChange={(event) => {
+        props.onChange(event.currentTarget.checked);
+        event.currentTarget.indeterminate = props.indeterminate ?? false;
+      }}
+    />
+  );
+  if (props.standalone) return control;
   return (
     <InspectorParameterRow
       label={props.label}
-      className="sniptale-boolean-parameter"
+      className={cx('sniptale-boolean-parameter', props.className)}
       onActivate={() => input.current?.click()}
     >
-      <input
-        ref={input}
-        data-ui={props.dataUi}
-        type="checkbox"
-        className={cx(
-          'sniptale-parameter-check',
-          props.shape === 'round' && 'sniptale-parameter-check--round'
-        )}
-        aria-label={props.label}
-        checked={props.value}
-        disabled={props.disabled}
-        onChange={(event) => {
-          props.onChange(event.currentTarget.checked);
-          event.currentTarget.indeterminate = props.indeterminate ?? false;
-        }}
-      />
+      {control}
     </InspectorParameterRow>
   );
 }
@@ -198,7 +241,13 @@ export function ColorField({
     return (
       <InspectorParameterRow
         label={props.label}
-        labelAccessory={labelAccessory}
+        labelAccessory={
+          labelAccessory && layout === 'inline' ? (
+            <span className="inline-flex me-5">{labelAccessory}</span>
+          ) : (
+            labelAccessory
+          )
+        }
         stacked={layout === 'stacked'}
         dataUi="shared.ui.compact-inspector.color-field"
         className={className}
@@ -278,6 +327,7 @@ export function SelectField<T extends string>(props: {
       <InspectorParameterRow
         label={props.label}
         hideLabel={props.hideLabel}
+        stacked={Boolean(props.hideLabel)}
         dataUi="shared.ui.compact-inspector.select-field"
         className={props.className}
       >
@@ -391,5 +441,50 @@ export function SegmentedRow<T extends string>(props: {
       )}
       {selector}
     </div>
+  );
+}
+
+export const ANCHOR_GRID_OPTIONS = [
+  ['top-left', ArrowUpLeft],
+  ['top', ArrowUp],
+  ['top-right', ArrowUpRight],
+  ['left', ArrowLeft],
+  ['center', Dot],
+  ['right', ArrowRight],
+  ['bottom-left', ArrowDownLeft],
+  ['bottom', ArrowDown],
+  ['bottom-right', ArrowDownRight],
+] as const;
+
+export type AnchorGridValue = (typeof ANCHOR_GRID_OPTIONS)[number][0];
+
+export function AnchorGridField(props: {
+  label: string;
+  value: AnchorGridValue | null;
+  dataUi?: string | undefined;
+  onChange(anchor: AnchorGridValue): void;
+}) {
+  return (
+    <InspectorParameterRow label={props.label}>
+      <div
+        role="group"
+        aria-label={props.label}
+        data-ui={props.dataUi}
+        data-inspector-choices=""
+        className="ml-auto grid w-max grid-cols-3 gap-1"
+      >
+        {ANCHOR_GRID_OPTIONS.map(([anchor, Icon]) => (
+          <ContentToolbarButton
+            key={anchor}
+            tone="property"
+            aria-label={translate(`gallery.videoReview.watermarkAnchor_${anchor}`)}
+            aria-pressed={anchor === props.value}
+            onClick={() => props.onChange(anchor)}
+          >
+            <Icon size={14} aria-hidden="true" />
+          </ContentToolbarButton>
+        ))}
+      </div>
+    </InspectorParameterRow>
   );
 }

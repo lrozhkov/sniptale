@@ -74,6 +74,14 @@ it('retries a failed replacement preview and aborts a pending read when returnin
     expect(host.querySelector(confirm)).toBeNull();
     expect(commitSequence).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+    previewSequenceInsert.mockResolvedValueOnce({ ...source, id: 'B', version: 'v1' });
+    await click('[data-choose]');
+    await click(confirm);
+    expect(commitSequence).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'replace-source', mediaId: 'B' }),
+      expect.objectContaining({ version: 'v1' })
+    );
+    expect(onClose).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

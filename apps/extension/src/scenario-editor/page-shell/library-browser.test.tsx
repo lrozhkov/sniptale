@@ -315,16 +315,14 @@ it('applies a nonempty format preset to filenames and extensionless MIME metadat
   expect(cards.join(' ')).not.toContain('Other.jpg');
 });
 
-it('collapses cards independently of ordered insertion and releases a filtered preview URL', async () => {
+it('keeps the catalog in place independently of ordered insertion and releases a filtered preview URL', async () => {
   await render(false, ['image']);
   expect(host.querySelector('.guide-library-preview')).toBeNull();
   await click('Current.png');
   const previewUrl = host.querySelector('.guide-library-preview img')?.getAttribute('src');
-  await click('Hide materials');
-  expect(host.querySelector('.guide-library-card')).toBeNull();
+  expect(host.querySelector('.guide-library-card')).not.toBeNull();
   expect(host.querySelector('.guide-library-preview img')?.getAttribute('src')).toBe(previewUrl);
   expect(io.choose).not.toHaveBeenCalled();
-  await click('Show materials');
   expect(host.querySelector('.guide-library-card-select')?.textContent).toBe('1');
   await click('Video');
   expect(host.querySelector('.guide-library-preview')).toBeNull();
@@ -347,8 +345,14 @@ it.each(['image', 'video'] as const)(
     for (let cycle = 0; cycle < 2; cycle++) {
       await click(name);
       expect(host.querySelector('.guide-library-preview')).not.toBeNull();
-      if (cycle === 0) await click('Hide materials');
-      await click('Back to materials');
+      expect(host.querySelectorAll('.guide-library-card')).toHaveLength(2);
+      if (cycle === 0)
+        await act(async () => {
+          document.activeElement?.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+          );
+        });
+      else await click('Back to materials');
       expect(host.querySelector('.guide-library-preview')).toBeNull();
       expect(host.querySelector('[data-layout="grid"]')).not.toBeNull();
       expect(host.querySelector('.guide-library-card-select')?.textContent).toBe('1');

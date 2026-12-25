@@ -44,5 +44,9 @@ describe('toolbar-shell vertical contract', () => {
     expect(toolbarShellVerticalStylesheet).not.toContain(
       '--sniptale-toolbar-vertical-inline-size: calc(var(--sniptale-toolbar-button-size) + 28px)'
     );
+    expect(toolbarShellVerticalStylesheet).toContain(
+      'border-radius: var(--sniptale-control-radius);'
+    );
+    expect(toolbarShellVerticalStylesheet).not.toContain('var(--sniptale-radius-sm, 4px)');
   });
 });

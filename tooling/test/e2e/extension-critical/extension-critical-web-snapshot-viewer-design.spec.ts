@@ -49,17 +49,31 @@ async function mode(
   await expect(tabs.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
 }
 
+async function visibleSectionLabels(tabs: Locator) {
+  const labels = tabs.locator('.review-inspector-tab-label');
+  await expect(labels).toHaveCount(3);
+  for (const label of await labels.all()) {
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
+      1
+    );
+  }
+}
+
 async function chromeGeometry(page: Page, info: TestInfo) {
   const toolbar = ui(page, 'web-snapshot-viewer.toolbar');
   await expect(toolbar).toBeVisible();
+  await visibleSectionLabels(ui(page, 'web-snapshot-viewer.mode-tabs'));
+  const radius = await toolbar.evaluate((node) =>
+    getComputedStyle(node).getPropertyValue('--sniptale-control-radius').trim()
+  );
   for (const control of await toolbar.locator('button,a[download]').all()) {
-    await expect(control).toHaveCSS('height', '32px');
-    await expect(control).toHaveCSS(
-      'border-radius',
-      (await control.getAttribute('role')) === 'tab' ? '0px' : '4px'
-    );
-    await expect(control).toHaveCSS('font-size', '13px');
-    await expect(control).toHaveCSS('line-height', '18px');
+    const tab = (await control.getAttribute('role')) === 'tab';
+    await expect(control).toHaveCSS('cursor', 'pointer');
+    await expect(control).toHaveCSS('height', tab ? '28px' : '32px');
+    await expect(control).toHaveCSS('border-radius', radius);
+    await expect(control).toHaveCSS('font-size', tab ? '12px' : '13px');
+    await expect(control).toHaveCSS('line-height', tab ? '12px' : '18px');
     await expect.soft(control).toHaveCSS('font-weight', '400');
   }
   const heading = toolbar.getByText(title, { exact: true });
@@ -209,6 +223,7 @@ async function catalogComposition(state: SavedViewer, composition: Composition, 
   const page = state.viewer;
   await mode(page, composition, 'assetsMode');
   const catalog = page.getByTestId('snapshot-asset-catalog');
+  await visibleSectionLabels(ui(page, 'web-snapshot-viewer.catalog-tabs'));
   const families: { family: string; text: string }[] = [];
   for (const key of ['exportedImages', 'downloadedAttachments', 'pageResources'] as const) {
     await catalogSection(page, composition, key);
@@ -226,6 +241,14 @@ async function catalogComposition(state: SavedViewer, composition: Composition, 
       expect.soft(name!.x + name!.width).toBeLessThanOrEqual(action!.x + 1);
     }
   }
+  const search = catalog.getByRole('searchbox');
+  await search.fill('WoFf2');
+  await expect(catalog.locator('article')).toHaveCount(1);
+  await expect(catalog.locator('article')).toContainText('font/woff2');
+  await search.fill('absent-file-123');
+  await expect(catalog.getByRole('status')).toBeVisible();
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
   const groupGaps = await catalog
     .locator('[role="tabpanel"] > section')
     .evaluateAll((groups) =>
@@ -243,7 +266,9 @@ async function catalogComposition(state: SavedViewer, composition: Composition, 
   await expect(catalog).toContainText('text/css');
   const surface = page.getByTestId('snapshot-viewer-surface');
   const last = catalog.locator('article').last();
-  await last.scrollIntoViewIfNeeded();
+  await surface.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
   await expect(last).toBeInViewport({ ratio: 1 });
   const scroll = await surface.evaluate((node) => ({
     clientHeight: node.clientHeight,
@@ -268,6 +293,7 @@ async function catalogComposition(state: SavedViewer, composition: Composition, 
     const trigger = card.locator(`button[aria-label^=${JSON.stringify(prefix)}]`);
     await expect.poll(() => trigger.getAttribute('aria-label')).toContain(prefix);
     await trigger.scrollIntoViewIfNeeded();
+    const previousTop = await surface.evaluate((node) => node.scrollTop);
     await trigger.click();
     const preview = page.getByTestId('snapshot-asset-preview');
     await expect(preview).toBeVisible();
@@ -312,6 +338,7 @@ async function catalogComposition(state: SavedViewer, composition: Composition, 
     await back.press('Escape');
     await expect(preview).toHaveCount(0);
     await expect(trigger).toBeFocused();
+    expect(await surface.evaluate((node) => node.scrollTop)).toBe(previousTop);
   }
 }
 
@@ -321,7 +348,7 @@ async function keyboardTabPaint(tab: Locator) {
   const colors = await tab.evaluate((node) => {
     const probe = node.ownerDocument.createElement('span');
     node.append(probe);
-    probe.style.color = 'var(--sniptale-color-accent)';
+    probe.style.color = 'var(--sniptale-color-field-focus)';
     const focus = getComputedStyle(probe).color;
     probe.style.color = 'var(--sniptale-color-accent)';
     const selected = getComputedStyle(probe).color;
@@ -329,10 +356,10 @@ async function keyboardTabPaint(tab: Locator) {
     return { focus, selected };
   });
   await expect(tab).toHaveCSS('outline-style', 'solid');
-  await expect(tab).toHaveCSS('outline-width', '2px');
+  await expect(tab).toHaveCSS('outline-width', '1px');
   await expect(tab).toHaveCSS('outline-color', colors.focus);
-  await expect(tab).toHaveCSS('border-bottom-width', '2px');
-  await expect(tab).toHaveCSS('border-bottom-color', colors.selected);
+  await expect(tab).toHaveCSS('border-bottom-width', '0px');
+  await expect(tab).toHaveCSS('color', colors.selected);
 }
 
 async function pointerTabPaint(tab: Locator) {
@@ -383,7 +410,12 @@ async function nativeTabTraversal(page: Page, composition: Composition, info: Te
   await capture(page, info, 'catalog-tab-keyboard-focus');
   const associatedPanelId = await catalogFirst.getAttribute('aria-controls');
   await page.keyboard.press('Tab');
+  const search = page.getByRole('searchbox');
+  await expect(search).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.locator(`[id="${associatedPanelId}"]`)).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(search).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(catalogFirst).toBeFocused();
   await catalogFirst.press('ArrowRight');
@@ -524,6 +556,28 @@ test('native viewer commands, navigation and original download', async ({
     if (!path) throw new Error('Native original download unavailable');
     expect((await readFile(path)).equals(state.image)).toBe(true);
     await capture(page, info, 'download-completed');
+    await page.setViewportSize({ width: 1100, height: 560 });
+    await toolbar
+      .getByRole('button', { name: tr(composition, 'webSnapshotViewer.app.collapseToolbar') })
+      .click();
+    const expand = page.getByRole('button', {
+      name: tr(composition, 'webSnapshotViewer.app.expandToolbar'),
+    });
+    const search = page.getByRole('searchbox');
+    await search.fill('png');
+    const expandBox = (await expand.boundingBox())!;
+    const searchBox = (await search.boundingBox())!;
+    expect.soft(searchBox.x + searchBox.width).toBeLessThan(expandBox.x);
+    const thumbnail = card.getByRole('button', { name: /^Preview:/u });
+    await thumbnail.click();
+    const preview = page.getByTestId('snapshot-asset-preview');
+    const actions = (await preview.getByRole('link').boundingBox())!;
+    expect(actions.x + actions.width).toBeLessThan(expandBox.x);
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue('png');
+    await expect(thumbnail).toBeFocused();
+    await expand.click();
+    await expect(toolbar).toBeVisible();
   });
 });
 
@@ -544,15 +598,11 @@ test('native viewer desktop boundary, browser zoom and actual error routes', asy
         scroll: node.scrollWidth,
       }));
       measurements.push({ width, ...metrics });
-      expect(metrics.scroll).toBeGreaterThanOrEqual(1280);
-      if (width >= 1280) expect(metrics.scroll).toBeLessThanOrEqual(metrics.client + 1);
-      if (width === 1100) {
-        expect(metrics.scroll).toBeGreaterThan(metrics.client);
-        await outer.evaluate((node) => {
-          node.scrollLeft = node.scrollWidth;
-        });
-        expect(await outer.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-      }
+      expect(metrics.scroll).toBeLessThanOrEqual(metrics.client + 1);
+      const header = ui(page, 'web-snapshot-viewer.toolbar');
+      expect(
+        await header.evaluate((node) => node.scrollWidth - node.clientWidth)
+      ).toBeLessThanOrEqual(1);
       await capture(page, info, `boundary-${width}`);
     }
     await page.setViewportSize(primary[0]!);

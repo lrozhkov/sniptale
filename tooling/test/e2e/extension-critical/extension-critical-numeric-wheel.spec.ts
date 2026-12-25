@@ -32,6 +32,15 @@ function observeInputErrors(page: Page) {
   return errors;
 }
 
+async function stepWithWheel(page: Page, deltaY: number) {
+  await page.keyboard.down('Alt');
+  try {
+    await page.mouse.wheel(0, deltaY);
+  } finally {
+    await page.keyboard.up('Alt');
+  }
+}
+
 async function scrollPositions(input: Locator) {
   return input.evaluate((element) => {
     const positions: number[] = [];
@@ -110,16 +119,16 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       page,
     }, info) => {
       const errors = observeInputErrors(page);
-      await openComponent(page, 'Compact inspector controls');
+      await openComponent(page, 'Fields and numbers');
       const input = page
         .locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"] input')
         .first();
       await input.focus();
       await input.hover();
-      await expect(input).toHaveValue('64');
+      await expect(input).toHaveValue('12');
       const before = await scrollPositions(input);
-      await page.mouse.wheel(0, -120);
-      await expect(input).toHaveValue('65');
+      await stepWithWheel(page, -120);
+      await expect(input).toHaveValue('13');
       await expect(input).toBeFocused();
       expect(await scrollPositions(input)).toEqual(before);
       await page.screenshot({ path: info.outputPath('compact-wheel.png'), fullPage: false });
@@ -133,6 +142,15 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         .poll(async () => JSON.stringify(await scrollPositions(input)))
         .not.toBe(unfocusedScroll);
       expect(await input.inputValue()).toBe(value);
+      await page.getByRole('button', { name: 'Reset examples' }).click();
+      await expect(input).toHaveValue('12');
+      const search = page.getByPlaceholder(/Search by component/);
+      await search.fill('степпер');
+      await expect(page.locator('.component-example h3')).toHaveText(['Stepper']);
+      await search.fill('absent-example-1234');
+      await expect(page.locator('.component-stage > article')).toHaveCount(0);
+      await search.clear();
+      await expect(input).toHaveValue('12');
       expect(errors).toEqual([]);
     });
 
@@ -140,27 +158,43 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       page,
     }, info) => {
       const errors = observeInputErrors(page);
-      await openComponent(page, 'Content size tooltip');
+      await openComponent(page, 'Capture and recording');
       const width = page.locator('.sniptale-content-size-tooltip input[type="number"]').first();
+      expect(
+        await width.evaluate((input) => {
+          const box = input.getBoundingClientRect();
+          const frame = input.closest('.component-sample')?.getBoundingClientRect();
+          return (
+            frame &&
+            box.width > 0 &&
+            box.left >= frame.left &&
+            box.top >= frame.top &&
+            box.right <= frame.right &&
+            box.bottom <= frame.bottom
+          );
+        })
+      ).toBe(true);
       await width.focus();
       await width.hover();
       const value = Number(await width.inputValue());
-      await page.mouse.wheel(0, -120);
+      await stepWithWheel(page, -120);
       await expect(width).toHaveValue(String(value + 1));
       await expect(width).toBeFocused();
       await page.screenshot({ path: info.outputPath('native-wheel.png'), fullPage: false });
 
-      await openComponent(page, 'Compact inspector controls');
+      await openComponent(page, 'Color and fill');
       const color = page.locator('[data-ui="shared.ui.compact-inspector.color-field"]').first();
       await color.getByRole('button').first().click();
-      const channel = page.locator('.sniptale-picker-number input').first();
+      const channel = page
+        .locator('[data-ui="shared.ui.color-selector.picker-layer"] .sniptale-picker-number input')
+        .first();
       await channel.focus();
       await channel.hover();
       const initial = Number(await channel.inputValue());
       const step = Number((await channel.getAttribute('step')) ?? 1);
       const direction = initial > Number((await channel.getAttribute('min')) ?? 0) ? -1 : 1;
       const before = await scrollPositions(channel);
-      await page.mouse.wheel(0, direction < 0 ? 120 : -120);
+      await stepWithWheel(page, direction < 0 ? 120 : -120);
       await expect
         .poll(async () => Number(await channel.inputValue()))
         .toBe(initial + step * direction);
@@ -174,13 +208,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       page,
     }, info) => {
       const errors = observeInputErrors(page);
-      await openComponent(page, 'Compact inspector controls');
+      await openComponent(page, 'Fields and numbers');
       await installShadowTooltip(page);
       const host = page.locator('#numeric-wheel-shadow');
       const width = host.locator('#sniptale-width-input');
       await width.focus();
       await width.hover();
-      await page.mouse.wheel(0, -120);
+      await stepWithWheel(page, -120);
       await expect(width).toHaveValue('302');
       await expect(host).toHaveAttribute('data-width', '302');
       await expect(host).toHaveAttribute('data-height', '302');

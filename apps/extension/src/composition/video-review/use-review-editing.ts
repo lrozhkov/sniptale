@@ -10,7 +10,7 @@ import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditConflict,
 } from '../../features/video/review/advanced/effective';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
 import { reviewCommandSourceTime, type ReviewCommandContext } from './command-context';
 import { useSequenceEditing } from './use-sequence-editing';
 
@@ -76,6 +76,7 @@ export function useReviewEditingTools(args: ReviewEditingInput) {
     zoom: localZoom(args.zoom),
     timelineDuration: args.timelineDuration,
     timeMap: buildReviewTimeMap(args.sourceDuration, effectiveEdits),
+    timingDisplay: () => createReviewDisplayMap(args.sourceDuration, effectiveEdits),
     selection: args.activeSelection.kind === 'zoom' ? args.activeSelection.id : null,
     onSelectionChange: (id, context, intent) =>
       args.setActiveSelection(id ? { kind: 'zoom', id } : { kind: 'none' }, context, intent),

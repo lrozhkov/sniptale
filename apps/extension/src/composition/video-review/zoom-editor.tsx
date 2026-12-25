@@ -27,6 +27,8 @@ import {
   placeReviewFocus,
   reviewFocusSourceRange,
 } from '../../features/video/review/focus-edits';
+import { focusPlacementFromDisplay, projectGraphicFocusRegion } from './graphic-lane-layout';
+import type { ReviewTrackProjection } from './track-projection';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { ReviewCommandContext, ReviewCommandPort } from './command-context';
@@ -440,6 +442,7 @@ type ZoomEditorArgs = {
   seekResult?(time: number): void;
   zoom: ZoomState;
   timelineDuration: number;
+  timingDisplay?: () => ReviewTrackProjection['display'];
   timeMap?: readonly ReviewTimeSegment[];
   selection?: string | null;
   onSelectionChange?(
@@ -709,6 +712,32 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
         ? applySourceZoomCommit(zoom, id, sourceAnchor, args.timeMap)
         : applyZoomCommit(args.timelineDuration, zoom, id, range, edge, args.timeMap);
     });
+  const commitTiming = (
+    region: QuickEditZoomRegion,
+    range: Pick<QuickEditZoomRegion, 'start' | 'end'>,
+    edge: 'start' | 'end' | 'move'
+  ) => {
+    // A cut collapses to a point on the result clock. Keep the hidden spans and
+    // the untouched edge on the same display clock used by timeline dragging.
+    if (
+      region.binding !== 'timeline' &&
+      args.timingDisplay &&
+      args.timeMap?.some((part) => part.kind === 'cut')
+    ) {
+      const display = args.timingDisplay();
+      const current = projectGraphicFocusRegion(region, display);
+      const placement = focusPlacementFromDisplay(
+        region,
+        {
+          start: edge === 'end' ? current.start : display.resultToDisplay(range.start),
+          end: edge === 'start' ? current.end : display.resultToDisplay(range.end, 'end'),
+        },
+        display
+      );
+      return commitDrag(region.id, { ...placement, timeDomain: 'result' }, edge);
+    }
+    return commitDrag(region.id, { ...range, timeDomain: 'result' }, edge);
+  };
   const selected = (zoom: ZoomState): QuickEditZoomRegion | null =>
     zoom.regions.find((item) => item.id === selection) ?? null;
   const focusKeyEditInput = (regionId: string, context?: ReviewCommandContext) => {
@@ -1032,6 +1061,7 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     changeAtRevision,
     revision: focusRevision,
     commitDrag,
+    commitTiming,
     selected,
     preview,
     previewRegion,

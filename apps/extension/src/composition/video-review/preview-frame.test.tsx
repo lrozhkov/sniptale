@@ -2,6 +2,7 @@
 import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { StructureOpen } from './project-structure';
 import { ReviewPreviewFrame } from './preview-frame';
 
 vi.mock('../../platform/i18n', () => ({ translate: (key: string) => key }));
@@ -49,23 +50,26 @@ function render(
   disabled = false,
   playing = false,
   duration = 10,
-  onOpenPreviewSettings?: (trigger: HTMLButtonElement) => void
+  onOpenPreviewSettings?: (trigger: HTMLButtonElement) => void,
+  dismissStructure?: (value: null) => void
 ) {
   const onPlay = vi.fn(),
     onSeek = vi.fn();
   act(() =>
     root.render(
-      <ReviewPreviewFrame
-        onOpenPreviewSettings={onOpenPreviewSettings}
-        time={2}
-        duration={duration}
-        playing={playing}
-        disabled={disabled}
-        onPlay={onPlay}
-        onSeek={onSeek}
-      >
-        {() => <video data-testid="retained-video" />}
-      </ReviewPreviewFrame>
+      <StructureOpen value={dismissStructure}>
+        <ReviewPreviewFrame
+          onOpenPreviewSettings={onOpenPreviewSettings}
+          time={2}
+          duration={duration}
+          playing={playing}
+          disabled={disabled}
+          onPlay={onPlay}
+          onSeek={onSeek}
+        >
+          {() => <video data-testid="retained-video" />}
+        </ReviewPreviewFrame>
+      </StructureOpen>
     )
   );
   return {
@@ -155,6 +159,18 @@ it('keeps exit available while a fullscreen transport becomes busy', async () =>
   expect(exitButton.disabled).toBe(false);
   await act(async () => exitButton.click());
   expect(active).toBeNull();
+});
+
+it('reveals project settings when the structure inspector covers the workspace', () => {
+  const close = vi.fn();
+  const open = vi.fn();
+  render(false, false, 10, open, close);
+  const gear = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.previewSettings"]'
+  )!;
+  act(() => gear.click());
+  expect(close).toHaveBeenCalledExactlyOnceWith(null);
+  expect(open).toHaveBeenCalledExactlyOnceWith(gear);
 });
 
 it('hides redundant preview settings and top fullscreen chrome while in fullscreen', async () => {

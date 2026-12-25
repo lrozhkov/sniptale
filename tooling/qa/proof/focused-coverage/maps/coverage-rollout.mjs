@@ -50,7 +50,6 @@ const DESIGN_SYSTEM_PREVIEW_FILES = [
   'apps/extension/src/design-system/previews/compact-inspector-controls/design-system-examples.tsx',
   'apps/extension/src/design-system/previews/compact-inspector-controls/design-system.tsx',
   'apps/extension/src/design-system/previews/compact-inspector-controls/toggle-grid.preview.tsx',
-  'apps/extension/src/design-system/previews/glass-select/design-system.tsx',
   'apps/extension/src/design-system/previews/inspector-shell/design-system.tsx',
   'apps/extension/src/design-system/previews/popup-shell/action-button/design-system.tsx',
   'apps/extension/src/design-system/previews/popup-shell/footer/preview.tsx',

@@ -1,4 +1,5 @@
 import { openGuideImageLibrary } from './scenario-editor-visual.state-steps';
+import { openProjectMedia } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { createTranslator } from '../support/catalog-fixture';
@@ -15,7 +16,8 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       'compare',
       { videoFixture: '1', actionFixture: '1' }
     );
-    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
+    await openProjectMedia(page);
+    await expect(page.locator('#guide-project-materials')).toBeVisible();
     await openGuideImageLibrary(page);
     const drawer = page.locator('#guide-resource-drawer');
     await drawer.getByRole('button', { name: 'Video', exact: true }).click();
@@ -96,7 +98,8 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       'compare',
       { videoFixture: '1', actionFixture: '1' }
     );
-    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
+    await openProjectMedia(page);
+    await expect(page.locator('#guide-project-materials')).toBeVisible();
     await openGuideImageLibrary(page);
     const drawer = page.locator('#guide-resource-drawer');
     await drawer.getByRole('button', { name: 'Video', exact: true }).click();

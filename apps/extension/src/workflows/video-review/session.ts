@@ -71,6 +71,10 @@ import {
   selectReviewOriginal,
   type LocalReviewChange,
 } from './local-session';
+import {
+  changeClipTiming,
+  type ClipTimingCommand,
+} from '../../features/video/review/montage/clip-timing';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import { clipDuplicate } from '../../features/video/review/montage/occurrences';
 import {
@@ -198,9 +202,10 @@ function sameBufferPublication(saved: VideoWorkspaceSnapshot, captured: VideoWor
 export function createVideoReviewSession(
   initial: VideoWorkspaceSnapshot,
   deps: ReviewSessionPersistence = reviewSessionPersistence,
-  original?: VideoWorkspaceOpening['original']
+  original?: VideoWorkspaceOpening['original'],
+  initialCover?: Promise<Blob | undefined>
 ) {
-  return new VideoReviewSession(initial, deps, original).api();
+  return new VideoReviewSession(initial, deps, original, initialCover).api();
 }
 
 class AnnotationTargetRefusal extends Error {}
@@ -226,7 +231,7 @@ class VideoReviewSession {
       }
     | undefined;
   private failedHistory = false;
-  private failedProjectCommand: 'rename' | 'create' | undefined;
+  private failedProjectCommand: 'rename' | 'cover' | 'create' | undefined;
   private failedSpeechSave: string | undefined;
   private disposed = false;
   private checkpointAdmission:
@@ -259,7 +264,8 @@ class VideoReviewSession {
   constructor(
     private readonly initial: VideoWorkspaceSnapshot,
     private readonly deps: ReviewSessionPersistence,
-    private original: VideoWorkspaceOpening['original']
+    private original: VideoWorkspaceOpening['original'],
+    private initialCover?: Promise<Blob | undefined>
   ) {
     if (this.original?.sequenceSource) this.original = structuredClone(this.original);
     this.storageFormatVersion = this.original
@@ -374,7 +380,14 @@ class VideoReviewSession {
       recoverDurableOperation: this.recoverDurableOperation.bind(this),
       commitDurable: this.commitDurable.bind(this),
       saveBuffered: () => this.enqueue(() => this.saveBufferExplicitly()),
-      rename: this.rename.bind(this),
+      rename: (name: string) => this.updateProject(name),
+      setProjectCover: (cover: Blob) => this.updateProject(cover),
+      readProjectCover: async () =>
+        this.original
+          ? await this.initialCover
+          : (this.deps.readProjectCover ?? reviewSessionPersistence.readProjectCover)(
+              this.state.snapshot.workspace.aggregateId
+            ),
       createProject: this.createProject.bind(this),
       reset: this.reset.bind(this),
       history: this.history.bind(this),
@@ -1065,6 +1078,7 @@ class VideoReviewSession {
     this.durable = snapshot;
     if (this.original) {
       this.original = undefined;
+      this.initialCover = undefined;
       this.deps.onFirstSave?.(snapshot);
     }
     if (this.pendingBuffer === attempt) this.pendingBuffer = undefined;
@@ -1115,7 +1129,7 @@ class VideoReviewSession {
     this.coordinator.resume();
   }
 
-  private async settleBufferAttempt(attempt: BufferAttempt, retry: boolean) {
+  private async settleBufferAttempt(attempt: BufferAttempt, retry: boolean, chosenCover?: Blob) {
     if (attempt.delta) {
       const publishDelta = resolveReviewDeltaPublisher(this.deps);
       if (!publishDelta) throw new VideoWorkspaceError('conflict');
@@ -1146,14 +1160,16 @@ class VideoReviewSession {
         return;
       }
     }
+    const cover = this.original ? (chosenCover ?? (await this.initialCover)) : undefined;
     const acknowledged = await saveReviewWorkspaceSnapshot(this.deps, {
+      ...(cover ? { initialCover: cover, explicitCover: !!chosenCover } : {}),
       ...reviewSnapshotSaveRequest(attempt.basis, attempt.capture.snapshot),
       ...(this.original ? { original: this.original } : {}),
     });
     this.acknowledgeBuffer(attempt, acknowledged);
   }
 
-  private async publishBuffer(explicit: boolean) {
+  private async publishBuffer(explicit: boolean, chosenCover?: Blob) {
     if (!this.state.dirty && !this.pendingBuffer) return this.state.snapshot;
     if (import.meta.env.MODE === 'test-e2e') {
       globalThis.performance?.mark?.('sniptale:video-review:publishBuffer:start');
@@ -1185,7 +1201,7 @@ class VideoReviewSession {
           ...(delta ? { delta } : {}),
         };
         this.pendingBuffer = attempt;
-        await this.settleBufferAttempt(attempt, false);
+        await this.settleBufferAttempt(attempt, false, chosenCover);
       }
       if (this.annotationResources.hasPending())
         await this.annotationResources.reconcile(
@@ -1363,10 +1379,19 @@ class VideoReviewSession {
 
   private checkTrackLocks(candidate: VideoWorkspaceSnapshot) {
     const ui = this.state.snapshot.workspace.advanced.ui;
-    if (!ui.lockedTracks) return;
+    if (
+      !ui.lockedTracks &&
+      !this.state.document.advancedContent.annotationEffects?.canvasGraphics?.locked
+    )
+      return;
     const after =
       getAdmittedVideoWorkspaceDocument(candidate.workspace) ?? projectReviewWorkspace(candidate);
     const before = this.state.document;
+    if (!ui.lockedTracks) {
+      const blocked = lockedReviewChange(ui, before.advancedContent, after.advancedContent);
+      if (blocked) throw new ReviewTrackLocked(blocked);
+      return;
+    }
     if (ui.lockedTracks.style) {
       const styles = (doc: typeof before) =>
         doc.sequence?.tracks
@@ -1859,6 +1884,7 @@ class VideoReviewSession {
       const initialUi = advanced.ui;
       const initialAdvanced = advanced;
       for (const [track, control] of changes) {
+        if (track === 'canvasGraphics') throw Error('invalid-track');
         if (typeof control === 'boolean') {
           if (track === 'style' || track === 'composition') throw Error('invalid-track');
           if (track !== 'source') advanced = withReviewTrackEnabled(advanced, track, control);
@@ -2018,7 +2044,7 @@ class VideoReviewSession {
 
   /** One gesture, one difference, one history entry. Redo never generates fresh identities. */
   private async commitSequence(
-    command: SequenceCommand | ReviewLibraryInsert | ReviewLibraryReplacement,
+    command: SequenceCommand | ClipTimingCommand | ReviewLibraryInsert | ReviewLibraryReplacement,
     admission: ReviewSequenceAdmission = {}
   ) {
     const input = structuredClone(command);
@@ -2030,7 +2056,8 @@ class VideoReviewSession {
         throw new Error('stale');
     };
     check();
-    let captured: SequenceCommand;
+    const timingBasis = this.state.document.advancedContent;
+    let captured: SequenceCommand | ClipTimingCommand;
     if ('mediaId' in input) {
       const { mediaId, expected, ...insert } = input;
       const source = await this.resolveSequenceInsert(mediaId, admission);
@@ -2053,6 +2080,42 @@ class VideoReviewSession {
         )
       )
         throw new ReviewTrackLocked('originalAudio');
+      if (captured.kind === 'clip-timing') {
+        if (!sameReviewWorkspaceValue(timingBasis, this.state.document.advancedContent))
+          throw new Error('stale');
+        const result = changeClipTiming(basis, timingBasis, captured, locks, () =>
+          crypto.randomUUID()
+        );
+        if (result.content && sameReviewWorkspaceValue(basis, result.sequence))
+          return this.acceptLocalChange(
+            {
+              kind: 'commit',
+              consumeDraft: false,
+              operation: {
+                target: 'advancedContent',
+                id: crypto.randomUUID(),
+                at: Date.now(),
+                ...result.content,
+              },
+            },
+            true
+          );
+        return this.acceptLocalChange(
+          {
+            kind: 'commit',
+            consumeDraft: false,
+            operation: {
+              target: 'sequence',
+              action: 'target',
+              id: crypto.randomUUID(),
+              at: Date.now(),
+              change: differenceOfSequence(basis, result.sequence),
+              ...(result.content && { content: result.content }),
+            },
+          },
+          true
+        );
+      }
       if (captured.kind === 'target') {
         const lane = captured.family === 'focus' ? 'zoom' : 'annotationEffects';
         if (locks?.[lane]) throw new ReviewTrackLocked(lane);
@@ -2063,7 +2126,14 @@ class VideoReviewSession {
       )
         throw new ReviewTrackLocked('originalAudio');
       const locked = new Set((['voiceover', 'music'] as const).filter((lane) => locks?.[lane]));
-      const planned = planSequenceEdit(basis, captured, () => crypto.randomUUID(), locked);
+      const planned = planSequenceEdit(
+        basis,
+        captured,
+        () => crypto.randomUUID(),
+        locked,
+        this.state.document.advancedContent,
+        locks
+      );
       if (!planned) return this.state.snapshot;
       const change =
         captured.kind === 'duplicate'
@@ -2072,9 +2142,11 @@ class VideoReviewSession {
               planned.after,
               this.state.document.advancedContent,
               captured.group ?? [captured.clipId],
-              () => crypto.randomUUID()
+              () => crypto.randomUUID(),
+              locks,
+              planned.independent
             )
-          : { change: planned.change };
+          : { change: planned.change, ...(planned.content && { content: planned.content }) };
       return this.acceptLocalChange(
         {
           kind: 'commit',
@@ -2388,6 +2460,7 @@ class VideoReviewSession {
           expectedGeneration: current.generation,
           ...(selected ? { sequenceSourceId: selected.id } : {}),
           newProjectId,
+          coverSourceId: sourceMediaId,
         });
         const acknowledged = created;
         const sameProject =
@@ -2444,14 +2517,32 @@ class VideoReviewSession {
   }
 
   /** Metadata uses the same serialized writer and CAS as content, outside Undo history. */
-  private async rename(name: string) {
-    const retry = this.failedProjectCommand === 'rename';
+  private async updateProject(change: string | Blob) {
+    const name = typeof change === 'string' ? change : undefined;
+    const retry = this.failedProjectCommand === 'rename' && name !== undefined;
     await this.drainAllStagedCaptures();
     return this.enqueue(async () => {
       this.failedProjectCommand = undefined;
+      if (typeof change !== 'string' && this.original && !this.pendingBuffer) {
+        const { dirty } = this.state;
+        const version = this.bufferVersion;
+        this.state = { ...this.state, dirty: true };
+        try {
+          return await this.publishBuffer(true, change);
+        } catch (error) {
+          // A cover-only first write is not a replayable content edit. Keep any
+          // buffered edits, including ones accepted while the write was pending.
+          if (this.original) {
+            this.pendingBuffer = undefined;
+            if (version === this.bufferVersion) this.state = { ...this.state, dirty };
+            this.failedProjectCommand = 'cover';
+          }
+          throw error;
+        }
+      }
       await this.saveBufferExplicitly();
       const current = this.state.snapshot.workspace;
-      if (this.original && current.project) {
+      if (this.original && current.project && name !== undefined) {
         const trimmed = name.trim();
         if (!trimmed || trimmed.length > 256) throw new VideoWorkspaceError('invalid');
         const accepted = this.acceptLocalSnapshot({
@@ -2480,10 +2571,16 @@ class VideoReviewSession {
             return accepted;
           }
         }
-        await (
-          this.deps.renameVideoWorkspaceProject ??
-          reviewSessionPersistence.renameVideoWorkspaceProject
-        )(current.aggregateId, current.revision, name);
+        if (typeof change === 'string') {
+          await (
+            this.deps.renameVideoWorkspaceProject ??
+            reviewSessionPersistence.renameVideoWorkspaceProject
+          )(current.aggregateId, current.revision, change);
+        } else {
+          await (
+            this.deps.setVideoWorkspaceCover ?? reviewSessionPersistence.setVideoWorkspaceCover
+          )(current.aggregateId, current.revision, change);
+        }
         this.checkpointExit = undefined;
         const read = await this.deps.readVideoWorkspace(current.aggregateId);
         const saved = read ? this.stripTransientMetadata(read) : null;
@@ -2498,7 +2595,7 @@ class VideoReviewSession {
         this.failedProjectCommand = undefined;
         return saved;
       } catch (error) {
-        this.failedProjectCommand = 'rename';
+        this.failedProjectCommand = typeof change === 'string' ? 'rename' : 'cover';
         throw error;
       }
     }).catch((error: unknown) => {

@@ -22,7 +22,13 @@ import type { QuickEditAdvancedState } from '../../features/video/review/advance
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
-  translate: (key: string) => key,
+  translate: (key: string) =>
+    ({
+      'shared.ui.numericDecrease': '{field} decrease',
+      'shared.ui.numericIncrease': '{field} increase',
+      'shared.ui.numericSliderLabel': '{field} range',
+      'gallery.videoReview.intervalSeconds': '{value} s',
+    })[key] ?? key,
 }));
 
 let root: Root;
@@ -462,10 +468,13 @@ function mountSpatialDraftPanel(name = 'perspectiveX') {
     region,
     input,
     mutations,
-    stepper: (name: string) =>
-      host.querySelector<HTMLButtonElement>(
-        `button[aria-label="gallery.videoReview.${name} increase"]`
-      )!,
+    slider: (name: string) => {
+      const node = input(name)
+        .closest('[data-ui="shared.ui.compact-inspector.numeric-dial"]')
+        ?.querySelector<HTMLInputElement>('input[type="range"]');
+      if (!node) throw new Error(`Missing spatial numeric slider: ${name}`);
+      return node;
+    },
     authored: () => authored.zoom.regions[0]!,
     owner: () => owner,
   };
@@ -491,12 +500,15 @@ it.each(['perspectiveX', 'depthWidth'])(
 );
 
 it.each(['perspectiveX', 'depthWidth'])(
-  'commits one %s stepper edit after its transient value has rerendered through the real panel',
+  'commits one %s dial edit after its transient value has rerendered through the real panel',
   async (name) => {
     const panel = mountSpatialDraftPanel(name);
-    const stepper = panel.stepper(name);
+    const slider = panel.slider(name);
     const expected = name === 'perspectiveX' ? 10.1 : 20.1;
-    await act(async () => stepper.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    await act(async () => {
+      slider.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      setInputValue(slider, String(expected));
+    });
     expect(panel.input(name).value).toBe(String(expected));
     expect(panel.authored()).toEqual(panel.region);
     expect(panel.mutations).not.toHaveBeenCalled();
@@ -512,12 +524,15 @@ it.each(['perspectiveX', 'depthWidth'])(
 );
 
 it.each(['perspectiveX', 'depthWidth'])(
-  'cancels %s stepper preview and ignores its later pointerup after exact fields have synchronized',
+  'cancels %s dial preview and ignores its later pointerup after exact fields have synchronized',
   async (name) => {
     const panel = mountSpatialDraftPanel(name);
-    const stepper = panel.stepper(name);
+    const slider = panel.slider(name);
     const expected = name === 'perspectiveX' ? 10.1 : 20.1;
-    await act(async () => stepper.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    await act(async () => {
+      slider.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      setInputValue(slider, String(expected));
+    });
     expect(panel.input(name).value).toBe(String(expected));
     await act(async () =>
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))

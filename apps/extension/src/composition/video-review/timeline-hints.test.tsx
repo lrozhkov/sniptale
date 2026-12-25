@@ -922,9 +922,14 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
     );
     act(() => vi.advanceTimersByTime(150));
 
+    vi.spyOn(duplicate, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 32, 32));
     act(() => duplicate.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
     act(() => vi.advanceTimersByTime(500));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Ctrl+D)');
+    const actionHint = host.querySelector<HTMLElement>('[role="tooltip"]')!;
+    // The test DOM has zero-size hints. Placement must already be set on mount.
+    expect(actionHint.style.left).toBe('116px');
+    expect(actionHint.style.top).toBe('192px');
     act(() =>
       duplicate.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
     );

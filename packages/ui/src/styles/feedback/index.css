@@ -55,9 +55,9 @@
   gap: 10px;
   overflow: hidden;
   isolation: isolate;
-  border-radius: 16px;
+  border-radius: var(--sniptale-radius-md);
   border: 1px solid
-    color-mix(in srgb, var(--sniptale-toast-accent) 24%, var(--sniptale-color-border-soft) 76%);
+    color-mix(in srgb, var(--sniptale-toast-accent) 24%, var(--sniptale-control-edge) 76%);
   background: color-mix(
     in srgb,
     var(--sniptale-color-surface-canvas) 94%,
@@ -65,22 +65,18 @@
   );
   padding: 10px 13px 10px 15px;
   color: var(--sniptale-color-text-primary-strong);
-  box-shadow:
-    0 16px 40px color-mix(in srgb, var(--sniptale-color-shadow-strong) 26%, transparent),
-    0 3px 10px color-mix(in srgb, var(--sniptale-color-shadow-strong) 14%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 8%, transparent);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--sniptale-color-shadow-strong) 22%, transparent);
   backdrop-filter: none;
   animation: sniptale-slideIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
-  font-family: var(--sniptale-font-sans);
+  font-family: var(--sniptale-font-interface);
 }
 
 .sniptale-toast::before {
   position: absolute;
-  inset: 9px auto 9px 0;
+  inset: 8px auto 8px 0;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 2px 2px 0;
   background: var(--sniptale-toast-accent);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--sniptale-toast-accent) 46%, transparent);
   content: '';
 }
 
@@ -106,7 +102,7 @@
   display: block;
   min-width: 0;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: var(--sniptale-font-weight-interface-emphasis);
   line-height: 1.4;
   letter-spacing: -0.006em;
   color: var(--sniptale-color-text-primary-strong);

@@ -14,15 +14,9 @@ vi.mock('../../../platform/i18n', async (importOriginal) => ({
   translate: (key: string) => key,
 }));
 
-vi.mock('../../chrome/ui', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../chrome/ui')>()),
+vi.mock('../../../ui/compact-inspector-controls/numeric', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../ui/compact-inspector-controls/numeric')>()),
   NumericValueField: numericValueFieldMock,
-  EditorIconButton: (props: Record<string, unknown>) => (
-    <button type="button" title={String(props['title'])} onClick={props['onClick'] as never}>
-      {String(props['title'])}
-    </button>
-  ),
-  cx: (...values: Array<string | false | null | undefined>) => values.filter(Boolean).join(' '),
 }));
 
 vi.mock('../tools/sections', () => ({

@@ -63,6 +63,8 @@ it('clears a layer name draft without accepting it and keeps keyboard focus for 
   act(() => container?.querySelector('button')?.click());
   const input = container.querySelector('input');
   expect(input).not.toBeNull();
+  expect(input?.closest('.sniptale-text-value')?.hasAttribute('data-framed')).toBe(true);
+  expect(input?.className).not.toContain('pr-8');
   const clear = container.querySelector<HTMLButtonElement>('.sniptale-field-clear');
   expect(clear).not.toBeNull();
   act(() => clear?.click());

@@ -1,9 +1,8 @@
-import { ArrowLeft } from 'lucide-react';
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { translate } from '../../../platform/i18n';
 import { resolveLayerEffectsActiveLayer } from '../../inspector/layer-effects/helpers';
 import { EditorInspectorContent } from '../../inspector/content';
 import { createEditorInspectorContentPanelProps } from '../../inspector/sidebar-expanded-content/helpers';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { EditorFloatingDocumentController } from './document-bar';
 
 export function EditorFloatingLayerEffectsPanel({
@@ -29,18 +28,12 @@ export function EditorFloatingLayerEffectsPanel({
           'border-[var(--sniptale-color-border-soft)] px-3'
         }
       >
-        <ProductActionButton
-          compact
-          tone="secondary"
-          className={layer ? 'w-8 shrink-0 px-0!' : undefined}
-          aria-label={backLabel}
-          title={backLabel}
-          onClick={() => documentController.setInspector('tool')}
+        <EditorBackButton
+          label={backLabel}
+          showLabel={!layer}
+          onBack={() => documentController.setInspector('tool')}
           data-ui="editor.floating.layer-effects-panel.back"
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-          {layer ? null : backLabel}
-        </ProductActionButton>
+        />
         {layer ? (
           <h2
             className="min-w-0 flex-1 truncate text-sm font-semibold"

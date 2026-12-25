@@ -121,13 +121,13 @@ export function CssLengthInput(props: CssLengthInputProps) {
     <div
       data-ui="shared.ui.compact-inspector.numeric-value-field"
       data-stepper-placement="sides"
+      data-stepper-density={props.compact ? 'compact' : undefined}
       data-css-arbitrary={
         showUnit || (props.rawCss && splitCssLength(draft).unit) ? undefined : 'true'
       }
       className={cx(
         'group/compact-numeric relative flex w-full shrink-0 items-center gap-0',
         'sniptale-numeric-value sniptale-framed-stepper',
-        props.compact && 'sniptale-design-review-stepper-compact',
         props.disabled && 'cursor-not-allowed opacity-55'
       )}
       onPointerDown={(event) => {

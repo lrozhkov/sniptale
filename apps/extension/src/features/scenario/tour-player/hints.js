@@ -317,9 +317,8 @@ function setTourHintCopy(current) {
   };
 }
 
-/** Keep the explanation clear of the floating controls without resizing the stage. */
+/** Keep the explanation clear of the playback controls without resizing the stage. */
 function avoidTourToolbar(root, viewport, hint, position, presentation, fit) {
-  if (presentation === 'caption-bottom') return;
   const toolbar = root.querySelector('.tour-toolbar');
   if (!toolbar) return;
   const controls = toolbar.getBoundingClientRect();
@@ -343,8 +342,12 @@ function avoidTourToolbar(root, viewport, hint, position, presentation, fit) {
     hintTop = captionBottom ? bounds.height - position.bottom - hint.offsetHeight : position.top;
   }
   const shift = hintTop + hint.offsetHeight + 8 - top;
-  if (captionBottom) position.bottom += shift;
-  else position.top = Math.max(8, position.top - shift);
+  if (captionBottom) {
+    // Keep the caption flush with the image. Only the text and its actions need a safe inset.
+    const inset = Math.max(0, bounds.height - position.bottom - top);
+    hint.style.paddingBottom = `${parseFloat(hint.style.padding) + inset}px`;
+    hint.style.maxHeight = `${parseFloat(hint.style.maxHeight) + inset}px`;
+  } else position.top = Math.max(8, position.top - shift);
 }
 
 /** Places callouts without covering their target when another side has enough room. */

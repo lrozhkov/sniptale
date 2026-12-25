@@ -11,6 +11,8 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useValueDrag } from '../compact-inspector-controls/value-drag';
+import { dragStepsPerPixel } from '../compact-inspector-controls/value-drag-motion';
 
 type AlphaCopy = {
   alpha: string;
@@ -163,17 +165,44 @@ export function ColorAlphaValue({
   value,
   disabled,
   errorTarget,
+  onPreview,
   onChange,
 }: {
   copy: AlphaCopy;
   value: number;
   disabled: boolean;
   errorTarget: RefObject<HTMLDivElement | null>;
+  onPreview: (value: number | null) => void;
   onChange: (value: number) => void;
 }) {
   const labelId = useId();
   const errorId = useId();
   const editor = useNumericDraft({ copy, labelledBy: labelId, value, max: 100, onChange });
+  const pending = useRef<{ origin: number; value: number } | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const updatePreview = (next: number | null) => {
+    // A parent can echo the preview as its value before pointerup.
+    pending.current =
+      next === null ? null : { origin: pending.current?.origin ?? value, value: next };
+    setPreview(next);
+    onPreview(next);
+  };
+  const drag = useValueDrag({
+    stepsPerPixel: dragStepsPerPixel({ unit: '%', min: 0, max: editor.max }),
+    disabled: disabled || editor.draft !== null,
+    move: (steps) => {
+      const current = pending.current?.value ?? value;
+      const next = Math.max(0, Math.min(editor.max, current + steps));
+      if (next !== current) updatePreview(next);
+    },
+    finish: () => {
+      const next = pending.current;
+      updatePreview(null);
+      if (next && next.value !== next.origin) onChange(next.value);
+    },
+    cancel: () => updatePreview(null),
+  });
+  const displayed = preview ?? value;
   const label = copy.alpha;
   const scoped = useContext(CommandPressScope);
   const editPress = useCommandPress({ disabled, enabled: scoped, onClick: editor.open });
@@ -183,19 +212,26 @@ export function ColorAlphaValue({
       <span id={labelId} className="sr-only">
         {label}, %
       </span>
-      <NumberEditor editor={editor} value={value} labelledBy={labelId} unit="%" errorId={errorId} />
+      <NumberEditor
+        editor={editor}
+        value={displayed}
+        labelledBy={labelId}
+        unit="%"
+        errorId={errorId}
+      />
       {editor.draft === null && (
         <button
           {...editPress.props}
+          {...drag}
           ref={editor.trigger}
           type="button"
           className="number-readout"
-          aria-label={label + ', ' + value + '%'}
+          aria-label={label + ', ' + displayed + '%'}
           title={copy.editAlpha}
           disabled={disabled}
           data-command-press={scoped ? '' : undefined}
         >
-          <span className="readout-digits sr-only">{value}</span>
+          <span className="readout-digits sr-only">{displayed}</span>
           <span className="field-unit sr-only">%</span>
         </button>
       )}

@@ -68,6 +68,17 @@ it('owns the two export regions, Escape close and initial back focus', async () 
     prevented.preventDefault();
     await act(async () => main.dispatchEvent(prevented));
     expect(close).toHaveBeenCalledOnce();
+    await act(async () =>
+      main.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    );
+    expect(close).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());
     host.remove();

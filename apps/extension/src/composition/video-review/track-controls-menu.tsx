@@ -1,5 +1,6 @@
-import { MoreHorizontal, Plus, type LucideIcon } from 'lucide-react';
+import { Check, MoreHorizontal, Plus, type LucideIcon } from 'lucide-react';
 import {
+  Fragment,
   useCallback,
   useImperativeHandle,
   type RefObject,
@@ -13,7 +14,11 @@ import {
 import { createPortal } from 'react-dom';
 import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
 import { useGlassSelectLayout } from '@sniptale/ui/glass-select/layout';
-import { ProductDropdownItem, ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
+import {
+  ProductDropdownItem,
+  ProductDropdownMenu,
+  ProductDropdownSectionLabel,
+} from '@sniptale/ui/product-menus/dropdown';
 import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
@@ -22,7 +27,11 @@ import { translate } from '../../platform/i18n';
 import { ReviewButton, reviewCompactTrackButtonClassName } from './controls';
 
 export type TrackMenuCommand = {
+  preview?: (event: { currentTarget: HTMLElement }) => void;
   label: string;
+  section?: string;
+  shortcut?: string;
+  checked?: boolean;
   icon: LucideIcon;
   run(onSettlement?: (settlement: PromiseLike<unknown>) => void): void | PromiseLike<unknown>;
   disabled?: boolean;
@@ -108,7 +117,8 @@ export function ReviewTrackControlsDropdown(props: {
     isOpen: open,
     containerRef: anchor,
     menuRef: menu,
-    menuWidth: 268,
+    menuWidth: props.items.some((item) => item?.section) ? 296 : 268,
+    avoidTriggerOverlap: true,
   });
   const { onOpenMenu } = props;
   const close = useCallback(
@@ -247,6 +257,20 @@ export function ReviewTrackControlsDropdown(props: {
         ? createPortal(
             <div
               ref={menu}
+              onPointerOver={(event) => {
+                const button =
+                  event.target instanceof Element ? event.target.closest('button') : null;
+                if (
+                  !button ||
+                  button.disabled ||
+                  (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))
+                )
+                  return;
+                const index = Array.from(
+                  event.currentTarget.querySelectorAll('button[role^="menuitem"]')
+                ).indexOf(button);
+                props.items.filter(Boolean)[index]?.preview?.({ currentTarget: button });
+              }}
               data-floating-ui-root="true"
               data-theme={theme ?? undefined}
               style={{ ...portalStyle, colorScheme: theme ?? undefined }}
@@ -257,6 +281,13 @@ export function ReviewTrackControlsDropdown(props: {
                 if (index !== -1) {
                   menuOwnedFocus.current = true;
                   focusedIndex.current = index;
+                  const button = buttons[index]!;
+                  const all = Array.from(
+                    event.currentTarget.querySelectorAll('button[role^="menuitem"]')
+                  );
+                  props.items
+                    .filter(Boolean)
+                    [all.indexOf(button)]?.preview?.({ currentTarget: button });
                   props.onFocusOwner?.(anchor.current?.querySelector('button') ?? null);
                 }
               }}
@@ -281,7 +312,8 @@ export function ReviewTrackControlsDropdown(props: {
             >
               <ProductDropdownMenu
                 id={id}
-                className="review-utility-menu"
+                variant="commands"
+                className="review-track-menu"
                 role="menu"
                 aria-label={props.label}
                 data-ui={props.menuDataUi}
@@ -289,29 +321,44 @@ export function ReviewTrackControlsDropdown(props: {
               >
                 {props.items.map((command) =>
                   command ? (
-                    <ProductDropdownItem
-                      key={command.label}
-                      role="menuitem"
-                      disabled={command.disabled ?? false}
-                      onClick={() => {
-                        const trigger = anchor.current?.querySelector('button') ?? null;
-                        close(command.restoreFocus);
-                        let tracked = false;
-                        const rawTrack = props.onItemActivate?.(trigger) ?? undefined;
-                        const trackSettlement = rawTrack
-                          ? (settlement: PromiseLike<unknown>) => {
-                              if (tracked) return;
-                              tracked = true;
-                              rawTrack(settlement);
-                            }
-                          : undefined;
-                        const result = command.run(trackSettlement);
-                        if (result && typeof result.then === 'function') trackSettlement?.(result);
-                      }}
-                    >
-                      <command.icon size={16} aria-hidden />
-                      {command.label}
-                    </ProductDropdownItem>
+                    <Fragment key={command.label}>
+                      {command.section && (
+                        <ProductDropdownSectionLabel>{command.section}</ProductDropdownSectionLabel>
+                      )}
+                      <ProductDropdownItem
+                        role={command.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                        aria-checked={command.checked}
+                        aria-keyshortcuts={command.shortcut}
+                        disabled={command.disabled ?? false}
+                        onClick={() => {
+                          const trigger = anchor.current?.querySelector('button') ?? null;
+                          if (command.checked !== undefined) {
+                            command.run();
+                            return;
+                          }
+                          close(command.restoreFocus);
+                          let tracked = false;
+                          const rawTrack = props.onItemActivate?.(trigger) ?? undefined;
+                          const trackSettlement = rawTrack
+                            ? (settlement: PromiseLike<unknown>) => {
+                                if (tracked) return;
+                                tracked = true;
+                                rawTrack(settlement);
+                              }
+                            : undefined;
+                          const result = command.run(trackSettlement);
+                          if (result && typeof result.then === 'function')
+                            trackSettlement?.(result);
+                        }}
+                      >
+                        <command.icon size={16} aria-hidden />
+                        {command.label}
+                        {command.shortcut && (
+                          <kbd className="ml-auto text-xs opacity-70">{command.shortcut}</kbd>
+                        )}
+                        {command.checked && <Check size={14} className="ml-auto" aria-hidden />}
+                      </ProductDropdownItem>
+                    </Fragment>
                   ) : null
                 )}
               </ProductDropdownMenu>

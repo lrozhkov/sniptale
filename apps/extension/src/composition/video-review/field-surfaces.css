@@ -1,11 +1,3 @@
-[data-ui='gallery.videoReview.inspector'] {
-  --review-field-name-column: var(--sniptale-parameter-label-width);
-  --review-field-column-max: var(--sniptale-parameter-value-width);
-  --review-inspector-form-width: calc(
-    var(--review-field-name-column) + var(--review-field-column-max) + 24px
-  );
-}
-
 .review-composer-actions {
   padding-inline: 0;
 }
@@ -17,6 +9,11 @@
   margin-inline: 8px;
   padding-block: 4px 8px;
   border-block-end: 1px solid var(--sniptale-color-field-border);
+}
+
+.review-webcam-crop-preview:only-child {
+  border-block-end: 0;
+  padding-block-end: 0;
 }
 
 .review-webcam-timing-divider {
@@ -61,54 +58,6 @@
   overflow-wrap: anywhere;
 }
 
-@layer utilities {
-  .sniptale-compact-workspace
-    [data-ui='gallery.videoReview.inspector']
-    :is(
-      [data-ui='gallery.videoReview.textVoice'],
-      [data-ui='gallery.videoReview.textRewrite'],
-      [data-ui='gallery.videoReview.textSubtitles'],
-      [data-ui='gallery.videoReview.captionScene'],
-      [data-ui='gallery.videoReview.textPhrase']
-    )
-    .sniptale-parameter-row.sniptale-boolean-parameter {
-    grid-template-columns: minmax(0, 1fr) max-content !important;
-    column-gap: 8px;
-    align-items: center;
-  }
-
-  .sniptale-compact-workspace
-    [data-ui='gallery.videoReview.inspector']
-    :is(
-      [data-ui='gallery.videoReview.annotationInspector'],
-      [data-ui='gallery.videoReview.annotationTextInspector']
-    )
-    .sniptale-parameter-row.sniptale-status-parameter {
-    grid-template-columns: minmax(0, 1fr) max-content !important;
-    column-gap: 8px;
-    align-items: center;
-  }
-}
-
-[data-ui='gallery.videoReview.inspector']
-  :is(
-    [data-ui='gallery.videoReview.textVoice'],
-    [data-ui='gallery.videoReview.textRewrite'],
-    [data-ui='gallery.videoReview.textSubtitles'],
-    [data-ui='gallery.videoReview.captionScene'],
-    [data-ui='gallery.videoReview.textPhrase']
-  )
-  .sniptale-parameter-row.sniptale-boolean-parameter
-  > .sniptale-parameter-name
-  > span:first-child,
-[data-ui='gallery.videoReview.inspector']
-  :is(
-    [data-ui='gallery.videoReview.annotationInspector'],
-    [data-ui='gallery.videoReview.annotationTextInspector']
-  )
-  .sniptale-parameter-row.sniptale-status-parameter
-  > .sniptale-parameter-name
-  > span:first-child,
 [data-ui='gallery.videoReview.exportSettings']
   [data-ui='video.exportDetailEnhancement']
   .sniptale-parameter-row[data-layout='inline']
@@ -180,11 +129,11 @@
 }
 
 .review-webcam-shift-source:focus-visible {
-  outline: var(--review-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
+  outline: var(--sniptale-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
   outline-offset: -1px;
 }
 
 .review-webcam-crop-preview[data-in-pane] > button:focus-visible {
-  outline: var(--review-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
+  outline: var(--sniptale-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
   outline-offset: -1px;
 }

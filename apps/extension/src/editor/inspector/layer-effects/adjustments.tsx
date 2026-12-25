@@ -31,15 +31,23 @@ export function LayerEffectsAdjustments(props: {
   return (
     <section
       aria-label={translateLayerEffects('editor.toolbar.layerEffectsAdjustments')}
+      className="sniptale-parameter-stack"
       data-section="adjustments"
     >
-      <div className="sniptale-parameter-stack">{tone.map(renderAdjustment)}</div>
+      <EditorInspectorDetails
+        initiallyOpen
+        label={translateLayerEffects('editor.layerEffects.toneAndColor')}
+        level="section"
+        preferenceId="layer-effects:color"
+      >
+        {tone.map(renderAdjustment)}
+      </EditorInspectorDetails>
       <EditorInspectorDetails
         label={translateLayerEffects('editor.layerEffects.gamma')}
         level="section"
         preferenceId="layer-effects:gamma"
       >
-        <div className="sniptale-parameter-stack">{renderAdjustment('gamma')}</div>
+        {renderAdjustment('gamma')}
       </EditorInspectorDetails>
     </section>
   );

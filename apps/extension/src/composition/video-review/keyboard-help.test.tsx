@@ -101,13 +101,13 @@ it('navigates available utility commands with arrows and returns focus on Escape
   act(() => root.render(<ReviewKeyboardHelp onNewProject={vi.fn()} onBackup={vi.fn()} />));
   act(() => trigger().focus());
   key('ArrowUp');
-  expect(document.activeElement).toBe(item('gallery.app.selectionBackup'));
+  expect(document.activeElement).toBe(item('gallery.keyboard.title'));
   key('Home');
   expect(document.activeElement).toBe(item('videoEditor.app.newProjectAction'));
   key('ArrowDown');
-  expect(document.activeElement).toBe(item('gallery.keyboard.title'));
-  key('End');
   expect(document.activeElement).toBe(item('gallery.app.selectionBackup'));
+  key('End');
+  expect(document.activeElement).toBe(item('gallery.keyboard.title'));
   key('ArrowDown');
   expect(document.activeElement).toBe(item('videoEditor.app.newProjectAction'));
   key('Escape');
@@ -191,4 +191,74 @@ it('offers guarded exit in the existing utility menu and disables it while busy'
   expect(item('common.actions.close').disabled).toBe(true);
   act(() => item('common.actions.close').click());
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('copies the entire localized shortcut list as plain text and allows retry after refusal', async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(Error('denied')).mockResolvedValueOnce(undefined);
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    act(() => root.render(<ReviewKeyboardHelp />));
+    open();
+    act(() => item('gallery.keyboard.title').click());
+    const dialog = host.querySelector('dialog')!;
+    const copy = dialog.querySelector('footer button') as HTMLButtonElement;
+    await act(async () => copy.click());
+    expect(dialog.querySelector('[role=status]')?.textContent).toBe(
+      translate('gallery.videoReview.keyboardCopyFailed')
+    );
+    const field = dialog.querySelector('textarea')!;
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(0);
+    expect(field.selectionEnd).toBe(field.value.length);
+    await act(async () => copy.click());
+    expect(dialog.querySelector('[role=status]')?.textContent).toBe(
+      translate('gallery.preview.copied')
+    );
+    const text = writeText.mock.calls[1]![0] as string;
+    expect(text.startsWith(translate('gallery.keyboard.title') + '\n\n')).toBe(true);
+    for (const section of dialog.querySelectorAll('section')) {
+      expect(text).toContain('\n\n' + section.querySelector('h3')!.textContent + '\n');
+      for (const label of section.querySelectorAll('dt')) {
+        expect(text).toContain(label.textContent + ' — ' + label.nextElementSibling!.textContent);
+      }
+    }
+    expect(text.endsWith(translate('gallery.videoReview.keyboardContext'))).toBe(true);
+    expect(text).toContain(translate('gallery.videoReview.keyboardSeek') + ' — ← / →');
+    expect(text).not.toContain(translate('gallery.preview.copied'));
+    act(() => copy.focus());
+    key('Tab');
+    expect(document.activeElement).toBe(dialog.querySelector('header button'));
+  } finally {
+    if (original) Object.defineProperty(navigator, 'clipboard', original);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
+it('copies selected plain text inside the modal without the Clipboard API', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(document, 'execCommand');
+  const command = vi.fn(() => {
+    const field = document.activeElement as HTMLTextAreaElement;
+    return field.value
+      .slice(field.selectionStart, field.selectionEnd)
+      .endsWith(translate('gallery.videoReview.keyboardContext'));
+  });
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: command });
+  try {
+    act(() => root.render(<ReviewKeyboardHelp />));
+    open();
+    act(() => item('gallery.keyboard.title').click());
+    const dialog = host.querySelector('dialog')!;
+    const copy = dialog.querySelector<HTMLButtonElement>('footer button')!;
+    copy.focus();
+    await act(async () => copy.click());
+    expect(command).toHaveBeenCalledWith('copy');
+    expect(document.activeElement).toBe(copy);
+    expect(dialog.querySelector('[role=status]')?.textContent).toBe(
+      translate('gallery.preview.copied')
+    );
+  } finally {
+    if (descriptor) Object.defineProperty(document, 'execCommand', descriptor);
+    else Reflect.deleteProperty(document, 'execCommand');
+  }
 });

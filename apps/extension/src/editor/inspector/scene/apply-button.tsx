@@ -1,7 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { translate } from '../../../platform/i18n';
-import { INSPECTOR_SECONDARY_BUTTON_CLASS_NAME } from '../chrome';
 
 export function FrameApplyButton(props: {
   onApplyFrame: () => void;
@@ -14,7 +13,7 @@ export function FrameApplyButton(props: {
         disabled={props.disabled}
         tone="secondary"
         title={translate('editor.scene.resetBackgroundHint')}
-        className={`${INSPECTOR_SECONDARY_BUTTON_CLASS_NAME} justify-center px-3.5`}
+        className="w-full"
         onClick={props.onApplyFrame}
         type="button"
       >

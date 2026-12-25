@@ -1,6 +1,10 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
+import {
+  openScenarioOutput,
+  openVisualHarness,
+  SCENARIO_VISUAL_THEMES,
+} from './scenario-editor-visual.helpers';
 
 for (const theme of SCENARIO_VISUAL_THEMES) {
   test(`reader preserves guide content and returns to editing in ${theme}`, async ({
@@ -9,7 +13,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
   }, testInfo) => {
     await openVisualHarness(page, hostOrigin, theme, 'en', { width: 1920, height: 900 });
     const title = await page.getByRole('textbox', { name: 'Scenario', exact: true }).inputValue();
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await openScenarioOutput(page, 'Export');
     const reader = page.locator('.guide-reader');
     await expect(reader.getByRole('heading', { level: 1 })).toHaveText(title);
     const controlColumns = await reader
@@ -57,7 +61,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       contentType: 'image/png',
     });
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeFocused();
+    await expect(page.locator('[data-primary-menu]')).toBeFocused();
     await expect(page.getByRole('textbox', { name: 'Scenario', exact: true })).toHaveValue(title);
     await expect(page.locator('main img')).toHaveCount(2);
   });

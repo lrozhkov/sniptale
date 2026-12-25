@@ -223,6 +223,8 @@ const renderStage = (
       | 'onAnnotationGeometry'
       | 'clickCues'
       | 'clickEditing'
+      | 'cursorPath'
+      | 'cursorMotions'
       | 'webcam'
     >
   >
@@ -242,6 +244,8 @@ const renderStage = (
         onAnnotationGeometry={props.onAnnotationGeometry}
         clickCues={props.clickCues}
         clickEditing={props.clickEditing}
+        cursorPath={props.cursorPath}
+        cursorMotions={props.cursorMotions}
         webcam={props.webcam}
         video={{ current: null }}
         drawing={props.drawing ?? false}
@@ -1762,6 +1766,10 @@ it('projects annotation hit geometry from presented split screen without alterin
       changeShape: vi.fn(),
       splitShape: vi.fn(),
       copyGroup: vi.fn(),
+      canvasActive: false,
+      selectCanvas: vi.fn(),
+      updateCanvas: vi.fn(),
+      transfer: vi.fn(),
       reorderLayers: vi.fn(),
       orderShape: vi.fn(),
       liveTool: createLiveTool(),
@@ -1875,6 +1883,110 @@ it('projects annotation hit geometry from presented split screen without alterin
   expect(host.querySelector('[data-ui="gallery.videoReview.annotationSplitPane"]')).toBeNull();
   expect(host.querySelector('[data-ui="gallery.videoReview.annotationTextSplitPane"]')).toBeNull();
 });
+
+it.each([true, false])(
+  'isolates cursor points from overlapping preview controls until editing ends (authored %s)',
+  async (authoredMotion) => {
+    const { REVIEW_CLICK_DEFAULT } =
+      await import('../../features/video/review/advanced/click-animation');
+    const onSelect = vi.fn();
+    const scene = { background: disabled, camera: identity, focus: { regions: [], time: 1 } };
+    const props = {
+      cursorMotions: [
+        {
+          id: 'path',
+          start: 0,
+          end: 2,
+          enabled: true,
+          shape: 'arrow' as const,
+          size: 32,
+          color: '#000000',
+          outline: '#ffffff',
+          shadow: false,
+          easing: 'linear' as const,
+          points: [
+            { id: 'key', at: 0, x: 0.5, y: 0.5 },
+            { id: 'end', at: 1, x: 0.6, y: 0.6 },
+          ],
+        },
+      ],
+      scene,
+      clickCues: [
+        {
+          id: 'overlap',
+          settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple' as const },
+          point: { x: 0.5, y: 0.5 },
+          anchor: 1,
+          start: 0.5,
+          end: 1.5,
+        },
+      ],
+      clickEditing: {
+        selectedId: null,
+        magnetEnabled: false,
+        beforeAction: (action: () => void) => action(),
+        onSelect: vi.fn(),
+        onMove: vi.fn(),
+      },
+    };
+    const cursorPath: NonNullable<Parameters<typeof ReviewStage>[0]['cursorPath']> = {
+      authoredMotion,
+      time: 1,
+      onSelect,
+      onSeek: vi.fn(),
+      onChange: vi.fn(),
+      path: {
+        version: 1,
+        mode: 'follow',
+        smoothing: 0.5,
+        sensitivity: 0.5,
+        gapPolicy: 'hold',
+        segments: [
+          {
+            id: 'path',
+            binding: { kind: 'project' },
+            start: 0,
+            end: 2,
+            keys: [
+              { id: 'key', time: 1, x: 0.5, y: 0.5, anchor: 'manual', interpolation: 'smooth' },
+            ],
+          },
+        ],
+      },
+    };
+    const other = () => host.querySelector('[data-click-handle="overlap"]')!;
+    renderStage(props);
+    expect(other().closest('[inert]')).toBeNull();
+    const stage = renderStage({ ...props, cursorPath });
+    const point = host.querySelector<SVGCircleElement>(
+      authoredMotion ? '[data-cursor-motion-point="key"]' : '[data-cursor-focus-key="key"]'
+    )!;
+    expect(other().closest('[inert]')).not.toBeNull();
+    expect(point.closest('[inert]')).toBeNull();
+    point.ownerSVGElement!.setPointerCapture = vi.fn();
+    await stage.event(point, 'pointerdown', 400, 225, 7);
+    expect(onSelect).toHaveBeenCalledWith('key', 1);
+    await stage.event(point, 'pointercancel', 400, 225, 7);
+    onSelect.mockClear();
+    act(() => {
+      point.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+    });
+    expect(onSelect).toHaveBeenCalledWith('key', 1);
+    expect(props.clickEditing.onSelect).not.toHaveBeenCalled();
+    if (authoredMotion) {
+      renderStage({ ...props, cursorPath, cursorMotions: [] });
+      expect(host.querySelector('[data-cursor-motion-point]')).toBeNull();
+      expect(other().closest('[inert]')).toBeNull();
+    }
+    renderStage({
+      ...props,
+      cursorPath: { ...cursorPath, path: { ...cursorPath.path, segments: [] } },
+    });
+    expect(other().closest('[inert]')).toBeNull();
+    renderStage(props);
+    expect(other().closest('[inert]')).toBeNull();
+  }
+);
 
 it('mounts click position handles when paused, hides in playback/drawing, and keeps stage pan', async () => {
   const { REVIEW_CLICK_DEFAULT } =

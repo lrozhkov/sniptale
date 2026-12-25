@@ -58,13 +58,14 @@ for (const theme of ['light', 'dark'] as const) {
           })
         );
         expect(Math.abs(geometry[0]!.x - geometry[1]!.x)).toBeLessThanOrEqual(1);
-        expect(geometry[1]!.y - geometry[0]!.y).toBeCloseTo(44, 0);
-        const baselines = await dimensions
+        // A 32px field and the shared 6px gap. Labels can wrap onto two lines.
+        expect(geometry[1]!.y - geometry[0]!.y).toBeCloseTo(38, 0);
+        const boxes = await dimensions
           .locator('..')
-          .locator('.sniptale-parameter-name')
-          .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().y));
-        for (let index = 1; index < baselines.length; index++) {
-          expect(baselines[index]! - baselines[index - 1]!).toBeCloseTo(44, 0);
+          .locator('.sniptale-parameter-row')
+          .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()));
+        for (let index = 1; index < boxes.length; index++) {
+          expect(boxes[index]!.top - boxes[index - 1]!.bottom).toBeCloseTo(6, 0);
         }
         const fields = rows.locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"]');
         const right = await fields.evaluateAll((nodes) =>

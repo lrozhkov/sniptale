@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/i18n')>()),
-  translate: (key: string) => key,
+  translate: (key: string) => {
+    if (key === 'shared.ui.numericIncrease') return '{field} increase';
+    if (key === 'shared.ui.numericDecrease') return '{field} decrease';
+    return key;
+  },
 }));
 
 vi.mock('../../color-selector', async (importOriginal) => ({

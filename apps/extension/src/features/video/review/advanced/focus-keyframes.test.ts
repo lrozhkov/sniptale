@@ -1074,3 +1074,17 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
     }
   });
 });
+
+it('keeps focus keys on the authored clock after cutting off the tail', () => {
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'camera', at: 0, duration: 10 }),
+    start: 0,
+    end: 10,
+    visualAnchor: [{ start: 0, end: 6, rate: 1, offset: 0 }],
+  };
+  const map = buildReviewTimeMap(6, []);
+  expect(resolveQuickEditFocusKeyPresentedTime(region, 0.4, map)).toBeCloseTo(4);
+  expect(resolveQuickEditFocusKeyPresentedTime(region, 0.8, map)).toBeNull();
+  expect(resolveQuickEditFocusPhaseAtResultTime(region, 4, map)).toBeCloseTo(0.4);
+  expect(projectReviewFocus([region], map)[0]?.phaseClock?.duration).toBe(10);
+});

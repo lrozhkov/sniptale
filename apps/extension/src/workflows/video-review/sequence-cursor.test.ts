@@ -5,7 +5,8 @@ import { editSequence } from '../../features/video/review/montage/commands';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { patchReviewClicks } from '../../features/video/review/advanced/click-animation';
 import { attachReviewRecordingWindow } from '../../features/video/review/telemetry';
-import { sequenceEventId } from '../../features/video/review/montage/events';
+import { resolveReviewInteractions } from '../../features/video/review/interaction-timeline';
+import { canvasEvents, sequenceEventId } from '../../features/video/review/montage/events';
 import { prepareSequenceExecution } from './sequence-frames';
 import {
   createSequenceEvents,
@@ -253,6 +254,31 @@ it.each([true, false])(
       [],
       ui
     );
+    // A visible composition fragment can run over a hole in the original track.
+    const gap = prepareSequenceExecution(
+      {
+        ...held.sequence,
+        tracks: held.sequence.tracks.map((track) =>
+          track.id === 'screen'
+            ? { ...track, clips: track.clips.map((clip) => ({ ...clip, start: 3 })) }
+            : track
+        ),
+      },
+      source,
+      media,
+      layerContext!.content,
+      [],
+      ui
+    );
+    for (const time of [1.1, 2.3]) {
+      const sample = gap.projection
+        .frameAt(time)
+        .layers.find((layer) => layer.trackId === 'screen')!;
+      expect(sample.laneSample).toBeNull();
+      const result = await sequenceCursorOverlays(sample, time, gap.layerContext!, signal, events);
+      expect(result.keys.map((cue) => cue.label)).toEqual(time === 1.1 ? ['K'] : []);
+      expect(result.clicks.map((cue) => cue.anchor)).toEqual(time === 2.3 && enabled ? [2] : []);
+    }
     for (const time of [1.1, 2.1, 2.3, 2.7]) {
       const { layers } = projection.frameAt(time);
       expect(layers).toHaveLength(2);
@@ -298,3 +324,65 @@ it.each([true, false])(
     events.dispose();
   }
 );
+
+it('renders retained result-time click and key overrides after dragging away from the captured run', async () => {
+  let next = 0;
+  const sequence = editSequence(
+    sequenceFixture(),
+    { kind: 'insert', newTrack: false, trackId: 'screen', source: b, time: 6, ripple: true },
+    () => String(++next)
+  );
+  const key = sequenceEventId('first', 'key');
+  const overrides = (['mouse', 'keyboard'] as const).map((family) => {
+    const item = family === 'mouse' ? id : key;
+    return {
+      ref: { kind: 'action' as const, id: item },
+      source: { id: item, family, label: 'K', start: 11, end: 11.2, button: 0, x: 0.3, y: 0.4 },
+      sourceRange: { start: 11, end: 11.2 },
+      timeDomain: 'result' as const,
+      start: 2,
+      end: 2.2,
+      enabled: true,
+      visualAnchor: [{ start: 2, end: 2.2, offset: 0, rate: 1 }],
+    };
+  });
+  const state = {
+    ...content,
+    interactionTimeline: { presses: [], overrides },
+    keyAnimations: [{ ...REVIEW_KEY_DEFAULT, id: key, enabled: true }],
+  };
+  const { projection, layerContext } = prepareSequenceExecution(
+    sequence,
+    source,
+    { read: vi.fn() },
+    state,
+    [],
+    ui
+  );
+  const events = createSequenceEvents('live');
+  const read = vi.spyOn(events, 'read').mockResolvedValue(null);
+  const frame = (time: number) => projection.frameAt(time).layers[0]!;
+  try {
+    const sample = frame(2.1);
+    const overlay = await sequenceCursorOverlays(sample, 2.1, layerContext!, signal, events);
+    expect(overlay.clicks).toMatchObject([{ id, anchor: 2, point: { x: 0.3, y: 0.4 } }]);
+    expect(overlay.keys.map((cue) => cue.label)).toEqual(['K']);
+    const retained = resolveReviewInteractions([], state.interactionTimeline);
+    expect(canvasEvents(sequence, retained, state.interactionTimeline)).toEqual([]);
+    expect(canvasEvents(undefined, retained, state.interactionTimeline)).toEqual(retained);
+    expect(read).not.toHaveBeenCalled();
+    const hidden = await sequenceCursorOverlays(
+      { ...sample, hiddenLanes: ['keyboard', 'mouse'] },
+      2.1,
+      layerContext!,
+      signal,
+      events
+    );
+    expect(hidden).toMatchObject({ clicks: [], keys: [] });
+    expect(
+      await sequenceCursorOverlays(frame(11), 11, layerContext!, signal, events)
+    ).toMatchObject({ clicks: [], keys: [] });
+  } finally {
+    events.dispose();
+  }
+});

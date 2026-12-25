@@ -9,17 +9,23 @@ import {
 import { useFloatingSurfaceWheelContainment } from '../../floating-interactions/wheel';
 
 export interface ProductDropdownMenuProps extends HTMLAttributes<HTMLDivElement> {
+  variant?: 'default' | 'commands';
   children: ReactNode;
   className?: string;
   style?: CSSProperties;
 }
 
-export interface ProductDropdownItemProps {
+export interface ProductDropdownItemProps extends Pick<
+  HTMLAttributes<HTMLButtonElement>,
+  'aria-checked' | 'aria-keyshortcuts'
+> {
+  dataUi?: string;
   role?: AriaRole;
   tabIndex?: number;
   children: ReactNode;
   className?: string;
   danger?: boolean;
+  emphasized?: boolean;
   selected?: boolean;
   disabled?: boolean;
   type?: 'button' | 'submit' | 'reset';
@@ -51,6 +57,7 @@ export interface ProductTemplateMenuShellProps extends HTMLAttributes<HTMLDivEle
 export function ProductDropdownMenu({
   children,
   className = '',
+  variant,
   onWheel,
   onWheelCapture,
   style,
@@ -61,7 +68,13 @@ export function ProductDropdownMenu({
     <div
       ref={menuRef}
       {...props}
-      className={['sniptale-dropdown-menu', className].filter(Boolean).join(' ')}
+      className={[
+        'sniptale-dropdown-menu',
+        variant === 'commands' && 'sniptale-command-menu',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
       onWheelCapture={(event) => {
         onWheelCapture?.(event);
         if (!event.isPropagationStopped()) onWheel?.(event);
@@ -77,10 +90,14 @@ export function ProductDropdownItem({
   children,
   className = '',
   danger = false,
+  emphasized = false,
   selected = false,
   disabled = false,
   type = 'button',
+  dataUi,
   role,
+  'aria-checked': checked,
+  'aria-keyshortcuts': shortcuts,
   tabIndex,
   onClick,
   onMouseDown,
@@ -89,6 +106,7 @@ export function ProductDropdownItem({
   const resolvedClassName = [
     'sniptale-dropdown-item',
     danger ? 'danger' : '',
+    emphasized ? 'sniptale-dropdown-emphasis' : '',
     selected ? 'sniptale-popover-item-selected' : '',
     className,
   ]
@@ -98,7 +116,10 @@ export function ProductDropdownItem({
   return (
     <button
       type={type}
+      data-ui={dataUi}
       role={role}
+      aria-checked={checked}
+      aria-keyshortcuts={shortcuts}
       tabIndex={tabIndex}
       className={resolvedClassName}
       disabled={disabled}
@@ -121,7 +142,10 @@ export function ProductDropdownSectionLabel({
   style,
 }: ProductDropdownSectionLabelProps) {
   return (
-    <div className={className} style={style}>
+    <div
+      className={['sniptale-dropdown-section', className].filter(Boolean).join(' ')}
+      style={style}
+    >
       {children}
     </div>
   );

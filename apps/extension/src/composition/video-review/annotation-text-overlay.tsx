@@ -1,4 +1,12 @@
 import {
+  previewHandles,
+  PreviewGrip,
+  selectionBorder,
+  selectionColor,
+  type BoxGrip,
+} from './preview-selection';
+import { rotateTitle, textPose } from './preview-transform';
+import {
   useEffect,
   useId,
   useMemo,
@@ -41,6 +49,8 @@ type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 type Drag = {
   node: SVGGeometryElement;
+  grip?: { kind: BoxGrip; corners: Point[]; fontSize: number };
+  modifiers?: { ctrlKey: boolean; shiftKey: boolean };
   pointerId: number;
   start: Point;
   delta: Point;
@@ -82,6 +92,7 @@ export function ReviewAnnotationTextOverlay({
 }) {
   const clipPathId = useId();
   const drag = useRef<Drag | null>(null);
+  const [active, setActive] = useState<BoxGrip | 'move' | null>(null);
   const measurement = useRef<CanvasRenderingContext2D | null | undefined>(undefined);
   const editorRef = useRef(binding.editor);
   editorRef.current = binding.editor;
@@ -121,6 +132,7 @@ export function ReviewAnnotationTextOverlay({
       const current = drag.current;
       if (!current) return;
       drag.current = null;
+      setActive(null);
       current.admission?.cancel();
       if (current.ready) editorRef.current.cancelGesture();
       if (current.node.hasPointerCapture(current.pointerId))
@@ -146,6 +158,7 @@ export function ReviewAnnotationTextOverlay({
   );
   if (!clip?.enabled || !resolveReviewAnnotationTextTime(clip, binding.time, binding.segments))
     return null;
+  const locked = clip.graphicTrack === null && !!binding.editor.lane?.canvasGraphics?.locked;
   const placement = clip.parent ? { parent: clip.parent, fontSize: clip.fontSize } : {};
   const attachment = reviewAnnotationTextAttachment(clip);
   const { viewport } = geometry;
@@ -170,15 +183,37 @@ export function ReviewAnnotationTextOverlay({
       appearance,
       fontSize
     )) ?? { x: -fontSize / 2, y: -fontSize / 2, width: fontSize, height: fontSize };
-  const corners =
-    attachment === 'content'
-      ? reviewAnnotationTextSelectionCorners(transform, bounds, 'content', geometry)
-      : null;
-  if (attachment === 'content' && !corners) return null;
+  const corners = reviewAnnotationTextSelectionCorners(transform, bounds, attachment, geometry);
+  if (!corners) return null;
+  const localCorners = corners
+    .map((corner) => reviewAnnotationPlanePoint(geometry, attachment, corner))
+    .filter((point): point is Point => !!point);
+  const plane = previewHandles(viewport, {
+    width: size.width * (splitTransform?.sx ?? 1),
+    height: size.height * (splitTransform?.sy ?? 1),
+  });
   const preview = (current: Drag) => {
     if (!current.ready || !current.moved) return;
     if (current.content) {
       if (!current.content.valid) return;
+      if (current.grip) {
+        const { startPlane, point, geometry, plane } = current.content;
+        const { corners, fontSize, kind } = current.grip;
+        editorRef.current.previewGesture({
+          ...placement,
+          ...textPose(
+            current.transform,
+            fontSize,
+            geometry[plane],
+            corners,
+            kind,
+            startPlane,
+            point,
+            current.modifiers
+          ),
+        });
+        return;
+      }
       editorRef.current.previewGesture({
         ...(current.content.plane === 'viewport' ? placement : {}),
         transform: move(
@@ -204,6 +239,7 @@ export function ReviewAnnotationTextOverlay({
     const x = event.clientX - current.start.x;
     const y = event.clientY - current.start.y;
     current.delta = { x, y };
+    current.modifiers = { ctrlKey: event.ctrlKey || event.metaKey, shiftKey: event.shiftKey };
     if (current.content) {
       const svg = current.node.ownerSVGElement;
       const raw = svg && reviewAnnotationCanonicalPointer(svg, current.content.geometry, event);
@@ -231,6 +267,7 @@ export function ReviewAnnotationTextOverlay({
     const current = drag.current;
     if (!current || current.ended || current.pointerId !== event.pointerId) return;
     current.ended = true;
+    setActive(null);
     if (!cancelled) update(event, current);
     const invalid = Boolean(current.content && !current.content.valid);
     if (cancelled || invalid || !current.moved) {
@@ -249,15 +286,17 @@ export function ReviewAnnotationTextOverlay({
   };
   const interactiveProps = {
     fill: 'transparent',
-    stroke: 'var(--sniptale-color-accent)',
+    stroke: selectionColor,
+    strokeWidth: selectionBorder,
     vectorEffect: 'non-scaling-stroke' as const,
-    className: binding.busy ? undefined : 'pointer-events-auto touch-none cursor-move',
+    className: binding.busy ? undefined : 'pointer-events-auto touch-none',
+    style: { cursor: locked ? 'default' : active === 'move' ? 'grabbing' : 'grab' },
     role: 'button' as const,
     tabIndex: binding.busy ? -1 : 0,
     'aria-label': translate('gallery.videoReview.annotationTextMove'),
     'aria-disabled': binding.busy,
-    onPointerDown: (event: PointerEvent<SVGGeometryElement>) => {
-      if (binding.busy || event.button !== 0) return;
+    onPointerDown: (event: PointerEvent<SVGGeometryElement>, grip?: BoxGrip) => {
+      if (binding.busy || locked || event.button !== 0) return;
       const pending = drag.current;
       if (pending && !pending.ended) return;
       // Save admission can drop an ended gesture without invoking its continuation.
@@ -272,11 +311,12 @@ export function ReviewAnnotationTextOverlay({
       const canonical = unprojectReviewAnnotationSplitPoint(geometry.viewport, splitScreen, raw);
       if (!canonical) return;
       let content: Drag['content'];
-      if (attachment === 'content' || geometry.layer) {
+      if (grip !== undefined || attachment === 'content' || geometry.layer) {
         const startPlane = reviewAnnotationPlanePoint(geometry, attachment, canonical);
         if (!startPlane) return;
         content = { geometry, plane: attachment, startPlane, point: startPlane, valid: true };
       }
+      event.preventDefault();
       event.stopPropagation();
       const current: Drag = {
         node,
@@ -290,11 +330,15 @@ export function ReviewAnnotationTextOverlay({
         },
         splitScreen,
         ...(content ? { content } : {}),
+        ...(grip === undefined
+          ? {}
+          : { grip: { kind: grip, corners: localCorners, fontSize: clip.fontSize } }),
         ready: false,
         ended: false,
         moved: false,
       };
       drag.current = current;
+      setActive(grip ?? 'move');
       node.setPointerCapture(event.pointerId);
       current.admission = deferReviewGesture(binding.beforeAction, () => {
         if (drag.current !== current) return;
@@ -319,6 +363,7 @@ export function ReviewAnnotationTextOverlay({
       const key = event.key;
       if (
         binding.busy ||
+        locked ||
         !(key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown')
       )
         return;
@@ -363,7 +408,7 @@ export function ReviewAnnotationTextOverlay({
       else apply();
     },
   };
-  const textBody =
+  const body =
     attachment === 'content' && corners ? (
       <g clipPath={windowClip ? `url(#${clipPathId}${cropClip ? '-crop' : ''})` : undefined}>
         <polygon
@@ -381,6 +426,77 @@ export function ReviewAnnotationTextOverlay({
         {...interactiveProps}
       />
     );
+  const textBody = (
+    <>
+      {body}
+      {!locked && !binding.busy && !binding.editor.pending && localCorners.length === 4 && (
+        <g
+          clipPath={
+            attachment === 'content' && windowClip
+              ? `url(#${clipPathId}${cropClip ? '-crop' : ''})`
+              : undefined
+          }
+        >
+          {plane.box(corners, 'uniform').map(({ point, grip, style, cursor, angle, hit }) => (
+            <PreviewGrip
+              key={grip}
+              plane={plane}
+              point={point}
+              kind={style}
+              hit={hit}
+              cursor={cursor}
+              angle={angle}
+              data-handle={grip === 'rotate' ? grip : 'resize-' + grip}
+              active={active === grip}
+              tabIndex={0}
+              name={translate(
+                grip === 'rotate'
+                  ? 'gallery.videoReview.annotationRotate'
+                  : 'gallery.videoReview.annotationResize'
+              )}
+              onPointerDown={(event) => interactiveProps.onPointerDown(event, grip)}
+              onPointerMove={interactiveProps.onPointerMove}
+              onPointerUp={interactiveProps.onPointerUp}
+              onPointerCancel={interactiveProps.onPointerCancel}
+              onLostPointerCapture={interactiveProps.onLostPointerCapture}
+              onKeyDown={(event) => {
+                if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key))
+                  return;
+                event.preventDefault();
+                event.stopPropagation();
+                const step =
+                  (event.shiftKey ? 10 : 1) *
+                  (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1);
+                const start = localCorners[grip === 'rotate' ? 0 : grip]!;
+                const opposite = localCorners[grip === 'rotate' ? 2 : (grip + 2) % 4]!;
+                const patch =
+                  grip === 'rotate'
+                    ? {
+                        transform: rotateTitle(
+                          transform,
+                          textPlane,
+                          localCorners,
+                          (transform.rotation + (step * Math.PI) / 180) % (2 * Math.PI)
+                        ),
+                      }
+                    : textPose(transform, clip.fontSize, textPlane, localCorners, grip, start, {
+                        x: start.x + ((start.x - opposite.x) * step) / 100,
+                        y: start.y + ((start.y - opposite.y) * step) / 100,
+                      });
+                const apply = () => {
+                  if (!editorRef.current.beginGesture(clip.id)) return;
+                  editorRef.current.previewGesture({ ...placement, ...patch });
+                  void editorRef.current.commitGesture();
+                };
+                if (binding.beforeAction) binding.beforeAction(apply);
+                else apply();
+              }}
+            />
+          ))}
+        </g>
+      )}
+    </>
+  );
   return (
     <svg
       className="pointer-events-none absolute inset-0 h-full w-full"

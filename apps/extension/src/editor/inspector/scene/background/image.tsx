@@ -1,4 +1,5 @@
 import { BackgroundImagePicker } from '../../../../composition/background-resources/picker';
+import { translate } from '../../../../platform/i18n';
 import { blobToDataUrl } from '../../../../platform/media-utils/data-url';
 import type React from 'react';
 
@@ -23,6 +24,14 @@ export function EditorInspectorFrameBackgroundImageEditor(
   return (
     <div className="space-y-2">
       <BackgroundImagePicker
+        clear={
+          props.frameDraft.backgroundImageData
+            ? {
+                label: translate('editor.scene.clearImage'),
+                onClear: props.onClearBackgroundImage,
+              }
+            : undefined
+        }
         onSelect={async ({ file }, signal) => {
           const backgroundImageData = await blobToDataUrl(file);
           signal.throwIfAborted();

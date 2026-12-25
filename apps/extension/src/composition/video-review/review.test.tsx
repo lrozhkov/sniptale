@@ -117,7 +117,7 @@ it('integrates recoverable notes, drawing and history in the modal', async () =>
     expect(show).toHaveBeenCalled();
     expect(createUrl).toHaveBeenCalledOnce();
     await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'ArrowRight' })));
-    expect(host.querySelector('video')!.currentTime).toBe(0.1);
+    expect(host.querySelector('video')!.currentTime).toBe(1 / 30);
     await click('play');
     await act(async () => host.querySelector('video')!.dispatchEvent(new Event('pause')));
     await click('addComment');

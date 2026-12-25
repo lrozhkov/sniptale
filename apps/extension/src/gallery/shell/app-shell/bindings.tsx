@@ -334,13 +334,11 @@ function buildGalleryLayoutProps(props: GalleryAppBindingsProps) {
     onPendingMediaImportClose: actions.importing.closePendingMediaImport,
     onPendingWebSnapshotImportClose: actions.importing.closePendingWebSnapshotImport,
     onWebSnapshotImportConfirm: actions.importing.confirmWebSnapshotImport,
-    onMediaImportConfirm: (
-      strategy: Parameters<UseGalleryAppActionsResult['importing']['confirmMediaFileImport']>[0]
-    ) => void actions.importing.confirmMediaFileImport(strategy),
+    onMediaImportConfirm: actions.importing.confirmMediaFileImport,
     onPendingExportClose: actions.backup.closePendingExport,
     onBackupExportConfirm: (
       options: Parameters<UseGalleryAppActionsResult['backup']['confirmExport']>[0]
-    ) => void actions.backup.confirmExport(options),
+    ) => actions.backup.confirmExport(options),
     onBackupExportInspect: (
       options: Parameters<UseGalleryAppActionsResult['backup']['inspectExport']>[0]
     ) => actions.backup.inspectExport(options),

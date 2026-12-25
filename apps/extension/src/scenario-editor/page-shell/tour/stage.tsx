@@ -293,7 +293,7 @@ function TourStageScaffold({
             >
               <TourControlIcon path="m15 18-6-6 6-6" />
             </button>
-            <span data-tour-counter />
+            <span className="tour-counter" data-tour-counter aria-live="polite" />
             <button
               className="tour-button tour-icon-button"
               data-tour-next
@@ -312,12 +312,15 @@ function TourStageScaffold({
             <TourControlIcon path="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H3l2-5a8.5 8.5 0 1 1 16-3.5Z" />
           </button>
           <button
-            className="tour-button"
+            className="tour-button tour-contents-trigger"
+            title={labels.contents}
+            aria-label={labels.contents}
             data-tour-contents
             aria-haspopup="dialog"
             aria-expanded="false"
           >
-            {labels.contents}
+            <TourControlIcon path="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+            <span>{labels.contents}</span>
           </button>
         </div>
       </footer>

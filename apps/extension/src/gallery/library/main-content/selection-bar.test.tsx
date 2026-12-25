@@ -17,7 +17,7 @@ vi.mock('../../../platform/i18n', async (importOriginal) => {
   };
 });
 
-import { GalleryFoundResultsBar, GallerySelectionBar } from './selection-bar';
+import { GalleryFoundResultsBar, GalleryResultActions, GallerySelectionBar } from './selection-bar';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -98,7 +98,7 @@ it('renders selected-state actions and forwards callbacks', () => {
     (button) => button.getAttribute('aria-label') === 'gallery.app.selectionZip'
   );
   const deleteButton = buttons.find(
-    (button) => button.getAttribute('aria-label') === 'common.actions.delete'
+    (button) => button.getAttribute('aria-label') === 'gallery.app.trashAction'
   );
   const clearButton = buttons.find(
     (button) => button.getAttribute('aria-label') === 'gallery.app.clearSelection'
@@ -112,8 +112,10 @@ it('renders selected-state actions and forwards callbacks', () => {
   act(() => addTagsButton.click());
   const input = container?.querySelector('input');
   if (!(input instanceof HTMLInputElement)) throw new Error('Expected expanded tag input');
-  const selectionBar = input.closest('.flex-nowrap');
-  expect(selectionBar?.className).toContain('flex-nowrap');
+  const selectionBar = input.closest('[data-ui="gallery.selection.toolbar"]');
+  expect(selectionBar?.getAttribute('role')).toBe('toolbar');
+  expect(selectionBar?.getAttribute('aria-label')).toBe('gallery.app.selectionActions');
+  expect(selectionBar?.className).toContain('flex-wrap');
   expect(backupButton.className).toContain('!h-8');
   expect(backupButton.className).toContain('!min-h-8');
   expect(backupButton.className).toContain('!rounded-[4px]');
@@ -173,6 +175,7 @@ it('renders selected-state actions and forwards callbacks', () => {
   expect(props.onDeleteMany).toHaveBeenCalledWith(selectedItems, {
     anchor: deleteButton,
     keyboard: false,
+    intent: 'trash',
   });
   expect(props.onClearSelection).toHaveBeenCalledTimes(1);
   expect(container?.textContent).toContain('gallery.app.selectedPrefix 2');
@@ -213,7 +216,7 @@ it('offers project backup and catalogue deletion for export-only selection', () 
   const selectedItems = [createScenarioExportItem()];
   const props = createProps({ selectedItems });
   renderSelectionBar(props);
-  const deletion = container?.querySelector('button[aria-label="common.actions.delete"]');
+  const deletion = container?.querySelector('button[aria-label="gallery.app.trashAction"]');
   expect(deletion).toBeInstanceOf(HTMLButtonElement);
   for (const label of [
     'gallery.app.addTags',
@@ -230,6 +233,7 @@ it('offers project backup and catalogue deletion for export-only selection', () 
   expect(props.onDeleteMany).toHaveBeenCalledWith(selectedItems, {
     anchor: deletion,
     keyboard: false,
+    intent: 'trash',
   });
 });
 
@@ -258,4 +262,71 @@ it('uses current result count and prevents selecting empty or busy results', () 
   expect(busy?.disabled).toBe(true);
   act(() => busy?.click());
   expect(onSelectAll).toHaveBeenCalledOnce();
+});
+
+it('disables all selection actions while storage is busy', () => {
+  const selectedItems = [createMediaItem({ id: 'asset-1' }), createMediaItem({ id: 'asset-2' })];
+  const props = createProps({
+    selectedItems,
+    selectedSize: 512,
+    selectionTagDraft: 'draft-tag',
+  });
+
+  act(() => {
+    root?.render(
+      <GalleryResultActions
+        {...props}
+        resultActions={{
+          count: 2,
+          disabled: true,
+          onSelectAll: vi.fn(),
+          visible: true,
+        }}
+      />
+    );
+  });
+
+  const buttonByLabel = (label: string) =>
+    container?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+  const clearButton = buttonByLabel('gallery.app.clearSelection');
+  const addTagsButton = buttonByLabel('gallery.app.addTags');
+  const zipButton = buttonByLabel('gallery.app.selectionZip');
+  const backupButton = buttonByLabel('gallery.app.selectionBackup');
+  const trashButton = buttonByLabel('gallery.app.trashAction');
+  const permanentButton = buttonByLabel('gallery.app.permanentDelete');
+
+  if (
+    !clearButton ||
+    !addTagsButton ||
+    !zipButton ||
+    !backupButton ||
+    !trashButton ||
+    !permanentButton
+  ) {
+    throw new Error('Expected all selection bar buttons');
+  }
+
+  expect(clearButton.disabled).toBe(true);
+  expect(addTagsButton.matches(':disabled')).toBe(true);
+  expect(zipButton.disabled).toBe(true);
+  expect(backupButton.disabled).toBe(true);
+  expect(trashButton.disabled).toBe(true);
+  expect(permanentButton.disabled).toBe(true);
+
+  act(() => {
+    clearButton.click();
+    addTagsButton.click();
+    zipButton.click();
+    backupButton.click();
+    trashButton.click();
+    permanentButton.click();
+  });
+
+  expect(container?.querySelector('input')).toBeNull();
+  expect(props.onClearSelection).not.toHaveBeenCalled();
+  expect(props.onSelectionZip).not.toHaveBeenCalled();
+  expect(props.onSelectionBackup).not.toHaveBeenCalled();
+  expect(props.onDeleteMany).not.toHaveBeenCalled();
+  expect(props.onApplySelectionTag).not.toHaveBeenCalled();
 });

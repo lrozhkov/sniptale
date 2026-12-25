@@ -1,3 +1,4 @@
+import { settingsInsetSurfaceClassName } from '../../../section-surface/classes';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useId, useMemo, useState, type RefObject } from 'react';
@@ -11,23 +12,38 @@ import type {
   SettingsTransferTreeNode,
 } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
-import { SettingsControlRow, SettingsGroup } from '../../../section-surface';
+import { CheckboxField } from '../../../../ui/compact-inspector-controls';
+import {
+  SettingsControlRow,
+  SettingsGroup,
+  settingsCompactWorkbenchClassName,
+} from '../../../section-surface';
 import { SettingsTransferTree } from './tree';
 import { buildVisibleSettingsTransferConflicts } from './conflict-view';
 import { downloadSettingsTransferText } from './ui-helpers';
 
-const subtleSurfaceBgClassName =
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_35%,var(--sniptale-color-surface-panel)_65%)]';
+const importDropzoneBaseClassName = [
+  settingsCompactWorkbenchClassName,
+  'rounded-[4px] border border-dashed transition-colors',
+].join(' ');
 
-const importDropzoneClassName = [
-  'w-full max-w-[680px] rounded-[4px] border border-dashed p-5 text-center',
+const importDropzoneSpaciousClassName = 'p-4 text-center';
+const importDropzoneCompactClassName =
+  'flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-left';
+
+const importDropzoneIdleClassName = [
   'border-[var(--sniptale-color-border-strong)]',
-  subtleSurfaceBgClassName,
+  settingsInsetSurfaceClassName,
+].join(' ');
+
+const importDropzoneActiveClassName = [
+  'border-[var(--sniptale-color-accent)]',
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-accent)_8%,var(--sniptale-color-surface-panel)_92%)]',
 ].join(' ');
 
 const conflictTableHeadClassName = [
   'border-b border-[var(--sniptale-color-border-soft)]',
-  subtleSurfaceBgClassName,
+  settingsInsetSurfaceClassName,
 ].join(' ');
 
 const conflictLabelClassName = [
@@ -38,18 +54,38 @@ const conflictLabelClassName = [
 export function ImportFilePicker(props: {
   inputRef: RefObject<HTMLInputElement | null>;
   buttonRef: RefObject<HTMLButtonElement | null>;
+  compact?: boolean;
   disabled: boolean;
   onFile: (file: File) => Promise<void>;
 }) {
+  const [dragActive, setDragActive] = useState(false);
   const acceptFile = (file?: File) => {
     if (file) void props.onFile(file);
   };
   return (
     <div
-      className={importDropzoneClassName}
-      onDragOver={(event) => event.preventDefault()}
+      data-compact={props.compact ? 'true' : undefined}
+      data-drag-active={dragActive && !props.disabled ? 'true' : undefined}
+      className={[
+        importDropzoneBaseClassName,
+        props.compact ? importDropzoneCompactClassName : importDropzoneSpaciousClassName,
+        dragActive && !props.disabled ? importDropzoneActiveClassName : importDropzoneIdleClassName,
+      ].join(' ')}
+      onDragEnter={(event) => {
+        event.preventDefault();
+        if (!props.disabled) setDragActive(true);
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!props.disabled && !dragActive) setDragActive(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDragActive(false);
+      }}
       onDrop={(event) => {
         event.preventDefault();
+        setDragActive(false);
         if (props.disabled) return;
         acceptFile(event.dataTransfer.files[0]);
       }}
@@ -66,7 +102,7 @@ export function ImportFilePicker(props: {
           acceptFile(file);
         }}
       />
-      <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+      <p className="m-0 text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
         {translate('settings.settingsTransfer.dropFile')}
       </p>
       <button
@@ -74,7 +110,8 @@ export function ImportFilePicker(props: {
         ref={props.buttonRef}
         className={[
           getControlSecondaryButtonClassName({ density: 'compact' }),
-          'mt-3 !h-8 !min-h-8 !rounded-[4px] !px-3 text-[13px] leading-[18px]',
+          props.compact ? 'shrink-0' : 'mt-3',
+          '!h-8 !min-h-8 !rounded-[4px] !px-3 text-[13px] leading-[18px]',
           'border border-solid border-[var(--sniptale-color-border-strong)]',
           'bg-[var(--sniptale-color-surface-panel)]',
           'focus-visible:shadow-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
@@ -110,31 +147,35 @@ export function ImportReview(props: ImportReviewProps) {
   const confirmId = useId();
 
   return (
-    <div className="mt-4 w-full max-w-[680px] space-y-4">
+    <div className={`mt-3 ${settingsCompactWorkbenchClassName} space-y-3`}>
       <SettingsGroup
         title={translate('settings.settingsTransfer.treeLabel')}
         description={translate('settings.settingsTransfer.compatibleFile')}
       >
-        <div className="px-2 pt-1">
+        <div className="pt-1">
           <SettingsTransferTree
             nodes={props.inspection.tree}
             selected={props.selected}
+            disabled={props.busy}
+            listMaxHeightClassName="max-h-[clamp(9rem,calc(100dvh-28rem),20rem)]"
             onToggle={props.onToggle}
             onBulkToggle={props.onBulkToggle}
           />
         </div>
       </SettingsGroup>
 
-      <SettingsGroup>
+      <SettingsGroup title={translate('settings.settingsTransfer.importTab')}>
         <ImportStrategy
           inspection={props.inspection}
           strategy={props.strategy}
+          disabled={props.busy}
           onChange={props.onStrategyChange}
         />
         <ImportConflictTable
           inspection={props.inspection}
           selected={props.selected}
           decisions={props.decisions}
+          disabled={props.busy}
           onChange={props.onDecisionChange}
         />
       </SettingsGroup>
@@ -150,11 +191,13 @@ export function ImportReview(props: ImportReviewProps) {
                 : 'border-[var(--sniptale-color-border-soft)] text-[var(--sniptale-color-text-secondary)]',
             ].join(' ')}
           >
-            <input
-              className="sniptale-checkbox mt-0.5"
-              type="checkbox"
-              checked={props.confirmed}
-              onChange={(event) => props.onConfirmedChange(event.currentTarget.checked)}
+            <CheckboxField
+              standalone
+              className="mt-0.5 shrink-0"
+              label={translate('settings.settingsTransfer.destructiveConfirm')}
+              value={props.confirmed}
+              disabled={props.busy}
+              onChange={props.onConfirmedChange}
             />
             <span>{translate('settings.settingsTransfer.destructiveConfirm')}</span>
           </label>
@@ -191,6 +234,7 @@ export function ImportReview(props: ImportReviewProps) {
 function ImportStrategy(props: {
   inspection: SettingsTransferInspection;
   strategy: SettingsTransferStrategy;
+  disabled?: boolean;
   onChange: (strategy: SettingsTransferStrategy) => void;
 }) {
   const options = [
@@ -206,7 +250,9 @@ function ImportStrategy(props: {
     <SettingsControlRow label={translate('settings.settingsTransfer.strategy')}>
       <ProductSelect<SettingsTransferStrategy>
         aria-label={translate('settings.settingsTransfer.strategy')}
+        containerClassName="settings-compact-select-shell"
         value={props.strategy}
+        disabled={props.disabled}
         options={options}
         onChange={props.onChange}
       />
@@ -218,6 +264,7 @@ function ImportConflictTable(props: {
   inspection: SettingsTransferInspection;
   selected: ReadonlySet<string>;
   decisions: Record<string, SettingsTransferConflictDecision>;
+  disabled?: boolean;
   onChange: (id: string, decision: SettingsTransferConflictDecision) => void;
 }) {
   const conflicts = buildVisibleSettingsTransferConflicts({
@@ -227,7 +274,7 @@ function ImportConflictTable(props: {
   });
   if (conflicts.length === 0) return null;
   return (
-    <div className="mx-2 mt-2 overflow-x-auto rounded-[4px] border border-[var(--sniptale-color-border-soft)]">
+    <div className="overflow-x-auto rounded-[4px] border border-[var(--sniptale-color-border-soft)]">
       <table className="w-full border-collapse text-left text-xs">
         <thead className={conflictTableHeadClassName}>
           <tr>
@@ -259,6 +306,7 @@ function ImportConflictTable(props: {
                     label
                   )}
                   value={props.decisions[conflict.id] ?? conflict.defaultDecision}
+                  disabled={props.disabled}
                   options={conflict.allowedDecisions.map((decision) => ({
                     value: decision,
                     label: translateConflictDecision(decision),
@@ -293,9 +341,9 @@ export function ImportReport(props: { report: SettingsTransferCommitReport; onRe
     }
   };
   return (
-    <div className="w-full max-w-[560px]">
+    <div className={settingsCompactWorkbenchClassName}>
       <SettingsGroup title={translate('settings.settingsTransfer.reportTitle')}>
-        <dl className="m-0 divide-y divide-[var(--sniptale-color-border-subtle)] px-2 text-[13px] leading-[18px]">
+        <dl className="m-0 space-y-1 px-2 text-[13px] leading-[18px]">
           <div className="flex min-h-7 items-center justify-between gap-3 py-1">
             <dt className="text-[var(--sniptale-color-text-secondary)]">
               {translate('settings.settingsTransfer.added')}

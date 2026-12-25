@@ -1,3 +1,4 @@
+import { settingsInsetSurfaceClassName } from '../../../section-surface/classes';
 import { useState } from 'react';
 import { getVoiceInputProviderErrorKey } from '../../../../composition/voice-input/provider-error-copy';
 import { ProductModalBody } from '@sniptale/ui/product-modal';
@@ -128,10 +129,15 @@ function ErrorNotice({
   return (
     <div
       role="alert"
-      className="flex max-w-[720px] gap-3 text-sm text-[var(--sniptale-color-danger)]"
+      className={[
+        'flex max-w-[720px] items-start gap-2.5 rounded-[4px] border px-3 py-2',
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)]',
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_6%,transparent)]',
+        'text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]',
+      ].join(' ')}
     >
-      <AlertCircle aria-hidden="true" className="h-5 w-5 shrink-0" />
-      <p>{message}</p>
+      <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <p className="m-0">{message}</p>
     </div>
   );
 }
@@ -217,10 +223,7 @@ function VoiceInputStatusGrid({ controller }: { controller: VoiceInputSettingsCo
     : null;
 
   return (
-    <dl
-      className="m-0 grid divide-y divide-[var(--sniptale-color-border-subtle)]"
-      aria-live="polite"
-    >
+    <dl className="m-0 grid gap-1" aria-live="polite">
       {controller.preferences.backend === 'browser' ? (
         <StatusCard
           label={translate('settings.voiceInput.apiStatus')}
@@ -284,6 +287,7 @@ export function VoiceInputPreferencesPanel({
       <SettingsControlRow label={translate('settings.voiceInput.microphoneLabel')}>
         <ProductSelect
           aria-label={translate('settings.voiceInput.microphoneLabel')}
+          containerClassName="settings-compact-select-shell"
           disabled={active || controller.preferences.saving || controller.status.microphonesLoading}
           value={controller.preferences.microphoneDeviceId ?? ''}
           onChange={(value) => {
@@ -315,6 +319,7 @@ export function VoiceInputPreferencesPanel({
         <SettingsControlRow label={translate('settings.voiceInput.languageLabel')}>
           <ProductSelect
             aria-label={translate('settings.voiceInput.languageLabel')}
+            containerClassName="settings-compact-select-shell"
             disabled={
               active ||
               controller.preferences.saving ||
@@ -336,6 +341,7 @@ export function VoiceInputPreferencesPanel({
         <SettingsControlRow label={translate('settings.voiceInput.modeLabel')}>
           <ProductSelect
             aria-label={translate('settings.voiceInput.modeLabel')}
+            containerClassName="settings-compact-select-shell"
             disabled={
               active ||
               controller.preferences.saving ||
@@ -468,8 +474,8 @@ function VoiceInputActions({
 }
 
 const testControlBarClassName = [
-  'flex flex-wrap items-center gap-3 rounded-[4px] border border-[var(--sniptale-color-border-soft)] p-2.5',
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_35%,var(--sniptale-color-surface-panel)_65%)]',
+  'flex flex-wrap items-center gap-3 rounded-[4px] p-2.5',
+  settingsInsetSurfaceClassName,
 ].join(' ');
 
 function resolveTestStatus(args: {
@@ -477,6 +483,8 @@ function resolveTestStatus(args: {
   pending: boolean;
   phase: VoiceInputSettingsController['status']['snapshot']['phase'];
   microphoneAccess: VoiceInputSettingsController['status']['microphoneAccess'];
+  microphoneUnavailable: boolean;
+  modelMissing: boolean;
   soundDetected: boolean;
 }): { label: string; tone: 'idle' | 'active' | 'detected' | 'error' } {
   if (args.pending) {
@@ -507,6 +515,18 @@ function resolveTestStatus(args: {
     return {
       label: translate(statusKey(args.microphoneAccess)),
       tone: error ? 'error' : 'idle',
+    };
+  }
+  if (args.microphoneUnavailable) {
+    return {
+      label: translate('settings.voiceInput.microphoneUnavailable'),
+      tone: 'error',
+    };
+  }
+  if (args.modelMissing) {
+    return {
+      label: translate('aiModal.modelNotSelected'),
+      tone: 'idle',
     };
   }
   return { label: translate('settings.voiceInput.signalIdle'), tone: 'idle' };
@@ -564,11 +584,24 @@ function VoiceInputTestPanel({
   const transcript = `${controller.transcript.finalText}${controller.transcript.interimText}`;
   const normalizedLevel = Math.max(0, Math.min(1, controller.status.audioLevel));
   const soundDetected = active && normalizedLevel >= 0.04;
+  const microphoneUnavailable =
+    !controller.status.microphonesLoading &&
+    controller.preferences.microphoneDeviceId !== null &&
+    !controller.status.microphones.some(
+      (device) => device.deviceId === controller.preferences.microphoneDeviceId
+    );
+  const modelMissing =
+    controller.preferences.backend === 'model' &&
+    (controller.models.transcriptionSelectionId === null ||
+      (controller.preferences.correction.enabled &&
+        controller.models.correctionSelectionId === null));
   const testStatus = resolveTestStatus({
     active,
     pending,
     phase: controller.status.snapshot.phase,
     microphoneAccess: controller.status.microphoneAccess,
+    microphoneUnavailable,
+    modelMissing,
     soundDetected,
   });
   const statusDotClass =
@@ -597,7 +630,7 @@ function VoiceInputTestPanel({
       title={translate('settings.voiceInput.testTitle')}
       className={settingsCompactWorkbenchClassName}
     >
-      <div className="space-y-3 px-2 pt-1" data-ui="settings.voice.test-workbench">
+      <div className="space-y-3 pt-1" data-ui="settings.voice.test-workbench">
         <div className={testControlBarClassName} data-ui="settings.voice.microphone-test">
           <VoiceInputActions
             active={active}
@@ -613,7 +646,7 @@ function VoiceInputTestPanel({
           <span
             data-ui="settings.voice.test-status"
             role="status"
-            className={`inline-flex shrink-0 items-center gap-1.5 text-xs leading-4 ${statusTextClass}`}
+            className={`inline-flex min-w-0 items-center gap-1.5 text-xs leading-4 ${statusTextClass}`}
           >
             <span
               aria-hidden="true"
@@ -661,29 +694,27 @@ export function VoiceInputSettingsContent(controller: VoiceInputSettingsControll
               <VoiceInputPreferencesPanel active={active || pending} controller={controller} />
             </div>
           ) : null}
+          {showModelHistory ? (
+            <SettingsControlRow
+              label={translate('settings.voiceInput.historyTitle')}
+              valueClassName="flex justify-start"
+            >
+              <ProductActionButton
+                compact
+                tone="secondary"
+                type="button"
+                data-ui="settings.voice.history-open"
+                onClick={() => setHistoryOpen(true)}
+              >
+                <History aria-hidden="true" className="h-4 w-4" />
+                {translate('settings.voiceInput.historyOpen')}
+              </ProductActionButton>
+            </SettingsControlRow>
+          ) : null}
         </SettingsGroup>
         {controller.preferences.enabled !== false ? (
           <>
-            {showModelHistory ? (
-              <SettingsGroup className={settingsCompactWorkbenchClassName}>
-                <SettingsControlRow
-                  label={translate('settings.voiceInput.historyTitle')}
-                  valueClassName="flex justify-start"
-                >
-                  <ProductActionButton
-                    compact
-                    tone="secondary"
-                    type="button"
-                    data-ui="settings.voice.history-open"
-                    onClick={() => setHistoryOpen(true)}
-                  >
-                    <History aria-hidden="true" className="h-4 w-4" />
-                    {translate('settings.voiceInput.historyOpen')}
-                  </ProductActionButton>
-                </SettingsControlRow>
-              </SettingsGroup>
-            ) : null}
-            <SettingsGroup className={settingsCompactWorkbenchClassName}>
+            <div className="w-full max-w-[624px]">
               <InformationDisclosure label={translate('settings.voiceInput.diagnosticsTitle')}>
                 <VoiceInputStatusGrid controller={controller} />
                 {controller.preferences.backend === 'browser' ? (
@@ -693,7 +724,7 @@ export function VoiceInputSettingsContent(controller: VoiceInputSettingsControll
                   </div>
                 ) : null}
               </InformationDisclosure>
-            </SettingsGroup>
+            </div>
             <VoiceInputTestPanel active={active} pending={pending} controller={controller} />
           </>
         ) : null}

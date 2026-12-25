@@ -1,90 +1,78 @@
-import { Blocks, Monitor } from 'lucide-react';
-import type { AppLocale } from '../../../../platform/i18n';
-import { getSharedPreviewCopy } from '../../support/common';
+import { useState } from 'react';
+import { Pause, Play, Square, Trash2 } from 'lucide-react';
+import { translate, type AppLocale } from '../../../../platform/i18n';
+import { localizePreviewCopy } from '../../support/copy';
 import { designSystemPreview, type DesignSystemVariantPreview } from '../../support/provider';
+import { actionFooterThreeColumnGridClassName } from '../../../../ui/popup-shell/action-footer/tokens';
 import { PopupActionButton } from '../../../../ui/popup-shell/action-button/index';
 
-function renderPopupActionButtonPreview(
-  icon: typeof Monitor | typeof Blocks,
-  label: string,
-  subtitle: string | undefined,
-  iconClassName: string,
-  tone: 'primary' | 'secondary' | 'gallery'
-) {
+type ActionFeedback = 'idle' | 'paused' | 'resumed' | 'stopped' | 'cancelled';
+
+const FEEDBACK_COPY: Record<ActionFeedback, readonly [string, string]> = {
+  idle: ['Нажмите кнопку, чтобы проверить отклик', 'Click any action to test feedback'],
+  paused: ['Запись поставлена на паузу', 'Recording paused'],
+  resumed: ['Запись продолжена', 'Recording resumed'],
+  stopped: ['Остановка и сохранение записи', 'Stop recording triggered'],
+  cancelled: ['Отмена текущей записи', 'Cancel recording triggered'],
+};
+
+function PopupActionButtonsExample({ locale }: { locale: AppLocale }) {
+  const [isPaused, setIsPaused] = useState(false);
+  const [feedback, setFeedback] = useState<ActionFeedback>('idle');
+
+  const pauseLabel = isPaused
+    ? translate('popup.video.resumeButton', locale)
+    : translate('popup.video.pauseButton', locale);
+  const stopLabel = translate('popup.video.stopButton', locale);
+  const cancelLabel = translate('popup.video.cancelButton', locale);
+
   return (
-    <PopupActionButton
-      icon={icon}
-      label={label}
-      subtitle={subtitle}
-      iconClassName={iconClassName}
-      tone={tone}
-      onClick={() => undefined}
-    />
-  );
-}
-
-function buildPrimaryPreview(
-  copy: ReturnType<typeof getSharedPreviewCopy>
-): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.popup-action-button',
-    'primary',
-    renderPopupActionButtonPreview(
-      Monitor,
-      copy.startRecording,
-      copy.primaryCta,
-      'text-[var(--sniptale-color-accent-emphasis)]',
-      'primary'
-    )
-  );
-}
-
-function buildSecondaryPreview(
-  copy: ReturnType<typeof getSharedPreviewCopy>
-): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.popup-action-button',
-    'secondary',
-    renderPopupActionButtonPreview(
-      Blocks,
-      copy.openGallery,
-      copy.secondaryAction,
-      'text-[var(--sniptale-color-info)]',
-      'secondary'
-    )
-  );
-}
-
-function buildGalleryPreview(
-  copy: ReturnType<typeof getSharedPreviewCopy>
-): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.popup-action-button',
-    'gallery',
-    renderPopupActionButtonPreview(
-      Blocks,
-      copy.mediaHub,
-      copy.contentNavigation,
-      'text-[var(--sniptale-color-accent)]',
-      'gallery'
-    )
-  );
-}
-
-function buildCompactPreview(
-  copy: ReturnType<typeof getSharedPreviewCopy>
-): DesignSystemVariantPreview {
-  return designSystemPreview(
-    'shared.ui.popup-action-button',
-    'compact',
-    <div className="max-w-[88px]">
-      <PopupActionButton
-        icon={Blocks}
-        label={copy.catalog}
-        iconClassName="text-[var(--sniptale-color-info)]"
-        compact
-        onClick={() => undefined}
-      />
+    <div className="flex w-full max-w-[320px] flex-col gap-2">
+      <div className={actionFooterThreeColumnGridClassName}>
+        <PopupActionButton
+          icon={isPaused ? Play : Pause}
+          label={pauseLabel}
+          title={pauseLabel}
+          iconClassName="text-[var(--sniptale-color-text-primary)]"
+          tone="secondary"
+          onClick={() => {
+            const nextPaused = !isPaused;
+            setIsPaused(nextPaused);
+            setFeedback(nextPaused ? 'paused' : 'resumed');
+          }}
+        />
+        <PopupActionButton
+          icon={Square}
+          label={stopLabel}
+          title={stopLabel}
+          iconClassName="text-[var(--sniptale-color-text-primary)]"
+          tone="primary"
+          onClick={() => {
+            setIsPaused(false);
+            setFeedback('stopped');
+          }}
+        />
+        <PopupActionButton
+          icon={Trash2}
+          label={cancelLabel}
+          ariaLabel={cancelLabel}
+          title={cancelLabel}
+          iconClassName="text-[var(--sniptale-color-danger)]"
+          tone="secondary"
+          compact
+          onClick={() => {
+            setIsPaused(false);
+            setFeedback('cancelled');
+          }}
+        />
+      </div>
+      <div
+        role="status"
+        data-ui="design-system.popup-action-button.feedback"
+        className="text-[11px] leading-4 text-[var(--sniptale-color-text-dim)]"
+      >
+        {localizePreviewCopy(locale, FEEDBACK_COPY[feedback])}
+      </div>
     </div>
   );
 }
@@ -92,12 +80,11 @@ function buildCompactPreview(
 export function buildPopupActionButtonSharedPreviews(
   locale: AppLocale
 ): DesignSystemVariantPreview[] {
-  const copy = getSharedPreviewCopy(locale);
-
   return [
-    buildPrimaryPreview(copy),
-    buildSecondaryPreview(copy),
-    buildGalleryPreview(copy),
-    buildCompactPreview(copy),
+    designSystemPreview(
+      'shared.ui.popup-action-button',
+      'actions',
+      <PopupActionButtonsExample locale={locale} />
+    ),
   ];
 }

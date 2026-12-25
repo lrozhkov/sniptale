@@ -80,7 +80,7 @@ it('renders the collapsed inspector affordance and expands on click', () => {
     `${translate('editor.toolbar.expandInspectorPrefix')} Frame`
   );
   expect(button?.className).toContain('bg-transparent');
-  expect(button?.className).not.toContain('border');
+  expect(button?.className).toContain('border-transparent');
   expect(container?.textContent).not.toContain('Frame settings');
   expect(container?.textContent).not.toContain('F');
 
@@ -104,7 +104,7 @@ it('renders the expanded inspector summary and collapses on click', () => {
   expect(container?.textContent).toContain('Frame settings');
   expect(button?.getAttribute('aria-label')).toBe(translate('editor.toolbar.collapseInspector'));
   expect(button?.className).toContain('bg-transparent');
-  expect(button?.className).not.toContain('border');
+  expect(button?.className).toContain('border-transparent');
 
   clickSummaryButton(button);
 

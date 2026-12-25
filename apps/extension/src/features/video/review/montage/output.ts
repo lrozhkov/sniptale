@@ -47,6 +47,7 @@ export function sequenceOutput(
   }
   let render = !!(
     !!sequence.composition ||
+    track.webcam?.enabled ||
     !track.visible ||
     track.hidden.length ||
     track.joins.length ||
@@ -74,7 +75,7 @@ export function sequenceOutput(
     remove(offset, clip.sourceStart);
     offset = clip.sourceEnd;
     previous = clip;
-    render ||= !!clip.appearance || !!clip.syncOffset;
+    render ||= !!clip.appearance || !!clip.syncOffset || !!clip.fadeIn || !!clip.fadeOut;
     mix ||= !!clip.audio;
   }
   if (!previous || !endsAt(previous, duration)) return mixed;
@@ -117,7 +118,7 @@ export function sequenceBoundaries(
 
 function hiddenHolds(track: SequenceTrack) {
   return track.clips.flatMap((clip) =>
-    clip.cut?.mode === 'ripple' || !clip.holds.length
+    clip.still || clip.cut?.mode === 'ripple' || !clip.holds.length
       ? []
       : spanSegments(clip).filter((part) => part.kind === 'freeze')
   );
@@ -153,7 +154,7 @@ export function effectiveSequence(
       !track.appearance.background.enabled &&
       !track.appearance.windowHeader &&
       !track.appearance.sourceFilters &&
-      !track.clips.some((clip) => clip.appearance)
+      !track.clips.some((clip) => clip.appearance || clip.fadeIn || clip.fadeOut)
     )
       return track;
     changed = true;
@@ -167,8 +168,12 @@ export function effectiveSequence(
     });
     const clips = shifted.clips.flatMap((clip) => {
       if (clip.cut?.mode === 'ripple') return [clip];
+      if (clip.still) {
+        const { appearance: _appearance, fadeIn: _fadeIn, fadeOut: _fadeOut, ...still } = clip;
+        return [still];
+      }
       if (clip.sourceStart === clip.sourceEnd) return [];
-      const { appearance: _appearance, ...rest } = clip;
+      const { appearance: _appearance, fadeIn: _fadeIn, fadeOut: _fadeOut, ...rest } = clip;
       return [{ ...rest, holds: [] }];
     });
     return {

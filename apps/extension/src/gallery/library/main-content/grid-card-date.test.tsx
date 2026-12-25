@@ -34,7 +34,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('labels a non-expiring draft creation date and leaves a saved card without a Trash icon', () => {
+it('labels a non-expiring draft creation date and leaves a saved card without an expiry icon', () => {
   const draft = createMediaItem({
     createdAt: 12,
     lifecycle: { savedAt: null, storageClass: 'temporary', updatedAt: 12 },
@@ -53,7 +53,7 @@ it('labels a non-expiring draft creation date and leaves a saved card without a 
   expect(
     container?.querySelector('[data-ui="gallery.card.expiration"]')?.getAttribute('title')
   ).toBe(translate('gallery.app.draftNoExpiration'));
-  expect(container?.querySelector('svg')?.classList.toString()).toContain('lucide-trash');
+  expect(container?.querySelector('svg')?.classList.toString()).toContain('lucide-hourglass');
 
   const saved = createMediaItem({
     createdAt: 13,
@@ -98,7 +98,7 @@ it.each(['compact-grid', 'large-grid'] as const)(
     );
     expect(metadata?.textContent).toContain('date:1');
     expect(metadata?.textContent).not.toContain('date:3');
-    expect(metadata?.querySelector('svg.lucide-trash-2')).toBeNull();
+    expect(metadata?.querySelector('svg.lucide-hourglass')).toBeNull();
     expect(metadata?.className).toContain(
       viewMode === 'compact-grid'
         ? 'text-[var(--sniptale-color-text-muted)]'
@@ -150,7 +150,7 @@ it.each(['compact-grid', 'large-grid'] as const)(
     );
     expect(metadata?.textContent).toContain('date:1');
     expect(metadata?.textContent).not.toContain('date:3');
-    expect(metadata?.querySelector('svg.lucide-trash-2')).toBeNull();
+    expect(metadata?.querySelector('svg.lucide-hourglass')).toBeNull();
     expect(metadata?.className).toContain(
       viewMode === 'compact-grid'
         ? 'text-[var(--sniptale-color-text-muted)]'

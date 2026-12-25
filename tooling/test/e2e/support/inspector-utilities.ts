@@ -22,7 +22,8 @@ export async function checkInspectorUtility(
   page: Page,
   button: Locator,
   radius: '4px' | '6px' = '6px',
-  colorRole: 'muted' | 'secondary' = 'muted'
+  colorRole: 'muted' | 'secondary' = 'muted',
+  outlineWidth: '1px' | '2px' = '2px'
 ) {
   await page.mouse.move(0, 0);
   const muted = await button.evaluate((node, role) => {
@@ -50,7 +51,7 @@ export async function checkInspectorUtility(
   await page.keyboard.press('Shift+Tab');
   await expect(button).toBeFocused();
   await expect(button).toHaveCSS('outline-style', 'solid');
-  await expect(button).toHaveCSS('outline-width', '2px');
+  await expect(button).toHaveCSS('outline-width', outlineWidth);
   await button.evaluate((node: HTMLButtonElement) => node.blur());
 }
 

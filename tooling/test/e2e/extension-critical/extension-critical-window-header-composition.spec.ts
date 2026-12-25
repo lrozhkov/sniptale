@@ -810,26 +810,34 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
           .poll(async () => (await pixels()).above.slice(0, 3))
           .not.toEqual([223, 225, 230]);
     };
+    const paddingFields = page.locator('[data-ui="editor.frame.padding-fields"]');
+    const paddingInput = paddingFields.getByRole('textbox').first();
+    const paddingEntry = paddingFields.locator('.sniptale-numeric-entry').first();
+    await paddingEntry.hover();
+    await expect(paddingFields.locator('[data-ui="editor.frame.padding-slider"]')).toHaveCount(0);
+    await expect(paddingFields.locator('input[type="range"]')).toHaveCount(0);
+    await expect(paddingFields.getByRole('slider', { includeHidden: true })).toHaveCount(0);
     for (const padding of [0, 115, 0, 115, 0]) {
       await perform(async () => {
-        await page.getByRole('textbox', { name: 'Top', exact: true }).hover();
-        const slider = page.locator('[data-ui="editor.frame.padding-fields"] input[type="range"]');
-        await expect(slider).toBeVisible();
-        const box = (await slider.boundingBox())!;
-        const current = Number(await slider.inputValue());
-        const maximum = Number(await slider.getAttribute('max'));
-        await page.mouse.move(
-          box.x + 7 + ((box.width - 14) * current) / maximum,
-          box.y + box.height / 2
-        );
-        await page.mouse.down();
-        await page.mouse.move(
-          box.x + 7 + ((box.width - 14) * padding) / maximum,
-          box.y + box.height / 2,
-          { steps: 8 }
-        );
-        await checkPixels(padding);
-        await page.mouse.up();
+        await paddingEntry.hover();
+        const box = (await paddingEntry.boundingBox())!;
+        const current = Number(await paddingInput.inputValue());
+        const startX = Math.round(box.x + box.width / 2);
+        const startY = Math.round(box.y + box.height / 2);
+        const delta = padding - current;
+        const dragX =
+          padding === 0 ? startX - Math.ceil(current / 1.25) - 8 : startX + delta / 1.25;
+        await page.keyboard.down('Alt');
+        try {
+          await page.mouse.move(startX, startY);
+          await page.mouse.down();
+          await page.mouse.move(dragX, startY, { steps: 8 });
+          await expect(paddingInput).toHaveValue(String(padding));
+          await checkPixels(padding);
+          await page.mouse.up();
+        } finally {
+          await page.keyboard.up('Alt');
+        }
       });
       await checkPixels(padding);
       await page.screenshot({

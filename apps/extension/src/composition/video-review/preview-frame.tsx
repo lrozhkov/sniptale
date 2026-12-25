@@ -11,6 +11,7 @@ import {
 import { Maximize, Settings, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { PreviewMonitorControls } from './preview-monitor-controls';
+import { StructureOpen } from './project-structure';
 import { ReviewHostContext } from './review-host';
 import { useLibraryFullscreen } from '../library-preview/viewport';
 import { VideoControls } from '../library-preview/video-controls';
@@ -22,6 +23,7 @@ import type {
 } from '../library-preview/video-player-controller';
 import '../library-preview/video-player.css';
 import '../library-preview/video-timeline.css';
+import './panel-layout.css';
 import { translate } from '../../platform/i18n';
 import { reviewTimeLabel } from './controls';
 import {
@@ -47,6 +49,7 @@ type PreviewFrameProps = {
 
 function usePreviewFullscreen(onOpenPreviewSettings: PreviewFrameProps['onOpenPreviewSettings']) {
   const [failed, setFailed] = useState(false);
+  const dismissStructure = useContext(StructureOpen);
   const opening = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -62,26 +65,16 @@ function usePreviewFullscreen(onOpenPreviewSettings: PreviewFrameProps['onOpenPr
     setFailed(false);
     try {
       if (fullscreen.fullscreen && !(await fullscreen.exitFullscreenForHandoff())) return;
-      if (mounted.current) onOpenPreviewSettings?.(trigger);
+      if (mounted.current && onOpenPreviewSettings) {
+        dismissStructure?.(null);
+        onOpenPreviewSettings(trigger);
+      }
     } finally {
       opening.current = false;
     }
   };
   return { fullscreen, failed, setFailed, openSettings };
 }
-
-const previewOverlayButtonClassName = [
-  '!absolute !h-8 !min-h-8 !w-8 !min-w-8 !p-0 top-2 z-20',
-  '!rounded-[var(--sniptale-radius-sm)] !border !border-solid',
-  '!border-[var(--sniptale-color-border-strong)]',
-  '!bg-[var(--sniptale-color-surface-panel)]',
-  '!text-[var(--sniptale-color-text-primary)] !shadow-none',
-  'enabled:hover:!border-[var(--sniptale-color-border-strong)]',
-  'enabled:hover:!bg-[color-mix(in_srgb,var(--sniptale-color-text-secondary)_18%,var(--sniptale-color-surface-panel))]',
-  'enabled:hover:!text-[var(--sniptale-color-text-primary-strong)]',
-  'focus-visible:!border-[var(--sniptale-color-border-strong)] focus-visible:!shadow-none',
-  'disabled:!cursor-default disabled:!opacity-40',
-].join(' ');
 
 const FULLSCREEN_CONTROLS_SELECTOR =
   '[data-ui="gallery.preview.player.controls"], [data-floating-ui-root="true"]';
@@ -161,47 +154,51 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
           fullscreen={fullscreen.fullscreen}
         />
         {!fullscreen.fullscreen && SettingsButton && (
-          <SettingsButton className={previewOverlayButtonClassName + ' left-2'} />
+          <div className="absolute left-2 top-2 z-20 flex items-center">
+            <SettingsButton className="review-preview-overlay-btn" />
+          </div>
         )}
-        {!fullscreen.fullscreen && props.onOpenPreviewSettings ? (
-          <ContentToolbarButton
-            dataUi="gallery.videoReview.previewSettings"
-            className={`${previewOverlayButtonClassName} right-12`}
-            title={translate('gallery.videoReview.projectSettings')}
-            aria-label={translate('gallery.videoReview.projectSettings')}
-            disabled={props.disabled}
-            onClick={(event) => void openSettings(event.currentTarget)}
-          >
-            <Settings size={18} aria-hidden />
-          </ContentToolbarButton>
-        ) : null}
         {!fullscreen.fullscreen ? (
-          <ContentToolbarButton
-            ref={fullscreen.fullscreenButton}
-            dataUi="gallery.videoReview.fullscreen"
-            className={`${previewOverlayButtonClassName} right-2`}
-            title={label}
-            aria-label={label}
-            disabled={props.disabled || !document.fullscreenEnabled}
-            onPointerDown={() => {
-              pointerFullscreenEntry.current = true;
-              keyboardFullscreenEntry.current = false;
-            }}
-            onKeyDown={() => {
-              pointerFullscreenEntry.current = false;
-              keyboardFullscreenEntry.current = true;
-            }}
-            onClick={(event) => {
-              if (event.detail > 0) {
+          <div className="pointer-events-none absolute right-2 top-2 z-20 flex items-center gap-1">
+            {props.onOpenPreviewSettings ? (
+              <ContentToolbarButton
+                dataUi="gallery.videoReview.previewSettings"
+                className="review-preview-overlay-btn pointer-events-auto"
+                title={translate('gallery.videoReview.projectSettings')}
+                aria-label={translate('gallery.videoReview.projectSettings')}
+                disabled={props.disabled}
+                onClick={(event) => void openSettings(event.currentTarget)}
+              >
+                <Settings size={16} aria-hidden />
+              </ContentToolbarButton>
+            ) : null}
+            <ContentToolbarButton
+              ref={fullscreen.fullscreenButton}
+              dataUi="gallery.videoReview.fullscreen"
+              className="review-preview-overlay-btn pointer-events-auto"
+              title={label}
+              aria-label={label}
+              disabled={props.disabled || !document.fullscreenEnabled}
+              onPointerDown={() => {
                 pointerFullscreenEntry.current = true;
                 keyboardFullscreenEntry.current = false;
-              }
-              setFailed(false);
-              fullscreen.enterFullscreen();
-            }}
-          >
-            <Maximize size={18} aria-hidden />
-          </ContentToolbarButton>
+              }}
+              onKeyDown={() => {
+                pointerFullscreenEntry.current = false;
+                keyboardFullscreenEntry.current = true;
+              }}
+              onClick={(event) => {
+                if (event.detail > 0) {
+                  pointerFullscreenEntry.current = true;
+                  keyboardFullscreenEntry.current = false;
+                }
+                setFailed(false);
+                fullscreen.enterFullscreen();
+              }}
+            >
+              <Maximize size={16} aria-hidden />
+            </ContentToolbarButton>
+          </div>
         ) : null}
       </div>
       {failed ? (

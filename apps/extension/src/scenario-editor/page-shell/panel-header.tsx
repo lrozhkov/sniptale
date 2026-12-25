@@ -1,9 +1,6 @@
 import { useContext, type KeyboardEvent, type ReactNode } from 'react';
-import { ArrowLeft, FileText, Image, List, X } from 'lucide-react';
-import {
-  WorkspaceInspectorBreadcrumb,
-  WorkspaceSectionTabs,
-} from '../../ui/workspace-inspector-categories';
+import { FileText, List, X } from 'lucide-react';
+import { WorkspaceInspectorBreadcrumb } from '../../ui/workspace-inspector-categories';
 import {
   WorkspaceInspectorPresentationButton,
   WorkspacePanelButton,
@@ -60,58 +57,14 @@ export function ScenarioLibraryHeader({
   t: Translate;
 }) {
   const isTour = representation === 'tour';
-  const sections = [
-    {
-      id: 'structure',
-      icon: isTour ? List : FileText,
-      label: t(isTour ? 'scenario.editor.tourSlides' : 'scenario.editor.outline'),
-    },
-    { id: 'resources', icon: Image, label: t('scenario.editor.guideResources') },
-  ] as const;
+  const Icon = isTour ? List : FileText;
   return (
     <ScenarioPanelHeader panelId="guide-library-panel" onClose={panels.toggleLeft} t={t}>
-      <div className="guide-left-navigation">
-        <WorkspaceSectionTabs
-          id="guide-library-section"
-          variant="track"
-          label={t('scenario.editor.guideNavigation')}
-          items={sections}
-          value={panels.leftSection}
-          onChange={(value) => {
-            const section = sections.find(({ id }) => id === value);
-            if (section) panels.openLeft(section.id);
-          }}
-        />
+      <div className="guide-inspector-heading">
+        <Icon size={16} aria-hidden="true" />
+        <h2>{t(isTour ? 'scenario.editor.tourSlides' : 'scenario.editor.outline')}</h2>
       </div>
     </ScenarioPanelHeader>
-  );
-}
-
-export function ScenarioLibraryTabPanel({
-  section,
-  children,
-}: {
-  section: Panels['leftSection'];
-  children: ReactNode;
-}) {
-  const inactive = section === 'structure' ? 'resources' : 'structure';
-  return (
-    <>
-      <div
-        className="guide-panel-scroll"
-        role="tabpanel"
-        id={`guide-library-section-${section}`}
-        aria-labelledby={`guide-library-section-${section}-tab`}
-      >
-        {children}
-      </div>
-      <div
-        hidden
-        role="tabpanel"
-        id={`guide-library-section-${inactive}`}
-        aria-labelledby={`guide-library-section-${inactive}-tab`}
-      />
-    </>
   );
 }
 
@@ -163,22 +116,6 @@ export function ScenarioInspectorHeader({
         </div>
       </div>
     </ScenarioPanelHeader>
-  );
-}
-
-export function ScenarioInspectorBackButton({
-  className,
-  label,
-  onBack,
-}: {
-  className?: string;
-  label: string;
-  onBack: () => void;
-}) {
-  return (
-    <WorkspacePanelButton className={className} title={label} onClick={onBack}>
-      <ArrowLeft size={16} aria-hidden="true" />
-    </WorkspacePanelButton>
   );
 }
 

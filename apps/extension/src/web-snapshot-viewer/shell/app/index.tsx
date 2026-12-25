@@ -438,9 +438,14 @@ function WebSnapshotViewerSurface(props: { loaded: LoadedWebSnapshotPackage; loc
         data-testid="snapshot-viewer-surface"
         className={`relative min-h-0 w-full min-w-0 max-w-full flex-1
           ${responsiveLayout ? 'overflow-y-hidden' : 'overflow-y-auto'}
-          ${zoom.horizontalOverflowClassName} ${zoom.grabClassName}`}
+          ${mode === 'assets' && !toolbarVisible ? 'pr-12' : ''}
+          ${
+            mode === 'assets'
+              ? 'sniptale-scroll-compact overflow-x-hidden scroll-pt-28'
+              : `${zoom.horizontalOverflowClassName} ${zoom.grabClassName}`
+          }`}
         style={{ scrollbarGutter: responsiveLayout ? 'auto' : 'stable' }}
-        onPointerDown={zoom.onPointerDown}
+        onPointerDown={mode === 'assets' ? undefined : zoom.onPointerDown}
         onPointerMove={zoom.onPointerMove}
         onPointerUp={zoom.onPointerUp}
         onPointerCancel={zoom.onPointerUp}
@@ -558,7 +563,7 @@ export function WebSnapshotViewerApp() {
           [--sniptale-toolbar-button-size:32px] [&_.sniptale-btn_svg]:!size-4"
         data-ui="web-snapshot-viewer.chrome"
       >
-        <div className="h-full min-w-[1280px]">{content}</div>
+        <div className="h-full min-w-0">{content}</div>
       </div>
     </CommandPressScope>
   );

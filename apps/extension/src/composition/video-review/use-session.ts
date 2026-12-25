@@ -1,8 +1,10 @@
+import { prepareInitialCover } from '../../workflows/video-review/session-durable-access';
 import type { ReviewTextVoicePreview } from '../../workflows/video-review/text-voice';
 import type {
   ReviewRecognitionJob,
   ReviewRecognitionProposal,
 } from '../../workflows/video-review/recognition';
+import { sameReviewValue } from '../../features/video/review/history-value';
 import { equalAdvancedContentValue } from '../../features/video/review/document';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
@@ -235,7 +237,14 @@ export function useLoadedReview(
           });
           return;
         }
-        const session = createVideoReviewSession(loaded.snapshot, undefined, loaded.original);
+        const session = createVideoReviewSession(
+          loaded.snapshot,
+          undefined,
+          loaded.original,
+          loaded.original
+            ? prepareInitialCover(loaded.original.mediaId, loaded.file, controller.signal)
+            : undefined
+        );
         ownedSession = session;
         url = URL.createObjectURL(loaded.file);
         if (loaded.sequenceSource)
@@ -335,11 +344,35 @@ export type ReviewSessionSaveStatus = Pick<
   saving: boolean;
 };
 
+// Only skip an ordinary acknowledgement of the exact montage already on screen.
+// Compaction, normalization, drafts and recovery must still refresh the editor.
+function unchangedMontageSave(before: ReviewEditorSnapshot, after: ReviewEditorSnapshot) {
+  const a = before.snapshot.workspace;
+  const b = after.snapshot.workspace;
+  return (
+    before.dirty &&
+    !after.dirty &&
+    !before.error &&
+    !after.error &&
+    before.autosaveEnabled === after.autosaveEnabled &&
+    before.document === after.document &&
+    !before.snapshot.draft &&
+    !after.snapshot.draft &&
+    a.formatVersion === 5 &&
+    b.revision === a.revision + 1 &&
+    sameReviewValue({ ...a, revision: b.revision, updatedAt: b.updatedAt }, b)
+  );
+}
+
 /** Root editor subscription that ignores pending-only and saving-only session emits. */
-export function useReviewEditorSnapshot(session: Session): ReviewEditorSnapshot {
+export function useReviewEditorSnapshot(
+  session: Session,
+  visualOnly = false
+): ReviewEditorSnapshot {
   const cached = useRef<{
     session: Session;
     projected: ReviewEditorSnapshot;
+    signal: ReviewEditorSnapshot;
   } | null>(null);
   const getSnapshot = useCallback((): ReviewEditorSnapshot => {
     const current = session.getSnapshot();
@@ -353,7 +386,7 @@ export function useReviewEditorSnapshot(session: Session): ReviewEditorSnapshot 
       Object.is(previous.projected.dirty, current.dirty) &&
       Object.is(previous.projected.error, current.error)
     ) {
-      return previous.projected;
+      return previous.signal;
     }
     const projected: ReviewEditorSnapshot = {
       snapshot: current.snapshot,
@@ -362,11 +395,18 @@ export function useReviewEditorSnapshot(session: Session): ReviewEditorSnapshot 
       dirty: current.dirty,
       error: current.error,
     };
-    cached.current = { session, projected };
-    return projected;
-  }, [session]);
+    const signal =
+      visualOnly &&
+      previous?.session === session &&
+      unchangedMontageSave(previous.projected, projected)
+        ? previous.signal
+        : projected;
+    cached.current = { session, projected, signal };
+    return signal;
+  }, [session, visualOnly]);
   const snapshot = useSyncExternalStore(session.subscribe, getSnapshot, getSnapshot);
-  return useStabilizedReviewSnapshot(session, snapshot);
+  // An unrelated render still needs the latest revision, even if the visual signal was stable.
+  return useStabilizedReviewSnapshot(session, cached.current?.projected ?? snapshot);
 }
 
 /** Independent reactive save-status subscription for toolbar and inspector feedback chrome. */

@@ -13,11 +13,16 @@ const ACTION_FOCUS_RING_CLASS_NAME = [
   'data-[focus-restoration=pointer]:focus-visible:shadow-none',
 ].join(' ');
 
+const ACTION_TRANSITION_CLASS_NAME = [
+  'transition-[background-color,border-color,color,opacity,transform,box-shadow]',
+  'duration-[var(--sniptale-duration-fast,150ms)]',
+].join(' ');
+
 const BASE_ACTION_CLASS_NAME = [
   'inline-flex h-10 min-h-10 items-center justify-center gap-2 whitespace-nowrap border-none outline-none',
   'cursor-pointer',
   'text-[12px] font-medium leading-none focus-visible:outline-none',
-  'transition-[background-color,border-color,color,opacity,transform,box-shadow] duration-150',
+  ACTION_TRANSITION_CLASS_NAME,
   ACTION_FOCUS_RING_CLASS_NAME,
   'disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none',
   'disabled:hover:translate-y-0',
@@ -25,7 +30,7 @@ const BASE_ACTION_CLASS_NAME = [
 
 const BASE_ICON_ACTION_CLASS_NAME = [
   'inline-flex shrink-0 items-center justify-center border-none outline-none',
-  'transition-[background-color,border-color,color,opacity,transform,box-shadow] duration-150',
+  ACTION_TRANSITION_CLASS_NAME,
   'cursor-pointer',
   ACTION_FOCUS_RING_CLASS_NAME,
   'focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
@@ -225,7 +230,7 @@ export function getFormActionRowClassName(props?: { emphasis?: 'default' | 'prim
     'flex items-center justify-between gap-3 rounded-[12px] px-3 py-2.5',
     'border border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_76%,transparent)]',
     'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_72%,var(--sniptale-color-surface-canvas)_28%)]',
-    'text-[var(--sniptale-color-text-secondary)] transition-colors',
+    'text-[var(--sniptale-color-text-secondary)] motion-safe:transition-colors',
     'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_74%,transparent)]'
   );
 }

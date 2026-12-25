@@ -89,9 +89,9 @@ afterEach(() => {
 it('renders loading and empty states for gallery content', () => {
   renderGrid(createProps({ isLoading: true }));
   expect(container?.textContent).toContain('gallery.app.loading');
-  expect(container?.querySelector('[data-ui="gallery.content.surface"]')?.className).toContain(
-    'rounded-[4px]'
-  );
+  expect(
+    container?.querySelector('[data-ui="gallery.content.surface"]')?.parentElement?.className
+  ).toContain('rounded-tl-lg');
 
   renderGrid(createProps());
   expect(container?.textContent).toContain('gallery.app.emptyTitle');
@@ -117,7 +117,9 @@ it('renders visible items and wires preview and selection actions', () => {
 
   const surface = container?.querySelector('[data-ui="gallery.content.surface"]');
   const buttons = Array.from(container?.querySelectorAll('button') ?? []);
-  const selectionButton = buttons.find((button) => button.className.includes('h-8 w-8'));
+  const selectionButton = buttons.find(
+    (button) => button.dataset['ui'] === 'gallery.selection.caption'
+  );
   const previewButton = container?.querySelector<HTMLButtonElement>(
     'button[aria-label="capture.png"]'
   );
@@ -203,4 +205,49 @@ it('keeps a Tab entry when the active card is outside the virtualized window', (
     document.activeElement
   );
   expect(surface?.tabIndex).toBe(-1);
+});
+
+it('keeps the list header outside the scrollport without replacing it on a mode switch', () => {
+  const item = createMediaItem({ id: 'list-1' });
+  const props = createProps({ filteredItems: [item], visibleItems: [item] });
+  renderGrid(props);
+  const surface = container!.querySelector('[data-ui="gallery.content.surface"]')!;
+  renderGrid({ ...props, viewMode: 'list' });
+  const header = container!.querySelector('[data-ui="gallery.list.header"]');
+  expect(header).not.toBeNull();
+  expect(container!.querySelector('[data-ui="gallery.content.surface"]')).toBe(surface);
+  expect(surface.contains(header)).toBe(false);
+  expect(surface.querySelector('[data-ui="gallery.list.row"]')).not.toBeNull();
+  expect(header?.closest('[role="table"]')?.getAttribute('aria-rowcount')).toBe('2');
+  const listHeader = container?.querySelector<HTMLElement>('[data-ui="gallery.list.header"]');
+  const listRow = container?.querySelector<HTMLElement>('[data-ui="gallery.list.row"]');
+  expect(listHeader?.style.gridTemplateColumns).toBe(listRow?.style.gridTemplateColumns);
+  expect(listHeader?.children).toHaveLength(8);
+  expect(listRow?.children).toHaveLength(8);
+  expect(listHeader?.style.gridTemplateColumns).toBe('var(--gallery-columns)');
+  expect(listHeader?.className).toContain('h-12');
+  expect(listHeader?.className).toContain('bg-[var(--sniptale-color-surface-panel)]');
+  const columnHeaders = Array.from(
+    container?.querySelectorAll<HTMLElement>('[role="columnheader"]') ?? []
+  );
+  const selectionHeader = columnHeaders[0];
+  const previewHeader = columnHeaders.find(
+    (header) => header.textContent === translateMock('gallery.app.listColumnPreview')
+  );
+  expect(selectionHeader?.className).not.toContain('sr-only');
+  expect(selectionHeader?.querySelector('.sr-only')?.textContent).toBe(
+    translateMock('gallery.app.listColumnSelection')
+  );
+  expect(previewHeader?.hasAttribute('title')).toBe(false);
+  expect(columnHeaders.every((header) => header.className.includes('min-w-0'))).toBe(true);
+  expect(columnHeaders.map((header) => header.textContent)).toEqual([
+    translateMock('gallery.app.listColumnSelection'),
+    translateMock('gallery.app.listColumnType'),
+    translateMock('gallery.app.listColumnPreview'),
+    translateMock('gallery.app.listColumnName'),
+    translateMock('gallery.app.listColumnSource'),
+    translateMock('gallery.app.listColumnCreated'),
+    translateMock('gallery.app.listColumnTags'),
+    translateMock('gallery.app.listColumnSize'),
+  ]);
 });

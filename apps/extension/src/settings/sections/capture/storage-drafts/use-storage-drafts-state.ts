@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { showToast } from '@sniptale/ui/product-feedback/toast-service';
 import {
   cleanupDrafts,
@@ -20,24 +20,59 @@ export type StorageUsageState = {
 export function useStorageDraftsState() {
   const policyState = useStoragePolicyState();
   const [usage, setUsage] = useState<StorageUsageState | null>(null);
+  const [usageLoadFailed, setUsageLoadFailed] = useState(false);
+  const [usageLoading, setUsageLoading] = useState(true);
   const [cleanupBusy, setCleanupBusy] = useState(false);
+  const mounted = useRef(false);
+  const usageRequest = useRef(0);
 
   const refreshUsage = useCallback(async () => {
-    const [breakdown, estimate] = await Promise.all([
-      getLibraryStorageUsage(),
-      getStorageEstimateInfo(),
-    ]);
-    setUsage({
-      available: estimate.remaining,
-      drafts: breakdown.draftsBytes,
-      library: breakdown.libraryBytes,
-      total: estimate.usage,
-    });
+    const ticket = ++usageRequest.current;
+    setUsageLoading(true);
+    setUsageLoadFailed(false);
+    try {
+      const [breakdown, estimate] = await Promise.all([
+        getLibraryStorageUsage(),
+        getStorageEstimateInfo(),
+      ]);
+      if (mounted.current && ticket === usageRequest.current) {
+        setUsage({
+          available: estimate.remaining,
+          drafts: breakdown.draftsBytes,
+          library: breakdown.libraryBytes,
+          total: estimate.usage,
+        });
+        setUsageLoadFailed(false);
+      }
+    } catch (error) {
+      if (mounted.current && ticket === usageRequest.current) {
+        setUsageLoadFailed(true);
+      }
+      throw error;
+    } finally {
+      if (mounted.current && ticket === usageRequest.current) {
+        setUsageLoading(false);
+      }
+    }
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     void refreshUsage().catch(() => showToast(translate('settings.storageDrafts.error'), 'error'));
+    return () => {
+      mounted.current = false;
+      usageRequest.current += 1;
+    };
   }, [refreshUsage]);
+
+  const retryUsage = useCallback(async () => {
+    if (usageLoading) return;
+    try {
+      await refreshUsage();
+    } catch {
+      showToast(translate('settings.storageDrafts.error'), 'error');
+    }
+  }, [refreshUsage, usageLoading]);
 
   const runCleanup = useCallback(
     async (includeUnexpired: boolean) => {
@@ -74,7 +109,10 @@ export function useStorageDraftsState() {
     ...policyState,
     busy: policyState.busy || cleanupBusy,
     refreshUsage,
+    retryUsage,
     runCleanup,
     usage,
+    usageLoadFailed,
+    usageLoading,
   };
 }

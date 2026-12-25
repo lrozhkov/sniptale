@@ -4,19 +4,20 @@ import { usage, variant } from '../../helpers';
 export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistryEntry[] = [
   {
     componentId: 'product.ui.glass-controls',
-    labelRu: 'Glass controls',
+    labelRu: 'Компактные поля',
     labelEn: 'Glass controls',
     kind: 'primitive',
     scope: 'product-ui',
     source: '@sniptale/ui/product-glass-controls',
     sourceFiles: [
+      'apps/extension/src/ui/effect-catalog-controls.tsx',
+      '@sniptale/ui/product-form-controls',
       '@sniptale/ui/product-glass-controls',
       'apps/extension/src/design-system/previews/product-glass-controls/design-system.tsx',
       '@sniptale/ui/product-glass-controls/controls',
       '@sniptale/ui/product-glass-controls/primitives',
       '@sniptale/ui/product-glass-controls/color',
       '@sniptale/ui/product-glass-controls/layout',
-      'apps/extension/src/design-system/previews/product-glass-controls/design-system.tsx',
       '@sniptale/ui/styles/glass',
       '@sniptale/ui/styles/glass/popover-controls',
       '@sniptale/ui/styles/glass/input-controls',
@@ -28,13 +29,13 @@ export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistry
       '@sniptale/ui/glass-popover/toolbar-form-styles.data',
     ],
     descriptionRu:
-      'Набор стеклянных контролов для popovers: chips, icon buttons, switches, ranges, inputs и preset lists.',
+      'Набор компактных элементов управления для всплывающих панелей: метки, кнопки с иконкой, поля, палитра цвета и списки шаблонов.',
     descriptionEn:
-      'Set of glass controls for popovers: chips, icon buttons, switches, ranges, inputs, and preset lists.',
+      'Set of glass controls for popovers: chips, icon buttons, inputs, color palette, and preset lists.',
     variants: [
       variant(
         'chip',
-        'Chip',
+        'Метка',
         'Chip',
         'Плотный selectable control для режимов, размеров и stacked options.',
         'Dense selectable control for modes, sizes, and stacked options.',
@@ -49,7 +50,7 @@ export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistry
       ),
       variant(
         'icon-button',
-        'Icon button',
+        'Кнопка с иконкой',
         'Icon button',
         'Кнопка-иконка для directional, alignment и color tool actions.',
         'Icon-only button for directional, alignment, and color tool actions.',
@@ -63,48 +64,18 @@ export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistry
         ]
       ),
       variant(
-        'switch',
-        'Switch row',
-        'Switch row',
-        'Строка с подписью и переключателем on/off.',
-        'Row with copy on the left and an on/off switch on the right.',
-        [
-          'Использует `.sniptale-glass-toggle-row` и `.sniptale-glass-switch`.',
-          'Включённое состояние задаётся `.sniptale-glass-switch--on`.',
-        ],
-        [
-          'Uses `.sniptale-glass-toggle-row` and `.sniptale-glass-switch`.',
-          'The enabled state is added via `.sniptale-glass-switch--on`.',
-        ]
-      ),
-      variant(
         'input',
-        'Input',
-        'Input',
-        'Компактный field для чисел и коротких значений внутри popover.',
-        'Compact field for numbers and short values inside a popover.',
-        ['Использует `.sniptale-glass-input`.', 'Обычно сопровождается мини-кнопками +/-.'],
-        ['Uses `.sniptale-glass-input`.', 'Often paired with +/- mini buttons.']
-      ),
-      variant(
-        'range',
-        'Range',
-        'Range',
-        'Слайдер и meta-строка для непрерывных параметров.',
-        'Slider with a metadata row for continuous parameters.',
-        [
-          'Использует `.sniptale-glass-range` и `.sniptale-glass-range-meta`.',
-          'Хорошо работает в отдельной секции с label сверху.',
-        ],
-        [
-          'Uses `.sniptale-glass-range` and `.sniptale-glass-range-meta`.',
-          'Works best in a dedicated section with a label above it.',
-        ]
+        'Поиск эффектов',
+        'Effect search',
+        'Короткий запрос для фильтрации каталога.',
+        'A short query to filter the catalog.',
+        ['ProductGlassInput использует общее поле ProductInput.', 'Escape очищает запрос.'],
+        ['ProductGlassInput uses the shared ProductInput.', 'Escape clears the query.']
       ),
       variant(
         'preset-list',
-        'Preset list',
-        'Preset list',
+        'Шаблоны оформления',
+        'Appearance presets',
         'Список шаблонов с превью, названием и активным состоянием.',
         'Preset list with preview, name, and active state.',
         [
@@ -118,22 +89,22 @@ export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistry
       ),
       variant(
         'color-trigger',
+        'Выбор цвета',
         'Color trigger',
-        'Color trigger',
-        'Триггер системного color picker и palette swatches для callout/background controls.',
-        'Color picker trigger and palette swatches for callout and background controls.',
+        'Триггер выбора цвета и палитра быстрых оттенков для аннотаций и фона.',
+        'Color picker trigger and quick palette swatches for annotations and background.',
         [
-          'Использует `.sniptale-glass-color-trigger` и `.sniptale-glass-color-option`.',
-          'Disabled состояние доступно через `.sniptale-glass-color-trigger--disabled`.',
+          'Использует `CompactColorSelector` вместе с `ProductGlassColorPalette` и `ProductGlassColorOption`.',
+          'Активный оттенок выделяется через `.sniptale-glass-color-option--active`.',
         ],
         [
-          'Uses `.sniptale-glass-color-trigger` and `.sniptale-glass-color-option`.',
-          'Disabled state is available through `.sniptale-glass-color-trigger--disabled`.',
+          'Uses `CompactColorSelector` with `ProductGlassColorPalette` and `ProductGlassColorOption`.',
+          'The active swatch is highlighted via `.sniptale-glass-color-option--active`.',
         ]
       ),
       variant(
         'bold-button',
-        'Bold button',
+        'Полужирный текст',
         'Bold button',
         'Компактная emphasis toggle button для text formatting actions.',
         'Compact emphasis toggle button for text formatting actions.',
@@ -147,38 +118,8 @@ export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistry
         ]
       ),
       variant(
-        'destructive',
-        'Destructive action',
-        'Destructive action',
-        'Критическая destructive CTA внизу стеклянного popover.',
-        'Critical destructive CTA placed at the bottom of a glass popover.',
-        [
-          'Использует `.sniptale-glass-destructive`.',
-          'Не должна смешиваться с обычными chip/button controls в одном ряду.',
-        ],
-        [
-          'Uses `.sniptale-glass-destructive`.',
-          'Should not be mixed with ordinary chip/button controls in the same row.',
-        ]
-      ),
-      variant(
-        'option-grid',
-        'Option grid',
-        'Option grid',
-        'Плотная grid-композиция для stacked chips и mode pickers внутри glass popover.',
-        'Dense grid composition for stacked chips and mode pickers inside a glass popover.',
-        [
-          'Использует `.sniptale-glass-option-grid` вместе с stacked chips.',
-          'Обычно сопровождается section label сверху.',
-        ],
-        [
-          'Uses `.sniptale-glass-option-grid` together with stacked chips.',
-          'Usually paired with a section label above it.',
-        ]
-      ),
-      variant(
         'arrow-grid',
-        'Arrow grid',
+        'Направления стрелок',
         'Arrow grid',
         'Трёхколоночная directional grid для anchor/side pickers.',
         'Three-column directional grid for anchor and side pickers.',
@@ -193,7 +134,7 @@ export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistry
       ),
       variant(
         'row',
-        'Control row',
+        'Строка параметра',
         'Control row',
         'Базовая row-композиция для горизонтальной раскладки контролов внутри glass popover.',
         'Base row composition for horizontally arranged controls inside a glass popover.',
@@ -207,23 +148,8 @@ export const PRODUCT_DESIGN_SYSTEM_GLASS_CONTROLS_REGISTRY: DesignSystemRegistry
         ]
       ),
       variant(
-        'color-row',
-        'Color row',
-        'Color row',
-        'Двухколоночная композиция для парных color controls внутри appearance sections.',
-        'Two-column composition for paired color controls inside appearance sections.',
-        [
-          'Использует `.sniptale-glass-color-row`.',
-          'Обычно содержит два `ProductGlassColorField`.',
-        ],
-        [
-          'Uses `.sniptale-glass-color-row`.',
-          'Usually contains two `ProductGlassColorField` controls.',
-        ]
-      ),
-      variant(
         'dim-marker',
-        'Dim marker',
+        'Приглушённая метка',
         'Dim marker',
         'Приглушённый inline marker для auto/neutral ячеек внутри direction и state grids.',
         'Muted inline marker for auto or neutral cells inside direction and state grids.',

@@ -1,3 +1,4 @@
+import { rotationAt } from './preview-transform';
 import {
   mapAnimationObjectPoint,
   mapAnimationScenePoint,
@@ -92,6 +93,7 @@ export interface ReviewAnnotationGeometry {
   viewport: Size;
   /** Map the represented local viewport into the full CSS stage and back. */
   layer?: {
+    outer?: ReviewAnnotationGeometry;
     stage: Size;
     matrix: QuickEditHomography;
     inverse: QuickEditHomography;
@@ -170,9 +172,12 @@ export function createReviewAnnotationGeometry(
   };
 }
 
-/** Clip canvas selection to the projected window and its optional source crop. */
-export function reviewAnnotationClipPolygons({ clip }: ReviewAnnotationGeometry) {
-  const { rect, radius, projection } = clip;
+/** Rounded window shared by the projected selection and the visible cursor path. */
+export function projectedRoundedWindow(
+  rect: BodyBounds,
+  radius: number,
+  projection: QuickEditHomography
+) {
   const r = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2));
   const points: Point[] = [];
   for (const [x, y, start] of [
@@ -182,7 +187,7 @@ export function reviewAnnotationClipPolygons({ clip }: ReviewAnnotationGeometry)
     [rect.x + r, rect.y + r, Math.PI],
   ]) {
     if (x === undefined || y === undefined || start === undefined) continue;
-    for (let index = 0; index <= 12; index++) {
+    for (let index = 0; index <= (r ? 12 : 0); index++) {
       const angle = start + (index * Math.PI) / 24;
       const point = projectQuickEditPoint(projection, {
         x: x + r * Math.cos(angle),
@@ -191,7 +196,12 @@ export function reviewAnnotationClipPolygons({ clip }: ReviewAnnotationGeometry)
       if (point) points.push(point);
     }
   }
-  const window = points.map((point) => `${point.x},${point.y}`).join(' ');
+  return points;
+}
+
+export function reviewAnnotationClipContours({ clip }: ReviewAnnotationGeometry) {
+  const { rect, radius, projection } = clip;
+  const points = projectedRoundedWindow(rect, radius, projection);
   const crop = clip.crop;
   const cropClip = crop
     ? [
@@ -202,10 +212,15 @@ export function reviewAnnotationClipPolygons({ clip }: ReviewAnnotationGeometry)
       ]
         .map((point) => projectQuickEditPoint(projection, point))
         .filter((point) => point !== null)
-        .map((point) => `${point.x},${point.y}`)
-        .join(' ')
     : null;
-  return { window, crop: cropClip };
+  return { window: points, crop: cropClip };
+}
+
+/** SVG clip paths share their projected outlines with cursor hit testing. */
+export function reviewAnnotationClipPolygons(geometry: ReviewAnnotationGeometry) {
+  const { window, crop } = reviewAnnotationClipContours(geometry);
+  const points = (list: Point[]) => list.map(({ x, y }) => `${x},${y}`).join(' ');
+  return { window: points(window), crop: crop && points(crop) };
 }
 
 /** Convert a canonical output pointer through the exact inverse of the painted content. */
@@ -536,6 +551,7 @@ export function changeReviewAnnotationBoundControl(
 
 /** Computes an admitted drag on its canonical plane; the overlay owns capture and transaction lifetime. */
 export function previewReviewAnnotationDrag(args: {
+  modifiers?: { ctrlKey: boolean; shiftKey: boolean };
   instance: ReviewAnnotationEffect;
   document: AnimationTemplate;
   geometry: ReviewAnnotationGeometry;
@@ -572,10 +588,7 @@ export function previewReviewAnnotationDrag(args: {
   if (kind === 'rotate') {
     const center = reviewAnnotationBodyGeometry(instance, document, geometry)?.center;
     if (!center) return;
-    const rotation =
-      before.rotation +
-      Math.atan2(point.y - center.y, point.x - center.x) -
-      Math.atan2(start.y - center.y, start.x - center.x);
+    const rotation = rotationAt(before.rotation, center, start, point, args.modifiers);
     return {
       transform: changeReviewAnnotationBodyTransform(instance, document, geometry, {
         rotation: Math.atan2(Math.sin(rotation), Math.cos(rotation)),
@@ -654,6 +667,7 @@ export function reviewShapeBodyBounds(
     strokeWidth,
     arrowSize,
     halfHeight,
+    corners,
     radius,
     anchors: {
       x: [minX, (minX + maxX) / 2, maxX],
@@ -672,16 +686,23 @@ export function applyReviewShapeMove(
   if (clip.fullFrame || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0))
     return clip;
   const frame = sampleRectangle(clip, clip, at);
-  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+  return applyShapePose(clip, at, { x: frame.x + dx, y: frame.y + dy });
+}
+
+export function applyShapePose(
+  clip: ReviewShapeClip,
+  at: number,
+  pose: Partial<Pick<RectangleValues, 'x' | 'y' | 'width' | 'height' | 'rotation'>>
+) {
+  const frame = sampleRectangle(clip, clip, at);
   const edits: RectangleEdits = [];
   let next = clip;
-  for (const [axis, delta] of [
-    ['x', dx],
-    ['y', dy],
-  ] as const) {
+  for (const axis of ['x', 'y', 'width', 'height', 'rotation'] as const) {
+    const raw = pose[axis];
+    if (raw === undefined || !Number.isFinite(raw)) continue;
     const rule = rectangleProperties[axis];
-    const value = clamp(frame[axis] + delta, rule.min, rule.max);
-    if (value === frame[axis]) continue;
+    const value = Math.max(rule.min, Math.min(rule.max, raw));
+    if (Math.abs(value - frame[axis]) < 1e-12) continue;
     const curve = clip.keys?.[axis];
     if (!curve) {
       next = { ...next, [axis]: value };

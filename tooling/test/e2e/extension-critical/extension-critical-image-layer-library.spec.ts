@@ -89,6 +89,23 @@ for (const viewport of [
       )
       .toBe(true);
     await ui('editor.floating.layers.mode.layers').click();
+    const menuButton = ui('editor.floating.document-bar.menu-button');
+    await menuButton.click();
+    const images = ui('editor.recent-images.item');
+    await expect(images).toHaveCount(3);
+    await expect(images.first()).toHaveAttribute('aria-current', 'true');
+    const menuBox = (await ui('editor.recent-images.panel').getByRole('menu').boundingBox())!;
+    const barBox = (await ui('editor.floating.document-bar.surface').boundingBox())!;
+    expect(Math.abs(menuBox.x - barBox.x)).toBeLessThanOrEqual(8);
+    await page.keyboard.press('End');
+    await expect(images.last()).toBeFocused();
+    await page.screenshot({
+      path: info.outputPath('recent-images.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await page.keyboard.press('Escape');
+    await expect(menuButton).toBeFocused();
     const trigger = ui('editor.layers.add-image');
     await trigger.click();
     const drawer = ui('editor.layers.image-library');
@@ -197,7 +214,7 @@ for (const viewport of [
       const insert = ui('editor.layers.image-library.insert');
       await insert.click();
       await expect(page.locator('body')).toHaveAttribute('data-library-read-pending', 'true');
-      await ui('editor.recent-images.trigger').click();
+      await ui('editor.floating.document-bar.menu-button').click();
       const recent = ui('editor.recent-images.panel');
       await recent.locator('[data-asset-id="library-poster"]').click();
       await expect(recent).toHaveCount(0);
