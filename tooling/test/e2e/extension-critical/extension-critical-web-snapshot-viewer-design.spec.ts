@@ -49,20 +49,31 @@ async function mode(
   await expect(tabs.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
 }
 
+async function visibleSectionLabels(tabs: Locator) {
+  const labels = tabs.locator('.review-inspector-tab-label');
+  await expect(labels).toHaveCount(3);
+  for (const label of await labels.all()) {
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
+      1
+    );
+  }
+}
+
 async function chromeGeometry(page: Page, info: TestInfo) {
   const toolbar = ui(page, 'web-snapshot-viewer.toolbar');
   await expect(toolbar).toBeVisible();
+  await visibleSectionLabels(ui(page, 'web-snapshot-viewer.mode-tabs'));
   const radius = await toolbar.evaluate((node) =>
     getComputedStyle(node).getPropertyValue('--sniptale-control-radius').trim()
   );
   for (const control of await toolbar.locator('button,a[download]').all()) {
-    await expect(control).toHaveCSS('height', '32px');
-    await expect(control).toHaveCSS(
-      'border-radius',
-      (await control.getAttribute('role')) === 'tab' ? '0px' : radius
-    );
-    await expect(control).toHaveCSS('font-size', '13px');
-    await expect(control).toHaveCSS('line-height', '18px');
+    const tab = (await control.getAttribute('role')) === 'tab';
+    await expect(control).toHaveCSS('cursor', 'pointer');
+    await expect(control).toHaveCSS('height', tab ? '28px' : '32px');
+    await expect(control).toHaveCSS('border-radius', radius);
+    await expect(control).toHaveCSS('font-size', tab ? '12px' : '13px');
+    await expect(control).toHaveCSS('line-height', tab ? '12px' : '18px');
     await expect.soft(control).toHaveCSS('font-weight', '400');
   }
   const heading = toolbar.getByText(title, { exact: true });
@@ -212,6 +223,7 @@ async function catalogComposition(state: SavedViewer, composition: Composition, 
   const page = state.viewer;
   await mode(page, composition, 'assetsMode');
   const catalog = page.getByTestId('snapshot-asset-catalog');
+  await visibleSectionLabels(ui(page, 'web-snapshot-viewer.catalog-tabs'));
   const families: { family: string; text: string }[] = [];
   for (const key of ['exportedImages', 'downloadedAttachments', 'pageResources'] as const) {
     await catalogSection(page, composition, key);
@@ -346,8 +358,8 @@ async function keyboardTabPaint(tab: Locator) {
   await expect(tab).toHaveCSS('outline-style', 'solid');
   await expect(tab).toHaveCSS('outline-width', '1px');
   await expect(tab).toHaveCSS('outline-color', colors.focus);
-  await expect(tab).toHaveCSS('border-bottom-width', '2px');
-  await expect(tab).toHaveCSS('border-bottom-color', colors.selected);
+  await expect(tab).toHaveCSS('border-bottom-width', '0px');
+  await expect(tab).toHaveCSS('color', colors.selected);
 }
 
 async function pointerTabPaint(tab: Locator) {

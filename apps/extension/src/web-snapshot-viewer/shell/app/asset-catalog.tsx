@@ -1,10 +1,21 @@
 import './command-parity.css';
-import { Download, ExternalLink, Eye, File, FileCode2, Image, Type } from 'lucide-react';
+import {
+  Download,
+  ExternalLink,
+  Eye,
+  File,
+  FileCode2,
+  Image,
+  Type,
+  Paperclip,
+  Files,
+} from 'lucide-react';
 import { SearchField } from '../../../ui/compact-inspector-controls/row-controls';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
-import { useCommandPress } from '@sniptale/ui/control-language/press';
+import { WorkspaceSectionTabs } from '../../../ui/workspace-inspector-categories';
+import { OverflowHintScope } from '../../../ui/compact-inspector-controls/overflow-hint';
 import type { LoadedWebSnapshotAsset } from '../../viewer/asset-objects';
 import type { ViewerPackageFile } from '../../viewer/package-files';
 import { translate, type AppLocale } from '../../../platform/i18n';
@@ -13,7 +24,7 @@ import {
   getCatalogFileFormat,
   getCatalogFileName,
 } from './file-presentation';
-import { handleViewerTabNavigation } from './view-mode';
+
 import { ViewerPackageFileList } from './package-file-list';
 import { WebSnapshotAssetPreview, type PreviewSelection } from './asset-preview';
 
@@ -64,43 +75,6 @@ const assetFormatTitleClassName = [
   'mb-2 text-[12px] leading-4 font-normal',
   'text-[var(--sniptale-color-text-secondary)]',
 ].join(' ');
-const catalogTabClassName = [
-  'inline-flex h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-none',
-  'border-0 border-b-2 border-solid bg-transparent px-2.5 text-[13px] leading-[18px] font-medium',
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
-].join(' ');
-
-function CatalogTab(props: {
-  section: CatalogSection;
-  selected: boolean;
-  label: string;
-  onClick: () => void;
-}) {
-  const press = useCommandPress({ onClick: props.onClick });
-  return (
-    <button
-      {...press.props}
-      type="button"
-      role="tab"
-      id={`web-snapshot-catalog-${props.section}-tab`}
-      aria-controls={`web-snapshot-catalog-${props.section}-panel`}
-      aria-selected={props.selected}
-      tabIndex={props.selected ? 0 : -1}
-      data-command-press=""
-      data-pressing={press.pressed ? 'true' : undefined}
-      className={[
-        catalogTabClassName,
-        props.selected
-          ? 'border-[var(--sniptale-color-accent)] text-[var(--sniptale-color-text-primary)]'
-          : 'border-transparent text-[var(--sniptale-color-text-secondary)]',
-        'hover:text-[var(--sniptale-color-text-primary)]',
-      ].join(' ')}
-    >
-      <span className="sniptale-command-content">{props.label}</span>
-    </button>
-  );
-}
-
 function AssetCard(props: {
   asset: LoadedWebSnapshotAsset;
   locale: AppLocale;
@@ -335,16 +309,19 @@ export function WebSnapshotAssetCatalog(props: {
     {
       count: exportedImages.length,
       id: 'exported-images' as const,
+      icon: Image,
       label: translate('webSnapshotViewer.app.exportedImages', props.locale),
     },
     {
       count: attachments.length,
       id: 'attachments' as const,
+      icon: Paperclip,
       label: translate('webSnapshotViewer.app.downloadedAttachments', props.locale),
     },
     {
       count: props.assets.length,
       id: 'resources' as const,
+      icon: Files,
       label: translate('webSnapshotViewer.app.pageResources', props.locale),
     },
   ].filter((section) => section.count > 0);
@@ -386,31 +363,38 @@ export function WebSnapshotAssetCatalog(props: {
           className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2
           bg-[var(--sniptale-color-surface-canvas)] py-3"
         >
-          <div
-            aria-label={translate('webSnapshotViewer.app.assetsTitle', props.locale)}
-            className="flex flex-wrap gap-1"
-            role="tablist"
-            data-ui="web-snapshot-viewer.catalog-tabs"
-            onKeyDown={handleViewerTabNavigation}
-          >
-            {sections.map((section) => {
-              const selected = section.id === resolvedSection;
-              return (
-                <CatalogTab
-                  section={section.id}
-                  selected={selected}
-                  label={`${section.label} (${section.count})`}
-                  key={section.id}
-                  onClick={() => {
-                    if (selected) return;
+          {sections.length === 1 ? (
+            <h2
+              id={`web-snapshot-catalog-${resolvedSection}-tab`}
+              className={assetGroupTitleClassName}
+            >
+              {sections[0]?.label} ({sections[0]?.count})
+            </h2>
+          ) : (
+            <div className="sniptale-workspace-inspector-tabs max-w-full flex-1">
+              <OverflowHintScope>
+                <WorkspaceSectionTabs
+                  id="web-snapshot-catalog"
+                  dataUi="web-snapshot-viewer.catalog-tabs"
+                  variant="track"
+                  label={translate('webSnapshotViewer.app.assetsTitle', props.locale)}
+                  items={sections.map(({ id, icon, label, count }) => ({
+                    id,
+                    icon,
+                    label: `${label} (${count})`,
+                  }))}
+                  value={resolvedSection}
+                  onChange={(value) => {
+                    const next = sections.find((section) => section.id === value);
+                    if (!next) return;
                     resetScroll();
                     setQuery('');
-                    setSelectedSection(section.id);
+                    setSelectedSection(next.id);
                   }}
                 />
-              );
-            })}
-          </div>
+              </OverflowHintScope>
+            </div>
+          )}
           <SearchField
             className="w-72 max-w-full"
             label={searchLabel}
@@ -432,8 +416,8 @@ export function WebSnapshotAssetCatalog(props: {
         </div>
         <div
           className="space-y-4"
-          role="tabpanel"
-          id={`web-snapshot-catalog-${resolvedSection}-panel`}
+          role={sections.length === 1 ? 'region' : 'tabpanel'}
+          id={`web-snapshot-catalog-${resolvedSection}`}
           aria-labelledby={`web-snapshot-catalog-${resolvedSection}-tab`}
           tabIndex={0}
         >
@@ -470,7 +454,7 @@ export function WebSnapshotAssetCatalog(props: {
             <div
               key={section.id}
               role="tabpanel"
-              id={`web-snapshot-catalog-${section.id}-panel`}
+              id={`web-snapshot-catalog-${section.id}`}
               aria-labelledby={`web-snapshot-catalog-${section.id}-tab`}
               hidden
             />

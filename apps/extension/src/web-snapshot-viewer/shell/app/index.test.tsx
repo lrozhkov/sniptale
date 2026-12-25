@@ -372,7 +372,10 @@ it('shows a pointer cursor for every enabled upper-toolbar action', async () => 
   const controls = container?.querySelectorAll<HTMLElement>('header a[href], header button');
   expect(controls?.length).toBeGreaterThan(0);
   for (const control of controls ?? []) {
-    expect(control.className).toContain('cursor-pointer');
+    if (control.getAttribute('role') === 'tab') {
+      expect(control.closest('.sniptale-workspace-inspector-tabs')).not.toBeNull();
+      expect(control.classList.contains('review-inspector-tab')).toBe(true);
+    } else expect(control.className).toContain('cursor-pointer');
   }
   expect(
     container?.querySelector<HTMLButtonElement>(

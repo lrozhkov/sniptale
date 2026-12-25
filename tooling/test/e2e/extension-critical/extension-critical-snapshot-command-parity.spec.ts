@@ -40,7 +40,7 @@ for (const theme of ['light', 'dark'] as const) {
           const tabs = page.locator('[data-ui="web-snapshot-viewer.mode-tabs"]');
           const first = tabs.getByRole('tab').first();
           await capture(page, info, 'snapshot-command-before');
-          await expect(first).toHaveCSS('border-radius', '0px');
+
           const accent = await first.evaluate((node) => {
             const probe = document.createElement('span');
             probe.style.color = 'var(--sniptale-color-accent)';
@@ -49,7 +49,14 @@ for (const theme of ['light', 'dark'] as const) {
             probe.remove();
             return value;
           });
-          await expect(first).toHaveCSS('border-bottom-color', accent);
+          const selectedPaint = await paint(first);
+          await expect(first).toHaveCSS('color', accent);
+          await expect(first).toHaveCSS('border-bottom-width', '0px');
+          expect(selectedPaint.radius).toBe('6px');
+          expect(selectedPaint.background).not.toBe('rgba(0, 0, 0, 0)');
+          expect((await paint(tabs.getByRole('tab').last())).background).not.toBe(
+            selectedPaint.background
+          );
           const toolbar = page.locator('[data-ui="web-snapshot-viewer.toolbar"]');
           const download = toolbar.locator('a[download]').first();
           const pdf = toolbar.getByRole('button', {
@@ -64,8 +71,8 @@ for (const theme of ['light', 'dark'] as const) {
           expect(await paint(pdf)).toEqual(downloadHover);
           await tabs.getByRole('tab').nth(1).click();
           const catalog = page.locator('[data-ui="web-snapshot-viewer.catalog-tabs"]');
-          await expect(catalog.getByRole('tab').first()).toHaveCSS('border-radius', '0px');
-          await expect(catalog.getByRole('tab').first()).toHaveCSS('border-bottom-color', accent);
+          expect(await paint(catalog.getByRole('tab').first())).toEqual(selectedPaint);
+          await expect(catalog.getByRole('tab').first()).toHaveCSS('color', accent);
           await catalog.getByRole('tab').last().click();
           const card = page
             .getByTestId('snapshot-asset-catalog')
@@ -75,11 +82,14 @@ for (const theme of ['light', 'dark'] as const) {
           const preview = card.getByRole('button', {
             name: `${translate('webSnapshotViewer.app.previewAsset', 'ru')}:`,
           });
+          const open = card.getByRole('button', {
+            name: translate('webSnapshotViewer.app.openAsset', 'ru'),
+          });
           const link = card.locator('a[download]');
           await page.mouse.move(0, 0);
-          expect(await paint(preview)).toEqual(await paint(link));
-          await preview.hover();
-          const hover = await paint(preview);
+          expect(await paint(open)).toEqual(await paint(link));
+          await open.hover();
+          const hover = await paint(open);
           await link.hover();
           expect(await paint(link)).toEqual(hover);
           await preview.click();
